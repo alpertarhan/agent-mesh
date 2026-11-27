@@ -158,7 +158,7 @@ The rest only read (or, for `wait`, register a watcher).
 ### `protocol`
 
 The daemon's protocol version and capabilities. No request fields. Result:
-`{"protocol":2,"bridge":1,"coordination":1,"idempotency":1,"take_ids":1,"task_lifecycle":1,"role":1,"delivery_tracking":1}`. Read-only and works before `hello`. Check it before
+`{"protocol":2,"bridge":1,"coordination":1,"idempotency":1,"take_ids":1,"task_lifecycle":1,"role":1,"delivery_tracking":1,"studio_traffic":1}`. Read-only and works before `hello`. Check it before
 relying on any field or op newer than protocol 1 (see [Versioning](#versioning)).
 `bridge` reports the daemon's bridge behaviors (rows with `/` in their id are kept
 until `MailTTL`, never `IdleTTL`, and are never woken locally); a daemon that does
@@ -185,6 +185,17 @@ output-only `live`, `queued`, `last_seen`). Read-only, works before `hello`.
 The session a `send` to `to` would reach, resolved by the same rules. Result: one
 SessionInfo. Errors: as for `send` targets (`unknown_target`, `ambiguous_target`,
 `bad_request` for an empty target). Read-only, works before `hello`.
+
+### `studio_traffic`
+
+Requires `studio_traffic >= 1`. No request fields and no session: works before
+`hello`, binds nothing and ignores `session`. Result: an array of the newest
+[TrafficEntry](#trafficentry) objects, at most 200, oldest first, one per message the
+daemon routed and still retains. Retention is that of `history` (the last 500 messages
+or 4 MiB, reloaded after a restart): the op stores nothing of its own. An entry holds
+only `id`, `from`, `to`, `at`, `expects_reply`, `reply_to` and, once the recipient
+marked the message `seen`, `seen_at`: never a body, a name, an attachment or a path.
+Local only: `agm link` refuses the op. Read-only.
 
 ### `role`
 
@@ -492,6 +503,13 @@ size), `preview` (the whole body on one line, runs of whitespace collapsed to si
 spaces, cut at 160 code points with `…` appended when cut) and `refs` (names of `ref`
 attachments).
 
+### TrafficEntry
+
+One `studio_traffic` entry: `id`, `from` and `to` (session ids), `at` (the daemon's
+clock), `expects_reply` (`false` unless set), `reply_to` (empty for a new
+conversation) and `seen_at` (only after the recipient's `seen`). No body, name,
+attachment or path.
+
 ### Error
 
 `{"code":"...","message":"..."}`; see the table below.
@@ -616,7 +634,7 @@ restarts in `link-NAME.map`. Two behaviors a client of the bridge will observe:
 
 ## Versioning
 
-- `{"op":"protocol"}` returns `{"protocol":2,"bridge":1,"coordination":1,"idempotency":1,"take_ids":1,"task_lifecycle":1,"role":1,"delivery_tracking":1}`. Call it first, on every
+- `{"op":"protocol"}` returns `{"protocol":2,"bridge":1,"coordination":1,"idempotency":1,"take_ids":1,"task_lifecycle":1,"role":1,"delivery_tracking":1,"studio_traffic":1}`. Call it first, on every
   connection, before using anything newer than protocol 1.
 - **Older daemons silently ignore unknown request fields.** Sending a newer field to
   an old daemon looks successful while doing nothing (a `ref` would vanish, filters
@@ -640,6 +658,9 @@ restarts in `link-NAME.map`. Two behaviors a client of the bridge will observe:
   them, so clients must negotiate before publishing a task state/request link.
 - Selected queue consumption requires `take_ids >= 1`. Without it, use legacy
   operations explicitly; never assume an old daemon honors `take.ids`.
+- The traffic snapshot is separately negotiated with `studio_traffic >= 1`. A daemon
+  without it answers `studio_traffic` with `bad_request` (unknown op), so check
+  `protocol` first.
 - New event kinds and response fields may be added without a bump: clients must
   ignore frames they do not recognize. Unknown request fields are accepted and
   silently dropped (not stored, forwarded or echoed).

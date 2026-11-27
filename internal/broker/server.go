@@ -239,9 +239,12 @@ func dispatch(b *Broker, c *conn, self *string, req *Request) (any, error) {
 			"protocol": Protocol, "bridge": BridgeSupport,
 			"coordination": CoordinationSupport, "idempotency": IdempotencySupport,
 			"take_ids": TakeIDsSupport, "task_lifecycle": TaskLifecycleSupport, "role": RoleSupport, "delivery_tracking": 1,
+			"studio_traffic": StudioTrafficSupport,
 		}, nil
 	case "resolve": // read-only, like list
 		return b.Resolve(req.To)
+	case "studio_traffic": // read-only, like list; local only, the link gate refuses it
+		return b.Traffic(), nil
 	case "shutdown":
 		b.Shutdown()
 		return nil, nil
