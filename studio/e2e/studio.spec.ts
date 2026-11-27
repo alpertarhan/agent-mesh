@@ -122,6 +122,15 @@ test("watch a live mesh, read a thread in full and exit only Studio", async ({ p
 		await page.waitForTimeout(600);
 		await page.screenshot({ path: info.outputPath("live-mobile.png") });
 		const exited = once(studio, "exit");
+		// Layout presets glide the housings into place; none of them loses one.
+		for (const preset of ["Teams", "Harness", "Flow"])
+			await page.getByRole("button", { name: preset, exact: true }).click();
+		await expect(page.locator(".agent")).toHaveCount(8);
+		expect(
+			await page.evaluate(() =>
+				[...document.querySelectorAll(".react-flow__node")].some((n) => n.style.transform.includes("NaN")),
+			),
+		).toBe(false);
 		await page.getByRole("button", { name: "Close Studio" }).click();
 		await expect(
 			page.getByRole("heading", { name: "Studio closed." }),

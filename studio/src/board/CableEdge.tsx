@@ -1,51 +1,78 @@
 import { EdgeLabelRenderer, type EdgeProps } from "@xyflow/react";
-import { useEffect, useLayoutEffect, useRef, useState } from "react";
+import { useEffect, useLayoutEffect, useRef, useState, type CSSProperties } from "react";
 import type { Pt } from "../layout";
-import { clock, kind } from "../model";
+import { clock, kind, type Kind } from "../model";
 import { TRAVEL_MS } from "../useStudio";
 import type { CableData, CableType } from "./MeshBoard";
 import type { Pulse } from "./usePulses";
 
-/** A cable leaves each jack straight, then bows to reach the other housing. */
-export function bezier(a: Pt, b: Pt, vertical: boolean, down: boolean) {
-	const span = vertical ? Math.abs(b.y - a.y) : Math.abs(b.x - a.x);
-	const k = Math.min(280, Math.max(110, span * 0.5));
-	const s = (vertical ? down : b.x >= a.x) ? 1 : -1;
-	return vertical
-		? `M${a.x} ${a.y}C${a.x} ${a.y + s * k} ${b.x} ${b.y - s * k} ${b.x} ${b.y}`
-		: `M${a.x} ${a.y}C${a.x + s * k} ${a.y} ${b.x - s * k} ${b.y} ${b.x} ${b.y}`;
-}
+/** How long a cable stays lit after the packet it carried has docked. */
+const COOL_MS = 2200;
 const ferrule = (
 	<>
 		<rect className="ferrule" x="-8" y="-5.5" width="13" height="11" rx="2.5" />
 		<rect className="collar" x="3" y="-4" width="5" height="8" rx="1.5" />
 	</>
 );
-const origin = { x: 0, y: 0 };
-const EMPTY: CableData = {
-	a: origin,
-	b: origin,
+const FALLBACK: CableData = {
+	d: "",
+	exits: [0, 180],
 	vertical: false,
-	down: false,
-	side: 1,
 	cable: { key: "", a: "", b: "", asks: 0, replies: 0, sends: 0, recent: [{ id: "", from: "", to: "", at: 0 }] },
 	tone: "",
 	pulses: [],
 	names: {},
 	onPick: () => {},
+	sleeve: null,
+	waiting: [0, 0],
+};
+/** Where the path starts and ends, and where an unanswered ask waits at each end. */
+type Geometry = { len: number; a: Pt; b: Pt; wait: [Pt, Pt] | null };
+const at = (el: SVGPathElement, dist: number): Pt => {
+	const p = el.getPointAtLength(dist);
+	return { x: p.x, y: p.y };
 };
 
 export function CableEdge({ data, selected }: EdgeProps<CableType>) {
-	const { a, b, cable, pulses, names, tone, onPick, vertical, down, side } = data ?? EMPTY;
-	const d = bezier(a, b, vertical, down);
+	const { d, exits, vertical, cable, pulses, names, tone, onPick, sleeve, waiting } = data ?? FALLBACK;
 	const last = cable.recent[0]!;
 	const stamp = typeof last.at === "string" ? last.at : "";
 	const latest = kind(last);
-	// A cable that carried a message in the last minute stays energised.
-	const live = !!stamp && Date.now() - Date.parse(stamp) < 60000;
-	const mid = { x: (a.x + b.x) / 2, y: (a.y + b.y) / 2 };
+
+	// A cable is dark at rest. It lights while a packet takes it and cools behind it.
+	const head = pulses.at(-1);
+	const [cool, setCool] = useState<{ kind: Kind; at: number } | null>(null);
+	useEffect(() => {
+		if (!head) return;
+		setCool({ kind: head.kind, at: head.at });
+		// Deliberately not cleaned up: an earlier packet must still cool down on time.
+		setTimeout(
+			() => setCool((c) => (c?.at === head.at ? null : c)),
+			head.at + TRAVEL_MS + COOL_MS - performance.now(),
+		);
+	}, [head]);
+
 	const path = useRef<SVGPathElement>(null);
-	const [len, setLen] = useState(0);
+	const [geo, setGeo] = useState<Geometry | null>(null);
+	useLayoutEffect(() => {
+		const el = path.current;
+		if (!el || !d) return;
+		try {
+			const len = el.getTotalLength();
+			setGeo({
+				len,
+				a: at(el, 0),
+				b: at(el, len),
+				// An ask waiting for its answer sits just inside the receiver's jack.
+				wait: waiting[0] || waiting[1] ? [at(el, 20), at(el, len - 20)] : null,
+			});
+		} catch {
+			setGeo(null);
+		}
+	}, [d, waiting]);
+	const len = geo?.len ?? 0;
+	const a = geo?.a ?? { x: 0, y: 0 };
+	const b = geo?.b ?? { x: 0, y: 0 };
 	const heads = useRef(new Map<string, SVGGElement>());
 	const rides = useRef(new Map<string, HTMLDivElement>());
 	const tails = useRef(new Map<string, SVGPathElement>());
@@ -55,13 +82,6 @@ export function CableEdge({ data, selected }: EdgeProps<CableType>) {
 			if (el) map.set(key, el);
 			else map.delete(key);
 		};
-	useLayoutEffect(() => {
-		try {
-			setLen(path.current?.getTotalLength() ?? 0);
-		} catch {
-			setLen(0);
-		}
-	}, [d]);
 
 	// THE PULSE: one frame loop per cable, only while packets travel on it.
 	useEffect(() => {
@@ -69,7 +89,8 @@ export function CableEdge({ data, selected }: EdgeProps<CableType>) {
 		const place = (p: Pulse, t: number) => {
 			const el = path.current;
 			if (!el) return;
-			const eased = t * t * (3 - 2 * t);
+			const u = Math.max(0, t); // a replay waits for its moment at the sender's jack
+			const eased = u * u * (3 - 2 * u);
 			const dist = p.forward ? eased * len : (1 - eased) * len;
 			const at = el.getPointAtLength(dist);
 			heads.current
@@ -79,7 +100,7 @@ export function CableEdge({ data, selected }: EdgeProps<CableType>) {
 				.get(p.id)
 				?.setAttribute(
 					"style",
-					`transform:${vertical ? "translate(14px, -50%)" : "translate(-50%, calc(-100% - 14px))"} translate(${at.x}px, ${at.y}px)`,
+					`transform:${vertical ? "translate(14px, -50%)" : "translate(-50%, calc(-100% - 58px))"} translate(${at.x}px, ${at.y}px)`,
 				);
 			const tail = Math.min(130, len * 0.45);
 			const line = tails.current.get(p.id);
@@ -88,7 +109,7 @@ export function CableEdge({ data, selected }: EdgeProps<CableType>) {
 					"stroke-dashoffset",
 					String(p.forward ? tail - dist : -dist),
 				);
-				line.style.opacity = String(1 - t * 0.6);
+				line.style.opacity = String(p.ghost ? 0.5 - u * 0.3 : 1 - u * 0.6);
 			}
 		};
 		if (matchMedia("(prefers-reduced-motion: reduce)").matches) {
@@ -105,14 +126,13 @@ export function CableEdge({ data, selected }: EdgeProps<CableType>) {
 		return () => cancelAnimationFrame(frame);
 	}, [pulses, len, vertical]);
 
-	const start = vertical ? (down ? 90 : -90) : 0;
-	const end = vertical ? (down ? -90 : 90) : 180;
+	const label = `${names[last.from]} → ${names[last.to]}`;
 	return (
 		<>
 			<g
 				className={`cable ${tone}${selected ? " selected" : ""}`}
-				data-kind={latest}
-				data-live={live || undefined}
+				data-kind={cool?.kind ?? latest}
+				data-lit={cool ? "" : undefined}
 			>
 				<path className="shadow" d={d} />
 				<path className="sheath" d={d} />
@@ -122,7 +142,7 @@ export function CableEdge({ data, selected }: EdgeProps<CableType>) {
 					<path
 						key={p.id}
 						ref={set(tails.current, p.id)}
-						className={`tail ${p.kind}`}
+						className={`tail ${p.kind}${p.ghost ? " ghost" : ""}`}
 						style={{ strokeDasharray: `${Math.min(130, len * 0.45)} ${len || 1}` }}
 						d={d}
 					/>
@@ -131,7 +151,7 @@ export function CableEdge({ data, selected }: EdgeProps<CableType>) {
 					<g
 						key={p.id}
 						ref={set(heads.current, p.id)}
-						className={`head ${p.kind}`}
+						className={`head ${p.kind}${p.ghost ? " ghost" : ""}`}
 						transform={`translate(${p.forward ? a.x : b.x} ${p.forward ? a.y : b.y})`}
 					>
 						<circle className="halo" r="12" />
@@ -139,9 +159,9 @@ export function CableEdge({ data, selected }: EdgeProps<CableType>) {
 					</g>
 				))}
 				<path ref={path} className="hit" d={d} />
-				<g transform={`translate(${a.x} ${a.y}) rotate(${start})`}>{ferrule}</g>
-				<g transform={`translate(${b.x} ${b.y}) rotate(${end})`}>{ferrule}</g>
-				{pulses.map((p) => (
+				<g transform={`translate(${a.x} ${a.y}) rotate(${exits[0]})`}>{ferrule}</g>
+				<g transform={`translate(${b.x} ${b.y}) rotate(${exits[1]})`}>{ferrule}</g>
+				{pulses.filter((p) => !p.ghost).map((p) => (
 					<circle
 						key={p.id}
 						className={`dock ${p.kind}`}
@@ -151,38 +171,48 @@ export function CableEdge({ data, selected }: EdgeProps<CableType>) {
 						r="9"
 					/>
 				))}
+				{geo?.wait?.map((spot, end) =>
+					waiting[end] > 0 ? (
+						<g key={end} className="waiting" transform={`translate(${spot.x} ${spot.y})`}>
+							<title>
+{`${waiting[end]} unanswered ${waiting[end] === 1 ? "ask" : "asks"} at ${names[end ? cable.a : cable.b]}`}
+							</title>
+							<circle r="8" />
+							<circle className="pulse" r="8" />
+							<text y="3.5">{waiting[end]}</text>
+						</g>
+					) : null,
+				)}
 			</g>
 			<EdgeLabelRenderer>
-				{/* The cable's label, strapped to its middle like a printed sleeve. */}
-				<button
-					type="button"
-					className={`tag ${latest} ${tone}`}
-					style={{
-						// Across its cable, never wider than the cable's own span.
-						transform: vertical
-							? `translate(${side > 0 ? "14px" : "calc(-100% - 14px)"}, -50%) translate(${mid.x}px, ${mid.y}px)`
-							: `translate(-50%, -50%) translate(${mid.x}px, ${mid.y}px)`,
-						maxWidth: vertical
-								? 330
-								: Math.min(330, Math.max(168, Math.abs(b.x - a.x) - 16)),
-					}}
-					onClick={(e) => {
-						e.stopPropagation();
-						onPick(last.id);
-					}}
-					aria-label={`Latest message from ${names[last.from]} to ${names[last.to]}: ${last.preview ?? ""}`}
-					title={`${clock(stamp)} · ${names[last.from]} → ${names[last.to]}`}
-				>
-					<i className="dot" />
-					<span className="tag-text">{last.preview || "No text"}</span>
-				</button>
-				{pulses.map((p) => (
+				{/* The sleeve: the newest message, strapped to its cable while it is fresh or in focus. */}
+				{sleeve && (
+					<button
+						type="button"
+						className={`tag ${latest} ${tone}${sleeve.quiet ? " quiet" : ""}${sleeve.front ? " front" : ""}`}
+						style={
+							{
+							transform: `translate(-50%, -50%) translate(${sleeve.x}px, ${sleeve.y}px)`,
+							["--sleeve"]: `${sleeve.w}px`,
+						} as CSSProperties}
+						onClick={(e) => {
+							e.stopPropagation();
+							onPick(last.id);
+						}}
+						aria-label={`Latest message from ${label}: ${last.preview ?? ""}`}
+						title={`${clock(stamp)} · ${label}`}
+					>
+						<i className="dot" />
+						<span className="tag-text">{last.preview || "No text"}</span>
+					</button>
+				)}
+				{pulses.filter((p) => !p.ghost).map((p) => (
 					<div
 						key={p.id}
 						ref={set(rides.current, p.id)}
 						className={`ride ${p.kind}`}
 						style={{
-							transform: `translate(-50%, calc(-100% - 14px)) translate(${p.forward ? a.x : b.x}px, ${p.forward ? a.y : b.y}px)`,
+							transform: `translate(-50%, calc(-100% - 58px)) translate(${p.forward ? a.x : b.x}px, ${p.forward ? a.y : b.y}px)`,
 						}}
 						aria-hidden="true"
 					>

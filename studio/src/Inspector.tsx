@@ -111,6 +111,11 @@ export function Inspector({ selection, snapshot, links, names, load, onPick, onC
 						<dt>Delivery</dt>
 						<dd>{row.seen_at ? `Seen ${clock(row.seen_at)}` : "Not seen yet"}</dd>
 						{row.expects_reply && !row.reply_to && <><dt>Reply</dt><dd>{traffic.some((t) => t.reply_to === row.id) ? "Received" : "Awaited"}</dd></>}
+					{/* The read-only commands that show the same thing in a terminal. */}
+					<dt>CLI</dt>
+					<dd><code>agm show {row.id}</code></dd>
+					<dd><code>agm track {row.id}</code></dd>
+					{row.expects_reply && !row.reply_to && <dd><code>agm wait -reply-to {row.id}</code></dd>}
 					</dl>
 				)}
 				<List
@@ -138,6 +143,8 @@ export function Inspector({ selection, snapshot, links, names, load, onPick, onC
 					{s.parent && (<><dt>Parent</dt><dd>{names(s.parent)}</dd></>)}
 					{s.presence?.model && (<><dt>Model</dt><dd>{s.presence.model}</dd></>)}
 					{context?.window ? (<><dt>Context</dt><dd>{Math.round((context.tokens / context.window) * 100)}% of {context.window.toLocaleString()}</dd></>) : null}
+					<dt>CLI</dt>
+					<dd><code>agm inspect {s.id}</code></dd>
 				</dl>
 				<List title={`Messages involving ${s.name || s.id}`} rows={traffic.filter((t) => t.from === s.id || t.to === s.id).slice(0, 12)} names={names} onPick={onPick} />
 			</>
@@ -158,6 +165,8 @@ export function Inspector({ selection, snapshot, links, names, load, onPick, onC
 					<dt>Replies</dt><dd>{c.replies}</dd>
 					<dt>Sends</dt><dd>{c.sends}</dd>
 					<dt>Last</dt><dd>{clock(String(c.recent[0]?.at ?? ""))}</dd>
+					<dt>CLI</dt>
+					<dd><code>agm history -with {c.a}</code></dd>
 				</dl>
 				<List title="Messages along this cable" rows={c.recent} names={names} onPick={onPick} />
 			</>

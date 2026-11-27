@@ -1,3 +1,9 @@
+
+
+export type AgentType = Node<{ session: Session; dim: boolean; blip: boolean; float: boolean }, "agent">;
+export type Tone = "" | "hot" | "dim";
+/** A cable or trace as drawn: its path and where the ferrules point. */
+export type Path = { d: string; exits: [number, number]; vertical: boolean };
 import {
 	Background,
 	BackgroundVariant,
@@ -11,50 +17,139 @@ import {
 import "@xyflow/react/dist/style.css";
 import { useEffect, useMemo, useRef, useState, type ComponentProps } from "react";
 import { Arrow, IconArrange, IconFit } from "../icons";
-import { NODE_H, NODE_W, arrange, pairKey, port, type Cable, type Pt } from "../layout";
-import { stateOf, type Kind, type Selection, type Session, type Snapshot, type Traffic } from "../model";
+import {
+	NODE_H,
+	NODE_W,
+	PRESETS,
+	arrange,
+	curve,
+	exits,
+	pairKey,
+	pathD,
+	pendingAsks,
+	placeSleeve,
+	route,
+	toMs,
+	type Cable,
+	type Curve,
+	type Preset,
+	type Pt,
+	type Rect,
+	type Sleeve,
+} from "../layout";
+import {
+	kind,
+	stateOf,
+	type Kind,
+	type Selection,
+	type Session,
+	type Snapshot,
+	type Traffic,
+} from "../model";
 import { AgentNode } from "./AgentNode";
 import { CableEdge } from "./CableEdge";
 import { TraceEdge } from "./TraceEdge";
 import { usePulses, type Pulse } from "./usePulses";
 
-export type AgentType = Node<{ session: Session; dim: boolean }, "agent">;
-export type Tone = "" | "hot" | "dim";
-/** Where a cable meets its two housings and how it leaves them. */
-export type Route = {
-	a: Pt;
-	b: Pt;
-	/** the cable leaves through the top or bottom jacks */
-	vertical: boolean;
-	down: boolean;
-	/** a label beside a vertical cable goes to this side of it */
-	side: 1 | -1;
-};
-export type CableData = Route & {
+const nodeTypes = { agent: AgentNode };
+const edgeTypes = { cable: CableEdge, trace: TraceEdge };
+const count = (c: Cable, k: Kind) =>
+	k === "ask" ? c.asks : k === "reply" ? c.replies : c.sends;
+/** The label of a cable's newest message, and the room reserved for it. */
+export type SleeveAt = Sleeve & { w: number; quiet?: boolean; front?: boolean };
+export type CableData = Path & {
 	cable: Cable;
 	tone: Tone;
 	pulses: Pulse[];
 	names: Record<string, string>;
 	onPick: (id: string) => void;
+	/** Absent once the label has no room or has gone quiet. */
+	sleeve: SleeveAt | null;
+	/** Unanswered asks waiting at each end: [at a, at b]. */
+	waiting: [number, number];
 };
-export type TraceData = Route & { tone: Tone };
+export type TraceData = Path & { tone: Tone };
 export type CableType = Edge<CableData, "cable">;
 export type TraceType = Edge<TraceData, "trace">;
 export type EdgeType = CableType | TraceType;
 type FlowProps = ComponentProps<typeof ReactFlow<AgentType, EdgeType>>;
-/** Dragged housings stay where the user put them; Arrange returns to the automatic layout. */
-const POSITION_KEY = "studio.positions";
-const nodeTypes = { agent: AgentNode };
-const edgeTypes = { cable: CableEdge, trace: TraceEdge };
-const count = (c: Cable, k: Kind) =>
-	k === "ask" ? c.asks : k === "reply" ? c.replies : c.sends;
-const positions = (): Record<string, Pt> => {
+type Hover = { type: "agent"; id: string } | { type: "cable"; key: string } | null;
+
+/** Dragged housings stay where the user put them, per layout; Arrange returns to the layout. */
+const positionsKey = (preset: Preset) => `studio.positions.${preset}`;
+const PRESET_KEY = "studio.preset";
+const GLIDE_MS = 520;
+/** A landed label stays on its cable for this long; at most this many show at once. */
+const SLEEVE_MS = 20000;
+const SLEEVES = 3;
+const FADE_MS = 320;
+const SLEEVE_H = 26;
+const read = (key: string): unknown => {
 	try {
-		return JSON.parse(localStorage.getItem(POSITION_KEY) ?? "{}") ?? {};
+		return JSON.parse(localStorage.getItem(key) ?? "null");
 	} catch {
-		return {};
+		return null;
 	}
 };
+/** The same curve seen in a mirror: lets a label try the other side of its cable. */
+const flipped = (c: Curve, boxes: Pt[], taken: Rect[]) => ({
+	curve: c.map((p) => ({ x: p.x, y: -p.y })) as Curve,
+	boxes: boxes.map((p) => ({ x: p.x, y: -p.y - NODE_H })),
+	taken: taken.map((r) => ({ x: r.x, y: -r.y - r.h, w: r.w, h: r.h })),
+});
+/** A free spot above a label's cable, or below it. */
+function sleeveSpot(c: Curve, w: number, side: 1 | -1, boxes: Pt[], taken: Rect[]): Sleeve | null {
+	const above = placeSleeve(c, w, SLEEVE_H, side, boxes, taken);
+	if (above) return above;
+	const m = flipped(c, boxes, taken);
+	const below = placeSleeve(m.curve, w, SLEEVE_H, side, m.boxes, m.taken);
+	return below && { ...below, y: -below.y };
+}
+/** The middle of a cubic, where a label goes when nothing else is free. */
+const mid = ([p0, p1, p2, p3]: Curve): Pt => ({
+	x: (p0.x + 3 * p1.x + 3 * p2.x + p3.x) / 8,
+	y: (p0.y + 3 * p1.y + 3 * p2.y + p3.y) / 8,
+});
+
+/** When each message first reached Studio. Labels age from that moment, not from the broker's stamp. */
+function useArrivals(traffic: Traffic[]) {
+	const arrivals = useRef(new Map<string, number>());
+	for (const t of traffic)
+		if (!arrivals.current.has(t.id)) arrivals.current.set(t.id, performance.now());
+	return arrivals;
+}
+/** Re-renders when the next label starts or finishes fading. */
+function useClock(times: number[]) {
+	const [now, setNow] = useState(() => performance.now());
+	const next = times.reduce((m, t) => (t > now && t < m ? t : m), Infinity);
+	useEffect(() => {
+		if (!Number.isFinite(next)) return;
+		const id = setTimeout(() => setNow(performance.now()), next - performance.now() + 16);
+		return () => clearTimeout(id);
+	}, [next]);
+	return now;
+}
+/** Agents that just confirmed seeing a message: their housing blinks once. */
+function useBlips(traffic: Traffic[]) {
+	const [blips, setBlips] = useState<Set<string>>(new Set());
+	const before = useRef<Map<string, string | undefined> | null>(null);
+	useEffect(() => {
+		const seen = new Map(traffic.map((t) => [t.id, t.seen_at]));
+		const was = before.current;
+		before.current = seen;
+		// Retained history blinks for nothing.
+		const fresh = was ? traffic.filter((t) => t.seen_at && !was.get(t.id)) : [];
+		if (!fresh.length) return;
+		const add = new Set(fresh.map((t) => t.to));
+		setBlips((b) => new Set([...b, ...add]));
+		// Deliberately not cleaned up: an earlier blink must still end on time.
+		setTimeout(
+			() => setBlips((b) => new Set([...b].filter((id) => !add.has(id)))),
+			900,
+		);
+	}, [traffic]);
+	return blips;
+}
 
 type Props = {
 	/** on screen */
@@ -73,43 +168,109 @@ type Props = {
 export function MeshBoard({ snapshot, inflow, links, flowing, selection, query, filter, onSelect }: Props) {
 	const rf = useReactFlow();
 	const [nodes, setNodes, onNodesChange] = useNodesState<AgentType>([]);
-	const [hover, setHover] = useState<{ type: "agent"; id: string } | { type: "cable"; key: string } | null>(null);
+	const [hover, setHover] = useState<Hover>(null);
 	const [far, setFar] = useState(false);
-	const pulses = usePulses(inflow, links, flowing);
+	/** housings are in flight, or the camera is: labels wait for both */
+	const [gliding, setGliding] = useState(false);
+	const [moving, setMoving] = useState(false);
+	const [preset, setPresetState] = useState<Preset>(
+		() => PRESETS.find((p) => p.id === read(PRESET_KEY))?.id ?? "flow",
+	);
+	const setPreset = (p: Preset) => {
+		localStorage.setItem(PRESET_KEY, JSON.stringify(p));
+		setPresetState(p);
+	};
 	const sessions = useMemo(() => snapshot?.sessions, [snapshot]);
 	const traffic = useMemo(() => snapshot?.traffic ?? [], [snapshot]);
+	const replay =
+		(selection?.type === "message" ? traffic.find((t) => t.id === selection.id) : undefined) ?? null;
+	const pulses = usePulses(inflow, links, flowing, replay);
 	const byId = useMemo(() => new Map(sessions?.map((s) => [s.id, s] as const)), [sessions]);
+	const arrivals = useArrivals(traffic);
+	const blips = useBlips(traffic);
+	const pending = useMemo(() => pendingAsks(traffic), [traffic]);
+	// The newest labels rest on their cables for a while, then fade.
+	const resting = useMemo(
+		() =>
+			[...links]
+				.sort((x, y) => toMs(y.recent[0]!.at) - toMs(x.recent[0]!.at))
+				.slice(0, SLEEVES),
+		[links],
+	);
+	const now = useClock(
+		resting.flatMap((c) => {
+			const born = arrivals.current.get(c.recent[0]!.id) ?? 0;
+			return [born + SLEEVE_MS, born + SLEEVE_MS + FADE_MS];
+		}),
+	);
 
-	useEffect(() => {
-		if (!sessions) {
-			setNodes([]);
+	// Housings glide to the place the layout gives them.
+	const anim = useRef(0);
+	const latest = useRef(nodes);
+	latest.current = nodes;
+	const glide = (to: Map<string, Pt>, ms = GLIDE_MS) => {
+		const mine = ++anim.current;
+		const from = new Map(latest.current.map((n) => [n.id, n.position] as const));
+		const movers = new Map<string, { p: Pt; c: Pt; q: Pt }>();
+		const middle = { x: 0, y: 0 };
+		for (const [id, q] of to) {
+			const p = from.get(id);
+			if (!p || (p.x === q.x && p.y === q.y)) continue;
+			movers.set(id, { p, q, c: { x: (p.x + q.x) / 2, y: (p.y + q.y) / 2 } });
+			middle.x += p.x / to.size;
+			middle.y += p.y / to.size;
+		}
+		if (!movers.size) {
+			setGliding(false);
 			return;
 		}
-		const auto = arrange(sessions, links);
-		const saved = positions();
-		setNodes((prev) => {
-			const kept = new Map(prev.map((n) => [n.id, n] as const));
-			for (const s of sessions)
-				if (!kept.has(s.id))
-					kept.set(s.id, {
-						id: s.id,
-						type: "agent",
-						position: saved[s.id] ?? auto.get(s.id) ?? { x: 0, y: 0 },
-						ariaLabel: s.name || s.id,
-						data: { session: s, dim: false },
-					});
-			return sessions.map((s) => kept.get(s.id)!);
-		});
-	}, [sessions, links, setNodes]);
+		// A housing swings around the middle of the move instead of cutting through it.
+		for (const m of movers.values()) {
+			const dx = m.q.x - m.p.x,
+				dy = m.q.y - m.p.y,
+				len = Math.hypot(dx, dy) || 1;
+			let nx = -dy / len,
+				ny = dx / len;
+			if (nx * (m.c.x - middle.x) + ny * (m.c.y - middle.y) < 0) (nx = -nx), (ny = -ny);
+			m.c = { x: m.c.x + nx * len * 0.28, y: m.c.y + ny * len * 0.28 };
+		}
+		const calm = matchMedia("(prefers-reduced-motion: reduce)").matches;
+		setGliding(true);
+		const start = performance.now();
+		const step = () => {
+			if (anim.current !== mine) return; // a newer layout took over
+			const t = calm ? 1 : Math.min(1, (performance.now() - start) / ms);
+			// In and out: a reflow starts gently instead of collapsing in its first frames.
+			const e = t < 0.5 ? 8 * t * t * t * t : 1 - Math.pow(-2 * t + 2, 4) / 2,
+				u = 1 - e;
+			setNodes((ns) =>
+				ns.map((n) => {
+					// A housing under the pointer is the user's to move.
+					const m = movers.get(n.id);
+					return m && !n.dragging
+						? {
+								...n,
+								position: {
+									x: u * u * m.p.x + 2 * u * e * m.c.x + e * e * m.q.x,
+									y: u * u * m.p.y + 2 * u * e * m.c.y + e * e * m.q.y,
+								},
+							}
+						: n;
+				}),
+			);
+			if (t < 1) requestAnimationFrame(step);
+			else setGliding(false);
+		};
+		step();
+	};
 
 	// Housings have fixed sizes, so the view is fitted from their boxes, not from measurements.
 	const frame = useRef<HTMLDivElement>(null);
 	const touched = useRef(false);
-	const latest = useRef(nodes);
-	latest.current = nodes;
 	const fit = (duration = 0, list: { position: Pt }[] = latest.current) => {
 		const box = frame.current;
 		if (!box || !list.length) return;
+		if (matchMedia("(prefers-reduced-motion: reduce)").matches) duration = 0;
 		touched.current = false;
 		const xs = list.map((n) => n.position.x),
 			ys = list.map((n) => n.position.y);
@@ -117,7 +278,7 @@ export function MeshBoard({ snapshot, inflow, links, flowing, selection, query, 
 			minY = Math.min(...ys),
 			w = Math.max(...xs) + NODE_W - minX,
 			h = Math.max(...ys) + NODE_H - minY;
-		// Room above and below for the tags that ride the cables.
+		// Room above and below for the labels that ride the cables.
 		const zoom = Math.max(
 			// A narrow board stays readable and pans; it does not shrink to a thumbnail.
 			box.clientWidth < 640 ? 0.5 : 0.15,
@@ -125,9 +286,9 @@ export function MeshBoard({ snapshot, inflow, links, flowing, selection, query, 
 		);
 		void rf.setViewport(
 			{
-					x: box.clientWidth / 2 - (minX + w / 2) * zoom,
-					y: box.clientHeight / 2 - (minY + h / 2) * zoom,
-					zoom,
+				x: box.clientWidth / 2 - (minX + w / 2) * zoom,
+				y: box.clientHeight / 2 - (minY + h / 2) * zoom,
+				zoom,
 			},
 			{ duration },
 		);
@@ -148,39 +309,45 @@ export function MeshBoard({ snapshot, inflow, links, flowing, selection, query, 
 		return () => observer.disconnect();
 	}, []);
 
-	// When an agent starts or stops carrying traffic, housings nobody has dragged
-	// glide to the ring they belong on.
+	const ids = sessions?.map((s) => s.id).sort().join("\u0000");
 	const wiring = [...new Set(links.flatMap((l) => [l.a, l.b]))].sort().join("\u0000");
-	const knownWiring = useRef<string | null>(null);
+	const placed = useRef(false);
 	useEffect(() => {
-		const before = knownWiring.current;
-		knownWiring.current = wiring;
-		if (before === null || before === wiring || !sessions) return;
-		const saved = positions();
-		const auto = arrange(sessions, links);
-		const calm = matchMedia("(prefers-reduced-motion: reduce)").matches;
-		const from = new Map(nodes.map((n) => [n.id, n.position] as const));
-		const to = new Map(
-			nodes.filter((n) => !saved[n.id]).map((n) => [n.id, auto.get(n.id) ?? n.position] as const),
-		);
-		if (!touched.current) fit(600, nodes.map((n) => ({ position: to.get(n.id) ?? n.position })));
-		const start = performance.now();
-		const step = () => {
-			const t = calm ? 1 : Math.min(1, (performance.now() - start) / 600);
-			const ease = 1 - Math.pow(1 - t, 4);
-			setNodes((ns) =>
-				ns.map((n) => {
-					const p = from.get(n.id),
-						q = to.get(n.id);
-					return p && q
-						? { ...n, position: { x: p.x + (q.x - p.x) * ease, y: p.y + (q.y - p.y) * ease } }
-						: n;
-				}),
+		if (!sessions) {
+			setNodes([]);
+			placed.current = false;
+			return;
+		}
+		const auto = arrange(sessions, links, preset);
+		const saved = (read(positionsKey(preset)) ?? {}) as Record<string, Pt>;
+		setNodes((prev) => {
+			const kept = new Map(prev.map((n) => [n.id, n] as const));
+			return sessions.map(
+				(s) =>
+					kept.get(s.id) ?? {
+						id: s.id,
+						type: "agent" as const,
+						position: saved[s.id] ?? auto.get(s.id) ?? { x: 0, y: 0 },
+						ariaLabel: s.name || s.id,
+						data: { session: s, dim: false, blip: false, float: false },
+					},
 			);
-			if (t < 1) requestAnimationFrame(step);
-		};
-		step();
-	}, [wiring]);
+		});
+		if (!placed.current) {
+			placed.current = true;
+			requestAnimationFrame(() => fit());
+			return;
+		}
+		// Nobody has dragged a new housing: it starts where it belongs.
+		const to = new Map(latest.current.map((n) => [n.id, saved[n.id] ?? auto.get(n.id) ?? n.position] as const));
+		if (!touched.current)
+			fit(
+				GLIDE_MS,
+				sessions.map((s) => ({ position: to.get(s.id) ?? auto.get(s.id) ?? { x: 0, y: 0 } })),
+			);
+		glide(to);
+		// eslint-disable-next-line react-hooks/exhaustive-deps
+	}, [ids, wiring, preset]);
 
 	/** The agents a selection or hover throws light on. */
 	const focus = useMemo(() => {
@@ -229,59 +396,99 @@ export function MeshBoard({ snapshot, inflow, links, flowing, selection, query, 
 					: "";
 	const edges = useMemo<EdgeType[]>(() => {
 		const at = new Map(nodes.map((n) => [n.id, n.position] as const));
+		const boxes = nodes.map((n) => n.position);
 		const names: Record<string, string> = {};
 		for (const n of nodes) names[n.id] = n.data.session.name || n.id;
-		const middle = nodes.reduce((sum, n) => sum + n.position.x, 0) / Math.max(1, nodes.length);
-		// A cable leaves through the side that faces the other housing.
-		const route = (from: string, to: string): Route | null => {
-			const pa = at.get(from),
-				pb = at.get(to);
-			if (!pa || !pb) return null;
-			const dx = pb.x - pa.x,
-				dy = pb.y - pa.y;
-			const vertical = Math.abs(dy) > Math.abs(dx) * 1.15;
-			return {
-				a: vertical
-					? port(pa, dy > 0 ? "bottom" : "top")
-					: port(pa, dx >= 0 ? "right" : "left"),
-				b: vertical
-					? port(pb, dy > 0 ? "top" : "bottom")
-					: port(pb, dx >= 0 ? "left" : "right"),
-				vertical,
-				down: dy > 0,
-				// a label beside a vertical cable goes where the board is freer
-				side: pa.x + pb.x >= 2 * middle ? 1 : -1,
-			};
+		const drawn = new Map<string, { path: Path; curve: Curve; side: 1 | -1 }>();
+		/** The jacks and the curve between two housings, drawn once per pair. */
+		const draw = (from: string, to: string) => {
+			const key = pairKey(from, to);
+			if (!drawn.has(key)) {
+				const pa = at.get(from),
+					pb = at.get(to);
+				const r = pa && pb ? route(pa, pb, boxes) : null;
+				if (!r) return null;
+				const c = curve(r);
+				drawn.set(key, {
+					path: { d: pathD(c), exits: exits(c), vertical: r.vertical },
+					curve: c,
+					side: r.side,
+				});
+			}
+			return drawn.get(key)!;
 		};
-		const cables: CableType[] = links.flatMap((c) => {
-			const g = route(c.a, c.b);
-			if (!g) return [];
-			return [
-				{
-					id: c.key,
-					type: "cable",
-					source: c.a,
-					target: c.b,
-					sourceHandle: "out",
-					targetHandle: "in",
-					selected: selection?.type === "cable" && selection.key === c.key,
-					interactionWidth: 0,
-					data: {
-						...g,
-						cable: c,
-						tone: tone(c),
-						pulses: pulses.filter((p) => p.key === c.key),
-						names,
-						onPick: (id: string) => onSelect({ type: "message", id }),
-					},
-				},
-			];
-		});
-		// Who spawned whom, for pairs that carry no cable yet.
+
+		// Labels: the newest few while they are fresh, then whatever is pointed at or lit.
+		const sleeves = new Map<string, SleeveAt>();
+		const taken: Rect[] = [];
+		/** the board's own controls: a label keeps clear of them if it can */
+		const reserved: Rect[] = [];
+		const still = !gliding && !moving;
+		// The board's own controls keep their corners.
+		const vp = rf.getViewport();
+		const board = frame.current?.getBoundingClientRect();
+		for (const sel of [".board-tools", ".legend"]) {
+			const r = frame.current?.querySelector(sel)?.getBoundingClientRect();
+			if (r && board)
+				reserved.push({
+					x: (r.left - board.left - vp.x) / vp.zoom - 10,
+					y: (r.top - board.top - vp.y) / vp.zoom - 10,
+					w: r.width / vp.zoom + 20,
+					h: r.height / vp.zoom + 20,
+				});
+		}
+		const put = (c: Cable, forced: boolean) => {
+			const g = draw(c.a, c.b);
+			if (!g || sleeves.has(c.key)) return;
+			// While a packet rides the cable its label travels with it, and it waits for the board to be still.
+			if (pulses.some((p) => p.key === c.key) || !still) return;
+			const last = c.recent[0]!;
+			const full = Math.min(320, 30 + 7.2 * Math.min(last.preview?.length ?? 0, 42));
+			// A narrow gap gets a shorter label rather than none.
+			for (const w of [full, 230, 160, 110]) {
+				const spot = sleeveSpot(g.curve, w, g.side, boxes, [...reserved, ...taken]) ?? sleeveSpot(g.curve, w, g.side, boxes, taken);
+				if (!spot) continue;
+				sleeves.set(c.key, { ...spot, w });
+				taken.push({ x: spot.x - w / 2, y: spot.y - SLEEVE_H / 2, w, h: SLEEVE_H });
+				return;
+			}
+			if (forced) {
+				// Nothing was free: it goes over the middle and in front.
+				const m = mid(g.curve);
+				sleeves.set(c.key, { x: m.x, y: m.y - SLEEVE_H / 2 - 12, vertical: false, side: g.side, w: Math.min(full, 180), front: true });
+			}
+		};
+		for (const c of resting) {
+			const born = arrivals.current.get(c.recent[0]!.id) ?? now;
+			if (now >= born + SLEEVE_MS + FADE_MS) continue;
+			put(c, false);
+			const s = sleeves.get(c.key);
+			if (s && (now >= born + SLEEVE_MS || !still)) s.quiet = true;
+		}
+		const lit = new Set<string>();
+		if (hover?.type === "cable") lit.add(hover.key);
+		if (selection?.type === "cable") lit.add(selection.key);
+		if (selection?.type === "message") {
+			const m = traffic.find((t) => t.id === selection.id);
+			if (m) lit.add(pairKey(m.from, m.to));
+		}
+		const around = hover?.type === "agent" ? hover.id : selection?.type === "agent" ? selection.id : null;
+		if (around) for (const c of links) if (c.a === around || c.b === around) lit.add(c.key);
+		for (const key of lit) {
+			const c = links.find((l) => l.key === key);
+			if (c) put(c, true);
+			const s = sleeves.get(key);
+			if (s) {
+				s.quiet = !still;
+				s.front = true;
+			}
+		}
+
 		const cabled = new Set(links.map((c) => c.key));
+		// Who spawned whom, for pairs that carry no cable yet.
 		const traces: TraceType[] = (sessions ?? []).flatMap((s): TraceType[] => {
 			if (!s.parent || s.parent === s.id || cabled.has(pairKey(s.id, s.parent))) return [];
-			const g = route(s.parent, s.id);
+			const g = draw(s.parent, s.id);
 			if (!g) return [];
 			const dim = focus
 				? focus.has(s.parent) && focus.has(s.id)
@@ -300,12 +507,41 @@ export function MeshBoard({ snapshot, inflow, links, flowing, selection, query, 
 					target: s.id,
 					interactionWidth: 0,
 					focusable: false,
-					data: { ...g, tone: dim },
+					data: { ...g.path, tone: dim },
+				},
+			];
+		});
+		const cables: CableType[] = links.flatMap((c): CableType[] => {
+			const g = draw(c.a, c.b);
+			if (!g) return [];
+			const picked = selection?.type === "cable" && selection.key === c.key;
+			return [
+				{
+					id: c.key,
+					type: "cable",
+					source: c.a,
+					target: c.b,
+					sourceHandle: "out",
+					targetHandle: "in",
+					selected: picked,
+					interactionWidth: 0,
+					// Drawn above the rest while a packet takes it or it is pointed at.
+					zIndex: pulses.some((p) => p.key === c.key) ? 2 : picked || hover?.type === "cable" && hover.key === c.key ? 1 : 0,
+					data: {
+						...g.path,
+						cable: c,
+						tone: tone(c),
+						pulses: pulses.filter((p) => p.key === c.key),
+						names,
+						onPick: (id: string) => onSelect({ type: "message", id }),
+						sleeve: sleeves.get(c.key) ?? null,
+						waiting: [pending.get(c.b + "\u0000" + c.a) ?? 0, pending.get(c.a + "\u0000" + c.b) ?? 0],
+					},
 				},
 			];
 		});
 		return [...traces, ...cables];
-	}, [nodes, links, focus, q, dimmed, filter, selection, pulses, onSelect]);
+	}, [nodes, links, focus, q, dimmed, filter, selection, hover, pulses, onSelect, traffic, pending, resting, now, gliding, moving]);
 
 	const view = useMemo<AgentType[]>(
 		() =>
@@ -316,10 +552,11 @@ export function MeshBoard({ snapshot, inflow, links, flowing, selection, query, 
 					...n,
 					selected: selection?.type === "agent" && selection.id === n.id,
 					ariaLabel: `${name}, ${session.harness ?? "agent"}, ${stateOf(session)}, ${session.queued} queued`,
-					data: { session, dim: dimmed.has(n.id) },
+					zIndex: gliding ? 10 : 0,
+					data: { session, dim: dimmed.has(n.id), blip: blips.has(n.id), float: gliding },
 				};
 			}),
-		[nodes, byId, selection, dimmed],
+		[nodes, byId, selection, dimmed, blips, gliding],
 	);
 
 	const onNodeClick: FlowProps["onNodeClick"] = (_, n) => onSelect({ type: "agent", id: n.id });
@@ -328,13 +565,14 @@ export function MeshBoard({ snapshot, inflow, links, flowing, selection, query, 
 		// A null event means the view moved by fitting, not by the user.
 		if (event) touched.current = true;
 		setFar(viewport.zoom < 0.5);
+		setMoving(false);
 	};
 	const arrangeAll = () => {
-		localStorage.removeItem(POSITION_KEY);
 		if (!sessions) return;
-		const auto = arrange(sessions, links);
-		setNodes((ns) => ns.map((n) => ({ ...n, position: auto.get(n.id) ?? n.position })));
-		requestAnimationFrame(() => fit(350));
+		localStorage.removeItem(positionsKey(preset));
+		const auto = arrange(sessions, links, preset);
+		fit(GLIDE_MS, sessions.map((s) => ({ position: auto.get(s.id) ?? { x: 0, y: 0 } })));
+		glide(auto);
 	};
 
 	return (
@@ -353,8 +591,10 @@ export function MeshBoard({ snapshot, inflow, links, flowing, selection, query, 
 				onEdgeMouseEnter={(_, e) => setHover({ type: "cable", key: e.id })}
 				onEdgeMouseLeave={() => setHover(null)}
 				onNodeDragStop={(_, n) => {
-					localStorage.setItem(POSITION_KEY, JSON.stringify({ ...positions(), [n.id]: n.position }));
+					const key = positionsKey(preset);
+					localStorage.setItem(key, JSON.stringify({ ...(read(key) ?? {}), [n.id]: n.position }));
 				}}
+				onMoveStart={() => setMoving(true)}
 				onMoveEnd={onMoveEnd}
 				minZoom={0.15}
 				maxZoom={2.2}
@@ -366,6 +606,13 @@ export function MeshBoard({ snapshot, inflow, links, flowing, selection, query, 
 			>
 				<Background variant={BackgroundVariant.Dots} gap={26} size={1.5} color="#244f68" />
 				<Panel position="top-right" className="board-tools">
+					<div className="seg" role="group" aria-label="Layout">
+						{PRESETS.map((p) => (
+							<button key={p.id} type="button" aria-pressed={preset === p.id} title={p.hint} onClick={() => setPreset(p.id)}>
+								{p.label}
+							</button>
+						))}
+					</div>
 					<button type="button" className="btn" onClick={() => fit(350)}>
 						<IconFit /> Fit
 					</button>
@@ -378,6 +625,7 @@ export function MeshBoard({ snapshot, inflow, links, flowing, selection, query, 
 					<span><i className="dot" data-kind="reply" />reply</span>
 					<span><i className="dot" data-kind="send" />send</span>
 					<span className="legend-note"><Arrow /> a message in flight</span>
+					<span className="legend-note"><i className="ring" /> an unanswered ask</span>
 				</Panel>
 			</ReactFlow>
 		</div>

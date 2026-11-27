@@ -15,6 +15,8 @@ never impersonates, sends, binds, starts or wakes anything.
 - Interface in English.
 - System fonts only, no external assets.
 - Visual direction: see DESIGN.md (pinned in chat, derived from `docs/assets/header.png`).
+- Asked after the first live look (2026-11-27): wiring that does not read as interleaved, layout presets, more life in
+  messaging and smooth transitions, and a board that agrees with the agm commands.
 
 ## Behaviour that is product truth
 - **Live, not polled.** The browser holds an event stream from the Studio host; the host watches the broker. There is no

@@ -11,7 +11,11 @@ export type Pulse = {
 	kind: Kind;
 	preview: string;
 	at: number;
+	/** A replay of a message picked from the feed: no rider and no ripple. */
+	ghost?: boolean;
 };
+/** A replayed message waits for the inspector and the refit that opened with it. */
+const LEAD = 420;
 /** Older messages are history, even when they reach Studio for the first time. */
 const RECENT_MS = 15000;
 const LIFE = TRAVEL_MS + 1100;
@@ -21,7 +25,7 @@ const LIFE = TRAVEL_MS + 1100;
  * sender and docks at the receiver. The first snapshot is retained history and
  * spawns nothing.
  */
-export function usePulses(inflow: Traffic[], links: Cable[], flowing: boolean) {
+export function usePulses(inflow: Traffic[], links: Cable[], flowing: boolean, replay: Traffic | null) {
 	const [pulses, setPulses] = useState<Pulse[]>([]);
 	const known = useRef<Set<string> | null>(null);
 	useEffect(() => {
@@ -59,5 +63,26 @@ export function usePulses(inflow: Traffic[], links: Cable[], flowing: boolean) {
 			}
 		}
 	}, [inflow, links, flowing]);
+
+	// A message picked from the feed travels its cable once more, so the eye finds it.
+	const replayed = useRef<string | null>(null);
+	useEffect(() => {
+		if (!replay || replayed.current === replay.id) return;
+		replayed.current = replay.id;
+		const cable = links.find((l) => l.key === pairKey(replay.from, replay.to));
+		if (!cable) return;
+		const ghost: Pulse = {
+			id: "ghost:" + replay.id,
+			key: cable.key,
+			forward: cable.a === replay.from,
+			kind: kind(replay),
+			preview: "",
+			at: performance.now() + (matchMedia("(prefers-reduced-motion: reduce)").matches ? 0 : LEAD),
+			ghost: true,
+		};
+		setPulses((p) => [...p, ghost]);
+		// Deliberately not cleaned up: the ghost must still expire.
+		setTimeout(() => setPulses((p) => p.filter((x) => x !== ghost)), LIFE);
+	}, [replay, links]);
 	return pulses;
 }

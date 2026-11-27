@@ -75,6 +75,11 @@ holds the display without stopping delivery. Older daemons show sessions only, w
 traffic needs a restart. Local socket users can see traffic metadata; do not forward
 the HTTP port or share the private launch link.
 
+Three layouts sit top right: **Flow** (the busiest agent in the middle, partners beside it),
+**Teams** (who spawned whom) and **Harness** (one column per harness). Housings glide between
+them, and a housing you drag is remembered per layout. An amber ring marks an ask that is still
+waiting for its reply.
+
 **Close Studio** or Ctrl+C ends only the local viewer. Closing its last tab
 also releases the viewer after a short reconnection grace period.
 
