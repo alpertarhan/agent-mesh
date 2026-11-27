@@ -43,7 +43,7 @@ agm [-as SESSION] <command> [args]
 | `uninstall <harness...>` | Remove adapters/hooks. Needs at least one name. |
 | `status [-json] [harness...]` | Whether the daemon is running (never starts it), the adapter install state per target, and how each harness receives mail. Installed does not mean connected: `agm list` shows live sessions. |
 | `restart` | Stop the running daemon and start one from this binary. |
-| `studio [-no-open]` | Open the local read-only session atlas and traffic timeline. Use `-no-open` to print its private launch URL instead of opening the browser. |
+| `studio [-no-open]` | Open the local read-only live board of sessions and message traffic. Use `-no-open` to print its private launch URL instead of opening the browser. |
 | `daemon [-auto]` | Run the broker in the foreground. Without flags it stays up; launchers pass `-auto` to allow idle exit. |
 | `hook <harness> [--wait]` | Hook entry point for `crush`, `claude`, `codex`, `agy`, `grok`, `droid` and `muse`, called by those harnesses. Not for interactive use. |
 | `link [-name NAME] [-remote-socket PATH] DEST` | Serve a restricted mesh socket on a remote host over ssh (see `agm link`). |
@@ -58,18 +58,21 @@ comes before `<to>` (e.g. `agm send -- bob -json` sends the text `-json`).
 
 ## Mesh Studio
 
-Run `agm studio` on the machine that owns the socket. Studio connects only
-when a browser asks for a snapshot; it does not start a dormant mesh or bind an
-agent identity. A visible tab periodically samples the mesh, which can keep an
-automatic daemon awake. Hidden tabs stop sampling. When disconnected, the last
+Run `agm studio` on the machine that owns the socket. Studio dials the socket only
+to read: a snapshot, one selected message, and change notices from the broker. It
+does not start a dormant mesh or bind an agent identity. An open tab receives
+events as the broker accepts messages, with no polling; that connection keeps an
+automatic daemon awake while the viewer runs. When disconnected, the last
 snapshot is stale, not evidence that a session ended.
 
 The map distinguishes recorded spawn ancestry from directed message routes.
-The log contains retained envelope metadata, not transcripts; missing messages
-and private subagents are not reconstructed. Select a station to filter traffic,
-or select a message to follow retained replies. Freeze view holds the display
-without stopping delivery. Older daemons can list sessions without supporting
-the traffic view. Local socket users can see traffic metadata; do not forward
+The board and feed show a 200-code-point preview of each retained message, not
+transcripts; missing messages and private subagents are not reconstructed. The
+full text is fetched only for the selected message and never includes attachment
+paths. A message reaches the feed when its pulse docks at the receiver. Select an
+agent to see its traffic, or a message to follow retained replies. Freeze view
+holds the display without stopping delivery. Older daemons show sessions only, with a hint that
+traffic needs a restart. Local socket users can see traffic metadata; do not forward
 the HTTP port or share the private launch link.
 
 **Close Studio** or Ctrl+C ends only the local viewer. Closing its last tab

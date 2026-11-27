@@ -1,10 +1,181 @@
-# Mesh Studio · signal atlas
+# Mesh Studio design system
 
-The first screen is an instrument for tracing a conversation, not a diagram editor. A broad, dark petrol plotting field holds stable stations and routes; a light paper ledger underneath shows the evidence. The operator moves from mesh to station to thread without changing pages.
+Recorded from the build: `src/style.css` (tokens and every component style), `src/board/*`, `src/layout.ts`,
+`src/useStudio.ts`, `src/Feed.tsx`, `src/Inspector.tsx`, `src/main.tsx`. Where this file and the code differ, the code wins.
 
-- **Composition:** persistent slim masthead; select a session from the narrow left index or the main map. Focus details belong in the index. Below the map, a chronological ledger shares selection with the map. On narrow screens keep the map and timeline first and the session index reachable.
-- **Ink:** petrol #101f27, paper #f2f2e9, dark ink #152725. On the field use amber for ask, mint for reply and sky for send. Always pair color with a verb, arrow or legend. Fine solid lineage is not a message.
-- **Type:** plain type for names, tabular monospaced type for times, IDs and counts. Avoid generic dashboard tiles, empty KPI bands and decorative gradients.
-- **Motion:** one short cue on new traffic, none when idle; quiet under reduced motion. No forced camera movement or viewport reset on snapshot. Observed state and freeze-frame are explicit.
-- **States:** zero sessions, no recent traffic, unsupported capability, disconnected stale snapshot, inaccessible launcher, closed client. Never fill an empty mesh with fictional sessions.
-- **Acceptance:** at eight sessions an operator can isolate a requester, recipient and retained reply using map or keyboard. Dense traffic does not move the stations. A hidden tab stops querying the broker.
+## World and direction
+
+The material comes from the repository's brand image, `docs/assets/header.png`: a navy field, aluminium housings with a
+dark display window, black ribbed cables with metal ferrules, amber and cyan signals travelling the cables. The
+composition comes from the first railway sketch: named stations, traffic travelling between them, the message board
+below. Rails became cables.
+
+The direction was pinned by the user (2026-11-27, no seed, no comp):
+
+> "demiryolu tasarımı base alınarak demiryolu yerine sinir ağları gibi kabloya benzeyen şekilde daha profesyonelleştirilebilir ve daha immersive- interaktif hale getirilebilir. agent-mesh ile daha uyumlu bir tasarım çizgisine oturtulabilir."
+
+That is: keep the railway composition, make the connections read like neural-network cabling, more professional, more
+immersive and interactive, closer to agent-mesh. The brief is `.impeccable/brief-mesh-studio.md`.
+
+## Palette
+
+Dark only (`color-scheme: dark`). Tokens are CSS custom properties on `:root`.
+
+| Token | Hex | Role |
+|---|---|---|
+| `--bg` | #112e3f | Top bar, brand ground |
+| `--board` | #0c2230 | Board surface, body |
+| `--panel` | #0f2836 | Feed and inspector |
+| `--raised` | #15344a | Row and button hover |
+| `--selected` | #1a4058 | Selected row |
+| `--rule` | #23465a | Hairlines between regions |
+| `--ink` | #eaf1f2 | Text |
+| `--dim` | #a6bcc6 | Secondary text, placeholders |
+| `--ask` | #ffb020 | Ask signal, waiting state, connecting dot |
+| `--reply` | #4fdcec | Reply signal, live dot, selection, focus ring, caret |
+| `--send` | #cfe9ff | Send signal |
+| `--danger` | #ff7a6b | Error state, offline dot |
+
+Fixed neutrals outside the tokens: housing aluminium #dfe4e6 to #97a4aa, display window #0a1318, cable sheath #1c242b,
+cable core #35424a (#a9bac3 when attended), ferrule #cdd5d8, board dots #244f68, form controls #0d2433 with #2b546c borders. A cable that carried a message in the last 60s (`data-live`) draws its core 2px wide in the signal colour.
+Notice bar is amber on dark brown (#ffd98a on #3a2a0c).
+
+Signal colour is set per element through `--signal` (classes `.ask`, `.reply`, `.send`). Colour never stands alone: a kind
+is always written next to its dot, and the legend names all three.
+
+## Typography
+
+System stacks only; no external fonts or assets.
+
+- `--sans`: ui-sans-serif, system-ui, -apple-system, Segoe UI, Roboto, Helvetica Neue, Arial. Base 14px/1.45.
+- `--mono`: ui-monospace, SF Mono, JetBrains Mono, Menlo, Consolas. Used only for times (feed, thread rows, inspector) and ids.
+- `time` and `.count` use tabular numerals so columns hold still.
+- Sizes in use: 12.5-14px body and data, 16px agent name, 17px brand, 22px inspector and board-note headings (weight 600,
+  tracking -0.02em), 24px for the queue count on a housing.
+
+## Agent housing (`AgentNode`)
+
+A 196 x 78 px brushed-aluminium case, radius 12, with four screws drawn as a radial-gradient background. Inside:
+
+- **Display window** (left): near-black #0a1318, inset shadow. Holds the name (16px, one line, ellipsis) and one line of
+  harness, state and role. An LED before the state is lit in `--signal`: cyan by default, amber when `waiting`, red on
+  `error`; unlit when idle, unknown or offline. An offline agent's text drops to #6f858e.
+- **Queue** (right, 40px): the queued count in dark ink on the aluminium, labelled "queued". Empty is muted. The number
+  re-keys on change and ticks in from above.
+- A housing plugs in (fade and scale from 0.9) when it appears, lifts 2px on hover, takes a 3px cyan ring when selected, an
+  amber 3px outline on keyboard focus, and fades to 0.38 opacity when dimmed.
+- React Flow needs handles; they are 1px invisible jacks. The visible jacks are the cable ferrules.
+
+## Cable (`CableEdge`)
+
+One cable per unordered pair of known agents that exchanged a message. It joins the two housings at jacks 9px outside
+each case: left/right sides when the pair is more horizontal than vertical, top/bottom when |dy| > 1.15 |dx|. It leaves each
+jack straight, then bows (bezier control length 110-280px, half the span).
+
+Layers, bottom to top, all the same path:
+
+1. **shadow** #04090c, 13px wide.
+2. **sheath** #1c242b, 9px.
+3. **ribs** #0b1014, 9px, dash 2 5: the ribbed jacket.
+4. **core** #35424a, 1.5px: brightens to #a9bac3 on hover, focus-light (`hot`) and selection; 2px in the signal colour on a cable that carried a message in the last 60s (`data-live`).
+5. **hit** path, transparent, 26px: the click target.
+6. **ferrule** at both ends: a #cdd5d8 metal sleeve (13 x 11, radius 2.5) and a dark collar, rotated to the cable's exit angle.
+
+Counts (asks, replies, sends) live in the inspector, not on the cable. A cable carries no arrowhead: direction is shown
+only by a pulse in flight, and a line is never a delivery claim.
+
+Spawn lineage: for a pair joined by `agm spawn` that carries no cable yet, a faint dashed trace (#2f5569, 1.5px,
+dash 2 8) joins parent and child under the cables. It shows who started whom and keeps a quiet mesh reading as a
+network. It is not a message route: it takes no label, no pulse and no hit area.
+
+### Cable label
+
+The label is a printed sleeve strapped to the middle of the cable: a small dark pill (#07151d, 8px radius, border tinted
+with the latest message's signal) with a dot and the latest message's preview, one line, ellipsis. It sits on the cable
+because the message belongs to that pair; a list beside the board would make the reader match names by eye. Its width
+never exceeds the cable's horizontal span (168px at the least, 330px at the most), so a label stays on its own cable and
+under a housing only at its ends; beside a vertical cable it sits on the side with more board. It is a button: click
+selects that message. It comes to the front (z 1500), grows to the full 330px and takes the full signal border on hover,
+focus or when its cable is lit. Below zoom 0.5 labels hide so a far view reads as wiring only. Dimmed cables drop their
+label to 0.22.
+
+## THE PULSE
+
+The signature. When a message reaches Studio after the first snapshot and is under 15 s old, a packet leaves the sender,
+travels the cable and docks at the receiver.
+
+- Parts: a bright pip (4.5px, white fill, signal stroke) with a 12px halo at 0.45 opacity; a tail (8px, signal colour, up
+  to 130px or 45% of the cable) that fades to 40% by the end; a rounded rider label with the preview (46 characters max)
+  that travels offset 14px from the cable; a dock ring at the receiver (r 9, expands to 2.8x over 1s, starts after the travel).
+- Timing: `TRAVEL_MS = 1400`, smoothstep easing, driven by one `requestAnimationFrame` loop per cable that exists only while
+  that cable has packets. A pulse is removed after the travel plus 1.1 s.
+- The feed waits: a live update reaches the screen (feed row, queue count, status counts) once `TRAVEL_MS` has passed, so
+  the row appears as the pulse docks. A new row is lit for about 3.5 s.
+- The first snapshot is retained history and spawns no pulse. Nothing travels while frozen or offline.
+- Reduced motion: no travel and no delay. Pulses are placed at the receiver and the feed updates at once.
+
+## Focus and dim
+
+Hovering or selecting an agent, a cable or a message names a set of agents (the agent; both ends of the cable; sender and
+receiver of the message). Housings outside the set fade to 0.38. Cables touching the set are `hot` (core lit); others drop
+to 0.2. The search box dims housings that match neither by name, id nor message preview; the kind filter dims cables with no
+message of that kind. Hover wins over selection while the pointer is on an element.
+
+## Motion
+
+- Transitions are 0.15-0.4 s; board and inspector use `--ease-out` cubic-bezier(0.16, 1, 0.3, 1). The inspector opens by
+  animating the stage's grid column from 0 to 356px.
+- Idle is still: no ambient animation. Only traffic, selection and layout changes move.
+- `prefers-reduced-motion: reduce`: CSS animations and transitions collapse to 0.01ms; pulses jump to the receiver; the
+  automatic re-layout jumps; the feed delay is skipped.
+
+## Layout (`layout.ts`, `MeshBoard`)
+
+- Deterministic radial layout that depends only on ids and links, never on arrival order. The most connected agent sits in the
+  centre; its partners sit on an ellipse around it; agents reached through them on wider ellipses; agents wired only among
+  themselves share the outermost ring. Ring radius is at least 260px more than the last and 44px per member; y is scaled by
+  0.62 so the board is a landscape. Partners stay in the sector of the agent that reached them to keep crossings low.
+- Agents with no traffic sit in rows below the rings, up to six per row.
+- **Automatic re-layout:** when the set of agents that carry traffic changes, housings nobody has dragged glide (600 ms) to
+  their new place. Dragged housings stay.
+- **Saved positions:** a drag is stored in `localStorage` (`studio.positions`) per agent id.
+- **Fit** frames all housings (zoom 0.15-2.2, up to 1.25 on fit; a board narrower than 640px fits no lower than 0.5 and pans instead). The board keeps fitting on resize and when the inspector
+  opens until the user pans or zooms. **Arrange** clears saved positions and returns to the automatic layout.
+- Legend (ask, reply, send, "a message in flight") sits bottom left; Fit and Arrange top right. The legend hides on narrow screens.
+
+## Feed
+
+A panel under the board, 232px tall, collapsible, newest first. Row columns: time (mono), route, kind with dot, preview
+(200 code points, one line), delivery state (replied, awaiting reply in amber, seen, unseen). The count reads "n" or
+"n of total" when filtered. Selecting a row selects the message everywhere. On narrow screens (<= 900px) it starts folded and
+drops the kind and state columns.
+
+## Inspector
+
+A 356px right panel (a bottom sheet at 48% height on narrow screens), closed with the X or Escape. Three modes:
+
+- **Message:** kind in signal colour, route, sent time, the full text (`pre-wrap`), delivery and reply facts, and the thread
+  list. The full text is fetched when the message is selected; until then the preview shows. Attachments show as a count, never paths.
+- **Agent:** name, id and harness, state, queue, role, task, parent, model, context use, and its recent messages.
+- **Cable:** the pair, counts of asks, replies and sends, last time, and the retained messages along it.
+
+## States
+
+- **Connecting / reconnecting:** status dot amber; board note says what it is reading. Reconnect backs off 1 s to 5 s.
+- **Offline:** red dot, "Mesh offline." Studio never starts a daemon.
+- **No agents:** a note says agents appear when they register.
+- **Older daemon:** sessions only, with a hint in the board that traffic needs a restarted daemon.
+- **No cables yet:** hint "Cables appear with the first message."
+- **Frozen:** the button reads "Resume view (n new)".
+- **Expired link or closed:** a plain private-view or "Studio closed" page.
+- Empty messages: "No message matches." or a sentence naming why there are none.
+
+## Browser surfaces
+
+Text selection is cyan with dark text; the caret and focus ring (2px, offset 2px) are cyan; scrollbars are thin with a
+#2f566b thumb. The React Flow attribution is retained and restyled to the board (dim text, dark pill).
+
+## Not canonized
+
+- The legend and "no message" hints use pill shapes (radius 999) only for transient chips; panels and controls use 8px.
+- On a short cable the label is clamped to the cable's span, so its preview truncates earlier there; hover or selection expands it. Labels can still overlap neighbours on dense boards; hover lifts one. These are known limits, not rules.

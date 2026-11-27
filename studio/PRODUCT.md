@@ -4,10 +4,33 @@
 Local web UI for Linux and macOS, opened on demand by `agm studio`. The CLI and daemon must work without a browser or Node runtime.
 
 ## Job
-A human operating several coding sessions needs to identify the participants, the actual spawn relationship, and whether an ask has a retained reply, without asking each agent. Start with observation, not impersonation or remote control. The first screen is a map, not a metrics dashboard.
+Watch a mesh of 8-20 coding agents exchange messages, live, without asking each agent. Studio is one screen: a board of
+named agent housings joined by cables, with a message feed below and an inspector for the selection. It observes; it
+never impersonates, sends, binds, starts or wakes anything.
+
+## Confirmed by the user
+- The first look is the live flow: ask, reply and send as it happens on the board.
+- A short preview (200 code points) on the board and in the feed; the full text only for the selected message.
+- Sized for 8-20 agents.
+- Interface in English.
+- System fonts only, no external assets.
+- Visual direction: see DESIGN.md (pinned in chat, derived from `docs/assets/header.png`).
+
+## Behaviour that is product truth
+- **Live, not polled.** The browser holds an event stream from the Studio host; the host watches the broker. There is no
+  browser polling or refresh interval.
+- **A message reaches the feed when its pulse docks.** The board animates a pulse from sender to receiver (about 1.4 s); the
+  feed row, queue counts and totals update when it arrives. The first snapshot is history and spawns no pulses.
+- **Freeze and resume.** Freeze view holds the display; Resume shows how many messages arrived meanwhile. Freezing does not stop delivery.
+- **Full text on demand.** Only the selected message's full text is fetched; it never includes attachment paths (attachments show as a count).
+- **Older daemon.** The board works with sessions only and shows a hint that traffic needs a daemon from the current build.
+- **Offline.** If no daemon is running Studio says so and never starts one; it returns when the mesh does.
 
 ## Trust and constraints
-Never infer delivery from movement, activity or parentage. Absent host evidence is unknown. A traffic snapshot is bounded local metadata, not a permanent audit or transcript. No external fonts, telemetry, background recorder or auto-starting the observed mesh. Closing Studio must not kill agents. Users can operate the same selection from a keyboard or without animation.
+Never infer delivery from movement, activity or parentage. Delivery is what the broker confirmed: a reply, or a seen mark.
+Absent host evidence is unknown. A traffic snapshot is bounded local metadata (the daemon retains the newest 200
+messages), not an audit or transcript. No external fonts, telemetry or background recorder. Closing Studio must not kill
+agents. The board can be used by keyboard and without animation (`prefers-reduced-motion`).
 
 ## Stack
-Same Go distribution, separate local process; embedded Vite/React/TypeScript frontend with React Flow for viewport and route interaction.
+Same Go distribution, separate local process; embedded Vite/React/TypeScript frontend with React Flow for viewport and node/edge interaction.

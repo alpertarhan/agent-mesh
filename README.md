@@ -69,9 +69,10 @@ archives are also available from
 
 ## Mesh Studio
 
-Run `agm studio` to open a read-only local map of sessions and retained message
-routes. Select a station or a signal to follow a conversation. A line between
-stations is not a read receipt. Closing Studio stops the viewer, not the mesh.
+Run `agm studio` to open a read-only, live board of sessions and their messages:
+new traffic travels the cables as it is accepted, with a short preview on each
+cable and in the feed below. Select an agent, cable or message to read the full
+text and its thread. A cable is not a read receipt. Closing Studio stops the viewer, not the mesh.
 Studio runs on demand; there is no Node runtime or additional installation.
 
 ## Send a message. Get an answer.
