@@ -1108,7 +1108,6 @@ input {
 /* A housing in flight lifts off the board and settles back where it lands. */
 .agent[data-floating]:not([data-dim]) {
 	translate: 0 -5px;
-	opacity: 0.86;
 	box-shadow:
 		inset 0 1px 0 #fff,
 		inset 0 -2px 0 rgba(9, 20, 27, 0.25),

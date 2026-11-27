@@ -75,6 +75,8 @@ export function CableEdge({ data, selected }: EdgeProps<CableType>) {
 	const b = geo?.b ?? { x: 0, y: 0 };
 	const heads = useRef(new Map<string, SVGGElement>());
 	const rides = useRef(new Map<string, HTMLDivElement>());
+	// Reduced motion places a packet at its end at once; the feed carries its text.
+	const calm = matchMedia("(prefers-reduced-motion: reduce)").matches;
 	const tails = useRef(new Map<string, SVGPathElement>());
 	const set =
 		<T,>(map: Map<string, T>, key: string) =>
@@ -100,7 +102,7 @@ export function CableEdge({ data, selected }: EdgeProps<CableType>) {
 				.get(p.id)
 				?.setAttribute(
 					"style",
-					`transform:${vertical ? "translate(14px, -50%)" : "translate(-50%, calc(-100% - 58px))"} translate(${at.x}px, ${at.y}px)`,
+					`transform:${vertical ? "translate(14px, -50%)" : "translate(-50%, calc(-100% - ${p.forward ? 58 : 86}px))"} translate(${at.x}px, ${at.y}px)`,
 				);
 			const tail = Math.min(130, len * 0.45);
 			const line = tails.current.get(p.id);
@@ -206,13 +208,14 @@ export function CableEdge({ data, selected }: EdgeProps<CableType>) {
 						<span className="tag-text">{last.preview || "No text"}</span>
 					</button>
 				)}
-				{pulses.filter((p) => !p.ghost).map((p) => (
-					<div
+				{!calm &&
+					pulses.filter((p) => !p.ghost).map((p) => (
+						<div
 						key={p.id}
 						ref={set(rides.current, p.id)}
 						className={`ride ${p.kind}`}
 						style={{
-							transform: `translate(-50%, calc(-100% - 58px)) translate(${p.forward ? a.x : b.x}px, ${p.forward ? a.y : b.y}px)`,
+							transform: `translate(-50%, calc(-100% - ${p.forward ? 58 : 86}px)) translate(${p.forward ? a.x : b.x}px, ${p.forward ? a.y : b.y}px)`,
 						}}
 						aria-hidden="true"
 					>
