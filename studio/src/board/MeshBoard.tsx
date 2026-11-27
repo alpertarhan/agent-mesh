@@ -11,31 +11,41 @@ import {
 import "@xyflow/react/dist/style.css";
 import { useEffect, useMemo, useRef, useState, type ComponentProps } from "react";
 import { Arrow, IconArrange, IconFit } from "../icons";
-import { NODE_H, NODE_W, arrange, port, type Cable, type Pt } from "../layout";
+import { NODE_H, NODE_W, arrange, pairKey, port, type Cable, type Pt } from "../layout";
 import { stateOf, type Kind, type Selection, type Session, type Snapshot, type Traffic } from "../model";
 import { AgentNode } from "./AgentNode";
 import { CableEdge } from "./CableEdge";
+import { TraceEdge } from "./TraceEdge";
 import { usePulses, type Pulse } from "./usePulses";
 
 export type AgentType = Node<{ session: Session; dim: boolean }, "agent">;
-export type CableData = {
+export type Tone = "" | "hot" | "dim";
+/** Where a cable meets its two housings and how it leaves them. */
+export type Route = {
 	a: Pt;
 	b: Pt;
 	/** the cable leaves through the top or bottom jacks */
 	vertical: boolean;
 	down: boolean;
+	/** a label beside a vertical cable goes to this side of it */
+	side: 1 | -1;
+};
+export type CableData = Route & {
 	cable: Cable;
-	tone: "" | "hot" | "dim";
+	tone: Tone;
 	pulses: Pulse[];
 	names: Record<string, string>;
 	onPick: (id: string) => void;
 };
+export type TraceData = Route & { tone: Tone };
 export type CableType = Edge<CableData, "cable">;
-type FlowProps = ComponentProps<typeof ReactFlow<AgentType, CableType>>;
+export type TraceType = Edge<TraceData, "trace">;
+export type EdgeType = CableType | TraceType;
+type FlowProps = ComponentProps<typeof ReactFlow<AgentType, EdgeType>>;
 /** Dragged housings stay where the user put them; Arrange returns to the automatic layout. */
 const POSITION_KEY = "studio.positions";
 const nodeTypes = { agent: AgentNode };
-const edgeTypes = { cable: CableEdge };
+const edgeTypes = { cable: CableEdge, trace: TraceEdge };
 const count = (c: Cable, k: Kind) =>
 	k === "ask" ? c.asks : k === "reply" ? c.replies : c.sends;
 const positions = (): Record<string, Pt> => {
@@ -108,7 +118,11 @@ export function MeshBoard({ snapshot, inflow, links, flowing, selection, query, 
 			w = Math.max(...xs) + NODE_W - minX,
 			h = Math.max(...ys) + NODE_H - minY;
 		// Room above and below for the tags that ride the cables.
-		const zoom = Math.min(1.25, (box.clientWidth * 0.9) / w, (box.clientHeight - 90) / h);
+		const zoom = Math.max(
+			// A narrow board stays readable and pans; it does not shrink to a thumbnail.
+			box.clientWidth < 640 ? 0.5 : 0.15,
+			Math.min(1.25, (box.clientWidth * 0.9) / w, (box.clientHeight - 90) / h),
+		);
 		void rf.setViewport(
 			{
 					x: box.clientWidth / 2 - (minX + w / 2) * zoom,
@@ -201,36 +215,47 @@ export function MeshBoard({ snapshot, inflow, links, flowing, selection, query, 
 		return out;
 	}, [sessions, focus, q, traffic]);
 
-	const edges = useMemo<CableType[]>(() => {
+	const tone = (c: Cable): Tone =>
+		focus
+			? focus.has(c.a) || focus.has(c.b)
+				? "hot"
+				: "dim"
+			: q
+				? dimmed.has(c.a) && dimmed.has(c.b)
+					? "dim"
+					: ""
+				: filter !== "all" && !count(c, filter)
+					? "dim"
+					: "";
+	const edges = useMemo<EdgeType[]>(() => {
 		const at = new Map(nodes.map((n) => [n.id, n.position] as const));
 		const names: Record<string, string> = {};
 		for (const n of nodes) names[n.id] = n.data.session.name || n.id;
-		return links.flatMap((c): CableType[] => {
-			const pa = at.get(c.a),
-				pb = at.get(c.b);
-			if (!pa || !pb) return [];
+		const middle = nodes.reduce((sum, n) => sum + n.position.x, 0) / Math.max(1, nodes.length);
+		// A cable leaves through the side that faces the other housing.
+		const route = (from: string, to: string): Route | null => {
+			const pa = at.get(from),
+				pb = at.get(to);
+			if (!pa || !pb) return null;
 			const dx = pb.x - pa.x,
 				dy = pb.y - pa.y;
-			// A cable leaves through the side that faces the other housing.
 			const vertical = Math.abs(dy) > Math.abs(dx) * 1.15;
-			const a = vertical
-				? port(pa, dy > 0 ? "bottom" : "top")
-				: port(pa, dx >= 0 ? "right" : "left");
-			const b = vertical
-				? port(pb, dy > 0 ? "top" : "bottom")
-				: port(pb, dx >= 0 ? "left" : "right");
-			const tone =
-				focus
-					? focus.has(c.a) || focus.has(c.b)
-						? "hot"
-						: "dim"
-					: q
-						? dimmed.has(c.a) && dimmed.has(c.b)
-							? "dim"
-							: ""
-						: filter !== "all" && !count(c, filter)
-							? "dim"
-							: "";
+			return {
+				a: vertical
+					? port(pa, dy > 0 ? "bottom" : "top")
+					: port(pa, dx >= 0 ? "right" : "left"),
+				b: vertical
+					? port(pb, dy > 0 ? "top" : "bottom")
+					: port(pb, dx >= 0 ? "left" : "right"),
+				vertical,
+				down: dy > 0,
+				// a label beside a vertical cable goes where the board is freer
+				side: pa.x + pb.x >= 2 * middle ? 1 : -1,
+			};
+		};
+		const cables: CableType[] = links.flatMap((c) => {
+			const g = route(c.a, c.b);
+			if (!g) return [];
 			return [
 				{
 					id: c.key,
@@ -242,12 +267,9 @@ export function MeshBoard({ snapshot, inflow, links, flowing, selection, query, 
 					selected: selection?.type === "cable" && selection.key === c.key,
 					interactionWidth: 0,
 					data: {
-						a,
-						b,
-						vertical,
-						down: dy > 0,
+						...g,
 						cable: c,
-						tone,
+						tone: tone(c),
 						pulses: pulses.filter((p) => p.key === c.key),
 						names,
 						onPick: (id: string) => onSelect({ type: "message", id }),
@@ -255,6 +277,34 @@ export function MeshBoard({ snapshot, inflow, links, flowing, selection, query, 
 				},
 			];
 		});
+		// Who spawned whom, for pairs that carry no cable yet.
+		const cabled = new Set(links.map((c) => c.key));
+		const traces: TraceType[] = (sessions ?? []).flatMap((s): TraceType[] => {
+			if (!s.parent || s.parent === s.id || cabled.has(pairKey(s.id, s.parent))) return [];
+			const g = route(s.parent, s.id);
+			if (!g) return [];
+			const dim = focus
+				? focus.has(s.parent) && focus.has(s.id)
+					? ""
+					: "dim"
+				: q
+					? dimmed.has(s.parent) && dimmed.has(s.id)
+						? "dim"
+						: ""
+					: "";
+			return [
+				{
+					id: "trace:" + s.id,
+					type: "trace",
+					source: s.parent,
+					target: s.id,
+					interactionWidth: 0,
+					focusable: false,
+					data: { ...g, tone: dim },
+				},
+			];
+		});
+		return [...traces, ...cables];
 	}, [nodes, links, focus, q, dimmed, filter, selection, pulses, onSelect]);
 
 	const view = useMemo<AgentType[]>(
@@ -289,7 +339,7 @@ export function MeshBoard({ snapshot, inflow, links, flowing, selection, query, 
 
 	return (
 		<div ref={frame} className="board" data-zoom={far ? "far" : undefined}>
-			<ReactFlow<AgentType, CableType>
+			<ReactFlow<AgentType, EdgeType>
 				nodes={view}
 				edges={edges}
 				nodeTypes={nodeTypes}

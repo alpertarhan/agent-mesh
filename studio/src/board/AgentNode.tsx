@@ -7,13 +7,15 @@ export function AgentNode({ data }: NodeProps<AgentType>) {
 	const name = s.name || s.id;
 	const state = stateOf(s);
 	return (
-		<article className="agent" data-state={state} data-dim={data.dim || undefined}>
+		<article className="agent" data-state={state} data-dim={data.dim || undefined} title={name}>
 			<div className="screen">
 				<h3>{name}</h3>
 				<p>
 					<i className="led" />
-					{s.harness || "agent"} · {state}
-					{s.role?.name ? ` · ${s.role.name}` : ""}
+					<span>
+						{s.harness || "agent"} · {state}
+						{s.role?.name ? ` · ${s.role.name}` : ""}
+					</span>
 				</p>
 			</div>
 			{/* React Flow needs one handle per side to place a cable; the jacks are drawn on the cable. */}

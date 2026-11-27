@@ -7,7 +7,7 @@ import type { CableData, CableType } from "./MeshBoard";
 import type { Pulse } from "./usePulses";
 
 /** A cable leaves each jack straight, then bows to reach the other housing. */
-function bezier(a: Pt, b: Pt, vertical: boolean, down: boolean) {
+export function bezier(a: Pt, b: Pt, vertical: boolean, down: boolean) {
 	const span = vertical ? Math.abs(b.y - a.y) : Math.abs(b.x - a.x);
 	const k = Math.min(280, Math.max(110, span * 0.5));
 	const s = (vertical ? down : b.x >= a.x) ? 1 : -1;
@@ -27,6 +27,7 @@ const EMPTY: CableData = {
 	b: origin,
 	vertical: false,
 	down: false,
+	side: 1,
 	cable: { key: "", a: "", b: "", asks: 0, replies: 0, sends: 0, recent: [{ id: "", from: "", to: "", at: 0 }] },
 	tone: "",
 	pulses: [],
@@ -35,11 +36,13 @@ const EMPTY: CableData = {
 };
 
 export function CableEdge({ data, selected }: EdgeProps<CableType>) {
-	const { a, b, cable, pulses, names, tone, onPick, vertical, down } = data ?? EMPTY;
+	const { a, b, cable, pulses, names, tone, onPick, vertical, down, side } = data ?? EMPTY;
 	const d = bezier(a, b, vertical, down);
 	const last = cable.recent[0]!;
 	const stamp = typeof last.at === "string" ? last.at : "";
 	const latest = kind(last);
+	// A cable that carried a message in the last minute stays energised.
+	const live = !!stamp && Date.now() - Date.parse(stamp) < 60000;
 	const mid = { x: (a.x + b.x) / 2, y: (a.y + b.y) / 2 };
 	const path = useRef<SVGPathElement>(null);
 	const [len, setLen] = useState(0);
@@ -106,7 +109,11 @@ export function CableEdge({ data, selected }: EdgeProps<CableType>) {
 	const end = vertical ? (down ? -90 : 90) : 180;
 	return (
 		<>
-			<g className={`cable ${tone}${selected ? " selected" : ""}`} data-kind={latest}>
+			<g
+				className={`cable ${tone}${selected ? " selected" : ""}`}
+				data-kind={latest}
+				data-live={live || undefined}
+			>
 				<path className="shadow" d={d} />
 				<path className="sheath" d={d} />
 				<path className="ribs" d={d} />
@@ -150,7 +157,15 @@ export function CableEdge({ data, selected }: EdgeProps<CableType>) {
 				<button
 					type="button"
 					className={`tag ${latest} ${tone}`}
-					style={{ transform: `translate(-50%, -50%) translate(${mid.x}px, ${mid.y}px)` }}
+					style={{
+						// Across its cable, never wider than the cable's own span.
+						transform: vertical
+							? `translate(${side > 0 ? "14px" : "calc(-100% - 14px)"}, -50%) translate(${mid.x}px, ${mid.y}px)`
+							: `translate(-50%, -50%) translate(${mid.x}px, ${mid.y}px)`,
+						maxWidth: vertical
+								? 330
+								: Math.min(330, Math.max(168, Math.abs(b.x - a.x) - 16)),
+					}}
 					onClick={(e) => {
 						e.stopPropagation();
 						onPick(last.id);

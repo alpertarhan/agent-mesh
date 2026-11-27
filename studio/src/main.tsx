@@ -181,7 +181,7 @@ function App() {
 				<div className="seg" role="group" aria-label="Message kind">
 					{KINDS.map((k) => (
 						<button key={k} type="button" aria-pressed={filter === k} onClick={() => setFilter(k)}>
-							{k === "all" ? "All" : k === "send" ? "Sends" : k + "s"}
+							{k === "all" ? "All" : k === "ask" ? "Asks" : k === "reply" ? "Replies" : "Sends"}
 						</button>
 					))}
 				</div>

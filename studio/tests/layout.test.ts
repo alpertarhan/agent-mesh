@@ -52,7 +52,7 @@ test("the most connected agent sits in the centre, idle agents below", () => {
 	assert.deepEqual(p.get("hub"), { x: -NODE_W / 2, y: -NODE_H / 2 });
 	for (const id of ["x", "y", "z"])
 		assert.ok(
-			Math.hypot(p.get(id)!.x + NODE_W / 2, p.get(id)!.y + NODE_H / 2) > 150,
+			Math.hypot(p.get(id)!.x + NODE_W / 2, p.get(id)!.y + NODE_H / 2) > 120,
 			id,
 		);
 	assert.ok(p.get("idle")!.y > p.get("x")!.y);

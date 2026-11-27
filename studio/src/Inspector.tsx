@@ -91,6 +91,7 @@ export function Inspector({ selection, snapshot, links, names, load, onPick, onC
 		const row = traffic.find((t) => t.id === id);
 		const m = full ?? row;
 		label = "Message";
+		const related = thread(traffic, selection.id);
 		body = !m ? (
 			<p className="insp-empty">This message is no longer retained. The daemon keeps the newest 200.</p>
 		) : (
@@ -112,7 +113,9 @@ export function Inspector({ selection, snapshot, links, names, load, onPick, onC
 						{row.expects_reply && !row.reply_to && <><dt>Reply</dt><dd>{traffic.some((t) => t.reply_to === row.id) ? "Received" : "Awaited"}</dd></>}
 					</dl>
 				)}
-				<List title={`${thread(traffic, selection.id).size} retained messages in this thread`} rows={traffic.filter((t) => thread(traffic, selection.id).has(t.id)).sort((a, b) => Date.parse(a.at) - Date.parse(b.at))} names={names} current={selection.id} onPick={onPick} />
+				<List
+					title={`${related.size} retained message${related.size === 1 ? "" : "s"} in this thread`}
+					rows={traffic.filter((t) => related.has(t.id)).sort((a, b) => Date.parse(a.at) - Date.parse(b.at))} names={names} current={selection.id} onPick={onPick} />
 			</>
 		);
 	} else if (selection.type === "agent") {

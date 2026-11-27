@@ -153,11 +153,11 @@ export function arrange(
 				angle.set(id, ang);
 				pos.set(id, {
 					x: Math.round(Math.cos(ang) * radius),
-					y: Math.round(Math.sin(ang) * radius * 0.62),
+					y: Math.round(Math.sin(ang) * radius * 0.52),
 				});
 			});
 		}
-		floor = radius * 0.62 + NODE_H + 110;
+		floor = radius * 0.52 + NODE_H + 110;
 	}
 	const idle = sessions.map((s) => s.id).filter((id) => !pos.has(id)).sort();
 	// Wide rather than tall: the board is a landscape.

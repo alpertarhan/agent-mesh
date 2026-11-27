@@ -72,13 +72,16 @@ input {
 	scrollbar-width: thin;
 	scrollbar-color: #2f566b transparent;
 }
-.ask {
+.ask,
+[data-kind="ask"] {
 	--signal: var(--ask);
 }
-.reply {
+.reply,
+[data-kind="reply"] {
 	--signal: var(--reply);
 }
-.send {
+.send,
+[data-kind="send"] {
 	--signal: var(--send);
 }
 
@@ -418,8 +421,8 @@ input {
 }
 .screen {
 	position: absolute;
-	inset: 7px 62px 7px 8px;
-	padding: 9px 10px 8px;
+	inset: 7px 54px 7px 8px;
+	padding: 9px 9px 8px;
 	border-radius: 7px;
 	background: #0a1318;
 	box-shadow:
@@ -432,7 +435,7 @@ input {
 	font-size: 16px;
 	font-weight: 600;
 	line-height: 1.2;
-	letter-spacing: -0.01em;
+	letter-spacing: -0.02em;
 	white-space: nowrap;
 	overflow: hidden;
 	text-overflow: ellipsis;
@@ -445,6 +448,12 @@ input {
 	font-size: 12.5px;
 	line-height: 1.2;
 	color: #a9bdc5;
+	white-space: nowrap;
+	overflow: hidden;
+	text-overflow: ellipsis;
+}
+.screen p span {
+	min-width: 0;
 	white-space: nowrap;
 	overflow: hidden;
 	text-overflow: ellipsis;
@@ -475,7 +484,7 @@ input {
 .queue {
 	position: absolute;
 	inset: 7px 8px 7px auto;
-	width: 46px;
+	width: 40px;
 	display: flex;
 	flex-direction: column;
 	align-items: center;
@@ -495,7 +504,8 @@ input {
 	color: #24343c;
 }
 .queue[data-empty] b {
-	color: #47575f;
+	font-size: 18px;
+	color: #5b6b73;
 	font-weight: 500;
 }
 @keyframes tick {
@@ -575,6 +585,22 @@ input {
 	stroke: var(--signal);
 	stroke-width: 2;
 }
+.cable[data-live] .core {
+	stroke: var(--signal);
+	stroke-width: 2;
+}
+.trace {
+	fill: none;
+	stroke: #2f5569;
+	stroke-width: 1.5;
+	stroke-dasharray: 2 8;
+	stroke-linecap: round;
+	pointer-events: none;
+	transition: opacity 0.25s;
+}
+.trace.dim {
+	opacity: 0.25;
+}
 .cable .dock {
 	fill: none;
 	stroke: var(--signal);
@@ -628,6 +654,7 @@ input {
 .tag.hot,
 .tag:focus-visible {
 	z-index: 1500;
+	max-width: 330px;
 	border-color: var(--signal);
 }
 .tag.dim {
@@ -678,7 +705,7 @@ input {
 	border-top: 1px solid var(--rule);
 }
 .feed[data-open] {
-	height: 208px;
+	height: 232px;
 }
 .feed-head {
 	display: flex;
@@ -987,7 +1014,8 @@ input {
 
 @media (max-width: 900px) {
 	.spacer,
-	.legend {
+	.legend,
+	.feed-note {
 		display: none;
 	}
 	.feed[data-open] {
