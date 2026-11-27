@@ -117,7 +117,7 @@ A connection starts anonymous. `hello` binds it to exactly one session id and cr
 or refreshes that session's record; non-empty `session` fields overwrite the stored
 ones, so a reconnecting adapter just says `hello` again.
 
-- Before `hello`, only `protocol`, `list`, `resolve`, `spawn` and `shutdown` work;
+- Before `hello`, only `protocol`, `list`, `resolve`, `studio_traffic`, `spawn` and `shutdown` work;
   everything else fails with `not_registered`.
 - A bound connection stays bound: a later `hello` with a different session id fails
   with `bad_request` (`connection already bound`). Open a new connection to act as

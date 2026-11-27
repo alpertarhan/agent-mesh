@@ -43,6 +43,7 @@ agm [-as SESSION] <command> [args]
 | `uninstall <harness...>` | Remove adapters/hooks. Needs at least one name. |
 | `status [-json] [harness...]` | Whether the daemon is running (never starts it), the adapter install state per target, and how each harness receives mail. Installed does not mean connected: `agm list` shows live sessions. |
 | `restart` | Stop the running daemon and start one from this binary. |
+| `studio [-no-open]` | Open the local read-only session atlas and traffic timeline. Use `-no-open` to print its private launch URL instead of opening the browser. |
 | `daemon [-auto]` | Run the broker in the foreground. Without flags it stays up; launchers pass `-auto` to allow idle exit. |
 | `hook <harness> [--wait]` | Hook entry point for `crush`, `claude`, `codex`, `agy`, `grok`, `droid` and `muse`, called by those harnesses. Not for interactive use. |
 | `link [-name NAME] [-remote-socket PATH] DEST` | Serve a restricted mesh socket on a remote host over ssh (see `agm link`). |
@@ -54,6 +55,25 @@ run `` `...` `` as a command). Messages are plain UTF-8 text. A lone `-` argumen
 literal text; only the `*-file` verbs read stdin. Flags go before `<to>`/`<msg-id>`:
 a word after it matching one of the command's flags is a `usage` error, unless `--`
 comes before `<to>` (e.g. `agm send -- bob -json` sends the text `-json`).
+
+## Mesh Studio
+
+Run `agm studio` on the machine that owns the socket. Studio connects only
+when a browser asks for a snapshot; it does not start a dormant mesh or bind an
+agent identity. A visible tab periodically samples the mesh, which can keep an
+automatic daemon awake. Hidden tabs stop sampling. When disconnected, the last
+snapshot is stale, not evidence that a session ended.
+
+The map distinguishes recorded spawn ancestry from directed message routes.
+The log contains retained envelope metadata, not transcripts; missing messages
+and private subagents are not reconstructed. Select a station to filter traffic,
+or select a message to follow retained replies. Freeze view holds the display
+without stopping delivery. Older daemons can list sessions without supporting
+the traffic view. Local socket users can see traffic metadata; do not forward
+the HTTP port or share the private launch link.
+
+**Close Studio** or Ctrl+C ends only the local viewer. Closing its last tab
+also releases the viewer after a short reconnection grace period.
 
 ## Coordination and metric meaning
 

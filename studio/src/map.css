@@ -1,0 +1,361 @@
+.mesh-map {
+  position: relative;
+  width: 100%;
+  height: 100%;
+  min-height: 0;
+  overflow: hidden;
+  --ask: #f2b24c;
+  --reply: #6fe0b0;
+  --send: #6cb8f0;
+  --line: #5d7683;
+  --ink: #e6eef1;
+  --mute: #8aa0aa;
+  background:
+    radial-gradient(ellipse at 30% 40%, #16303a 0, transparent 70%), #101f27;
+}
+/* crosshair ticks on an 80px grid: a 9px bar centred on each cell centre, one horizontal and one vertical */
+.mesh-map::before,
+.mesh-map::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  background: #3b5866;
+  -webkit-mask-size: 80px 80px;
+  mask-size: 80px 80px;
+  -webkit-mask-composite: source-in;
+  mask-composite: intersect;
+}
+.mesh-map::before {
+  -webkit-mask-image:
+    linear-gradient(
+      90deg,
+      transparent 36px,
+      #000 36px,
+      #000 45px,
+      transparent 45px
+    ),
+    linear-gradient(transparent 40px, #000 40px, #000 41px, transparent 41px);
+  mask-image:
+    linear-gradient(
+      90deg,
+      transparent 36px,
+      #000 36px,
+      #000 45px,
+      transparent 45px
+    ),
+    linear-gradient(transparent 40px, #000 40px, #000 41px, transparent 41px);
+}
+.mesh-map::after {
+  -webkit-mask-image:
+    linear-gradient(
+      90deg,
+      transparent 40px,
+      #000 40px,
+      #000 41px,
+      transparent 41px
+    ),
+    linear-gradient(transparent 36px, #000 36px, #000 45px, transparent 45px);
+  mask-image:
+    linear-gradient(
+      90deg,
+      transparent 40px,
+      #000 40px,
+      #000 41px,
+      transparent 41px
+    ),
+    linear-gradient(transparent 36px, #000 36px, #000 45px, transparent 45px);
+}
+.mesh-map .react-flow {
+  background: transparent;
+  --xy-edge-stroke-default: var(--line);
+}
+.mesh-map .react-flow__pane {
+  cursor: default;
+}
+.mesh-map .react-flow__node {
+  pointer-events: all;
+}
+.mesh-map .react-flow__handle.h {
+  width: 1px;
+  height: 1px;
+  min-width: 0;
+  min-height: 0;
+  opacity: 0;
+  border: 0;
+  pointer-events: none;
+  transform: none;
+}
+
+.station {
+  width: 240px;
+  height: 56px;
+  transition: opacity 0.2s;
+}
+.station.is-dim {
+  opacity: 0.28;
+}
+.station-btn {
+  all: unset;
+  box-sizing: border-box;
+  display: flex;
+  align-items: center;
+  gap: 14px;
+  width: 100%;
+  height: 100%;
+  cursor: pointer;
+  color: var(--ink);
+  padding-left: 2px;
+}
+.station-btn:focus-visible {
+  outline: 2px solid #fff;
+  outline-offset: 2px;
+  border-radius: 6px;
+}
+.marker {
+  flex: none;
+  width: 18px;
+  height: 18px;
+  border-radius: 50%;
+  box-sizing: border-box;
+  border: 3px solid var(--mute);
+  background: #101f27;
+  box-shadow: 0 0 0 4px #101f27;
+  transition:
+    border-color 0.2s,
+    background 0.2s,
+    box-shadow 0.2s;
+}
+.is-live .marker {
+  border-color: var(--reply);
+  background: #101f27;
+}
+.is-live .marker {
+  box-shadow:
+    0 0 0 4px #101f27,
+    0 0 0 5px #2c5b52;
+}
+.is-absent .marker {
+  border-style: dashed;
+  border-color: #566b75;
+}
+.is-absent .nm {
+  color: var(--mute);
+}
+.station-btn:hover .marker {
+  background: #e6eef1;
+}
+.is-selected .marker {
+  background: #e6eef1;
+  box-shadow:
+    0 0 0 4px #101f27,
+    0 0 0 6px var(--send);
+}
+.txt {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  line-height: 1.15;
+}
+.nm {
+  font:
+    600 21px/1.15 ui-sans-serif,
+    system-ui,
+    sans-serif;
+  letter-spacing: -0.01em;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  max-width: 190px;
+}
+.sb {
+  font:
+    12px/1.3 ui-monospace,
+    monospace;
+  color: var(--mute);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  max-width: 190px;
+  margin-top: 2px;
+}
+.q {
+  position: absolute;
+  right: 0;
+  top: 2px;
+  font:
+    600 11px ui-monospace,
+    monospace;
+  color: #101f27;
+  background: var(--ask);
+  padding: 1px 6px;
+  border-radius: 9px;
+}
+
+.lineage .react-flow__edge-path,
+.react-flow__edge.lineage path {
+  stroke: #4d6572;
+  stroke-width: 2;
+  fill: none;
+}
+.react-flow__edge.lineage.is-dim {
+  opacity: 0.25;
+}
+.route .route-path {
+  fill: none;
+  stroke-width: 2.25;
+  transition: opacity 0.2s;
+}
+.route.k-ask .route-path {
+  stroke: var(--ask);
+}
+.route.k-reply .route-path {
+  stroke: var(--reply);
+}
+.route.k-send .route-path {
+  stroke: var(--send);
+}
+.route.is-dim {
+  opacity: 0.2;
+}
+.route.is-fresh .route-path {
+  stroke-width: 4;
+  stroke-dasharray: 10 6;
+  animation: flow 0.9s linear 3;
+}
+@keyframes flow {
+  to {
+    stroke-dashoffset: -32;
+  }
+}
+
+.route-label {
+  all: unset;
+  position: absolute;
+  pointer-events: all;
+  cursor: pointer;
+  box-sizing: border-box;
+  padding: 2px 9px;
+  border-radius: 3px;
+  font:
+    600 12px ui-monospace,
+    monospace;
+  background: #101f27;
+  border: 1px solid currentColor;
+  white-space: nowrap;
+}
+.route-label.k-ask {
+  color: var(--ask);
+}
+.route-label.k-reply {
+  color: var(--reply);
+}
+.route-label.k-send {
+  color: var(--send);
+}
+.route-label:hover {
+  background: #1b3340;
+}
+.route-label:focus-visible {
+  outline: 2px solid #fff;
+  outline-offset: 2px;
+}
+.route-label.is-dim {
+  opacity: 0.35;
+}
+.route-label.is-fresh {
+  background: #d9f2df;
+}
+.route-label.is-fresh,
+.route-label.is-fresh .new {
+  color: #101f27;
+}
+.route-label .new {
+  margin-right: 6px;
+  font-weight: 800;
+  text-transform: uppercase;
+  letter-spacing: 0.06em;
+}
+
+.tools {
+  position: absolute;
+  top: 12px;
+  right: 12px;
+  display: flex;
+  gap: 1px;
+  z-index: 5;
+}
+.tools button {
+  all: unset;
+  box-sizing: border-box;
+  min-width: 34px;
+  height: 34px;
+  padding: 0 10px;
+  display: grid;
+  place-items: center;
+  cursor: pointer;
+  font:
+    600 13px ui-monospace,
+    monospace;
+  color: var(--ink);
+  background: #16303a;
+  border: 1px solid #2f4a56;
+}
+.tools button:hover {
+  background: #1f4150;
+}
+.tools button:focus-visible {
+  outline: 2px solid #fff;
+  outline-offset: 1px;
+}
+.status {
+  position: absolute;
+  left: 14px;
+  bottom: 10px;
+  margin: 0;
+  font:
+    11px ui-monospace,
+    monospace;
+  color: var(--mute);
+  z-index: 5;
+  pointer-events: none;
+}
+.empty {
+  position: absolute;
+  inset: 0;
+  display: grid;
+  place-content: center;
+  gap: 8px;
+  text-align: center;
+  padding: 24px;
+  color: var(--mute);
+  z-index: 4;
+  pointer-events: none;
+  font:
+    14px system-ui,
+    sans-serif;
+}
+.empty strong {
+  font:
+    600 22px system-ui,
+    sans-serif;
+  color: var(--ink);
+}
+
+@media (max-width: 560px) {
+  .nm {
+    font-size: 18px;
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .route.is-fresh .route-path {
+    animation: none;
+    stroke-dasharray: none;
+    stroke-width: 5;
+  }
+  .station,
+  .marker,
+  .route .route-path {
+    transition: none;
+  }
+}

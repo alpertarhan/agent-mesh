@@ -22,6 +22,18 @@ make check    # gofmt check, go vet, go test -race: what CI runs
 make clean    # remove ./agm
 ```
 
+### Studio
+
+The React/TypeScript source is in `studio/`. Shipped assets and third-party
+license notices in `internal/studio/dist/` are checked in so a normal Go build
+(including `go install`) works offline without a separate frontend build.
+After a UI change run `make studio`, commit the rebuilt directory with its
+source, and run `make build`. CI checks that the bundle matches the source.
+
+For the browser smoke test use Node 24+, run `npx playwright install chromium`
+inside `studio/`, then `npx playwright test e2e/studio.spec.ts` there with the
+freshly built `../agm`. The spec uses a disposable home, socket and daemon.
+
 Optional installed-SDK checks use `AGM_PI_SDK` and `AGM_OMP_SDK` package-directory
 paths. Pi runs with Node, OMP with Bun. These exercise real SDK lifecycles with a
 fake model stream and an isolated HOME/broker, not live providers; see
