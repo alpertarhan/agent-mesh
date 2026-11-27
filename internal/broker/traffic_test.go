@@ -58,13 +58,15 @@ func (w *rawConn) askErr(t *testing.T, req string) *Error {
 // quoted is s as it appears between JSON quotes, e.g. a key.
 func quoted(s string) string { return "\"" + s + "\"" }
 
-// The snapshot is metadata only, also on the wire, and it binds nothing: the caller
-// stays anonymous, no session appears, and the spool does not grow.
+// The snapshot carries identity, time, reply metadata and a bounded preview of the
+// text; never a name, an attachment or a path. It binds nothing: the caller stays
+// anonymous, no session appears, and the spool does not grow.
 func TestTrafficIsMetadataOnlyAndBindsNothing(t *testing.T) {
 	b, sock, spool := served(t)
 	hello(t, b, "a", "secret-name-a")
 	hello(t, b, "b", "secret-name-b")
-	q, err := b.Send("a", SendReq{To: "b", Text: "secret-body", ExpectsReply: true, Attachments: []Attachment{
+	body := "secret-body " + strings.Repeat("pad ", 60) + "secret-tail" // longer than one preview
+	q, err := b.Send("a", SendReq{To: "b", Text: body, ExpectsReply: true, Attachments: []Attachment{
 		{Type: "ref", Name: "secret-title.md", Path: "/secret/path/secret-title.md"},
 		{Type: "snippet", Name: "secret-snippet", Content: "secret-content", Language: "go"},
 	}}, nil)
@@ -84,7 +86,7 @@ func TestTrafficIsMetadataOnlyAndBindsNothing(t *testing.T) {
 		t.Fatalf("protocol result lacks studio_traffic: %s", line)
 	}
 	line := w.ask(t, "{\"id\":2,\"op\":\"studio_traffic\"}") // this connection never says hello
-	for _, leak := range []string{"secret-", "/secret/path/"} {
+	for _, leak := range []string{"secret-name", "secret-title", "secret-snippet", "secret-content", "secret-tail", "/secret/path/"} {
 		if strings.Contains(line, leak) {
 			t.Fatalf("traffic leaks %q: %s", leak, line)
 		}
@@ -96,14 +98,14 @@ func TestTrafficIsMetadataOnlyAndBindsNothing(t *testing.T) {
 	if err := json.Unmarshal([]byte(line), &resp); err != nil || resp.ID != 2 || len(resp.Result) != 2 {
 		t.Fatalf("traffic: %v %s", err, line)
 	}
-	want := []string{"at", "expects_reply", "from", "id", "reply_to", "to"}
+	want := []string{"at", "expects_reply", "from", "id", "preview", "reply_to", "to"}
 	for i, e := range resp.Result {
 		if keys := slices.Sorted(maps.Keys(e)); !slices.Equal(keys, want) {
 			t.Fatalf("entry %d has keys %v, want exactly %v", i, keys, want)
 		}
 	}
 	first, answer := resp.Result[0], resp.Result[1]
-	if first["id"] != q.ID || first["from"] != "a" || first["to"] != "b" || first["expects_reply"] != true || first["reply_to"] != "" || first["at"] != q.At.Format(time.RFC3339Nano) {
+	if first["id"] != q.ID || first["from"] != "a" || first["to"] != "b" || first["expects_reply"] != true || first["reply_to"] != "" || first["preview"] != Preview(body, TrafficPreviewRunes) || first["at"] != q.At.Format(time.RFC3339Nano) {
 		t.Fatalf("question: %v", first)
 	}
 	if answer["from"] != "b" || answer["to"] != "a" || answer["reply_to"] != q.ID || answer["expects_reply"] != false {
@@ -200,5 +202,122 @@ func TestTrafficIsTheNewestCappedAndRetained(t *testing.T) {
 	want, _ := json.Marshal(got)
 	if string(again) != string(want) {
 		t.Fatalf("traffic changed over a restart:\n%s\n%s", again, want)
+	}
+}
+
+// pingConn reads with a deadline; a read that times out is an empty line, not an error.
+type pingConn struct {
+	nc net.Conn
+	r  *bufio.Reader
+}
+
+func dialPing(t *testing.T, sock string) *pingConn {
+	t.Helper()
+	nc, err := net.Dial("unix", sock)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { nc.Close() })
+	return &pingConn{nc: nc, r: bufio.NewReader(nc)}
+}
+
+func (p *pingConn) line(wait time.Duration) string {
+	p.nc.SetReadDeadline(time.Now().Add(wait))
+	s, err := p.r.ReadString('\n')
+	if err != nil {
+		return ""
+	}
+	return s
+}
+
+func (p *pingConn) ask(t *testing.T, req string) string {
+	t.Helper()
+	if _, err := p.nc.Write([]byte(req + "\n")); err != nil {
+		t.Fatal(err)
+	}
+	line := p.line(2 * time.Second)
+	if line == "" {
+		t.Fatalf("no answer to %s", req)
+	}
+	return line
+}
+
+const rawHelloA = "{\"id\":1,\"op\":\"hello\",\"session\":{\"id\":\"a\",\"name\":\"alice\"}}"
+
+// A watcher is pinged when, and only when, what Studio can observe changes: a hello
+// that only refreshes LastSeen stays silent. The watcher itself stays unbound and is
+// forgotten when it closes.
+func TestStudioWatchPingsOnlyOnObservableChange(t *testing.T) {
+	b, sock, _ := served(t)
+	w := dialPing(t, sock)
+	if line := w.ask(t, protocolLine); !strings.Contains(line, quoted("studio_watch")+":1") {
+		t.Fatalf("protocol result lacks studio_watch: %s", line)
+	}
+	if line := w.ask(t, "{\"id\":2,\"op\":\"studio_watch\"}"); !strings.Contains(line, quoted("id")+":2") || strings.Contains(line, quoted("error")) {
+		t.Fatalf("studio_watch: %s", line)
+	}
+	ping := func(want bool) {
+		t.Helper()
+		if line := w.line(400 * time.Millisecond); (line != "") != want || (want && !strings.Contains(line, quoted("event")+":"+quoted("studio_changed"))) {
+			t.Fatalf("line %q, want ping %v", line, want)
+		}
+	}
+	a := dialRaw(t, sock)
+	a.ask(t, rawHelloA)
+	ping(true)
+	a.ask(t, strings.Replace(rawHelloA, "\"id\":1", "\"id\":2", 1)) // only LastSeen moves
+	ping(false)
+	c := dialRaw(t, sock)
+	c.ask(t, strings.Replace(rawHelloA, "\"a\",\"name\":\"alice\"", "\"c\",\"name\":\"carol\"", 1))
+	ping(true)
+	a.ask(t, "{\"id\":3,\"op\":\"send\",\"to\":\"c\",\"text\":\"hi\"}")
+	ping(true)
+	if line := w.ask(t, "{\"id\":3,\"op\":\"send\",\"to\":\"c\",\"text\":\"x\"}"); !strings.Contains(line, CodeNotRegistered) {
+		t.Fatalf("a watcher can send: %s", line)
+	}
+	a.ask(t, "{\"id\":4,\"op\":\"bye\"}") // no mail: the session goes
+	ping(true)
+	c.ask(t, "{\"id\":2,\"op\":\"bye\"}") // keeps its queued mail: nothing observable moves
+	ping(false)
+	w.nc.Close()
+	for range 200 {
+		b.mu.Lock()
+		n := len(b.studioWatchers)
+		b.mu.Unlock()
+		if n == 0 {
+			return
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	t.Fatal("a closed watcher stayed registered")
+}
+
+// studio_show returns one retained message in full to an unbound local viewer, and an
+// error for an id the daemon does not retain or a request without exactly one id.
+func TestStudioShowReturnsOneRetainedMessageUnbound(t *testing.T) {
+	b, sock, _ := served(t)
+	hello(t, b, "a", "alice")
+	hello(t, b, "b", "bob")
+	text := strings.Repeat("word ", 100) // far longer than a preview
+	m, err := b.Send("a", SendReq{To: "b", Text: text}, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	w := dialRaw(t, sock)
+	line := w.ask(t, "{\"id\":2,\"op\":\"studio_show\",\"ids\":[\""+m.ID+"\"]}")
+	var resp struct {
+		Result *Message `json:"result"`
+	}
+	if err := json.Unmarshal([]byte(line), &resp); err != nil || resp.Result == nil || resp.Result.Text != text || resp.Result.ID != m.ID {
+		t.Fatalf("studio_show: %v %s", err, line)
+	}
+	if e := w.askErr(t, "{\"id\":3,\"op\":\"studio_show\",\"ids\":[\"gone\"]}"); e.Code != CodeUnknownMsg {
+		t.Fatalf("an unretained id: %+v", e)
+	}
+	if e := w.askErr(t, "{\"id\":4,\"op\":\"studio_show\"}"); e.Code != CodeBadRequest {
+		t.Fatalf("no id: %+v", e)
+	}
+	if len(b.List()) != 2 {
+		t.Fatalf("studio_show bound a session: %+v", b.List())
 	}
 }

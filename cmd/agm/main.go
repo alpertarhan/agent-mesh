@@ -720,6 +720,7 @@ func daemonMode(auto bool) error {
 				if gone := b.Sweep(); len(gone) > 0 {
 					log.Printf("gc: removed %v", gone)
 				}
+				b.StudioPing() // liveness and queue changes no request reported
 				w.prune()
 				if auto {
 					// The broker checks under its own lock that the grace is over since

@@ -1,16 +1,27 @@
 package broker
 
-import "time"
+import (
+	"bytes"
+	"encoding/json"
+	"time"
+)
 
 // StudioTrafficSupport is reported by op "protocol": studio_traffic 1 means the
 // daemon answers op studio_traffic.
 const StudioTrafficSupport = 1
 
+// StudioWatchSupport is reported by op "protocol": studio_watch 1 means the daemon
+// answers studio_watch and studio_show.
+const StudioWatchSupport = 1
+
 // TrafficMax bounds the studio_traffic result: the newest so many retained messages.
 const TrafficMax = 200
 
+// TrafficPreviewRunes bounds the text preview each traffic entry carries.
+const TrafficPreviewRunes = 200
+
 // TrafficEntry is one routed message as listed by studio_traffic: who sent what to
-// whom, and when. Never a body, a name, an attachment or a path.
+// whom, when, and the start of the text. Never a name, an attachment or a path.
 type TrafficEntry struct {
 	ID           string     `json:"id"`
 	From         string     `json:"from"`
@@ -18,6 +29,7 @@ type TrafficEntry struct {
 	At           time.Time  `json:"at"`
 	ExpectsReply bool       `json:"expects_reply"`
 	ReplyTo      string     `json:"reply_to"`
+	Preview      string     `json:"preview"`
 	SeenAt       *time.Time `json:"seen_at,omitempty"` // once the recipient marked the message seen
 }
 
@@ -27,11 +39,69 @@ type TrafficEntry struct {
 func (b *Broker) Traffic() []TrafficEntry {
 	b.mu.Lock()
 	defer b.mu.Unlock()
+	return b.traffic()
+}
+
+func (b *Broker) traffic() []TrafficEntry {
 	out := make([]TrafficEntry, 0, min(TrafficMax, len(b.history)))
 	for i := max(len(b.history)-TrafficMax, 0); i < len(b.history); i++ {
 		m := b.history[i]
 		out = append(out, TrafficEntry{ID: m.ID, From: m.From, To: m.To, At: m.At,
-			ExpectsReply: m.ExpectsReply, ReplyTo: m.ReplyTo, SeenAt: b.evidence[m.ID].SeenAt})
+			ExpectsReply: m.ExpectsReply, ReplyTo: m.ReplyTo, Preview: Preview(m.Text, TrafficPreviewRunes),
+			SeenAt: b.evidence[m.ID].SeenAt})
 	}
 	return out
+}
+
+// StudioShow returns one retained message in full. Read-only, needs no session.
+func (b *Broker) StudioShow(id string) (*Message, error) {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	for i := len(b.history) - 1; i >= 0; i-- {
+		if m := b.history[i]; m != nil && m.ID == id {
+			return m, nil
+		}
+	}
+	return nil, errf(CodeUnknownMsg, "message %q is not retained (the daemon keeps the last %d messages / %d MiB)", id, HistoryMax, HistoryBytes>>20)
+}
+
+// WatchStudio registers an unbound connection for StudioPing until UnwatchStudio.
+func (b *Broker) WatchStudio(w studioWatcher) {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	b.studioWatchers[w] = true
+}
+
+func (b *Broker) UnwatchStudio(w studioWatcher) {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	delete(b.studioWatchers, w)
+}
+
+// StudioPing tells Studio watchers that what they can observe changed: sessions
+// (ignoring LastSeen and presence details, which every hello refreshes) and traffic.
+// With no watcher it costs nothing. The caller holds no lock.
+func (b *Broker) StudioPing() {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	if len(b.studioWatchers) == 0 {
+		return
+	}
+	sessions := b.list()
+	for i := range sessions {
+		sessions[i].LastSeen, sessions[i].Presence = time.Time{}, nil
+	}
+	fp, err := json.Marshal(struct {
+		Sessions []SessionInfo
+		Traffic  []TrafficEntry
+	}{sessions, b.traffic()})
+	if err != nil || bytes.Equal(fp, b.studioFP) {
+		return
+	}
+	b.studioFP = fp
+	for w := range b.studioWatchers {
+		if !w.write(Event{Event: "studio_changed"}) {
+			delete(b.studioWatchers, w) // gone: its reader unsubscribes on close
+		}
+	}
 }

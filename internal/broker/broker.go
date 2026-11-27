@@ -97,6 +97,10 @@ type Broker struct {
 	// watchers: question id → connections of `wait` (value: the session that asked).
 	// In memory only; a matching reply is pushed to them in addition to normal delivery.
 	watchers map[string]map[Sink]string
+	// studioWatchers: unbound connections sent studio_changed pings; studioFP is the
+	// last observable state they were told about.
+	studioWatchers map[studioWatcher]bool
+	studioFP       []byte
 	// Waker schedules delivery under the broker lock: it must not block or call the broker.
 	// Register work before returning so no scheduled delivery can race the idle checkpoint.
 	Waker func(SessionInfo)
@@ -111,19 +115,20 @@ type Broker struct {
 // New creates a broker. If spool is non-empty, state is loaded from and saved to it.
 func New(lim Limits, spool string) (*Broker, error) {
 	b := &Broker{
-		evidence: map[string]DeliveryEvidence{},
-		lim:      lim,
-		sessions: map[string]*session{},
-		asks:     map[string]*pendingAsk{},
-		seen:     map[string]seenMsg{},
-		sendKeys: map[string]keyedSend{},
-		spool:    spool,
-		now:      time.Now,
-		alive:    pidAlive,
-		spawns:   map[string]*spawnRec{},
-		watchers: map[string]map[Sink]string{},
-		quit:     make(chan struct{}),
-		lastDone: time.Now(),
+		evidence:       map[string]DeliveryEvidence{},
+		lim:            lim,
+		sessions:       map[string]*session{},
+		asks:           map[string]*pendingAsk{},
+		seen:           map[string]seenMsg{},
+		sendKeys:       map[string]keyedSend{},
+		spool:          spool,
+		now:            time.Now,
+		alive:          pidAlive,
+		spawns:         map[string]*spawnRec{},
+		watchers:       map[string]map[Sink]string{},
+		studioWatchers: map[studioWatcher]bool{},
+		quit:           make(chan struct{}),
+		lastDone:       time.Now(),
 	}
 	return b, b.load()
 }
@@ -341,6 +346,10 @@ func pidAlive(pid int) bool {
 func (b *Broker) List() []SessionInfo {
 	b.mu.Lock()
 	defer b.mu.Unlock()
+	return b.list()
+}
+
+func (b *Broker) list() []SessionInfo {
 	out := make([]SessionInfo, 0, len(b.sessions))
 	for _, s := range b.sessions {
 		out = append(out, b.sessionInfo(s))
