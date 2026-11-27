@@ -65,6 +65,8 @@ const usage = `usage: agm [-as SESSION] <command> [args]
   link [-name NAME] [-remote-socket PATH] DEST
                                   serve DEST's remote socket from this daemon
                                   over ssh, restricted to NAME/ sessions (runs until interrupted)
+  studio [-no-open]             run the localhost Studio host
+                                  ephemeral port; opens the browser unless -no-open
 
 Common workflows:
   Find who is available:  agm list -metrics → agm inspect TARGET
@@ -130,6 +132,9 @@ func run(as, cmd string, args []string) error {
 
 	case "restart":
 		return restart()
+
+	case "studio":
+		return studioCommand(args)
 
 	case "version":
 		return printlnOut(buildVersion())

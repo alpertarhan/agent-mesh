@@ -1,0 +1,42 @@
+package main
+
+import (
+	"context"
+	"net"
+	"testing"
+	"time"
+
+	"github.com/alpertarhan/agent-mesh/internal/studio"
+)
+
+func TestStudioRunShutsDownServeOnContextCancel(t *testing.T) {
+	secret, err := studio.NewSecret()
+	if err != nil {
+		t.Fatal(err)
+	}
+	srv := studio.NewServer("unused.sock", secret, nil)
+	listener, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	ctx, cancel := context.WithCancel(context.Background())
+	done := make(chan error, 1)
+	go func() { done <- studioRun(ctx, srv, listener) }()
+	select {
+	case err := <-done:
+		if err != nil {
+			t.Fatalf("studioRun returned before context cancel: %v", err)
+		}
+		t.Fatal("studioRun returned before context cancel")
+	case <-time.After(50 * time.Millisecond):
+	}
+	cancel()
+	select {
+	case err := <-done:
+		if err != nil {
+			t.Fatalf("studioRun after cancel: %v", err)
+		}
+	case <-time.After(2 * time.Second):
+		t.Fatal("studioRun did not shut down Serve")
+	}
+}

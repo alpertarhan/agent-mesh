@@ -22,3 +22,7 @@ jobs:
         run: |
           make studio
           test -z "$(git status --porcelain -- internal/studio/dist)"
+          make build
+          cd studio
+          npx playwright install --with-deps chromium
+          npx playwright test e2e/studio.spec.ts

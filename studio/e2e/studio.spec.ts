@@ -15,7 +15,11 @@ test("trace a retained thread and exit only Studio", async ({ page }, info) => {
 	const children: ChildProcess[] = [],
 		conns: Socket[] = [];
 	function start(args: string[]) {
-		const p = spawn(bin, args, { env, stdio: ["ignore", "pipe", "pipe"] });
+		const p = spawn(bin, args, {
+			env,
+			cwd: home,
+			stdio: ["ignore", "pipe", "pipe"],
+		});
 		children.push(p);
 		return p;
 	}
@@ -132,5 +136,40 @@ test("trace a retained thread and exit only Studio", async ({ page }, info) => {
 				}),
 		);
 		rmSync(home, { recursive: true, force: true });
+	}
+});
+
+test("an offline mesh stays asleep and closing the last tab exits Studio", async ({
+	page,
+}) => {
+	const home = mkdtempSync(join(tmpdir(), "agm-ui-")),
+		sock = join(home, "m.sock");
+	const bin = resolve(process.env.STUDIO_TEST_AGM ?? "../agm");
+	const studio = spawn(bin, ["studio", "-no-open"], {
+		cwd: home,
+		env: { HOME: home, AGM_SOCKET: sock, PATH: process.env.PATH },
+		stdio: ["ignore", "pipe", "pipe"],
+	});
+	const exited = once(studio, "exit");
+	try {
+		const lines = createInterface({ input: studio.stdout! });
+		const [url] = await once(lines, "line");
+		lines.close();
+		await page.goto(String(url));
+		await expect(
+			page.getByText("Mesh offline.", { exact: false }),
+		).toBeVisible();
+		// Reload reconnects within the grace period, even after the fragment was scrubbed.
+		await page.reload();
+		await expect(
+			page.getByText("Mesh offline.", { exact: false }),
+		).toBeVisible();
+		await page.close();
+		await expect.poll(() => studio.exitCode, { timeout: 12000 }).toBe(0);
+		expect(existsSync(sock)).toBe(false);
+	} finally {
+		if (studio.exitCode === null && studio.signalCode === null) studio.kill();
+		await exited;
+		rmSync(home, { force: true, recursive: true });
 	}
 });
