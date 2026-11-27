@@ -51,6 +51,9 @@ func studioCommand(args []string) error {
 func studioRun(ctx context.Context, srv *studio.Server, listener net.Listener) error {
 	stop := context.AfterFunc(ctx, func() { _ = srv.Close() })
 	defer stop()
+	wctx, cancel := context.WithCancel(ctx)
+	defer cancel()
+	go studio.NewWatcher(socketPath(), srv.Changed).Run(wctx)
 	return srv.Serve(listener)
 }
 

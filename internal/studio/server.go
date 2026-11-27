@@ -18,6 +18,7 @@ import (
 	"strings"
 	"sync"
 	"time"
+	"unicode/utf8"
 
 	"github.com/alpertarhan/agent-mesh/internal/broker"
 )
@@ -28,6 +29,8 @@ import (
 type Server struct {
 	secret         string
 	fetch          func(context.Context) (Snapshot, error)
+	fetchMessage   func(context.Context, string) (*broker.Message, error)
+	subs           map[chan struct{}]struct{}
 	server         *http.Server
 	listener       net.Listener
 	shutdownCtx    context.Context
@@ -47,8 +50,12 @@ func NewServer(socketPath, secret string, fetch func(context.Context) (Snapshot,
 	}
 	ctx, cancel := context.WithCancel(context.Background())
 	s := &Server{
-		secret:         secret,
-		fetch:          fetch,
+		secret: secret,
+		fetch:  fetch,
+		fetchMessage: func(ctx context.Context, id string) (*broker.Message, error) {
+			return FetchMessage(ctx, socketPath, id)
+		},
+		subs:           map[chan struct{}]struct{}{},
 		shutdownCtx:    ctx,
 		shutdownCancel: cancel,
 		launchTimeout:  30 * time.Second,
@@ -61,6 +68,19 @@ func NewServer(socketPath, secret string, fetch func(context.Context) (Snapshot,
 		ReadHeaderTimeout: 5 * time.Second,
 	}
 	return s
+}
+
+// Changed wakes every open /api/events stream. It never blocks; signals that
+// arrive while a stream is busy coalesce into one.
+func (s *Server) Changed() {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	for ch := range s.subs {
+		select {
+		case ch <- struct{}{}:
+		default:
+		}
+	}
 }
 
 // Serve accepts HTTP on listener until shutdown.
@@ -126,6 +146,10 @@ func (s *Server) handle(w http.ResponseWriter, r *http.Request) {
 	switch r.URL.EscapedPath() {
 	case "/api/snapshot":
 		s.handleSnapshot(w, r)
+	case "/api/events":
+		s.handleEvents(w, r)
+	case "/api/message":
+		s.handleMessage(w, r)
 	case "/api/close":
 		s.handleClose(w, r)
 	case "/api/lease":
@@ -166,6 +190,98 @@ func (s *Server) handleSnapshot(w http.ResponseWriter, r *http.Request) {
 		snap.Traffic = []TrafficRow{}
 	}
 	writeJSON(w, http.StatusOK, snap)
+}
+
+func (s *Server) handleEvents(w http.ResponseWriter, r *http.Request) {
+	if r.Method != http.MethodGet {
+		writeJSON(w, http.StatusMethodNotAllowed, map[string]string{"error": "method not allowed"})
+		return
+	}
+	flusher, ok := w.(http.Flusher)
+	if !ok {
+		writeJSON(w, http.StatusInternalServerError, map[string]string{"error": "streaming unsupported"})
+		return
+	}
+	sub := make(chan struct{}, 1)
+	s.mu.Lock()
+	s.subs[sub] = struct{}{}
+	s.mu.Unlock()
+	defer func() { s.mu.Lock(); delete(s.subs, sub); s.mu.Unlock() }()
+	w.Header().Set("Content-Type", "text/event-stream")
+	w.Header().Set("Cache-Control", "no-cache")
+	w.WriteHeader(http.StatusOK)
+	send := func() bool {
+		ctx, cancel := context.WithTimeout(r.Context(), 10*time.Second)
+		snap, err := s.fetch(ctx)
+		cancel()
+		var data []byte
+		if err != nil {
+			data = []byte(`{"daemon":false}`)
+		} else {
+			if snap.Sessions == nil {
+				snap.Sessions = []broker.SessionInfo{}
+			}
+			if snap.Traffic == nil {
+				snap.Traffic = []TrafficRow{}
+			}
+			data, _ = json.Marshal(struct {
+				Daemon bool `json:"daemon"`
+				Snapshot
+			}{true, snap})
+		}
+		if _, err := fmt.Fprintf(w, "data: %s\n\n", data); err != nil {
+			return false
+		}
+		flusher.Flush()
+		return true
+	}
+	if !send() {
+		return
+	}
+	beat := time.NewTicker(15 * time.Second)
+	defer beat.Stop()
+	for {
+		select {
+		case <-r.Context().Done():
+			return
+		case <-s.shutdownCtx.Done():
+			return
+		case <-sub:
+			if !send() {
+				return
+			}
+		case <-beat.C:
+			if _, err := fmt.Fprint(w, ": keepalive\n\n"); err != nil {
+				return
+			}
+			flusher.Flush()
+		}
+	}
+}
+
+func (s *Server) handleMessage(w http.ResponseWriter, r *http.Request) {
+	if r.Method != http.MethodGet {
+		writeJSON(w, http.StatusMethodNotAllowed, map[string]string{"error": "method not allowed"})
+		return
+	}
+	id := r.URL.Query().Get("id")
+	if id == "" || len(id) > 128 || !utf8.ValidString(id) {
+		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "bad_request"})
+		return
+	}
+	ctx, cancel := context.WithTimeout(r.Context(), 10*time.Second)
+	defer cancel()
+	m, err := s.fetchMessage(ctx, id)
+	if errors.Is(err, ErrUnknownMessage) {
+		writeJSON(w, http.StatusNotFound, map[string]string{"error": "unknown_message"})
+		return
+	}
+	if err != nil {
+		writeJSON(w, http.StatusServiceUnavailable, map[string]string{"error": "daemon unavailable"})
+		return
+	}
+	writeJSON(w, http.StatusOK, MessageView{ID: m.ID, From: m.From, To: m.To, Text: m.Text, ReplyTo: m.ReplyTo,
+		ExpectsReply: m.ExpectsReply, At: m.At, Attachments: len(m.Attachments)})
 }
 
 func (s *Server) handleClose(w http.ResponseWriter, r *http.Request) {

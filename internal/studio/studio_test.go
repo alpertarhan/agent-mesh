@@ -8,7 +8,9 @@ import (
 	"net"
 	"net/http"
 	"os"
+	"path/filepath"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -18,6 +20,12 @@ import (
 const testSecret = "test-secret"
 
 func testServer(t *testing.T, fetch func(context.Context) (Snapshot, error)) (string, chan error) {
+	t.Helper()
+	_, addr, done := newTestServer(t, fetch)
+	return addr, done
+}
+
+func newTestServer(t *testing.T, fetch func(context.Context) (Snapshot, error)) (*Server, string, chan error) {
 	t.Helper()
 	s := NewServer("unused.sock", testSecret, fetch)
 	s.launchTimeout = 30 * time.Second
@@ -29,7 +37,7 @@ func testServer(t *testing.T, fetch func(context.Context) (Snapshot, error)) (st
 	done := make(chan error, 1)
 	go func() { defer close(done); done <- s.Serve(ln) }()
 	t.Cleanup(func() { _ = s.Close(); <-done })
-	return ln.Addr().String(), done
+	return s, ln.Addr().String(), done
 }
 
 func request(t *testing.T, s string, method, path string, headers map[string]string) *http.Response {
@@ -221,7 +229,7 @@ func TestLeaseStreamsUntilClientCloses(t *testing.T) {
 
 func TestAPIRequiresLaunchToken(t *testing.T) {
 	host, _ := testServer(t, nil)
-	for _, route := range []string{"snapshot", "lease", "close"} {
+	for _, route := range []string{"snapshot", "lease", "close", "events", "message"} {
 		resp, err := http.Get("http://" + host + "/api/" + route)
 		if err != nil {
 			t.Fatal(err)
@@ -231,4 +239,272 @@ func TestAPIRequiresLaunchToken(t *testing.T) {
 			t.Fatalf("%s: %s", route, resp.Status)
 		}
 	}
+}
+
+func openEvents(t *testing.T, addr string) (*bufio.Reader, func()) {
+	t.Helper()
+	ctx, cancel := context.WithCancel(context.Background())
+	req, _ := http.NewRequestWithContext(ctx, http.MethodGet, "http://"+addr+"/api/events", nil)
+	req.Header.Set("Authorization", "Bearer "+testSecret)
+	resp, err := http.DefaultClient.Do(req)
+	if err != nil {
+		cancel()
+		t.Fatal(err)
+	}
+	if resp.StatusCode != http.StatusOK || resp.Header.Get("Content-Type") != "text/event-stream" {
+		cancel()
+		t.Fatalf("events status %d type %q", resp.StatusCode, resp.Header.Get("Content-Type"))
+	}
+	return bufio.NewReader(resp.Body), func() { cancel(); resp.Body.Close() }
+}
+
+func nextEvent(t *testing.T, r *bufio.Reader) map[string]json.RawMessage {
+	t.Helper()
+	line, err := r.ReadString('\n')
+	if err != nil {
+		t.Fatalf("events read: %v", err)
+	}
+	if _, err := r.ReadString('\n'); err != nil {
+		t.Fatal(err)
+	}
+	data, ok := strings.CutPrefix(line, "data: ")
+	if !ok {
+		t.Fatalf("not a data line: %q", line)
+	}
+	var ev map[string]json.RawMessage
+	if err := json.Unmarshal([]byte(data), &ev); err != nil {
+		t.Fatal(err)
+	}
+	return ev
+}
+
+func TestEventsStreamSnapshotThenUpdatesAndOfflineTransition(t *testing.T) {
+	var mu sync.Mutex
+	sessions := []broker.SessionInfo{{ID: "alice"}}
+	offline := false
+	s, addr, _ := newTestServer(t, func(context.Context) (Snapshot, error) {
+		mu.Lock()
+		defer mu.Unlock()
+		if offline {
+			return Snapshot{}, errors.New("offline")
+		}
+		return Snapshot{Sessions: append([]broker.SessionInfo(nil), sessions...), TrafficSupported: true}, nil
+	})
+	r, closeStream := openEvents(t, addr)
+	defer closeStream()
+	ev := nextEvent(t, r)
+	if string(ev["daemon"]) != "true" || string(ev["traffic"]) != "[]" || string(ev["traffic_supported"]) != "true" || !strings.Contains(string(ev["sessions"]), "alice") {
+		t.Fatalf("first event %v", ev)
+	}
+	mu.Lock()
+	sessions = append(sessions, broker.SessionInfo{ID: "bob"})
+	mu.Unlock()
+	s.Changed()
+	if ev = nextEvent(t, r); !strings.Contains(string(ev["sessions"]), "bob") {
+		t.Fatalf("update event %v", ev)
+	}
+	mu.Lock()
+	offline = true
+	mu.Unlock()
+	s.Changed()
+	if ev = nextEvent(t, r); len(ev) != 1 || string(ev["daemon"]) != "false" {
+		t.Fatalf("offline event %v", ev)
+	}
+	mu.Lock()
+	offline = false
+	mu.Unlock()
+	s.Changed()
+	if ev = nextEvent(t, r); string(ev["daemon"]) != "true" {
+		t.Fatalf("online event %v", ev)
+	}
+	closeStream()
+	deadline := time.Now().Add(2 * time.Second)
+	for {
+		s.mu.Lock()
+		n := len(s.subs)
+		s.mu.Unlock()
+		if n == 0 {
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatal("stream not unregistered")
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+}
+
+func TestEventsRejectsBadHostAndMethod(t *testing.T) {
+	addr, _ := testServer(t, nil)
+	req, _ := http.NewRequest(http.MethodGet, "http://"+addr+"/api/events", nil)
+	req.Host = "127.0.0.1:1"
+	req.Header.Set("Authorization", "Bearer "+testSecret)
+	resp, err := http.DefaultClient.Do(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	resp.Body.Close()
+	if resp.StatusCode != http.StatusBadRequest {
+		t.Fatalf("wrong host status %d", resp.StatusCode)
+	}
+	if r := request(t, addr, http.MethodPost, "/api/events", nil); r.StatusCode != http.StatusMethodNotAllowed {
+		t.Fatalf("post status %d", r.StatusCode)
+	}
+}
+
+func TestMessageEndpoint(t *testing.T) {
+	var fail error
+	s, addr, _ := newTestServer(t, nil)
+	s.fetchMessage = func(_ context.Context, id string) (*broker.Message, error) {
+		if fail != nil {
+			return nil, fail
+		}
+		return &broker.Message{ID: id, From: "alice", FromName: "Alice", To: "bob", Text: "hi", ExpectsReply: true,
+			Attachments: []broker.Attachment{{Type: "ref", Name: "n", Path: "/secret/path.txt"}}}, nil
+	}
+	get := func(method, path string) (int, string) {
+		r := request(t, addr, method, path, nil)
+		defer r.Body.Close()
+		var b strings.Builder
+		_, _ = bufio.NewReader(r.Body).WriteTo(&b)
+		return r.StatusCode, b.String()
+	}
+	code, body := get(http.MethodGet, "/api/message?id=m1")
+	if code != 200 || strings.Contains(body, "/secret") || strings.Contains(body, "from_name") || strings.Contains(body, "reply_to") ||
+		!strings.Contains(body, `"attachments":1`) || !strings.Contains(body, `"expects_reply":true`) {
+		t.Fatalf("message %d %s", code, body)
+	}
+	for _, p := range []string{"/api/message", "/api/message?id=", "/api/message?id=" + strings.Repeat("a", 129), "/api/message?id=%ff"} {
+		if code, body := get(http.MethodGet, p); code != 400 || !strings.Contains(body, "bad_request") {
+			t.Fatalf("%s: %d %s", p, code, body)
+		}
+	}
+	if code, _ := get(http.MethodPost, "/api/message?id=m1"); code != 405 {
+		t.Fatalf("post %d", code)
+	}
+	fail = ErrUnknownMessage
+	if code, body := get(http.MethodGet, "/api/message?id=m1"); code != 404 || !strings.Contains(body, "unknown_message") {
+		t.Fatalf("unknown %d %s", code, body)
+	}
+	fail = errors.New("down")
+	if code, body := get(http.MethodGet, "/api/message?id=m1"); code != 503 || !strings.Contains(body, "daemon unavailable") {
+		t.Fatalf("down %d %s", code, body)
+	}
+}
+
+// fakeDaemon answers protocol and list only, and records every op it sees.
+func fakeDaemon(t *testing.T, sock string, caps map[string]int) func() []string {
+	t.Helper()
+	ln, err := net.Listen("unix", sock)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var mu sync.Mutex
+	var ops []string
+	go func() {
+		for {
+			c, err := ln.Accept()
+			if err != nil {
+				return
+			}
+			go func() {
+				defer c.Close()
+				sc := bufio.NewScanner(c)
+				for sc.Scan() {
+					var req broker.Request
+					if json.Unmarshal(sc.Bytes(), &req) != nil {
+						return
+					}
+					mu.Lock()
+					ops = append(ops, req.Op)
+					mu.Unlock()
+					res := any([]string{})
+					if req.Op == "protocol" {
+						res = caps
+					}
+					out, _ := json.Marshal(map[string]any{"id": req.ID, "result": res})
+					_, _ = c.Write(append(out, '\n'))
+				}
+			}()
+		}
+	}()
+	t.Cleanup(func() { ln.Close() })
+	return func() []string { mu.Lock(); defer mu.Unlock(); return append([]string(nil), ops...) }
+}
+
+func signals(t *testing.T, sock string, poll time.Duration) (chan struct{}, context.CancelFunc) {
+	t.Helper()
+	ch := make(chan struct{}, 16)
+	w := NewWatcher(sock, func() {
+		select {
+		case ch <- struct{}{}:
+		default:
+		}
+	})
+	w.poll = poll
+	ctx, cancel := context.WithCancel(context.Background())
+	done := make(chan struct{})
+	go func() { w.Run(ctx); close(done) }()
+	t.Cleanup(func() { cancel(); <-done })
+	return ch, cancel
+}
+
+func waitSignal(t *testing.T, ch chan struct{}, d time.Duration) {
+	t.Helper()
+	select {
+	case <-ch:
+	case <-time.After(d):
+		t.Fatal("no change signal")
+	}
+}
+
+func TestWatcherSignalsBrokerChangesWithoutBinding(t *testing.T) {
+	dir := t.TempDir()
+	_ = os.Chmod(dir, 0o700)
+	sock := filepath.Join(dir, "s.sock")
+	ln, err := broker.Listen(sock)
+	if err != nil {
+		t.Fatal(err)
+	}
+	b, err := broker.New(broker.DefaultLimits(), "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	ctx, cancel := context.WithCancel(context.Background())
+	done := make(chan error, 1)
+	go func() { done <- broker.Serve(ctx, ln, b) }()
+	defer func() { cancel(); <-done }()
+	ch, _ := signals(t, sock, time.Hour)
+	time.Sleep(200 * time.Millisecond) // let the watch connection register
+	snap, err := FetchSnapshot(context.Background(), sock)
+	if err != nil || len(snap.Sessions) != 0 {
+		t.Fatalf("watcher bound a session: %+v %v", snap, err)
+	}
+	b.Hello(broker.SessionInfo{ID: "alice", Name: "alice"}, nil, false, false)
+	b.StudioPing() // the socket server pings after mutating ops; Hello here bypasses it
+	waitSignal(t, ch, 3*time.Second)
+	if snap, _ = FetchSnapshot(context.Background(), sock); len(snap.Sessions) != 1 {
+		t.Fatalf("sessions %+v", snap.Sessions)
+	}
+}
+
+func TestWatcherPollsOldDaemonAndOnlySendsReadOps(t *testing.T) {
+	sock := filepath.Join(t.TempDir(), "s.sock")
+	ops := fakeDaemon(t, sock, map[string]int{})
+	ch, _ := signals(t, sock, 20*time.Millisecond)
+	waitSignal(t, ch, 2*time.Second)
+	waitSignal(t, ch, 2*time.Second)
+	for _, op := range ops() {
+		if op != "protocol" {
+			t.Fatalf("unexpected op %q", op)
+		}
+	}
+}
+
+func TestWatcherSignalsWhenDaemonBecomesReachable(t *testing.T) {
+	sock := filepath.Join(t.TempDir(), "s.sock")
+	ch, _ := signals(t, sock, time.Hour)
+	waitSignal(t, ch, 2*time.Second) // unreachable
+	time.Sleep(100 * time.Millisecond)
+	fakeDaemon(t, sock, map[string]int{"studio_watch": 1})
+	waitSignal(t, ch, 5*time.Second)
 }
