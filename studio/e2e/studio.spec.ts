@@ -7,13 +7,13 @@ import { join, resolve } from "node:path";
 import { once } from "node:events";
 import { createInterface } from "node:readline";
 
-test("trace a retained thread and exit only Studio", async ({ page }, info) => {
+test("watch a live mesh, read a thread in full and exit only Studio", async ({ page }, info) => {
 	const bin = resolve(process.env.STUDIO_TEST_AGM ?? "../agm");
 	const home = mkdtempSync(join(tmpdir(), "agm-ui-")),
 		sock = join(home, "m.sock");
 	const env = { HOME: home, AGM_SOCKET: sock, PATH: process.env.PATH };
-	const children: ChildProcess[] = [],
-		conns: Socket[] = [];
+	const children: ChildProcess[] = [];
+	const conns: Socket[] = [];
 	function start(args: string[]) {
 		const p = spawn(bin, args, {
 			env,
@@ -60,9 +60,10 @@ test("trace a retained thread and exit only Studio", async ({ page }, info) => {
 		])
 			await peer(i, n, h);
 		await lead("send", { to: "dev", text: "not for the observer" });
+		// Longer than a preview: the tail may only appear once the message is selected.
 		const ask = await dev("send", {
 			to: "review",
-			text: "private body",
+			text: "private body ".repeat(20) + "TAIL-MARKER",
 			expects_reply: true,
 			no_wait: true,
 		});
@@ -74,33 +75,41 @@ test("trace a retained thread and exit only Studio", async ({ page }, info) => {
 		const faults: string[] = [];
 		page.on("pageerror", (e) => faults.push(e.message));
 		await page.goto(String(url));
-		await expect(
-			page
-				.getByRole("button", {
-					name: "ask from Compiler to Reviewer",
-					exact: false,
-				})
-				.last(),
-		).toBeVisible();
-		await expect(page.locator(".station-btn")).toHaveCount(8);
-		await expect(page.locator(".event")).toHaveCount(3);
-		await page
-			.locator(".event")
-			.filter({ has: page.locator(".tag.ask") })
-			.click();
-		await expect(page.locator(".event")).toHaveCount(2);
-		await expect(page.locator(".inspector")).toContainText(
-			"2 retained messages",
+		await expect(page.locator(".agent")).toHaveCount(8);
+		await expect(page.locator(".row")).toHaveCount(3);
+		await expect(page.locator(".cable")).toHaveCount(2);
+		await expect(page.locator(".tag")).toHaveCount(2);
+		expect(await page.locator("body").innerText()).not.toContain(
+			"TAIL-MARKER",
 		);
-		await page.getByRole("button", { name: "Clear focus" }).click();
-		await page.locator(".roster-row").filter({ hasText: "Compiler" }).click();
-		await expect(page.locator(".inspector")).toContainText("Release lead");
+		await page.locator(".row.ask").click();
+		const inspector = page.locator(".inspector");
+		await expect(inspector).toContainText("TAIL-MARKER");
+		await expect(inspector).toContainText(
+			"2 retained messages in this thread",
+		);
+		await page.getByRole("button", { name: "Close details" }).click();
+		// A message accepted while the page is open reaches the feed without a reload.
+		await lead("send", { to: "docs", text: "live one" });
+		await expect(page.locator(".row")).toHaveCount(4);
+		await expect(page.locator(".row").first()).toContainText("live one");
+		// Freeze holds the view; Resume applies what arrived meanwhile.
 		await page.getByRole("button", { name: "Freeze view" }).click();
+		await lead("send", { to: "ops", text: "held one" });
+		await page.getByRole("button", { name: /Resume view/ }).waitFor();
+		await expect(page.locator(".row")).toHaveCount(4);
 		await expect(
-			page.getByRole("button", { name: "Resume view" }),
+			page.getByRole("button", { name: /Resume view \(1 new\)/ }),
 		).toBeVisible();
-		await page.getByRole("button", { name: "Clear focus" }).click();
-		await page.screenshot({ path: info.outputPath("atlas-desktop.png") });
+		await page.getByRole("button", { name: /Resume view/ }).click();
+		await expect(page.locator(".row")).toHaveCount(5);
+		await page.locator(".agent").filter({ hasText: "Compiler" }).click();
+		await expect(
+			inspector.getByRole("heading", { name: "Compiler", exact: true }),
+		).toBeVisible();
+		await expect(inspector).toContainText("codex");
+		await page.getByRole("button", { name: "Close details" }).click();
+		await page.screenshot({ path: info.outputPath("live-desktop.png") });
 		await page.setViewportSize({ width: 390, height: 844 });
 		await expect
 			.poll(() =>
@@ -109,10 +118,9 @@ test("trace a retained thread and exit only Studio", async ({ page }, info) => {
 				),
 			)
 			.toBe(true);
-		await page.screenshot({ path: info.outputPath("atlas-mobile.png") });
-		expect(await page.locator("body").innerText()).not.toContain(
-			"private body",
-		);
+		// The board refits itself when its window changes shape.
+		await page.waitForTimeout(600);
+		await page.screenshot({ path: info.outputPath("live-mobile.png") });
 		const exited = once(studio, "exit");
 		await page.getByRole("button", { name: "Close Studio" }).click();
 		await expect(
@@ -157,12 +165,12 @@ test("an offline mesh stays asleep and closing the last tab exits Studio", async
 		lines.close();
 		await page.goto(String(url));
 		await expect(
-			page.getByText("Mesh offline.", { exact: false }),
+			page.getByRole("heading", { name: "Mesh offline." }),
 		).toBeVisible();
 		// Reload reconnects within the grace period, even after the fragment was scrubbed.
 		await page.reload();
 		await expect(
-			page.getByText("Mesh offline.", { exact: false }),
+			page.getByRole("heading", { name: "Mesh offline." }),
 		).toBeVisible();
 		await page.close();
 		await expect.poll(() => studio.exitCode, { timeout: 12000 }).toBe(0);

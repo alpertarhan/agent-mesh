@@ -1,5 +1,5 @@
-import { useEffect, useState } from "react";
-import type { Snapshot } from "./model";
+import { useCallback, useEffect, useRef, useState } from "react";
+import type { Message, Session, Snapshot, Traffic } from "./model";
 
 const fragment = location.hash.slice(1);
 const issuedToken = new URLSearchParams(fragment).get("token") || fragment;
@@ -9,20 +9,40 @@ if (issuedToken) {
 }
 const token = issuedToken || sessionStorage.getItem("studio.token");
 const headers = { Authorization: "Bearer " + (token || "") };
+const empty: Snapshot = { sessions: [], traffic: [], traffic_supported: false };
+export type Status = "connecting" | "live" | "reconnecting" | "offline";
+type Event = {
+	daemon?: boolean;
+	sessions?: Session[];
+	traffic?: Traffic[];
+	traffic_supported?: boolean;
+};
+
+/** A pulse takes this long to reach its receiver; the feed waits for it to dock. */
+export const TRAVEL_MS = 1400;
+const calm = () => matchMedia("(prefers-reduced-motion: reduce)").matches;
 
 export function useStudio() {
+	/** newest, undelayed: pulses leave from here */
+	const [live, setLive] = useState<Snapshot | null>(null);
+	/** what is on screen */
 	const [snapshot, setSnapshot] = useState<Snapshot | null>(null);
-	const [updated, setUpdated] = useState<Date | null>(null);
+	const [status, setStatus] = useState<Status>("connecting");
+	const [held, setHeld] = useState(false);
 	const [error, setError] = useState("");
 	const [closed, setClosed] = useState(false);
 	const [revision, retry] = useState(0);
+	const hold = useRef(held);
+	hold.current = held;
+	const flushRef = useRef<() => void>(() => {});
+
 	useEffect(() => {
 		if (!token || closed) return;
 		const controller = new AbortController();
 		// This connection only keeps the UI host alive; it never binds a broker session.
 		void fetch("/api/lease", { headers, signal: controller.signal })
 			.then(async (response) => {
-				if (!response.ok) return; // The snapshot request reports expired credentials.
+				if (!response.ok) return; // The event stream reports expired credentials.
 				const reader = response.body?.getReader();
 				if (!reader) throw Error();
 				while (!(await reader.read()).done) {
@@ -40,60 +60,93 @@ export function useStudio() {
 
 	useEffect(() => {
 		if (!token || closed) return;
-		let disposed = false,
-			timer: number | undefined,
-			pending = false;
 		const controller = new AbortController();
-		async function poll() {
-			window.clearTimeout(timer);
-			if (disposed || document.hidden || pending) return;
-			pending = true;
+		let pending = { snap: empty, status: "offline" as Status };
+		let delay = 0;
+		let backoff = 1000;
+		let retryTimer: number | undefined;
+		let history = true; // the first snapshot is retained history, not live traffic
+		const flush = () => {
+			delay = 0;
+			if (!hold.current) {
+				setSnapshot(pending.snap);
+				setStatus(pending.status);
+			}
+		};
+		flushRef.current = flush;
+		const apply = (snap: Snapshot, status: Status) => {
+			pending = { snap, status };
+			// A live change lands on screen once the pulse it spawns has docked.
+			const wait = status === "live" && !history && !calm() ? TRAVEL_MS : 0;
+			if (wait && !delay) delay = window.setTimeout(flush, wait);
+			else if (!wait) {
+				clearTimeout(delay);
+				flush();
+			}
+		};
+		async function listen() {
+			let primed = false;
 			try {
-				const r = await fetch("/api/snapshot", {
+				const r = await fetch("/api/events", {
 					headers,
-					signal: AbortSignal.any([controller.signal, AbortSignal.timeout(10000)]),
+					signal: controller.signal,
 					cache: "no-store",
 				});
-				if (!r.ok)
-					throw Error(
-						r.status === 401 || r.status === 403
-							? "Launch link expired. Run agm studio again."
-							: r.status === 503
-								? "Mesh offline. Waiting for an existing daemon."
-								: "Studio connection unavailable.",
-					);
-				const value = (await r.json()) as Snapshot;
-				if (!disposed) {
-					setSnapshot({
-						...value,
-						sessions: value.sessions ?? [],
-						traffic: value.traffic ?? [],
-					});
-					setUpdated(new Date());
-					setError("");
+				if (r.status === 401 || r.status === 403)
+					throw Error("Launch link expired. Run agm studio again.");
+				if (!r.ok) throw Error("Studio connection unavailable.");
+				setStatus((s) => (primed ? s : "connecting"));
+				const reader = r.body?.getReader();
+				if (!reader) throw Error();
+				const decoder = new TextDecoder();
+				let buffer = "";
+				for (;;) {
+					const { value, done } = await reader.read();
+					if (done) break;
+					buffer += decoder.decode(value, { stream: true });
+					for (let cut = buffer.indexOf("\n\n"); cut >= 0; cut = buffer.indexOf("\n\n")) {
+						const frame = buffer.slice(0, cut);
+						buffer = buffer.slice(cut + 2);
+						const data = frame
+							.split("\n")
+							.filter((line) => line.startsWith("data:"))
+							.map((line) => line.slice(5).trim())
+							.join("");
+						if (!data) continue;
+						const event = JSON.parse(data) as Event;
+						primed = true;
+						backoff = 1000;
+						history = false;
+						if (event.daemon) {
+							const snap: Snapshot = {
+								sessions: event.sessions ?? [],
+								traffic: event.traffic ?? [],
+								traffic_supported: !!event.traffic_supported,
+							};
+							setLive(snap);
+							apply(snap, "live");
+						} else apply(empty, "offline");
+					}
 				}
+				throw Error("Studio connection ended. Reconnecting.");
 			} catch (e) {
-				if (!disposed)
-					setError(
-						e instanceof TypeError
-							? "Studio connection unavailable."
-							: e instanceof Error
-								? e.message
-								: "Snapshot unavailable.",
-					);
-			} finally {
-				pending = false;
-				if (!disposed && !document.hidden)
-					timer = window.setTimeout(poll, 2000);
+				if (controller.signal.aborted) return;
+				const fatal = e instanceof Error && e.message.includes("expired");
+				if (fatal) {
+					setError(e instanceof Error ? e.message : "Studio connection unavailable.");
+					return;
+				}
+				setError("");
 			}
+			setStatus("reconnecting");
+			retryTimer = window.setTimeout(listen, backoff);
+			backoff = Math.min(backoff * 2, 5000);
 		}
-		void poll();
-		document.addEventListener("visibilitychange", poll);
+		void listen();
 		return () => {
-			disposed = true;
 			controller.abort();
-			clearTimeout(timer);
-			document.removeEventListener("visibilitychange", poll);
+			clearTimeout(retryTimer);
+			clearTimeout(delay);
 		};
 	}, [closed, revision]);
 
@@ -107,9 +160,33 @@ export function useStudio() {
 			setError("Could not close Studio. Use Ctrl+C in its terminal.");
 		}
 	}
+
+	/** The full text of one retained message, or null when it is gone. */
+	const message = useCallback(async (id: string): Promise<Message | null> => {
+		try {
+			const r = await fetch("/api/message?id=" + encodeURIComponent(id), {
+				headers,
+				signal: AbortSignal.timeout(10000),
+				cache: "no-store",
+			});
+			return r.ok ? ((await r.json()) as Message) : null;
+		} catch {
+			return null;
+		}
+	}, []);
+
 	return {
 		snapshot,
-		updated,
+		live,
+		status,
+		held,
+		hold: () => setHeld(true),
+		resume: () => {
+			hold.current = false;
+			setHeld(false);
+			flushRef.current();
+		},
+		message,
 		error: token ? error : "Open the private link printed by agm studio.",
 		closed,
 		close,
