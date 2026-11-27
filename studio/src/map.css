@@ -179,19 +179,6 @@
   max-width: 190px;
   margin-top: 2px;
 }
-.q {
-  position: absolute;
-  right: 0;
-  top: 2px;
-  font:
-    600 11px ui-monospace,
-    monospace;
-  color: #101f27;
-  background: var(--ask);
-  padding: 1px 6px;
-  border-radius: 9px;
-}
-
 .lineage .react-flow__edge-path,
 .react-flow__edge.lineage path {
   stroke: #4d6572;
@@ -359,3 +346,5 @@
     transition: none;
   }
 }
+
+.mesh-map .react-flow__edgelabel-renderer { z-index: 8; }

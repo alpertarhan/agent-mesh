@@ -109,13 +109,8 @@ const Station = memo(function Station({ data }: NodeProps<StationNode>) {
         <span className="marker" aria-hidden="true" />
         <span className="txt">
           <span className="nm">{data.title}</span>
-          <span className="sb">{data.sub}</span>
+          <span className="sb">{data.sub}{data.queued > 0 && ` · ${data.queued} queued`}</span>
         </span>
-        {data.queued > 0 && (
-          <span className="q" aria-hidden="true">
-            {data.queued}
-          </span>
-        )}
       </button>
     </div>
   );
@@ -370,7 +365,7 @@ function Inner({
     fitted.current = true;
     void rf.fitView({ padding: 0.18, maxZoom: 1.1 });
   }, [measured, nodes.length, rf]);
-  const nLive = sessions.filter((s) => s.live).length;
+
   return (
     <div className="mesh-map" role="group" aria-label="Mesh map">
       <ReactFlow
@@ -423,13 +418,9 @@ function Inner({
           Fit
         </button>
       </div>
-      <p className="status">
-        {sessions.length} session{sessions.length === 1 ? "" : "s"} · {nLive}{" "}
-        live · {bundles.length} route{bundles.length === 1 ? "" : "s"}
-        {omitted > 0 && ` (+${omitted} older not drawn)`}
-        {hidden > 0 &&
-          ` · ${hidden} message${hidden === 1 ? "" : "s"} not drawable`}
-      </p>
+      {(omitted > 0 || hidden > 0) && <p className="status">
+        {[omitted && `${omitted} older routes not drawn`, hidden && `${hidden} messages without a drawable route`].filter(Boolean).join(" · ")}
+      </p>}
     </div>
   );
 }
