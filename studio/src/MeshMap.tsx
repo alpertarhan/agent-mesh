@@ -278,7 +278,7 @@ function Inner({
         const title = (s.name || id).slice(0, MAX_NAME);
         const sub = !s.live
           ? "absent"
-          : [s.connected === false ? "link lost" : s.harness, s.activity]
+          : [s.harness, s.activity]
               .filter(Boolean)
               .join(" · ") || "live";
         const dim = threadIds

@@ -22,7 +22,7 @@ export function useStudio() {
 		// This connection only keeps the UI host alive; it never binds a broker session.
 		void fetch("/api/lease", { headers, signal: controller.signal })
 			.then(async (response) => {
-				if (!response.ok) throw Error();
+				if (!response.ok) return; // The snapshot request reports expired credentials.
 				const reader = response.body?.getReader();
 				if (!reader) throw Error();
 				while (!(await reader.read()).done) {
@@ -51,7 +51,7 @@ export function useStudio() {
 			try {
 				const r = await fetch("/api/snapshot", {
 					headers,
-					signal: controller.signal,
+					signal: AbortSignal.any([controller.signal, AbortSignal.timeout(10000)]),
 					cache: "no-store",
 				});
 				if (!r.ok)
