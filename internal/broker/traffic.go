@@ -20,6 +20,12 @@ const TrafficMax = 200
 // TrafficPreviewRunes bounds the text preview each traffic entry carries.
 const TrafficPreviewRunes = 200
 
+// previewBytes bounds the body a preview reads: traffic runs under the lock for every
+// change, and a body may be megabytes.
+// shortcut: a body that opens with 4 KiB of whitespace previews short; cache the
+// preview on the message if that ever shows.
+const previewBytes = 4096
+
 // TrafficEntry is one routed message as listed by studio_traffic: who sent what to
 // whom, when, and the start of the text. Never a name, an attachment or a path.
 type TrafficEntry struct {
@@ -47,7 +53,7 @@ func (b *Broker) traffic() []TrafficEntry {
 	for i := max(len(b.history)-TrafficMax, 0); i < len(b.history); i++ {
 		m := b.history[i]
 		out = append(out, TrafficEntry{ID: m.ID, From: m.From, To: m.To, At: m.At,
-			ExpectsReply: m.ExpectsReply, ReplyTo: m.ReplyTo, Preview: Preview(m.Text, TrafficPreviewRunes),
+			ExpectsReply: m.ExpectsReply, ReplyTo: m.ReplyTo, Preview: Preview(CutUTF8(m.Text, previewBytes), TrafficPreviewRunes),
 			SeenAt: b.evidence[m.ID].SeenAt})
 	}
 	return out
@@ -79,7 +85,7 @@ func (b *Broker) UnwatchStudio(w studioWatcher) {
 }
 
 // StudioPing tells Studio watchers that what they can observe changed: sessions
-// (ignoring LastSeen and presence details, which every hello refreshes) and traffic.
+// (ignoring LastSeen and the timestamps every hello refreshes) and traffic.
 // With no watcher it costs nothing. The caller holds no lock.
 func (b *Broker) StudioPing() {
 	b.mu.Lock()
@@ -89,7 +95,10 @@ func (b *Broker) StudioPing() {
 	}
 	sessions := b.list()
 	for i := range sessions {
-		sessions[i].LastSeen, sessions[i].Presence = time.Time{}, nil
+		sessions[i].LastSeen = time.Time{}
+		if p := sessions[i].Presence; p != nil {
+			sessions[i].Presence = &Presence{State: sessions[i].Activity, WaitingFor: p.WaitingFor, ActiveTools: p.ActiveTools}
+		}
 	}
 	fp, err := json.Marshal(struct {
 		Sessions []SessionInfo

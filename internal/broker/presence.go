@@ -311,7 +311,7 @@ func (b *Broker) SetTask(id string, value *TaskInfo) error {
 func (b *Broker) sessionInfo(s *session) SessionInfo {
 	info := s.info
 	info.Live, info.Queued = b.live(s), len(s.mailbox)
-	info.Connected = len(s.subs) > 0 || s.presenceOwner != nil
+	info.Connected = len(s.subs) > 0 || (s.presenceOwner != nil && !s.presenceHook)
 	info.Task = copyTask(s.info.Task)
 	info.Role = copyRole(s.info.Role)
 	info.Presence = copyPresence(s.presence)

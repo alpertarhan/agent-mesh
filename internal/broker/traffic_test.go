@@ -292,6 +292,30 @@ func TestStudioWatchPingsOnlyOnObservableChange(t *testing.T) {
 	t.Fatal("a closed watcher stayed registered")
 }
 
+// A report that keeps the state but changes the tools in use is observable: without a
+// ping the tool line lags until the viewer's next tick. An identical report stays silent.
+func TestStudioWatchSeesAToolChange(t *testing.T) {
+	_, sock, _ := served(t)
+	w := dialPing(t, sock)
+	w.ask(t, protocolLine)
+	w.ask(t, "{\"id\":2,\"op\":\"studio_watch\"}")
+	pinged := func(want bool, step string) {
+		t.Helper()
+		if line := w.line(400 * time.Millisecond); (line != "") != want {
+			t.Fatalf("after %s: line %q, want ping %v", step, line, want)
+		}
+	}
+	a := dialRaw(t, sock)
+	a.ask(t, rawHelloA)
+	pinged(true, "hello")
+	a.ask(t, "{\"id\":2,\"op\":\"observe\",\"progress\":true,\"presence\":{\"state\":\"busy\",\"active_tools\":[\"read\"]}}")
+	pinged(true, "the first report")
+	a.ask(t, "{\"id\":3,\"op\":\"observe\",\"progress\":true,\"presence\":{\"state\":\"busy\",\"active_tools\":[\"bash\"]}}")
+	pinged(true, "a tool change")
+	a.ask(t, "{\"id\":4,\"op\":\"observe\",\"progress\":true,\"presence\":{\"state\":\"busy\",\"active_tools\":[\"bash\"]}}")
+	pinged(false, "an identical report")
+}
+
 // studio_show returns one retained message in full to an unbound local viewer, and an
 // error for an id the daemon does not retain or a request without exactly one id.
 func TestStudioShowReturnsOneRetainedMessageUnbound(t *testing.T) {
