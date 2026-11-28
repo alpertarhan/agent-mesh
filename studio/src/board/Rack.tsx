@@ -18,7 +18,7 @@ export function RackPlate({ data }: NodeProps<RackType>) {
 			<div>
 				<p className="plate-name">
 					<Badge harness={rack.label === "unknown" ? undefined : rack.label} />
-					<span className="engrave">{name}</span>
+					<span className="engrave" title={name}>{name}</span>
 					<span className="plate-total">
 						{rack.count} {rack.count === 1 ? "agent" : "agents"}
 					</span>

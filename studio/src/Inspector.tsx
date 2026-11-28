@@ -157,6 +157,7 @@ export function Inspector({ selection, snapshot, links, names, load, onPick, onC
 						{levelOf(s) === "observed" && s.state_since ? <> · <time>{waited(Date.now() - toMs(s.state_since))}</time></> : null}
 					</dd>
 					{s.task?.state === "blocked" && (<><dt>Blocked</dt><dd>{s.task.waiting_for || s.task.summary || "no reason given"}</dd></>)}
+					{s.presence?.waiting_for?.trim() && (<><dt>Waiting for</dt><dd>{s.presence.waiting_for}</dd></>)}
 					<dt>Queue</dt>
 					<dd>{s.queued} waiting</dd>
 					{s.role && (<><dt>Role</dt><dd>{s.role.name}{s.role.description ? ` · ${s.role.description}` : ""}</dd></>)}

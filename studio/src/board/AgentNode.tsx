@@ -44,7 +44,7 @@ export function AgentNode({ id, data }: NodeProps<AgentType>) {
 					{data.about}
 				</span>
 			) : null}
-			<h3>{name}</h3>
+			<h3 title={name}>{name}</h3>
 			<i className="link" title={level === "mailbox" ? "Mailbox only (agm list)" : "Connected (agm list)"} />
 			<div className="screen">
 				{level === "linked" ? (
@@ -96,7 +96,7 @@ export function AgentNode({ id, data }: NodeProps<AgentType>) {
 			) : null}
 			<Badge harness={s.harness} />
 			<div className="engraving">
-				<span className="engrave" title="Harness">
+				<span className="engrave" title={`Harness: ${s.harness ?? "none"}`}>
 					{harnessKey(s.harness) === "unknown" ? (s.harness ?? "") : harnessKey(s.harness)}
 				</span>
 				<span className="model" title={s.presence?.model ? `Model: ${s.presence.model} (agm observe)` : undefined}>

@@ -52,6 +52,9 @@ export function Feed({ rows, total, names, selected, fresh, height, empty, pair,
 					</button>
 				)}
 				<span className="feed-note">Newest first. Select a message to read it in full. A dash means no seen mark yet.</span>
+				<a className="credit" href="https://reactflow.dev" target="_blank" rel="noreferrer">
+					React Flow
+				</a>
 				<button
 					type="button"
 					className="feed-toggle"
@@ -90,7 +93,7 @@ export function Feed({ rows, total, names, selected, fresh, height, empty, pair,
 											onClick={() => onPick(m.id)}
 										>
 											<time dateTime={m.at}>{clock(m.at)}</time>
-											<span className="route">
+											<span className="route" title={`${names(m.from)} to ${names(m.to)}`}>
 												{names(m.from)} <Arrow /> {names(m.to)}
 											</span>
 											<span className="kind">

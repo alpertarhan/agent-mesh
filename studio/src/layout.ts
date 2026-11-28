@@ -184,16 +184,16 @@ const extent = (m: Map<string, Pt>) => {
 	const ys = [...m.values()].map((p) => p.y);
 	return { w: Math.max(...xs) - Math.min(...xs) + NODE_W, h: Math.max(...ys) - Math.min(...ys) + NODE_H };
 };
-const lean = (m: Map<string, Pt>) => {
+const lean = (m: Map<string, Pt>, room = ROOM) => {
 	const { w, h } = extent(m);
 	// A box the free rectangle cannot hold at the Fit floor loses to any that it can.
-	const over = Math.max(w / ROOM.w, h / ROOM.h);
+	const over = Math.max(w / room.w, h / room.h);
 	return Math.abs(Math.log(w / h / ASPECT)) + (over > 1.001 ? 10 * over : 0);
 };
 /** Spacing never makes a box bigger than the free rectangle of a 1440 x 900 window holds at the Fit floor of 0.86. */
 const ROOM = { w: 1646, h: 700 };
 /** A copy spaced out towards ASPECT: rows move apart when it is too wide (up to 1.5x), columns when too tall (up to 1.3x). */
-function spaced(m: Map<string, Pt>): Map<string, Pt> {
+function spaced(m: Map<string, Pt>, room = ROOM): Map<string, Pt> {
 	const out = new Map([...m].map(([id, p]) => [id, { ...p }] as const));
 	if (out.size < 2) return out;
 	const { w, h } = extent(out);
@@ -201,20 +201,20 @@ function spaced(m: Map<string, Pt>): Map<string, Pt> {
 	const axis = tall ? "y" : "x";
 	const [now, box, want] = tall ? [h - NODE_H, NODE_H, w / ASPECT] : [w - NODE_W, NODE_W, h * ASPECT];
 	if (now <= 0) return out;
-	const k = clamp((want - box) / now, 1, Math.min(tall ? 1.5 : 1.3, Math.max(1, ((tall ? ROOM.h : ROOM.w) - box) / now)));
+	const k = clamp((want - box) / now, 1, Math.min(tall ? 1.5 : 1.3, Math.max(1, ((tall ? room.h : room.w) - box) / now)));
 	const vs = [...out.values()];
 	const mid = (Math.min(...vs.map((p) => p[axis])) + Math.max(...vs.map((p) => p[axis]))) / 2;
 	for (const p of vs) (p as Pt)[axis] = mid + (p[axis] - mid) * k;
 	return out;
 }
 /** The candidate whose spaced-out box is nearest ASPECT (the first of equals), spaced out, and its index. */
-function nearest(candidates: Map<string, Pt>[]): [Map<string, Pt>, number] {
-	let best = spaced(candidates[0]!);
+function nearest(candidates: Map<string, Pt>[], room = ROOM): [Map<string, Pt>, number] {
+	let best = spaced(candidates[0]!, room);
 	let at = 0;
-	let gap = lean(best);
+	let gap = lean(best, room);
 	candidates.forEach((c, i) => {
-		const s = spaced(c);
-		const g = lean(s);
+		const s = spaced(c, room);
+		const g = lean(s, room);
 		if (g < gap - 1e-9) (gap = g), (best = s), (at = i);
 	});
 	return [best, at];
@@ -380,7 +380,9 @@ function teams(sessions: LayoutSession[], links: Pick<Cable, "a" | "b">[], out: 
 			options.push(c);
 		}
 	}
-	for (const [id, p] of nearest(options)[0]) out.set(id, p);
+	// Long cables arch past the top and bottom rows and Fit counts them, so with cables the rows are not spaced to the full height (CLEAR and Fit's 8px pad, at both ends).
+	const room = links.length ? { w: ROOM.w, h: ROOM.h - 2 * (CLEAR + 8) } : ROOM;
+	for (const [id, p] of nearest(options, room)[0]) out.set(id, p);
 }
 
 /** A rack: the frame of one harness, a faceplate on top and its housings stacked under it, at most three to a column. */
@@ -617,9 +619,16 @@ export function route(from: Pt | undefined, to: Pt | undefined, boxes: Pt[], pla
 		const mid = (best.a.y + best.b.y) / 2;
 		const all = [...boxes, ...plates];
 		const edge = best.down
-			? Math.max(...all.map((p) => p.y)) + NODE_H + 40
-			: Math.min(...all.map((p) => p.y)) - 40;
+			? Math.max(...all.map((p) => p.y)) + NODE_H + CLEAR
+			: Math.min(...all.map((p) => p.y)) - CLEAR;
 		best.k = Math.max(arch(best), (best.down ? edge - mid : mid - edge) / 0.75);
+		// With the jacks at different heights the peak leaves the middle: nudge k until the curve itself reaches the edge.
+		const sign = best.down ? 1 : -1;
+		for (let i = 0; i < 3; i++) {
+			const peak = Math.max(...Array.from({ length: 25 }, (_, j) => sign * pointAt(curve(best), j / 24).y));
+			best.k += (sign * edge - peak) / 0.75;
+		}
+		best.k = Math.max(best.k, 60);
 	}
 	return best;
 }
@@ -682,6 +691,8 @@ function bounds(a: Pt, b: Pt, pad: number): Rect {
 	const y = Math.min(a.y, b.y) - pad;
 	return { x, y, w: Math.max(a.x, b.x) + pad - x, h: Math.max(a.y, b.y) + pad - y };
 }
+/** How far a cable that goes around the whole cluster keeps from its nearest row of housings. */
+const CLEAR = 24;
 /** Control length k of a bridge. */
 const arch = (r: Route) => r.k ?? clamp(0.35 * Math.abs(r.vertical ? r.b.y - r.a.y : r.b.x - r.a.x), 120, 260);
 

@@ -435,18 +435,17 @@ input {
 .react-flow {
 	color-scheme: dark;
 	--xy-background-color: transparent;
-	--xy-attribution-background-color: rgba(12, 34, 48, 0.9);
 }
-.react-flow__attribution {
-	border-radius: 6px;
-	padding: 2px 6px;
+.feed-head .credit {
+	flex: none;
 	color: var(--dim);
 	font-size: 12px;
+	text-decoration: underline;
+	text-decoration-color: var(--rule);
+	text-underline-offset: 3px;
 }
-/* Above the tape, at the left: the tray keeps the right. */
-.react-flow .react-flow__attribution {
-	inset: auto auto calc(var(--tape) + 24px) 12px;
-	margin: 0;
+.feed-head .credit:hover {
+	color: var(--ink);
 }
 .react-flow__node-agent {
 	border: 0;
@@ -1092,6 +1091,7 @@ input {
 }
 .row[aria-pressed="true"] {
 	background: var(--selected);
+	box-shadow: inset 0 0 0 1px var(--white);
 }
 .row time {
 	font-family: var(--mono);
@@ -1766,13 +1766,26 @@ input {
 }
 .key-stage {
 	position: relative;
-	width: 720px;
-	height: 420px;
+	display: flex;
+	gap: 20px;
+	align-items: flex-start;
+}
+/* The specimen is drawn at 1.5x so the numbered dots keep clear of each other; its box reserves the scaled size. */
+.key-spec {
+	position: relative;
+	flex: none;
+	width: 316px;
+	height: 346px;
+	margin: 8px 0 0 8px;
+}
+.key-spec > * {
+	transform: scale(1.5);
+	transform-origin: 0 0;
 }
 .key-stage .agent {
 	position: absolute;
-	left: 262px;
-	top: 150px;
+	left: 0;
+	top: 0;
 	animation: none;
 }
 /* The drawn housing is a picture: nothing on it moves. */
@@ -1785,29 +1798,46 @@ input {
 	inset: 0;
 	overflow: visible;
 }
-.leader path {
-	fill: none;
-	stroke: var(--dim);
-	stroke-width: 1;
+/* A marker: dark with a white rim, readable on the metal and on the panel. */
+.key-dot {
+	display: inline-grid;
+	place-items: center;
+	flex: none;
+	width: 20px;
+	height: 20px;
+	border-radius: 50%;
+	border: 1.5px solid var(--white);
+	background: #0a1318;
+	color: var(--ink);
+	font-size: 12px;
+	font-style: normal;
+	font-weight: 700;
+	line-height: 1;
+	font-variant-numeric: tabular-nums;
 }
-.leader circle {
-	fill: var(--dim);
-}
-.key-note {
+.key-spec ~ .key-dot {
 	position: absolute;
-	left: 0;
-	width: 236px;
+	translate: -50% -50%;
+}
+.key-list {
+	flex: 1;
+	min-width: 0;
 	margin: 0;
+	padding: 0;
+	list-style: none;
+	columns: 2;
+	column-gap: 20px;
+	width: 500px;
+}
+.key-list li {
+	display: flex;
+	gap: 8px;
+	margin: 0 0 10px;
+	break-inside: avoid;
 	color: var(--ink);
 	font-size: 13px;
 	line-height: 18px;
-	white-space: normal;
-	text-align: right;
 	text-wrap: pretty;
-}
-.key-note[data-at="r"] {
-	left: 484px;
-	text-align: left;
 }
 
 /* Finish: the metal takes a desaturated, mid-dark tint of the harness's brand colour, so lamps and signals stay loudest. */

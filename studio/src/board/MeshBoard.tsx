@@ -115,6 +115,9 @@ const FADE_MS = 320;
 const SLEEVE_H = 28;
 /** The narrowest resting label: about 24 characters of the preview at 14px. */
 const SLEEVE_MIN = 210;
+/** A cable's route: in a rack room it follows the seats, through the gaps or out and over the room; elsewhere the open field. Fit and the drawing share it. */
+const cableRoute = (pa: Pt | undefined, pb: Pt | undefined, a: string, b: string, housings: Pt[], racks: Rack[], seatOf: Map<string, Seat>) =>
+	pa && pb ? (racks.length ? rackRoute(pa, pb, seatOf.get(a), seatOf.get(b), racks) : null) ?? route(pa, pb, housings) : null;
 /** Fit never zooms out below this: a bigger cluster is centred and the board pans. */
 const MIN_FIT = 0.86;
 /** What the tray covers on the right of the free rectangle when it opens: its width and the 12px beside it. */
@@ -319,23 +322,21 @@ export function MeshBoard({ snapshot, inflow, links, flowing, selection, query, 
 	const fit = (duration = 0, list: { id: string; position: Pt }[] = latest.current) => {
 		const area = freeRect();
 		if (!area || !list.length) return;
-		// The racks of the Harness layout are board content too.
+		// One rule for every layout: the frame holds the housings, the racks and the whole extent of every drawn cable, so none runs under the tape.
 		const boxes: Rect[] = [
 			...list.map((n) => ({ x: n.position.x, y: n.position.y, w: NODE_W, h: NODE_H })),
 			...racksNow.current.map((r) => ({ x: r.slot.x, y: r.slot.y, w: r.w, h: r.h })),
 		];
-		// In the rack room cables arch outside the racks: the frame holds their whole extent, so none runs under the tape.
-		if (racksNow.current.length) {
-			const at = new Map(list.map((n) => [n.id, n.position] as const));
-			for (const c of linksNow.current) {
-				const r = rackRoute(at.get(c.a), at.get(c.b), seatsNow.current.get(c.a), seatsNow.current.get(c.b), racksNow.current);
-				if (!r) continue;
-				const cv = curve(r);
-				const pts = Array.from({ length: 13 }, (_, i) => pointAt(cv, i / 12));
-				const x = Math.min(...pts.map((p) => p.x)) - 8,
-					y = Math.min(...pts.map((p) => p.y)) - 8;
-				boxes.push({ x, y, w: Math.max(...pts.map((p) => p.x)) + 8 - x, h: Math.max(...pts.map((p) => p.y)) + 8 - y });
-			}
+		const at = new Map(list.map((n) => [n.id, n.position] as const));
+		const housings = list.map((n) => n.position);
+		for (const c of linksNow.current) {
+			const r = cableRoute(at.get(c.a), at.get(c.b), c.a, c.b, housings, racksNow.current, seatsNow.current);
+			if (!r) continue;
+			const cv = curve(r);
+			const pts = Array.from({ length: 13 }, (_, i) => pointAt(cv, i / 12));
+			const x = Math.min(...pts.map((p) => p.x)) - 8,
+				y = Math.min(...pts.map((p) => p.y)) - 8;
+			boxes.push({ x, y, w: Math.max(...pts.map((p) => p.x)) + 8 - x, h: Math.max(...pts.map((p) => p.y)) + 8 - y });
 		}
 		if (matchMedia("(prefers-reduced-motion: reduce)").matches) duration = 0;
 		touched.current = false;
@@ -538,8 +539,7 @@ export function MeshBoard({ snapshot, inflow, links, flowing, selection, query, 
 			if (!drawn.has(key)) {
 				const pa = at.get(from),
 					pb = at.get(to);
-				// In a rack room the cable follows the seats: through the gaps, or out and over the room.
-				const r = pa && pb ? (racks.length ? rackRoute(pa, pb, seatOf.get(from), seatOf.get(to), racks) : null) ?? route(pa, pb, housings) : null;
+				const r = cableRoute(pa, pb, from, to, housings, racks, seatOf);
 				if (!r) return null;
 				const c = curve(r);
 				drawn.set(key, {
@@ -639,7 +639,8 @@ export function MeshBoard({ snapshot, inflow, links, flowing, selection, query, 
 		const cabled = new Set(links.map((c) => c.key));
 		// Who spawned whom, for pairs that carry no cable yet.
 		const traces: TraceType[] = (sessions ?? []).flatMap((s): TraceType[] => {
-			if (!s.parent || s.parent === s.id || cabled.has(pairKey(s.id, s.parent))) return [];
+			// The spawn trace means something only in Teams.
+			if (preset !== "teams" || !s.parent || s.parent === s.id || cabled.has(pairKey(s.id, s.parent))) return [];
 			const g = draw(s.parent, s.id);
 			if (!g) return [];
 			const dim = focus
@@ -698,7 +699,7 @@ export function MeshBoard({ snapshot, inflow, links, flowing, selection, query, 
 			];
 		});
 		return [...traces, ...cables];
-	}, [nodes, links, focus, q, dimmed, filter, selection, hover, pulses, onSelect, traffic, pending, oldest, resting, now, gliding, moving, camera, racks, seatOf, keyOpen, byId, needOnly, lit]);
+	}, [nodes, links, focus, q, dimmed, filter, selection, hover, pulses, onSelect, traffic, pending, oldest, resting, now, gliding, moving, camera, racks, seatOf, keyOpen, byId, needOnly, lit, preset]);
 
 	/** What each housing's cables say, for screen readers: the cables themselves are not Tab stops. */
 	const abouts = useMemo(() => {
@@ -805,6 +806,7 @@ export function MeshBoard({ snapshot, inflow, links, flowing, selection, query, 
 				selectNodesOnDrag={false}
 				nodeDragThreshold={4}
 				deleteKeyCode={null}
+				proOptions={{ hideAttribution: true }}
 			>
 				<Background variant={BackgroundVariant.Dots} gap={26} size={1.5} color="#244f68" />
 				{populated && (

@@ -2,32 +2,23 @@ import { useEffect, useRef } from "react";
 import { Badge } from "./Badges";
 
 const TITLE = "What the parts of a housing mean";
-/** Where each note sits (side, top) and the leader from its first line to the part; x and y are the part's end of the leader. */
-/** The housing sits at X0, Y0 in the stage; each note names a part and ends in a leader to a point (x, y) of the housing. */
-const X0 = 262;
-const Y0 = 150;
-const STEP = 58;
-const LEFT = [
-	{ text: "Name: the agent's name. Its session id is in the tooltip.", x: 40, y: 12 },
-	{ text: "State and age: what it reports, how long; amber if waiting (agm list).", x: 60, y: 34 },
-	{ text: "Second line: the task it declared; amber with its reason when blocked, or with what a waiting agent waits for.", x: 80, y: 53 },
-	{ text: "Tool line: the tools in use now, each with a lit lamp (agm inspect).", x: 60, y: 70 },
-	{ text: "Fuse: context in use, steel; amber from 80% (agm observe).", x: 60, y: 85 },
-	{ text: "Badge: the harness's own mark, on a body tinted for it.", x: 15, y: 97 },
-	{ text: "Harness engraving: the harness it runs in; blank if it names none.", x: 50, y: 97 },
-];
-const RIGHT = [
-	{ text: "Lamp: lit while the session is connected (agm list).", x: 180, y: 10 },
-	{ text: "Body: the metal case, tinted for its harness.", x: 193, y: 40 },
-	{ text: "Queue number: messages in its inbox; none, no number (agm inbox).", x: 170, y: 51 },
-	{ text: "Display: what is happening now; dark if not connected.", x: 130, y: 76 },
-	{ text: "Model tag: the model its harness reported; blank if none (agm observe).", x: 160, y: 97 },
+/** Each part of the specimen, numbered in reading order: x and y are the dot's place on the housing (196 x 104, drawn at SCALE). */
+const SCALE = 1.5;
+const PARTS = [
+	{ text: "Name: the agent's name. Its session id is in the tooltip.", x: 70, y: 12 },
+	{ text: "Lamp: lit while the session is connected (agm list).", x: 166, y: 8 },
+	{ text: "Body: the metal case, tinted for its harness.", x: 190, y: 32 },
+	{ text: "State and age: what it reports, how long; amber if waiting (agm list).", x: 118, y: 36 },
+	{ text: "Second line: the task it declared; amber with its reason when blocked, or with what a waiting agent waits for.", x: 128, y: 56 },
+	{ text: "Queue number: messages in its inbox; none, no number (agm inbox).", x: 148, y: 44 },
+	{ text: "Tool line: the tools in use now, each with a lit lamp (agm inspect).", x: 112, y: 70 },
+	{ text: "Display: what is happening now; dark if not connected.", x: 134, y: 22 },
+	{ text: "Fuse: context in use, steel; amber from 80% (agm observe).", x: 124, y: 88 },
+	{ text: "Badge: the harness's own mark, on a body tinted for it.", x: 14, y: 106 },
+	{ text: "Harness engraving: the harness it runs in; blank if it names none.", x: 62, y: 106 },
+	{ text: "Model tag: the model its harness reported; blank if none (agm observe).", x: 172, y: 106 },
 	{ text: "Jack and plug: where a cable seats; out when only the mailbox is known.", x: 98, y: 113 },
 	{ text: "Amber ring: an ask waiting at this agent, with its age (agm wait). Asks need their receiver, so they are amber; replies and sends are cyan.", x: 98, y: 133 },
-];
-const NOTES = [
-	...LEFT.map((n, i) => ({ ...n, at: "l" as const, top: i * STEP, line: `M240 ${i * STEP + 9}H${246 + 4 * i}V${Y0 + n.y}H${X0 + n.x}` })),
-	...RIGHT.map((n, i) => ({ ...n, at: "r" as const, top: i * STEP, line: `M480 ${i * STEP + 9}H${474 - 4 * i}V${Y0 + n.y}H${X0 + n.x}` })),
 ];
 
 /** The "?" button and its popover: one housing drawn with the real parts, each named by a leader. */
@@ -76,6 +67,7 @@ export function Key({ open, onOpen }: { open: boolean; onOpen: (open: boolean) =
 					}}
 				>
 					<div className="key-stage">
+						<div className="key-spec">
 						<article className="agent" data-state="busy" data-level="observed" data-harness="pi">
 							<h3>docs</h3>
 							<i className="link" />
@@ -108,21 +100,21 @@ export function Key({ open, onOpen }: { open: boolean; onOpen: (open: boolean) =
 								<span className="model">glm-5.4</span>
 							</div>
 						</article>
-						<svg className="key-wire" width="720" height="420" viewBox="0 0 720 420" aria-hidden="true">
+						<svg className="key-wire" width="196" height="230" viewBox="0 0 196 230" aria-hidden="true">
 							<g className="cable">
-								<path className="shadow" d="M360 263V363" />
-								<path className="sheath" d="M360 263V363" />
-								<path className="ribs" d="M360 263V363" />
-								<path className="core" d="M360 263V363" />
-								<g transform="translate(360 263) rotate(90)">
+								<path className="shadow" d="M98 113V213" />
+								<path className="sheath" d="M98 113V213" />
+								<path className="ribs" d="M98 113V213" />
+								<path className="core" d="M98 113V213" />
+								<g transform="translate(98 113) rotate(90)">
 									<rect className="ferrule" x="-8" y="-5.5" width="13" height="11" rx="2.5" />
 									<rect className="collar" x="3" y="-4" width="5" height="8" rx="1.5" />
 								</g>
-								<g transform="translate(360 363) rotate(90)">
+								<g transform="translate(98 213) rotate(90)">
 									<rect className="ferrule" x="-8" y="-5.5" width="13" height="11" rx="2.5" />
 									<rect className="collar" x="3" y="-4" width="5" height="8" rx="1.5" />
 								</g>
-								<g className="waiting" transform="translate(360 283)">
+								<g className="waiting" transform="translate(98 133)">
 									<circle r="11" />
 									<text y="5">1</text>
 									<text className="age" x="-17" y="5" style={{ textAnchor: "end" }}>
@@ -130,18 +122,23 @@ export function Key({ open, onOpen }: { open: boolean; onOpen: (open: boolean) =
 									</text>
 								</g>
 							</g>
-							{NOTES.map((n) => (
-								<g key={n.text} className="leader">
-									<path d={n.line} />
-									<circle cx={X0 + n.x} cy={Y0 + n.y} r="2.5" />
-								</g>
-							))}
-						</svg>
-						{NOTES.map((n) => (
-							<p key={n.text} className="key-note" data-at={n.at} style={{ top: n.top }}>
-								{n.text}
-							</p>
+							</svg>
+						</div>
+						{PARTS.map((n, i) => (
+							<i key={n.text} className="key-dot" style={{ left: 8 + n.x * SCALE, top: 8 + n.y * SCALE }} aria-hidden="true">
+								{i + 1}
+							</i>
 						))}
+						<ol className="key-list">
+							{PARTS.map((n, i) => (
+								<li key={n.text}>
+									<i className="key-dot" aria-hidden="true">
+										{i + 1}
+									</i>
+									{n.text}
+								</li>
+							))}
+						</ol>
 					</div>
 				</div>
 			)}
