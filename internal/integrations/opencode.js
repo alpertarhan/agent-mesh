@@ -195,11 +195,12 @@ function connectSession(sessionID, directory, toast, initialIdle) {
 	// Switching away keeps the mesh session (and its queued mail); the next TUI that
 	// selects it resumes delivery.
 	return {
-		// One small write per server event; no timer, and it never touches delivery.
+		// One small write per server event; no timer, and it never touches delivery. Detached,
+		// like a hook report: an idle stretch is not a lost signal, and the session ends it.
 		event(e) {
 			const p = presenceOf(e);
 			const sid = e?.data?.sessionID ?? e?.data?.form?.sessionID;
-			if (p && ready && !closed && sid === sessionID) write({ op: "observe", progress: true, presence: p });
+			if (p && ready && !closed && sid === sessionID) write({ op: "observe", progress: p.state === "busy", detached: true, presence: p });
 		},
 		observe(info) {
 			const idle = info?.time?.idle;

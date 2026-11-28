@@ -77,7 +77,7 @@ func reportPresence(c *client, p *broker.Presence) {
 		return
 	}
 	c.nextID++
-	data, err := json.Marshal(broker.Request{ID: c.nextID, Op: "observe", Presence: p, Progress: true, Detached: true})
+	data, err := json.Marshal(broker.Request{ID: c.nextID, Op: "observe", Presence: p, Progress: p.State == "busy", Detached: true})
 	if err != nil {
 		return
 	}

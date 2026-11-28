@@ -166,6 +166,7 @@ function harness() {
   h.sockets[0].emit('close'); h.sendEvent(ev('session.execution.started'));
   assert.equal(obs().length, cases.length, 'presence written on a closed connection');
   h.close();
+  assert.ok(h.sockets[0].frames.filter(f => f.op === 'observe').every(f => f.detached === true), 'presence frames outlive the plugin socket');
   console.log('PASS: opencode presence from execution, tool, permission and form events');
 }
 
