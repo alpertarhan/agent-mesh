@@ -40,6 +40,7 @@ import {
 import {
 	kind,
 	stateOf,
+	unanswered,
 	type Kind,
 	type Selection,
 	type Session,
@@ -47,7 +48,7 @@ import {
 	type Traffic,
 } from "../model";
 import { AgentNode } from "./AgentNode";
-import { CableEdge } from "./CableEdge";
+import { CableEdge, cableLabel } from "./CableEdge";
 import { TraceEdge } from "./TraceEdge";
 import { usePulses, type Pulse } from "./usePulses";
 
@@ -67,6 +68,8 @@ export type CableData = Path & {
 	sleeve: SleeveAt | null;
 	/** Unanswered asks waiting at each end: [at a, at b]. */
 	waiting: [number, number];
+	/** When the oldest of them was sent (ms), per end; 0 for none. */
+	since: [number, number];
 };
 export type TraceData = Path & { tone: Tone };
 export type CableType = Edge<CableData, "cable">;
@@ -189,6 +192,14 @@ export function MeshBoard({ snapshot, inflow, links, flowing, selection, query, 
 	const arrivals = useArrivals(traffic);
 	const blips = useBlips(traffic);
 	const pending = useMemo(() => pendingAsks(traffic), [traffic]);
+	const oldest = useMemo(() => {
+		const out = new Map<string, number>();
+		for (const t of unanswered(traffic)) {
+			const k = t.from + "\u0000" + t.to;
+			out.set(k, Math.min(out.get(k) ?? Infinity, toMs(t.at)));
+		}
+		return out;
+	}, [traffic]);
 	// The newest labels rest on their cables for a while, then fade.
 	const resting = useMemo(
 		() =>
@@ -524,6 +535,7 @@ export function MeshBoard({ snapshot, inflow, links, flowing, selection, query, 
 					sourceHandle: "out",
 					targetHandle: "in",
 					selected: picked,
+					ariaLabel: cableLabel(c, names),
 					interactionWidth: 0,
 					// Drawn above the rest while a packet takes it or it is pointed at.
 					zIndex: pulses.some((p) => p.key === c.key) ? 2 : picked || hover?.type === "cable" && hover.key === c.key ? 1 : 0,
@@ -536,12 +548,13 @@ export function MeshBoard({ snapshot, inflow, links, flowing, selection, query, 
 						onPick: (id: string) => onSelect({ type: "message", id }),
 						sleeve: sleeves.get(c.key) ?? null,
 						waiting: [pending.get(c.b + "\u0000" + c.a) ?? 0, pending.get(c.a + "\u0000" + c.b) ?? 0],
+						since: [oldest.get(c.b + "\u0000" + c.a) ?? 0, oldest.get(c.a + "\u0000" + c.b) ?? 0],
 					},
 				},
 			];
 		});
 		return [...traces, ...cables];
-	}, [nodes, links, focus, q, dimmed, filter, selection, hover, pulses, onSelect, traffic, pending, resting, now, gliding, moving]);
+	}, [nodes, links, focus, q, dimmed, filter, selection, hover, pulses, onSelect, traffic, pending, oldest, resting, now, gliding, moving]);
 
 	const view = useMemo<AgentType[]>(
 		() =>
@@ -576,7 +589,7 @@ export function MeshBoard({ snapshot, inflow, links, flowing, selection, query, 
 	};
 
 	return (
-		<div ref={frame} className="board" data-zoom={far ? "far" : undefined}>
+		<div ref={frame} className="board" data-zoom={far ? "far" : undefined} data-gliding={gliding || undefined}>
 			<ReactFlow<AgentType, EdgeType>
 				nodes={view}
 				edges={edges}

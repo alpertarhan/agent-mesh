@@ -37,7 +37,7 @@ Dark only (`color-scheme: dark`). Tokens are CSS custom properties on `:root`.
 | `--danger` | #ff7a6b | Error state, offline dot |
 
 Fixed neutrals outside the tokens: housing aluminium #dfe4e6 to #97a4aa, display window #0a1318, cable sheath #1c242b,
-cable core #2b3942 (#a9bac3 when attended, in the signal colour while a packet takes it), ferrule #cdd5d8, board dots #244f68, form controls #0d2433 with #2b546c borders. A cable that carried a message in the last 60s (`data-live`) draws its core 2px wide in the signal colour.
+cable core #2b3942 (`--cable-busy` #6a8594 on a cable with 30 or more retained messages, linear from 2; #a9bac3 when attended, in the signal colour while a packet takes it), ferrule #cdd5d8, board dots #244f68, form controls #0d2433 with #2b546c borders. A cable that carried a message in the last 60s (`data-live`) draws its core 2px wide in the signal colour.
 Notice bar is amber on dark brown (#ffd98a on #3a2a0c).
 
 Signal colour is set per element through `--signal` (classes `.ask`, `.reply`, `.send`). Colour never stands alone: a kind
@@ -50,7 +50,7 @@ System stacks only; no external fonts or assets.
 - `--sans`: ui-sans-serif, system-ui, -apple-system, Segoe UI, Roboto, Helvetica Neue, Arial. Base 14px/1.45.
 - `--mono`: ui-monospace, SF Mono, JetBrains Mono, Menlo, Consolas. Used only for times (feed, thread rows, inspector) and ids.
 - `time` and `.count` use tabular numerals so columns hold still.
-- Sizes in use: 12.5-14px body and data, 16px agent name, 17px brand, 22px inspector and board-note headings (weight 600,
+- Sizes in use: 12.5-14px body and data, 14px housing state line (12px on screen at the Fit zoom), 16px agent name, 17px brand, 22px inspector and board-note headings (weight 600,
   tracking -0.02em), 24px for the queue count on a housing.
 
 ## Agent housing (`AgentNode`)
@@ -58,15 +58,16 @@ System stacks only; no external fonts or assets.
 A 196 x 78 px brushed-aluminium case, radius 12, with four screws drawn as a radial-gradient background. Inside:
 
 - **Display window** (left): near-black #0a1318, inset shadow. Holds the name (16px, one line, ellipsis) and one line of
-  harness, state and role. An LED before the state is lit in `--signal`: cyan by default, amber when `waiting`, red on
+  harness, state and role (the state is left out while it is "unknown"; the accessible name keeps it). An LED before the state is lit in `--signal`: cyan by default, amber when `waiting`, red on
   `error`; unlit when idle, unknown or offline. An offline agent's text drops to #6f858e.
 - **Queue** (right, 40px): the queued count in dark ink on the aluminium, labelled "queued". Empty is muted. The number
   re-keys on change and ticks in from above.
 - **Lamp** (7px): cyan while busy, its glow breathing; amber while waiting; red while error; dim steel while idle;
   unlit offline or unknown.
 - **Context fuse** (2px, along the bottom of the screen): the share of the context window in use (`agm observe`), amber
-  from 80%. **Task chip** (top right of the screen, 9px caps): "working" or "blocked", the self-declared task from
-  `agm task`; its summary is the tooltip.
+  from 80%. **Task chip** (top right of the screen, 9px caps): "blocked" only, the self-declared task from
+  `agm task`; work in progress is the agent's normal state and lives in the tooltip and the inspector. A blocked
+  agent prints what it waits for (`waiting_for`), else its summary, on one line under the state; the full text is the tooltip.
 - Tooltips name the command behind each value: state (`agm list`), queue (`agm inbox`), context (`agm observe`), task
   (`agm task`). The inspector's CLI row gives the read-only command for what it shows: `agm inspect`, `agm show`,
   `agm track`, `agm wait -reply-to`, `agm history -with`.
@@ -93,11 +94,11 @@ Layers, bottom to top, all the same path:
 5. **hit** path, transparent, 26px: the click target.
 6. **ferrule** at both ends: a #cdd5d8 metal sleeve (13 x 11, radius 2.5) and a dark collar, rotated to the cable's exit angle.
 
-Counts (asks, replies, sends) live in the inspector, not on the cable. A cable carries no arrowhead: direction is shown
+At rest the core is a little lighter the more messages are retained on the cable (the `--cable-busy` token: unchanged at 0-2, quiet but clearly lighter at 30 or more), never a signal colour; the focusable cable is named "Cable: A to B · 21 messages, newest 2 min ago · last was an ask" (accessible name and tooltip), which implies no direction or delivery. Housing labels riding a packet are not drawn while housings glide. Counts (asks, replies, sends) live in the inspector, not on the cable. A cable carries no arrowhead: direction is shown
 only by a pulse in flight, and a line is never a delivery claim.
 
 An unanswered ask waits at its receiver: a 16px amber ring just inside that jack, pulsing every 2.2 s, with the count
-when more than one is owed (`agm wait`). It closes when the reply comes back.
+when more than one is owed (`agm wait`) and, beside it, how long the oldest has waited ("48s", "4m", "1h 20m"; monospace, tabular). It closes when the reply comes back.
 
 Spawn lineage: for a pair joined by `agm spawn` that carries no cable yet, a faint dashed trace (#2f5569, 1.5px,
 dash 2 8) joins parent and child under the cables. It shows who started whom and keeps a quiet mesh reading as a
@@ -158,9 +159,11 @@ message of that kind. Hover wins over selection while the pointer is on an eleme
 Three presets, chosen top right and remembered. All are deterministic and depend only on ids, links and lineage, never
 on arrival order. Columns are 328px apart (NODE_W + 132) and rows 136px (NODE_H + 58): the board is a landscape.
 
-- **Flow** (default): the busiest agent sits in the centre column; its partners alternate left and right, sorted by
-  degree; agents reached through them go one column further out on that side. Each column is stacked and centred, its
-  agents ordered by the row of the agent that reached them. Agents with no traffic sit in rows of at most six below.
+- **Flow** (default): agents are listed breadth-first from the busiest, partners sorted by degree, and dealt into
+  columns from the middle out (middle, right, left, further right...). The column count is the one whose cluster, rows
+  below included, is closest to 4:1 wide, so 14 agents take 5 columns of at most 3 and 8 take 4 of 2. The busiest agent
+  sits in the middle of the middle column; later columns order their agents by the rows of their partners. Agents with no
+  traffic sit in rows of at most six below.
 - **Teams:** who started whom (`agm spawn`). Parents sit above the agents they spawned, children ordered by id, roots by
   subtree size. Agents with neither parent nor child on the board go to the rows block, ordered so that agents that
   talk to each other sit side by side.
@@ -180,13 +183,13 @@ on arrival order. Columns are 328px apart (NODE_W + 132) and rows 136px (NODE_H 
 ## Feed
 
 A panel under the board, 232px tall, collapsible, newest first. A row rises in (220 ms) when its pulse docks. Row columns: time (mono), route, kind with dot, preview
-(200 code points, one line), delivery state (replied, awaiting reply in amber, seen, unseen). The count reads "n" or
+(200 code points, one line), delivery state (replied in cyan, awaiting reply in amber, seen in quiet text, unseen as a muted en dash named "unseen"). The count reads "n" or
 "n of total" when filtered. Selecting a row selects the message everywhere. On narrow screens (<= 900px) it starts folded and
 drops the kind and state columns.
 
 ## Inspector
 
-A 356px right panel (a bottom sheet at 48% height on narrow screens), closed with the X or Escape. Three modes:
+A 356px right panel (a bottom sheet at 48% height on narrow screens), closed with the X or Escape; Escape returns focus to the selected feed row, or to the element that had focus before the inspector opened. Three modes:
 
 - **Message:** kind in signal colour, route, sent time, the full text (`pre-wrap`), delivery and reply facts, and the thread
   list. The full text is fetched when the message is selected; until then the preview shows. Attachments show as a count, never paths.

@@ -5,6 +5,7 @@ import {
 	kind,
 	stateOf,
 	thread,
+	unanswered,
 	type Session,
 	type Traffic,
 } from "../src/model.ts";
@@ -45,4 +46,9 @@ test("a session shows the harness state while it is reachable, else offline", ()
 	assert.equal(stateOf(s), "busy");
 	assert.equal(stateOf({ ...s, live: false, activity: "busy" }), "offline");
 	assert.equal(stateOf({ ...s, live: false, activity: undefined, connected: true }), "unknown");
+});
+test("unanswered lists asks no retained row answers", () => {
+	const ask = (id: string) => ({ ...row(id), expects_reply: true });
+	const rows = [ask("q1"), ask("q2"), row("r", "q1"), { ...row("x", "q9"), expects_reply: true }, row("s")];
+	assert.deepEqual(unanswered(rows).map((r) => r.id), ["q2"]);
 });

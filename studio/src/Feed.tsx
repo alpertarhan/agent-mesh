@@ -52,7 +52,13 @@ export function Feed({ rows, total, names, selected, fresh, open, empty, onToggl
 											</span>
 											<span className="preview">{m.preview || "No text"}</span>
 											<span className="state" data-wait={wait || undefined}>
-												{state(m)}
+												{state(m) === "unseen" ? (
+													<span role="img" aria-label="unseen">
+														–
+													</span>
+												) : (
+													state(m)
+												)}
 											</span>
 										</button>
 									</li>

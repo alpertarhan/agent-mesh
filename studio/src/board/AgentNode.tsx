@@ -1,6 +1,10 @@
 import { Handle, Position, type NodeProps } from "@xyflow/react";
-import { stateOf } from "../model";
+import { stateOf, type Session } from "../model";
 import type { AgentType } from "./MeshBoard";
+
+/** The whole self-declared task, for tooltips. */
+const blockedTitle = (t: NonNullable<Session["task"]>) =>
+	`${t.summary}${t.waiting_for ? ` — waiting for ${t.waiting_for}` : ""} (agm task)`;
 
 export function AgentNode({ data }: NodeProps<AgentType>) {
 	const s = data.session;
@@ -8,7 +12,10 @@ export function AgentNode({ data }: NodeProps<AgentType>) {
 	const state = stateOf(s);
 	const ctx = s.presence?.context;
 	const used = ctx && ctx.window > 0 ? Math.min(1, ctx.tokens / ctx.window) : null;
-	const task = s.task?.state === "working" || s.task?.state === "blocked" ? s.task.state : null;
+	// The state leads, so a long harness name never hides it. The line leaves out "unknown"; the accessible name still says it.
+	const line = [state === "unknown" ? "" : state, s.harness || "agent", s.role?.name ?? ""].filter(Boolean).join(" · ");
+	// Only a blocked task takes room on the housing; work in progress is the agent's normal state.
+	const blocked = s.task?.state === "blocked" ? s.task : null;
 	return (
 		<article
 			className="agent"
@@ -22,15 +29,17 @@ export function AgentNode({ data }: NodeProps<AgentType>) {
 				<h3>{name}</h3>
 				<p>
 					<i className="led" title={`${state} (agm list)`} />
-					<span>
-						{s.harness || "agent"} · {state}
-						{s.role?.name ? ` · ${s.role.name}` : ""}
-					</span>
+					<span>{line}</span>
 				</p>
-				{task ? (
-					<b className="task" data-state={task} title={`${s.task?.summary} (agm task)`}>
-						{task}
+				{blocked ? (
+					<b className="task" data-state="blocked" title={blockedTitle(blocked)}>
+						blocked
 					</b>
+				) : null}
+				{blocked ? (
+					<span className="blocked-for" title={blockedTitle(blocked)}>
+						{blocked.waiting_for || blocked.summary}
+					</span>
 				) : null}
 				{used !== null ? (
 					<i

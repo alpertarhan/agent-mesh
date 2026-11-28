@@ -1,7 +1,7 @@
 # Mesh Studio
 
 ## Platform
-Local web UI for Linux and macOS, opened on demand by `agm studio`. The CLI and daemon must work without a browser or Node runtime.
+web
 
 ## Job
 Watch a mesh of 8-20 coding agents exchange messages, live, without asking each agent. Studio is one screen: a board of
@@ -17,6 +17,7 @@ never impersonates, sends, binds, starts or wakes anything.
 - Visual direction: see DESIGN.md (pinned in chat, derived from `docs/assets/header.png`).
 - Asked after the first live look (2026-11-27): wiring that does not read as interleaved, layout presets, more life in
   messaging and smooth transitions, and a board that agrees with the agm commands.
+- Asked after the first critique (2026-11-28): an attention layer, a board that fills its width, readable cables, quieter row states, and focus returning to the row.
 
 ## Behaviour that is product truth
 - **Live, not polled.** The browser holds an event stream from the Studio host; the host watches the broker. There is no

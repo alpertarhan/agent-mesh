@@ -30,7 +30,7 @@ type Props = {
 	names: (id: string) => string;
 	load: (id: string) => Promise<Message | null>;
 	onPick: (id: string) => void;
-	onClose: () => void;
+	onClose: (byKey?: boolean) => void;
 };
 
 function List({ title, rows, names, current, onPick }: { title: string; rows: Row[]; names: Props["names"]; current?: string; onPick: Props["onPick"] }) {
@@ -69,7 +69,7 @@ export function Inspector({ selection, snapshot, links, names, load, onPick, onC
 	const id = selection.type === "message" ? selection.id : null;
 
 	useEffect(() => {
-		const onKey = (e: KeyboardEvent) => e.key === "Escape" && onClose();
+		const onKey = (e: KeyboardEvent) => e.key === "Escape" && onClose(true);
 		window.addEventListener("keydown", onKey);
 		return () => window.removeEventListener("keydown", onKey);
 	}, [onClose]);
@@ -177,7 +177,7 @@ export function Inspector({ selection, snapshot, links, names, load, onPick, onC
 		<aside className="inspector" aria-label="Details">
 			<div className="insp-head">
 				<span className="insp-kind">{label}</span>
-				<button type="button" className="icon-btn" aria-label="Close details" onClick={onClose}>
+				<button type="button" className="icon-btn" aria-label="Close details" onClick={() => onClose()}>
 					<IconClose />
 				</button>
 			</div>

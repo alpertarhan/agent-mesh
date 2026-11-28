@@ -1,12 +1,12 @@
 import { ReactFlowProvider } from "@xyflow/react";
 import { createRoot } from "react-dom/client";
-import { useCallback, useEffect, useMemo, useRef, useState, type ComponentProps, type ReactNode } from "react";
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ComponentProps, type ReactNode } from "react";
 import { MeshBoard } from "./board/MeshBoard";
 import { Feed } from "./Feed";
 import { IconPause, IconPlay, IconPower } from "./icons";
 import { Inspector } from "./Inspector";
 import { cables, type Cable } from "./layout";
-import { delivery, kind, type Kind, type Selection, type Snapshot, type Traffic } from "./model";
+import { delivery, kind, unanswered, type Kind, type Selection, type Snapshot, type Traffic } from "./model";
 import { useStudio } from "./useStudio";
 import "./style.css";
 
@@ -102,7 +102,21 @@ function App() {
 		const shown = new Set(snapshot.traffic.map((t) => t.id));
 		return live.traffic.filter((t) => !shown.has(t.id)).length;
 	}, [live, snapshot]);
-	const closeDetails = useCallback(() => select(null), []);
+	const awaiting = useMemo(() => unanswered(snapshot?.traffic ?? NO_TRAFFIC).length, [snapshot]);
+	// Escape returns focus to the selected feed row, else to what had it before the inspector opened.
+	const opener = useRef<Element | null>(null);
+	const open = !!selection;
+	useLayoutEffect(() => {
+		if (open) opener.current ??= document.activeElement;
+		else opener.current = null;
+	}, [open]);
+	const closeDetails = useCallback((byKey?: boolean) => {
+		if (byKey) {
+			const back = document.querySelector<HTMLElement>('.row[aria-pressed="true"]') ?? opener.current;
+			if (back instanceof HTMLElement && back.isConnected) back.focus();
+		}
+		select(null);
+	}, []);
 
 	if (studio.closed)
 		return (
@@ -180,8 +194,15 @@ function App() {
 				/>
 				<div className="seg" role="group" aria-label="Message kind">
 					{KINDS.map((k) => (
-						<button key={k} type="button" aria-pressed={filter === k} onClick={() => setFilter(k)}>
+						<button
+							key={k}
+							type="button"
+							aria-pressed={filter === k}
+							aria-label={k === "ask" && awaiting ? `Asks, ${awaiting} awaiting reply` : undefined}
+							onClick={() => setFilter(k)}
+						>
 							{k === "all" ? "All" : k === "ask" ? "Asks" : k === "reply" ? "Replies" : "Sends"}
+							{k === "ask" && awaiting > 0 && <span className="ask-count">{awaiting}</span>}
 						</button>
 					))}
 				</div>

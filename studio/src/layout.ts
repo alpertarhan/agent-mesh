@@ -102,6 +102,35 @@ const COL = NODE_W + 132;
 const ROW = NODE_H + 58;
 const GAP = ROW * 0.5 + 46; // between the graph and the rows block
 const cmp = (x: string, y: string) => (x < y ? -1 : x > y ? 1 : 0);
+/** Swap pairs of agents, the busiest staying put, until no swap shortens the cables. Ties break by name. */
+function settle(to: Map<string, Pt>, links: Pick<Cable, "a" | "b">[], fixed: string) {
+	const step = (p: Pt, q: Pt) => Math.abs(p.x - q.x) + Math.abs(p.y - q.y);
+	const length = () => {
+		let n = 0;
+		for (const { a, b } of links) if (to.has(a) && to.has(b)) n += step(to.get(a)!, to.get(b)!);
+		return n;
+	};
+	const ids = [...to.keys()].filter((id) => id !== fixed).sort(cmp);
+	for (let best = Infinity; best > 0; ) {
+		best = 0;
+		const now = length();
+		let pair: [string, string] | null = null;
+		for (let i = 0; i < ids.length; i++)
+			for (let j = i + 1; j < ids.length; j++) {
+				const p = to.get(ids[i]!)!,
+					q = to.get(ids[j]!)!;
+				to.set(ids[i]!, q), to.set(ids[j]!, p);
+				const gain = now - length();
+				to.set(ids[i]!, p), to.set(ids[j]!, q);
+				if (gain > best) (best = gain), (pair = [ids[i]!, ids[j]!]);
+			}
+		if (!pair) break;
+		const [u, v] = pair;
+		const pu = to.get(u)!,
+			pv = to.get(v)!;
+		to.set(u, pv), to.set(v, pu);
+	}
+}
 
 /** Centred rows of at most 6 starting at y = 0 (wide rather than tall: the board is a landscape). */
 function agents(ids: string[], top: number, out: Map<string, Pt>) {
@@ -148,6 +177,10 @@ function centreX(out: Map<string, Pt>) {
 	for (const p of out.values()) p.x -= m;
 }
 
+/** Width to height the cluster aims for: a landscape board with room above and below for labels. */
+const WIDE = 4;
+const slot = (s: number) => (s % 2 ? (s + 1) / 2 : -s / 2); // columns 0, 1, -1, 2, -2, ...
+
 function flow(sessions: LayoutSession[], links: Pick<Cable, "a" | "b">[], out: Map<string, Pt>) {
 	const adj = new Map<string, Set<string>>();
 	for (const { a, b } of links) {
@@ -157,11 +190,10 @@ function flow(sessions: LayoutSession[], links: Pick<Cable, "a" | "b">[], out: M
 		adj.get(a)!.add(b);
 		adj.get(b)!.add(a);
 	}
-	const deg = (id: string) => adj.get(id)!.size;
+	const deg = (id: string) => adj.get(id)?.size ?? 0;
 	const rank = (x: string, y: string) => deg(y) - deg(x) || cmp(x, y);
-	type N = { id: string; level: number; col: number; parent?: string };
 	const seen = new Set<string>();
-	const comps: N[][] = [];
+	const comps: string[][] = [];
 	for (const start of [...adj.keys()].sort(cmp)) {
 		if (seen.has(start)) continue;
 		// Flood first to find the component, then walk it from its busiest agent.
@@ -170,39 +202,61 @@ function flow(sessions: LayoutSession[], links: Pick<Cable, "a" | "b">[], out: M
 		for (let i = 0; i < members.length; i++)
 			for (const p of adj.get(members[i]!)!)
 				if (!seen.has(p)) (seen.add(p), members.push(p));
-		const root = members.sort(rank)[0]!;
-		const nodes: N[] = [{ id: root, level: 0, col: 0 }];
-		const byId = new Map([[root, nodes[0]!]]);
-		let n1 = 0;
-		for (let i = 0; i < nodes.length; i++) {
-			const cur = nodes[i]!;
-			for (const p of [...adj.get(cur.id)!].sort(rank)) {
-				if (byId.has(p)) continue;
-				const col = cur.level === 0 ? (n1++ % 2 ? 1 : -1) : cur.col + Math.sign(cur.col);
-				const n = { id: p, level: cur.level + 1, col, parent: cur.id };
-				byId.set(p, n);
-				nodes.push(n);
-			}
-		}
-		comps.push(nodes);
+		const order = [members.sort(rank)[0]!];
+		for (let i = 0; i < order.length; i++)
+			for (const p of [...adj.get(order[i]!)!].sort(rank))
+				if (!order.includes(p)) order.push(p);
+		comps.push(order);
 	}
-	comps.sort((x, y) => y.length - x.length || cmp(x[0]!.id, y[0]!.id));
+	comps.sort((x, y) => y.length - x.length || cmp(x[0]!, y[0]!));
+	// Partners come right after the agent that reached them, so they land in the same or the next column.
 	const all = comps.flat();
-	const y = new Map<string, number>();
-	const depth = Math.max(0, ...all.map((n) => n.level));
-	for (let lv = 0; lv <= depth; lv++) {
-		const cols = new Map<number, N[]>();
-		for (const n of all) if (n.level === lv) (cols.get(n.col) ?? cols.set(n.col, []).get(n.col)!).push(n);
-		for (const list of cols.values()) {
-			// Roots keep their component order; deeper nodes follow their parent's row.
-			if (lv) list.sort((p, q) => y.get(p.parent!)! - y.get(q.parent!)! || rank(p.id, q.id));
-			list.forEach((n, i) => y.set(n.id, (i - (list.length - 1) / 2) * ROW));
+	const idle = sessions.map((s) => s.id).filter((id) => !adj.has(id)).sort(cmp);
+	/** Fill columns from the middle out, rows per column, so the cluster is cols wide. */
+	const place = (cols: number, to: Map<string, Pt>) => {
+		const per = Math.ceil(all.length / cols);
+		// Agents with no traffic take the free cells of the grid first; the rest go below.
+		const fill = Math.max(0, Math.min(idle.length, cols * per - all.length));
+		const grid = [...all, ...idle.slice(0, fill)];
+		const y = new Map<string, number>();
+		for (let s = 0; s * per < grid.length; s++) {
+			const list = grid.slice(s * per, (s + 1) * per);
+			let rows: string[];
+			if (s === 0) {
+				// The busiest agent takes the middle of the middle column.
+				rows = [];
+				list.forEach((id, i) => (i % 2 ? rows.unshift(id) : rows.push(id)));
+			} else {
+				const near = (id: string) => {
+					const ys = [...(adj.get(id) ?? [])].map((p) => y.get(p)).filter((v) => v !== undefined);
+					return ys.length ? mean(ys) : 0;
+				};
+				rows = [...list].sort((p, q) => near(p) - near(q) || rank(p, q));
+			}
+			rows.forEach((id, i) => {
+				// A short column keeps to the grid of full ones, so the cluster has `per` rows.
+				y.set(id, (i + Math.floor((per - rows.length) / 2) - (per - 1) / 2) * ROW);
+				to.set(id, { x: slot(s) * COL, y: y.get(id)! });
+			});
 		}
+		if (all.length) settle(to, links, all[0]!);
+		centreX(to);
+		agents(idle.slice(fill), below(to), to);
+	};
+	// The column count that makes the cluster's width to height closest to the board's.
+	let best: Map<string, Pt> | null = null;
+	let gap = Infinity;
+	for (let cols = 1; cols <= Math.max(1, all.length); cols++) {
+		const to = new Map<string, Pt>();
+		place(cols, to);
+		const xs = [...to.values()].map((p) => p.x);
+		const ys = [...to.values()].map((p) => p.y);
+		const w = Math.max(...xs) - Math.min(...xs) + NODE_W;
+		const h = Math.max(...ys) - Math.min(...ys) + NODE_H;
+		const off = Math.abs(Math.log(w / h / WIDE));
+		if (off < gap) (gap = off, (best = to));
 	}
-	for (const n of all) out.set(n.id, { x: n.col * COL, y: y.get(n.id)! });
-	centreX(out);
-	const idle = sessions.map((s) => s.id).filter((id) => !out.has(id)).sort(cmp);
-	agents(idle, below(out), out);
+	for (const [id, p] of best ?? []) out.set(id, p);
 }
 
 function teams(sessions: LayoutSession[], links: Pick<Cable, "a" | "b">[], out: Map<string, Pt>) {

@@ -13,6 +13,7 @@
 	--reply: #4fdcec;
 	--send: #cfe9ff;
 	--danger: #ff7a6b;
+	--cable-busy: #6a8594;
 	--sans: ui-sans-serif, system-ui, -apple-system, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif;
 	--mono: ui-monospace, "SF Mono", "JetBrains Mono", Menlo, Consolas, "Liberation Mono", monospace;
 	--ease-out: cubic-bezier(0.16, 1, 0.3, 1);
@@ -440,12 +441,13 @@ input {
 	overflow: hidden;
 	text-overflow: ellipsis;
 }
+/* 14px keeps the housing state line at 12px on screen at the Fit zoom (about 0.86 with 14 agents). */
 .screen p {
 	display: flex;
 	align-items: center;
 	gap: 6px;
 	margin-top: 5px;
-	font-size: 12.5px;
+	font-size: 14px;
 	line-height: 1.2;
 	color: #a9bdc5;
 	white-space: nowrap;
@@ -809,6 +811,9 @@ input {
 .row .state[data-wait] {
 	color: var(--ask);
 }
+.row .state [aria-label="unseen"] {
+	color: #8fa6af;
+}
 .row.fresh {
 	animation: land 3.5s ease-out;
 }
@@ -1048,7 +1053,8 @@ input {
 
 /* A cable is dark until a packet takes it; then it cools. */
 .cable .core {
-	stroke: #2b3942;
+	/* Lighter with the messages retained on the cable: --busy runs 0 at 2 messages to 1 at 30. */
+	stroke: color-mix(in srgb, var(--cable-busy) calc(var(--busy, 0) * 100%), #2b3942);
 	transition:
 		stroke 0.5s,
 		stroke-width 0.5s;
@@ -1241,6 +1247,45 @@ input {
 }
 .screen:has(.task) h3 {
 	padding-right: 64px;
+}
+/* What a blocked agent says it waits for: its task, then what it waits on. */
+.blocked-for {
+	display: block;
+	margin-top: 3px;
+	color: var(--ask);
+	font-size: 14px;
+	line-height: 1.2;
+	white-space: nowrap;
+	overflow: hidden;
+	text-overflow: ellipsis;
+}
+.screen:has(.blocked-for) {
+	padding-top: 6px;
+}
+.screen:has(.blocked-for) p {
+	margin-top: 3px;
+}
+/* How long an unanswered ask has waited, beside its ring. */
+.cable .waiting .age {
+	font: 600 12px var(--mono);
+	font-variant-numeric: tabular-nums;
+	paint-order: stroke;
+	stroke: #0c2230;
+	stroke-width: 3px;
+	stroke-linejoin: round;
+}
+/* Labels riding a packet wait while housings glide. */
+.board[data-gliding] .ride {
+	display: none;
+}
+.ask-count {
+	margin-left: 6px;
+	padding: 0 5px;
+	border-radius: 999px;
+	background: var(--ask);
+	color: #1d1400;
+	font-size: 12px;
+	font-variant-numeric: tabular-nums;
 }
 /* A message reaches the feed only when its pulse docks: the row arrives with it. */
 .row {

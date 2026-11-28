@@ -1,6 +1,6 @@
 import { EdgeLabelRenderer, type EdgeProps } from "@xyflow/react";
 import { useEffect, useLayoutEffect, useRef, useState, type CSSProperties } from "react";
-import type { Pt } from "../layout";
+import { toMs, type Cable, type Pt } from "../layout";
 import { clock, kind, type Kind } from "../model";
 import { TRAVEL_MS } from "../useStudio";
 import type { CableData, CableType } from "./MeshBoard";
@@ -25,7 +25,23 @@ const FALLBACK: CableData = {
 	onPick: () => {},
 	sleeve: null,
 	waiting: [0, 0],
+	since: [0, 0],
 };
+
+/** "48s", "4m", "1h 20m": how long an ask has waited. */
+export function waited(ms: number): string {
+	const s = Math.max(0, Math.floor(ms / 1000));
+	if (s < 60) return `${s}s`;
+	const m = Math.floor(s / 60);
+	return m < 60 ? `${m}m` : `${Math.floor(m / 60)}h ${m % 60}m`;
+}
+/** The cable's name for screen readers and tooltips: its pair, its message count and its newest message. */
+export function cableLabel(c: Cable, names: Record<string, string>): string {
+	const n = c.asks + c.replies + c.sends;
+	const ago = Math.max(0, Date.now() - toMs(c.recent[0]!.at));
+	const when = ago < 60000 ? `${Math.floor(ago / 1000)} s` : ago < 3600000 ? `${Math.floor(ago / 60000)} min` : `${Math.floor(ago / 3600000)} h`;
+	return `Cable: ${names[c.a]} to ${names[c.b]} · ${n} message${n === 1 ? "" : "s"}, newest ${when} ago · last was ${/^[aeiou]/.test(kind(c.recent[0]!)) ? "an" : "a"} ${kind(c.recent[0]!)}`;
+}
 /** Where the path starts and ends, and where an unanswered ask waits at each end. */
 type Geometry = { len: number; a: Pt; b: Pt; wait: [Pt, Pt] | null };
 const at = (el: SVGPathElement, dist: number): Pt => {
@@ -34,7 +50,7 @@ const at = (el: SVGPathElement, dist: number): Pt => {
 };
 
 export function CableEdge({ data, selected }: EdgeProps<CableType>) {
-	const { d, exits, vertical, cable, pulses, names, tone, onPick, sleeve, waiting } = data ?? FALLBACK;
+	const { d, exits, vertical, cable, pulses, names, tone, onPick, sleeve, waiting, since } = data ?? FALLBACK;
 	const last = cable.recent[0]!;
 	const stamp = typeof last.at === "string" ? last.at : "";
 	const latest = kind(last);
@@ -51,6 +67,16 @@ export function CableEdge({ data, selected }: EdgeProps<CableType>) {
 			head.at + TRAVEL_MS + COOL_MS - performance.now(),
 		);
 	}, [head]);
+
+	// Ages of waiting asks move on their own clock; nothing else about the cable does.
+	const owed = waiting[0] > 0 || waiting[1] > 0;
+	const [wall, setWall] = useState(Date.now);
+	useEffect(() => {
+		if (!owed) return;
+		setWall(Date.now());
+		const id = setInterval(() => setWall(Date.now()), 5000);
+		return () => clearInterval(id);
+	}, [owed]);
 
 	const path = useRef<SVGPathElement>(null);
 	const [geo, setGeo] = useState<Geometry | null>(null);
@@ -133,6 +159,7 @@ export function CableEdge({ data, selected }: EdgeProps<CableType>) {
 		<>
 			<g
 				className={`cable ${tone}${selected ? " selected" : ""}`}
+				style={{ ["--busy"]: Math.min(1, Math.max(0, (cable.asks + cable.replies + cable.sends - 2) / 28)) } as CSSProperties}
 				data-kind={cool?.kind ?? latest}
 				data-lit={cool ? "" : undefined}
 			>
@@ -160,7 +187,9 @@ export function CableEdge({ data, selected }: EdgeProps<CableType>) {
 						<circle className="pip" r="4.5" />
 					</g>
 				))}
-				<path ref={path} className="hit" d={d} />
+				<path ref={path} className="hit" d={d}>
+					<title>{cableLabel(cable, names)}</title>
+				</path>
 				<g transform={`translate(${a.x} ${a.y}) rotate(${exits[0]})`}>{ferrule}</g>
 				<g transform={`translate(${b.x} ${b.y}) rotate(${exits[1]})`}>{ferrule}</g>
 				{pulses.filter((p) => !p.ghost).map((p) => (
@@ -173,8 +202,9 @@ export function CableEdge({ data, selected }: EdgeProps<CableType>) {
 						r="9"
 					/>
 				))}
-				{geo?.wait?.map((spot, end) =>
-					waiting[end] > 0 ? (
+				{geo?.wait?.map((spot, end) => {
+					const jack = end ? b : a;
+					return waiting[end] > 0 ? (
 						<g key={end} className="waiting" transform={`translate(${spot.x} ${spot.y})`}>
 							<title>
 {`${waiting[end]} unanswered ${waiting[end] === 1 ? "ask" : "asks"} at ${names[end ? cable.a : cable.b]}`}
@@ -182,9 +212,19 @@ export function CableEdge({ data, selected }: EdgeProps<CableType>) {
 							<circle r="8" />
 							<circle className="pulse" r="8" />
 							<text y="3.5">{waiting[end]}</text>
+							{since[end] > 0 && (
+								<text
+									className="age"
+									x={vertical ? 13 : spot.x >= jack.x ? -4 : 4}
+									y={vertical ? 4 : -13}
+									style={{ textAnchor: vertical || spot.x >= jack.x ? "start" : "end" }}
+								>
+									{waited(wall - since[end])}
+								</text>
+							)}
 						</g>
-					) : null,
-				)}
+					) : null;
+				})}
 			</g>
 			<EdgeLabelRenderer>
 				{/* The sleeve: the newest message, strapped to its cable while it is fresh or in focus. */}

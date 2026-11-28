@@ -93,29 +93,69 @@ test("no two housings overlap, in every preset", () => {
 	}
 });
 
-test("flow: the busiest agent is in the middle with partners on both sides", () => {
+test("flow: the busiest agent is in the middle with partners beside it", () => {
 	const p = arrange(sessions, links);
 	const hub = p.get("hub")!;
-	assert.ok(p.get("a")!.x < hub.x);
-	assert.ok(p.get("b")!.x > hub.x);
-	assert.ok(p.get("c")!.x < hub.x);
+	const col = (id: string) => Math.round((p.get(id)!.x - hub.x) / (NODE_W + 132));
+	for (const id of ["a", "b", "c"]) assert.ok(Math.abs(col(id)) <= 2, id);
 });
 
-test("flow: a level-2 agent sits one column beyond its parent", () => {
-	const p = arrange(sessions, links);
-	assert.equal(p.get("d")!.x, p.get("a")!.x - (NODE_W + 132));
+/** Columns and rows a cluster of n linked agents takes. */
+function shape(n: number, mesh: boolean) {
+	const ss = Array.from({ length: n }, (_, i) => ({ id: "n" + String(i).padStart(2, "0") }));
+	const ls = ss.slice(1).map((s, i) => link(s.id, ss[mesh ? i : 0]!.id));
+	const pts = [...arrange(ss, ls).values()];
+	return {
+		cols: new Set(pts.map((q) => q.x)).size,
+		rows: Math.max(...[...new Set(pts.map((q) => q.x))].map((x) => pts.filter((q) => q.x === x).length)),
+		pts,
+	};
+}
+
+test("flow: 14 agents take at least 4 columns and at most 3 rows, 8 take at most 2 rows", () => {
+	for (const mesh of [false, true]) {
+		const big = shape(14, mesh);
+		assert.ok(big.cols >= 4 && big.rows <= 3, `14: ${big.cols} x ${big.rows}`);
+		const small = shape(8, mesh);
+		assert.ok(small.rows <= 2, `8: ${small.cols} x ${small.rows}`);
+		for (const { pts } of [big, small])
+			for (let i = 0; i < pts.length; i++)
+				for (let j = i + 1; j < pts.length; j++)
+					assert.ok(
+						Math.abs(pts[i]!.x - pts[j]!.x) >= NODE_W || Math.abs(pts[i]!.y - pts[j]!.y) >= NODE_H,
+					);
+	}
 });
 
-test("flow: unlinked agents sit below in rows of at most 6", () => {
-	const idle = Array.from({ length: 9 }, (_, i) => "z" + i);
+test("flow: agents that only talk to each other sit beside each other, and no swap shortens the cables", () => {
+	const ss = [{ id: "hub" }, { id: "p1" }, { id: "p2" }, { id: "x" }, { id: "y" }, { id: "idle" }, { id: "z" }];
+	const ls = [link("hub", "p1"), link("hub", "p2"), link("x", "y")];
+	const p = arrange(ss, ls);
+	const d = (q: Map<string, Pt>, u: string, v: string) =>
+		Math.abs(q.get(u)!.x - q.get(v)!.x) + Math.abs(q.get(u)!.y - q.get(v)!.y);
+	assert.ok(d(p, "x", "y") <= NODE_W + 132 + NODE_H + 58, "the pair that only talks to each other is split");
+	const now = ls.reduce((n, { a, b }) => n + d(p, a, b), 0);
+	for (let i = 0; i < ss.length; i++)
+		for (let j = i + 1; j < ss.length; j++) {
+			const q = new Map(p);
+			q.set(ss[i]!.id, p.get(ss[j]!.id)!), q.set(ss[j]!.id, p.get(ss[i]!.id)!);
+			assert.ok(ls.reduce((n, { a, b }) => n + d(q, a, b), 0) >= now, "a swap would shorten the cables");
+		}
+});
+
+test("flow: unlinked agents fill free grid cells, the rest sit below in rows of at most 6", () => {
+	const idle = Array.from({ length: 12 }, (_, i) => "z" + i);
 	const p = arrange([...sessions, ...ids(...idle)], links);
 	const lowest = Math.max(...["hub", "a", "b", "c", "d"].map((id) => p.get(id)!.y));
-	assert.ok(p.get("e")!.y > lowest && p.get("f")!.y > lowest);
-	for (const id of idle) assert.ok(p.get(id)!.y > lowest + NODE_H, id);
+	const below = [...idle, "e", "f"].filter((id) => p.get(id)!.y > lowest + NODE_H);
+	assert.ok(below.length >= 1);
 	const rows = new Map<number, number>();
-	for (const id of idle) rows.set(p.get(id)!.y, (rows.get(p.get(id)!.y) ?? 0) + 1);
-	assert.ok(rows.size >= 2);
+	for (const id of below) rows.set(p.get(id)!.y, (rows.get(p.get(id)!.y) ?? 0) + 1);
 	assert.ok([...rows.values()].every((n) => n <= 6));
+	// A mesh with one agent short of a full grid gives that agent the free cell.
+	const r = [...arrange([...Array.from({ length: 13 }, (_, i) => ({ id: "m" + String(i).padStart(2, "0") })), { id: "lone" }],
+		Array.from({ length: 12 }, (_, i) => link("m" + String(i + 1).padStart(2, "0"), "m00"))).values()];
+	assert.ok(new Set(r.map((pt) => pt.x)).size >= 4 && Math.max(...[...new Set(r.map((pt) => pt.x))].map((x) => r.filter((pt) => pt.x === x).length)) <= 3);
 });
 
 test("teams: a child sits below its parent, a lonely agent in the block", () => {

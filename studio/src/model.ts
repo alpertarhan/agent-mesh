@@ -11,7 +11,7 @@ export type Session = {
 	queued: number;
 	activity?: string;
 	presence?: { model?: string; provider?: string; context?: { tokens: number; window: number } };
-	task?: { summary: string; state?: string };
+	task?: { summary: string; state?: string; waiting_for?: string };
 	role?: Role;
 };
 export type Kind = "ask" | "reply" | "send";
@@ -87,6 +87,12 @@ export function delivery(
 	if (rows.some((r) => r.reply_to === m.id)) return "replied";
 	if (kind(m) === "ask") return "awaiting reply";
 	return m.seen_at ? "seen" : "unseen";
+}
+
+/** Asks no retained row answers (some row with reply_to equal to its id). */
+export function unanswered(rows: Traffic[]): Traffic[] {
+	const answered = new Set(rows.map((r) => r.reply_to));
+	return rows.filter((r) => kind(r) === "ask" && !answered.has(r.id));
 }
 
 export type Selection =
