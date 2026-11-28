@@ -1,11 +1,12 @@
 
 
-export type AgentType = Node<{ session: Session; dim: boolean; flag: boolean; blip: boolean; float: boolean; about: string }, "agent">;
-export type PlateType = Node<{ label: string; count: number }, "plate">;
-type BoardNode = AgentType | PlateType;
+export type AgentType = Node<{ session: Session; dim: boolean; flag: boolean; point: boolean; blip: boolean; float: boolean; about: string }, "agent">;
+/** A rack of the Harness layout and what its housings report. */
+export type RackType = Node<{ rack: Rack; busy: number; waiting: number; quiet: number; dim: boolean }, "rack" | "plate">;
+type BoardNode = AgentType | RackType;
 export type Tone = "" | "hot" | "dim";
 /** A cable or trace as drawn: its path and where the ferrules point. */
-export type Path = { d: string; exits: [number, number]; vertical: boolean };
+export type Path = { d: string; curve: Curve; exits: [number, number]; vertical: boolean };
 import {
 	Background,
 	BackgroundVariant,
@@ -28,18 +29,23 @@ import {
 	along,
 	curve,
 	exits,
+	glideEase,
+	glidePlan,
 	harnessPlates,
 	pairKey,
 	pathD,
 	pendingAsks,
 	placeSleeve,
 	pointAt,
+	rackRoute,
 	route,
+	seats,
 	toMs,
 	type Cable,
 	type Curve,
 	type Preset,
 	type Pt,
+	type Rack,
 	type Rect,
 	type Sleeve,
 } from "../layout";
@@ -58,11 +64,11 @@ import {
 import { AgentNode, descId } from "./AgentNode";
 import { CableEdge, cableLabel } from "./CableEdge";
 import { Key } from "./Key";
-import { Plate } from "./Plate";
+import { RackFrame, RackPlate } from "./Rack";
 import { TraceEdge } from "./TraceEdge";
 import { usePulses, type Pulse } from "./usePulses";
 
-const nodeTypes = { agent: AgentNode, plate: Plate };
+const nodeTypes = { agent: AgentNode, rack: RackFrame, plate: RackPlate };
 const edgeTypes = { cable: CableEdge, trace: TraceEdge };
 const count = (c: Cable, k: Kind) =>
 	k === "ask" ? c.asks : k === "reply" ? c.replies : c.sends;
@@ -83,7 +89,7 @@ export type CableData = Path & {
 	/** The plug at each end sits withdrawn: that housing is known by its mailbox only. */
 	out: [boolean, boolean];
 };
-export type TraceData = Path & { tone: Tone };
+export type TraceData = Omit<Path, "curve"> & { tone: Tone };
 export type CableType = Edge<CableData, "cable">;
 export type TraceType = Edge<TraceData, "trace">;
 export type EdgeType = CableType | TraceType;
@@ -108,6 +114,8 @@ const FADE_MS = 320;
 const SLEEVE_H = 28;
 /** Fit never zooms out below this: a bigger cluster is centred and the board pans. */
 const MIN_FIT = 0.86;
+/** What the tray covers on the right of the free rectangle when it opens: its width and the 12px beside it. */
+const TRAY_W = 360 + 12;
 const read = (key: string): unknown => {
 	try {
 		return JSON.parse(localStorage.getItem(key) ?? "null");
@@ -194,12 +202,14 @@ type Props = {
 	need: Set<string>;
 	/** Only those housings stay lit, with an amber rim. */
 	needOnly: boolean;
+	/** The message whose feed row is pointed at or focused: its cable and both housings light, steadily. */
+	pointed: Traffic | null;
 	/** The tape's height: the free rectangle changes with it and the board refits. */
 	tape: string;
 	onSelect: (s: Selection) => void;
 };
 
-export function MeshBoard({ snapshot, inflow, links, flowing, selection, query, filter, harness, need, needOnly, tape, onSelect }: Props) {
+export function MeshBoard({ snapshot, inflow, links, flowing, selection, query, filter, harness, need, needOnly, pointed, tape, onSelect }: Props) {
 	const rf = useReactFlow();
 	const [nodes, setNodes, onNodesChange] = useNodesState<AgentType>([]);
 	const [hover, setHover] = useState<Hover>(null);
@@ -257,53 +267,32 @@ export function MeshBoard({ snapshot, inflow, links, flowing, selection, query, 
 	const glide = (to: Map<string, Pt>, ms = GLIDE_MS) => {
 		const mine = ++anim.current;
 		const from = new Map(latest.current.map((n) => [n.id, n.position] as const));
-		const movers = new Map<string, { p: Pt; c: Pt; q: Pt }>();
-		const middle = { x: 0, y: 0 };
-		for (const [id, q] of to) {
-			const p = from.get(id);
-			if (!p || (p.x === q.x && p.y === q.y)) continue;
-			movers.set(id, { p, q, c: { x: (p.x + q.x) / 2, y: (p.y + q.y) / 2 } });
-			middle.x += p.x / to.size;
-			middle.y += p.y / to.size;
-		}
-		if (!movers.size) {
+		const going = new Set([...to].filter(([id, q]) => from.has(id) && (from.get(id)!.x !== q.x || from.get(id)!.y !== q.y)).map(([id]) => id));
+		if (!going.size) {
 			setGliding(false);
 			return;
 		}
-		// A housing swings around the middle of the move instead of cutting through it.
-		for (const m of movers.values()) {
-			const dx = m.q.x - m.p.x,
-				dy = m.q.y - m.p.y,
-				len = Math.hypot(dx, dy) || 1;
-			let nx = -dy / len,
-				ny = dx / len;
-			if (nx * (m.c.x - middle.x) + ny * (m.c.y - middle.y) < 0) (nx = -nx), (ny = -ny);
-			m.c = { x: m.c.x + nx * len * 0.28, y: m.c.y + ny * len * 0.28 };
+		const put = (at: Map<string, Pt>) =>
+			setNodes((ns) =>
+				ns.map((n) => {
+					// A housing under the pointer is the user's to move.
+					const q = going.has(n.id) && !n.dragging ? at.get(n.id) : undefined;
+					return q ? { ...n, position: q } : n;
+				}),
+			);
+		if (matchMedia("(prefers-reduced-motion: reduce)").matches) {
+			put(to);
+			setGliding(false);
+			return;
 		}
-		const calm = matchMedia("(prefers-reduced-motion: reduce)").matches;
+		// Each housing has its own lane and start (glidePlan), so they do not pile up in the middle.
+		const plan = glidePlan(from, to);
 		setGliding(true);
 		const start = performance.now();
 		const step = () => {
 			if (anim.current !== mine) return; // a newer layout took over
-			const t = calm ? 1 : Math.min(1, (performance.now() - start) / ms);
-			// In and out: a reflow starts gently instead of collapsing in its first frames.
-			const e = t < 0.5 ? 8 * t * t * t * t : 1 - Math.pow(-2 * t + 2, 4) / 2,
-				u = 1 - e;
-			setNodes((ns) =>
-				ns.map((n) => {
-					// A housing under the pointer is the user's to move.
-					const m = movers.get(n.id);
-					return m && !n.dragging
-						? {
-								...n,
-								position: {
-									x: u * u * m.p.x + 2 * u * e * m.c.x + e * e * m.q.x,
-									y: u * u * m.p.y + 2 * u * e * m.c.y + e * e * m.q.y,
-								},
-							}
-						: n;
-				}),
-			);
+			const t = Math.min(1, (performance.now() - start) / ms);
+			put(plan(t));
 			if (t < 1) requestAnimationFrame(step);
 			else setGliding(false);
 		};
@@ -320,21 +309,21 @@ export function MeshBoard({ snapshot, inflow, links, flowing, selection, query, 
 		return box && f ? { x: f.left - box.left, y: f.top - box.top, w: f.width, h: f.height } : null;
 	};
 	const touched = useRef(false);
-	const platesFor = useRef<undefined | ((at: (id: string) => Pt | undefined) => ReturnType<typeof harnessPlates>)>(undefined);
+	const racksNow = useRef<Rack[]>([]);
 	const fit = (duration = 0, list: { id: string; position: Pt }[] = latest.current) => {
 		const area = freeRect();
 		if (!area || !list.length) return;
-		// The plates over the Harness columns are board content too.
-		const at = new Map(list.map((n) => [n.id, n.position] as const));
-		list = [...list, ...(platesFor.current?.((id) => at.get(id)) ?? []).map((p) => ({ id: "", position: p.slot }))];
+		// The racks of the Harness layout are board content too.
+		const boxes: Rect[] = [
+			...list.map((n) => ({ x: n.position.x, y: n.position.y, w: NODE_W, h: NODE_H })),
+			...racksNow.current.map((r) => ({ x: r.slot.x, y: r.slot.y, w: r.w, h: r.h })),
+		];
 		if (matchMedia("(prefers-reduced-motion: reduce)").matches) duration = 0;
 		touched.current = false;
-		const xs = list.map((n) => n.position.x),
-			ys = list.map((n) => n.position.y);
-		const minX = Math.min(...xs),
-			minY = Math.min(...ys),
-			w = Math.max(...xs) + NODE_W - minX,
-			h = Math.max(...ys) + NODE_H - minY;
+		const minX = Math.min(...boxes.map((b) => b.x)),
+			minY = Math.min(...boxes.map((b) => b.y)),
+			w = Math.max(...boxes.map((b) => b.x + b.w)) - minX,
+			h = Math.max(...boxes.map((b) => b.y + b.h)) - minY;
 		// The cluster fills the free rectangle; below MIN_FIT it stays that size, centred, and the board pans.
 		const zoom = Math.max(MIN_FIT, Math.min(1.25, area.w / w, area.h / h));
 		void rf.setViewport(
@@ -370,14 +359,66 @@ export function MeshBoard({ snapshot, inflow, links, flowing, selection, query, 
 		// eslint-disable-next-line react-hooks/exhaustive-deps
 	}, [tape]);
 
-	platesFor.current = (at) => (preset === "harness" && sessions ? harnessPlates(sessions, links, at) : []);
-	// Plates follow the top housing of their column. Cables treat them as housings, so none runs through one.
-	const plates = useMemo(
-		() => (preset === "harness" && sessions ? harnessPlates(sessions, links, (id) => nodes.find((n) => n.id === id)?.position) : []),
-		[preset, sessions, links, nodes],
-	);
+	/**
+	 * The camera follows the user's choice: housings the user picked come whole into the free rectangle, less the strip
+	 * the tray covers when it opens, at the current zoom (never below MIN_FIT). Already whole and in view: nothing moves.
+	 */
+	const reveal = (list: string[], tray: boolean) => {
+		const area = freeRect();
+		const spots = list.map((id) => latest.current.find((n) => n.id === id)?.position).filter((p): p is Pt => !!p);
+		if (!area || !spots.length) return;
+		const vp = rf.getViewport();
+		const zoom = Math.max(vp.zoom, MIN_FIT);
+		const strip = tray && !matchMedia("(max-width: 900px)").matches ? TRAY_W : 0;
+		const view = { x: area.x, y: area.y, w: area.w - strip, h: area.h };
+		let box = {
+			x: Math.min(...spots.map((p) => p.x)),
+			y: Math.min(...spots.map((p) => p.y)),
+			w: Math.max(...spots.map((p) => p.x)) + NODE_W - Math.min(...spots.map((p) => p.x)),
+			h: Math.max(...spots.map((p) => p.y)) + NODE_H - Math.min(...spots.map((p) => p.y)),
+		};
+		// Too many to show together: the first one.
+		if (box.w * zoom > view.w || box.h * zoom > view.h) box = { x: spots[0]!.x, y: spots[0]!.y, w: NODE_W, h: NODE_H };
+		// A change of zoom keeps the middle of the housings where it is on screen.
+		let x = vp.x + (box.x + box.w / 2) * (vp.zoom - zoom);
+		let y = vp.y + (box.y + box.h / 2) * (vp.zoom - zoom);
+		const left = x + box.x * zoom,
+			right = x + (box.x + box.w) * zoom,
+			top = y + box.y * zoom,
+			bottom = y + (box.y + box.h) * zoom;
+		if (left < view.x) x += view.x - left;
+		else if (right > view.x + view.w) x -= right - (view.x + view.w);
+		if (top < view.y) y += view.y - top;
+		else if (bottom > view.y + view.h) y -= bottom - (view.y + view.h);
+		if (zoom === vp.zoom && Math.abs(x - vp.x) < 0.5 && Math.abs(y - vp.y) < 0.5) return;
+		const calm = matchMedia("(prefers-reduced-motion: reduce)").matches;
+		void rf.setViewport({ x, y, zoom }, { duration: calm ? 0 : GLIDE_MS, ease: glideEase });
+	};
+	const followed = useRef("");
+	useEffect(() => {
+		const key = selection && selection.type !== "cable" ? selection.type + selection.id : "";
+		if (key === followed.current) return;
+		followed.current = key;
+		if (!selection || selection.type === "cable") return;
+		const m = selection.type === "message" ? traffic.find((t) => t.id === selection.id) : undefined;
+		reveal(selection.type === "agent" ? [selection.id] : m ? [m.from, m.to] : [], true);
+		// eslint-disable-next-line react-hooks/exhaustive-deps
+	}, [selection]);
+	// The need-you view brings the agents that need someone into sight.
+	useEffect(() => {
+		if (needOnly) reveal([...need], false);
+		// eslint-disable-next-line react-hooks/exhaustive-deps
+	}, [needOnly]);
 	const ids = sessions?.map((s) => s.id).sort().join("\u0000");
 	const wiring = [...new Set(links.flatMap((l) => [l.a, l.b]))].sort().join("\u0000");
+	// The racks stand where the layout puts them, as the room's furniture: they change with the layout, not with a drag.
+	const racks = useMemo(
+		() => (preset === "harness" && sessions ? harnessPlates(sessions, links) : []),
+		// eslint-disable-next-line react-hooks/exhaustive-deps
+		[preset, ids, wiring],
+	);
+	racksNow.current = racks;
+	const seatOf = useMemo(() => seats(racks), [racks]);
 	const placed = useRef(false);
 	useEffect(() => {
 		if (!sessions) {
@@ -396,7 +437,7 @@ export function MeshBoard({ snapshot, inflow, links, flowing, selection, query, 
 						type: "agent" as const,
 						position: saved[s.id] ?? auto.get(s.id) ?? { x: 0, y: 0 },
 						ariaLabel: s.name || s.id,
-						data: { session: s, dim: false, flag: false, blip: false, float: false, about: "" },
+						data: { session: s, dim: false, flag: false, point: false, blip: false, float: false, about: "" },
 					},
 			);
 		});
@@ -449,8 +490,11 @@ export function MeshBoard({ snapshot, inflow, links, flowing, selection, query, 
 		return out;
 	}, [sessions, focus, q, traffic, needOnly, need]);
 
+	const lit = pointed ? pairKey(pointed.from, pointed.to) : "";
 	const tone = (c: Cable): Tone =>
-		focus
+		c.key === lit
+			? "hot"
+			: focus
 			? focus.has(c.a) || focus.has(c.b)
 				? "hot"
 				: "dim"
@@ -464,9 +508,7 @@ export function MeshBoard({ snapshot, inflow, links, flowing, selection, query, 
 	const edges = useMemo<EdgeType[]>(() => {
 		const at = new Map(nodes.map((n) => [n.id, n.position] as const));
 		const housings = nodes.map((n) => n.position);
-		const slots = plates.map((p) => p.slot);
-		// Labels keep clear of plates as they do of housings.
-		const boxes = [...housings, ...slots];
+		const boxes = housings;
 		const names: Record<string, string> = {};
 		for (const n of nodes) names[n.id] = n.data.session.name || n.id;
 		const drawn = new Map<string, { path: Path; curve: Curve; side: 1 | -1 }>();
@@ -476,11 +518,12 @@ export function MeshBoard({ snapshot, inflow, links, flowing, selection, query, 
 			if (!drawn.has(key)) {
 				const pa = at.get(from),
 					pb = at.get(to);
-				const r = pa && pb ? route(pa, pb, housings, slots) : null;
+				// In a rack room the cable follows the seats: through the gaps, or out and over the room.
+				const r = pa && pb ? (racks.length ? rackRoute(pa, pb, seatOf.get(from), seatOf.get(to), racks) : null) ?? route(pa, pb, housings) : null;
 				if (!r) return null;
 				const c = curve(r);
 				drawn.set(key, {
-					path: { d: pathD(c), exits: exits(c), vertical: r.vertical },
+					path: { d: pathD(c), curve: c, exits: exits(c), vertical: r.vertical },
 					curve: c,
 					side: r.side,
 				});
@@ -490,8 +533,8 @@ export function MeshBoard({ snapshot, inflow, links, flowing, selection, query, 
 
 		// Labels: the newest few while they are fresh, then whatever is pointed at or lit.
 		const sleeves = new Map<string, SleeveAt>();
-		// Where a label may not go: the ring of an unanswered ask with its age, and the labels that ride a packet.
-		const taken: Rect[] = [];
+		// Where a label may not go: the faceplates of the racks, the ring of an unanswered ask with its age, and the labels that ride a packet.
+		const taken: Rect[] = racks.map((r) => ({ x: r.slot.x, y: r.slot.y, w: r.w, h: PLATE_H }));
 		for (const c of links) {
 			const owed: [number, number] = [pending.get(c.b + "\u0000" + c.a) ?? 0, pending.get(c.a + "\u0000" + c.b) ?? 0];
 			const g = owed[0] || owed[1] ? draw(c.a, c.b) : null;
@@ -634,7 +677,7 @@ export function MeshBoard({ snapshot, inflow, links, flowing, selection, query, 
 			];
 		});
 		return [...traces, ...cables];
-	}, [nodes, links, focus, q, dimmed, filter, selection, hover, pulses, onSelect, traffic, pending, oldest, resting, now, gliding, moving, camera, plates, keyOpen, byId, needOnly]);
+	}, [nodes, links, focus, q, dimmed, filter, selection, hover, pulses, onSelect, traffic, pending, oldest, resting, now, gliding, moving, camera, racks, seatOf, keyOpen, byId, needOnly, lit]);
 
 	/** What each housing's cables say, for screen readers: the cables themselves are not Tab stops. */
 	const abouts = useMemo(() => {
@@ -662,27 +705,29 @@ export function MeshBoard({ snapshot, inflow, links, flowing, selection, query, 
 					ariaLabel: `${name}, ${session.harness ?? "agent"}, ${LEVEL_SAYS[levelOf(session)](session)}, ${session.queued} queued`,
 					zIndex: gliding ? 10 : 0,
 					domAttributes: about ? { "aria-describedby": descId(n.id) } : undefined,
-					data: { session, dim: dimmed.has(n.id) || (!!harness && harnessOf(session) !== harness), flag: needOnly && need.has(n.id), blip: blips.has(n.id), float: gliding, about },
+					data: { session, dim: dimmed.has(n.id) || (!!harness && harnessOf(session) !== harness), flag: needOnly && need.has(n.id), point: !!pointed && (pointed.from === n.id || pointed.to === n.id), blip: blips.has(n.id), float: gliding, about },
 				};
 			}),
-			...plates.map(
-				(p): PlateType => ({
-					id: "plate:" + p.key,
-					type: "plate",
-					position: { x: p.slot.x, y: p.slot.y + NODE_H - PLATE_H },
-					data: { label: p.label, count: p.count },
-					width: NODE_W,
-					height: PLATE_H,
-					draggable: false,
-					selectable: false,
-					focusable: false,
-					connectable: false,
-					deletable: false,
-					domAttributes: { "aria-hidden": true },
-				}),
+			...racks.flatMap(
+				(r): RackType[] => {
+					const mine = r.ids.map((id) => byId.get(id)).filter((x): x is Session => !!x);
+					const data = {
+						rack: r,
+						busy: mine.filter((x) => levelOf(x) === "observed" && stateOf(x) === "busy").length,
+						waiting: mine.filter((x) => levelOf(x) === "observed" && stateOf(x) === "waiting").length,
+						quiet: mine.filter((x) => levelOf(x) !== "observed").length,
+						dim: !!harness && r.label !== harness,
+					};
+					// The room's furniture, out of the pointer's and the keyboard's way: the frame under the cables, the faceplate over them.
+					const still = { draggable: false, selectable: false, focusable: false, connectable: false, deletable: false, domAttributes: { "aria-hidden": true } };
+					return [
+						{ id: "rack:" + r.key, type: "rack", position: r.slot, data, width: r.w, height: r.h, zIndex: -1, ...still },
+						{ id: "plate:" + r.key, type: "plate", position: { x: r.slot.x + 6, y: r.slot.y + 4 }, data, width: r.w - 12, height: PLATE_H - 6, zIndex: 3, ...still },
+					];
+				},
 			),
 		],
-		[nodes, byId, selection, dimmed, blips, gliding, abouts, harness, plates, need, needOnly],
+		[nodes, byId, selection, dimmed, blips, gliding, abouts, harness, racks, need, needOnly, pointed],
 	);
 
 	const onNodeClick: FlowProps["onNodeClick"] = (_, n) => onSelect({ type: "agent", id: n.id });

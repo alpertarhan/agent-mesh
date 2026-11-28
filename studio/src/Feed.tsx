@@ -15,13 +15,15 @@ type Props = {
 	/** "A and B" while the feed shows one conversation */
 	pair: string | null;
 	onClearPair: () => void;
+	/** The row under the pointer or the keyboard, or null */
+	onPoint: (id: string | null) => void;
 	/** collapsed, normal and tall in turn */
 	onHeight: () => void;
 	onPick: (id: string) => void;
 	state: (m: Traffic) => string;
 };
 
-export function Feed({ rows, total, names, selected, fresh, height, empty, pair, onClearPair, onHeight, onPick, state }: Props) {
+export function Feed({ rows, total, names, selected, fresh, height, empty, pair, onClearPair, onPoint, onHeight, onPick, state }: Props) {
 	const open = height !== "collapsed";
 	const next = height === "collapsed" ? "normal" : height === "normal" ? "tall" : "collapsed";
 	// One Tab stop for the list: the row the arrow keys are on, else the selected row, else the first.
@@ -81,7 +83,10 @@ export function Feed({ rows, total, names, selected, fresh, height, empty, pair,
 											className={`row ${k}${fresh.has(m.id) ? " fresh" : ""}`}
 											aria-pressed={selected === m.id}
 											tabIndex={m.id === stop ? 0 : -1}
-											onFocus={() => setCursor(m.id)}
+											onFocus={() => (setCursor(m.id), onPoint(m.id))}
+											onBlur={() => onPoint(null)}
+											onMouseEnter={() => onPoint(m.id)}
+											onMouseLeave={() => onPoint(null)}
 											onClick={() => onPick(m.id)}
 										>
 											<time dateTime={m.at}>{clock(m.at)}</time>

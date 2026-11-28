@@ -6,24 +6,24 @@ const TITLE = "What the parts of a housing mean";
 /** The housing sits at X0, Y0 in the stage; each note names a part and ends in a leader to a point (x, y) of the housing. */
 const X0 = 262;
 const Y0 = 150;
-const STEP = 52;
+const STEP = 58;
 const LEFT = [
 	{ text: "Name: the agent's name. Its session id is in the tooltip.", x: 40, y: 12 },
 	{ text: "State and age: what it reports, how long; amber if waiting (agm list).", x: 60, y: 34 },
-	{ text: "Task line: the task it declared; amber when blocked (agm task).", x: 80, y: 50 },
-	{ text: "Tool line: the tools in use now, each with a lit lamp (agm inspect).", x: 60, y: 65 },
-	{ text: "Fuse: context in use, steel; amber from 80% (agm observe).", x: 60, y: 77 },
-	{ text: "Badge: the harness's own mark, on a body tinted for it.", x: 15, y: 89 },
-	{ text: "Harness engraving: the harness it runs in; blank if it names none.", x: 50, y: 89 },
+	{ text: "Second line: the task it declared; amber with its reason when blocked, or with what a waiting agent waits for.", x: 80, y: 53 },
+	{ text: "Tool line: the tools in use now, each with a lit lamp (agm inspect).", x: 60, y: 70 },
+	{ text: "Fuse: context in use, steel; amber from 80% (agm observe).", x: 60, y: 85 },
+	{ text: "Badge: the harness's own mark, on a body tinted for it.", x: 15, y: 97 },
+	{ text: "Harness engraving: the harness it runs in; blank if it names none.", x: 50, y: 97 },
 ];
 const RIGHT = [
 	{ text: "Lamp: lit while the session is connected (agm list).", x: 180, y: 10 },
 	{ text: "Body: the metal case, tinted for its harness.", x: 193, y: 40 },
 	{ text: "Queue number: messages in its inbox; none, no number (agm inbox).", x: 170, y: 51 },
-	{ text: "Display: what is happening now; dark if not connected.", x: 130, y: 68 },
-	{ text: "Model tag: the model its harness reported; blank if none (agm observe).", x: 160, y: 89 },
-	{ text: "Jack and plug: where a cable seats; out when only the mailbox is known.", x: 98, y: 105 },
-	{ text: "Ring: an unanswered ask waiting at this agent, with its age (agm wait).", x: 98, y: 125 },
+	{ text: "Display: what is happening now; dark if not connected.", x: 130, y: 76 },
+	{ text: "Model tag: the model its harness reported; blank if none (agm observe).", x: 160, y: 97 },
+	{ text: "Jack and plug: where a cable seats; out when only the mailbox is known.", x: 98, y: 113 },
+	{ text: "Amber ring: an ask waiting at this agent, with its age (agm wait). Asks need their receiver, so they are amber; replies and sends are cyan.", x: 98, y: 133 },
 ];
 const NOTES = [
 	...LEFT.map((n, i) => ({ ...n, at: "l" as const, top: i * STEP, line: `M240 ${i * STEP + 9}H${246 + 4 * i}V${Y0 + n.y}H${X0 + n.x}` })),
@@ -108,21 +108,21 @@ export function Key({ open, onOpen }: { open: boolean; onOpen: (open: boolean) =
 								<span className="model">glm-5.4</span>
 							</div>
 						</article>
-						<svg className="key-wire" width="720" height="380" viewBox="0 0 720 380" aria-hidden="true">
+						<svg className="key-wire" width="720" height="420" viewBox="0 0 720 420" aria-hidden="true">
 							<g className="cable">
-								<path className="shadow" d="M360 255V355" />
-								<path className="sheath" d="M360 255V355" />
-								<path className="ribs" d="M360 255V355" />
-								<path className="core" d="M360 255V355" />
-								<g transform="translate(360 255) rotate(90)">
+								<path className="shadow" d="M360 263V363" />
+								<path className="sheath" d="M360 263V363" />
+								<path className="ribs" d="M360 263V363" />
+								<path className="core" d="M360 263V363" />
+								<g transform="translate(360 263) rotate(90)">
 									<rect className="ferrule" x="-8" y="-5.5" width="13" height="11" rx="2.5" />
 									<rect className="collar" x="3" y="-4" width="5" height="8" rx="1.5" />
 								</g>
-								<g transform="translate(360 355) rotate(90)">
+								<g transform="translate(360 363) rotate(90)">
 									<rect className="ferrule" x="-8" y="-5.5" width="13" height="11" rx="2.5" />
 									<rect className="collar" x="3" y="-4" width="5" height="8" rx="1.5" />
 								</g>
-								<g className="waiting" transform="translate(360 275)">
+								<g className="waiting" transform="translate(360 283)">
 									<circle r="11" />
 									<text y="5">1</text>
 									<text className="age" x="-17" y="5" style={{ textAnchor: "end" }}>

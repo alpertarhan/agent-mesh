@@ -61,28 +61,31 @@ export function useStudio() {
 	useEffect(() => {
 		if (!token || closed) return;
 		const controller = new AbortController();
-		let pending = { snap: empty, status: "offline" as Status };
-		let delay = 0;
+		// Every event keeps its own delay: its pulse docks TRAVEL_MS after it arrived, and the feed shows it then, not when
+		// an earlier event's timer happens to fire. A snapshot older than the one on screen is never shown.
+		let pending = { snap: empty, status: "offline" as Status, seq: 0 };
+		let seq = 0;
+		let shown = 0;
+		const timers = new Set<number>();
 		let backoff = 1000;
 		let retryTimer: number | undefined;
 		let history = true; // the first snapshot is retained history, not live traffic
-		const flush = () => {
-			delay = 0;
-			if (!hold.current) {
-				setSnapshot(pending.snap);
-				setStatus(pending.status);
-			}
+		const show = (p: typeof pending) => {
+			if (hold.current || p.seq <= shown) return;
+			shown = p.seq;
+			setSnapshot(p.snap);
+			setStatus(p.status);
 		};
+		const flush = () => show(pending);
 		flushRef.current = flush;
 		const apply = (snap: Snapshot, status: Status) => {
-			pending = { snap, status };
+			const mine = (pending = { snap, status, seq: ++seq });
 			// A live change lands on screen once the pulse it spawns has docked.
-			const wait = status === "live" && !history && !calm() ? TRAVEL_MS : 0;
-			if (wait && !delay) delay = window.setTimeout(flush, wait);
-			else if (!wait) {
-				clearTimeout(delay);
-				flush();
-			}
+			// (a few frames over: the pulse starts a render after its event, and the row must not beat its dock)
+			const wait = status === "live" && !history && !calm() ? TRAVEL_MS + 50 : 0;
+			if (!wait) return flush();
+			const id = window.setTimeout(() => (timers.delete(id), show(mine)), wait);
+			timers.add(id);
 		};
 		async function listen() {
 			let primed = false;
@@ -146,7 +149,7 @@ export function useStudio() {
 		return () => {
 			controller.abort();
 			clearTimeout(retryTimer);
-			clearTimeout(delay);
+			for (const id of timers) clearTimeout(id);
 		};
 	}, [closed, revision]);
 

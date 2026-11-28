@@ -1,14 +1,10 @@
 import { Handle, Position, type NodeProps } from "@xyflow/react";
 import { toMs } from "../layout";
-import { levelOf, stateOf, type Session } from "../model";
+import { levelOf, needsYou, secondLine, stateOf } from "../model";
 import { Badge } from "./Badges";
 import { waited } from "./CableEdge";
 import { harnessKey } from "./finish";
 import type { AgentType } from "./MeshBoard";
-
-/** The whole self-declared task, for tooltips. */
-const taskTitle = (t: NonNullable<Session["task"]>) =>
-	`${t.summary}${t.waiting_for ? ` — waiting for ${t.waiting_for}` : ""} (agm task)`;
 
 /** The id of the hidden description a housing points at. */
 export const descId = (id: string) => "about-" + id.replace(/\W/g, "_");
@@ -23,11 +19,10 @@ export function AgentNode({ id, data }: NodeProps<AgentType>) {
 	const used = ctx && ctx.window > 0 ? Math.min(1, ctx.tokens / ctx.window) : null;
 	const since = s.state_since ? Date.now() - toMs(s.state_since) : NaN;
 	const age = Number.isNaN(since) ? null : <time>{waited(since)}</time>;
-	const task = s.task && (s.task.summary || s.task.waiting_for) ? s.task : null;
-	const blocked = task?.state === "blocked";
+	const second = level === "observed" ? secondLine(s) : null;
 	const tools = s.active_tools ?? [];
 	// Waiting and a blocked task need someone; a housing that reports nothing cannot say so.
-	const need = level === "observed" && (state === "waiting" || blocked);
+	const need = needsYou(s);
 	return (
 		<article
 			className="agent"
@@ -37,6 +32,7 @@ export function AgentNode({ id, data }: NodeProps<AgentType>) {
 			data-need={need || undefined}
 			data-quiet={!s.queued || undefined}
 			data-flag={data.flag || undefined}
+			data-point={data.point || undefined}
 			data-dim={data.dim || undefined}
 			data-blip={data.blip || undefined}
 			data-floating={data.float || undefined}
@@ -64,13 +60,9 @@ export function AgentNode({ id, data }: NodeProps<AgentType>) {
 							<span>{state === "unknown" ? "" : state}</span>
 							{age}
 						</p>
-						{task ? (
-							<p
-								className="task"
-								data-state={blocked ? "blocked" : undefined}
-								title={taskTitle(task)}
-							>
-								<span>{blocked ? `blocked · ${task.waiting_for || task.summary}` : task.summary}</span>
+						{second ? (
+							<p className="task" data-amber={second.amber || undefined} title={second.title}>
+								<span>{second.text}</span>
 							</p>
 						) : null}
 						{tools.length ? (

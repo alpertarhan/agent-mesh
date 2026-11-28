@@ -1,6 +1,6 @@
 import { EdgeLabelRenderer, type EdgeProps } from "@xyflow/react";
-import { useEffect, useLayoutEffect, useRef, useState, type CSSProperties } from "react";
-import { toMs, type Cable, type Pt } from "../layout";
+import { useEffect, useRef, useState, type CSSProperties } from "react";
+import { along, curveLength, toMs, type Cable, type Curve } from "../layout";
 import { clock, kind, type Kind } from "../model";
 import { TRAVEL_MS } from "../useStudio";
 import type { CableData, CableType } from "./MeshBoard";
@@ -8,14 +8,18 @@ import type { Pulse } from "./usePulses";
 
 /** How long a cable stays lit after the packet it carried has docked. */
 const COOL_MS = 2200;
+/** The head, tail and rider of a packet fade out over this long once it has docked. */
+export const FADE_MS = 400;
 const ferrule = (
 	<>
 		<rect className="ferrule" x="-8" y="-5.5" width="13" height="11" rx="2.5" />
 		<rect className="collar" x="3" y="-4" width="5" height="8" rx="1.5" />
 	</>
 );
+const NOWHERE: Curve = [{ x: 0, y: 0 }, { x: 0, y: 0 }, { x: 0, y: 0 }, { x: 0, y: 0 }];
 const FALLBACK: CableData = {
 	d: "",
+	curve: NOWHERE,
 	exits: [0, 180],
 	vertical: false,
 	cable: { key: "", a: "", b: "", asks: 0, replies: 0, sends: 0, recent: [{ id: "", from: "", to: "", at: 0 }] },
@@ -43,15 +47,8 @@ export function cableLabel(c: Cable, names: Record<string, string>): string {
 	const when = ago < 60000 ? `${Math.floor(ago / 1000)} s` : ago < 3600000 ? `${Math.floor(ago / 60000)} min` : `${Math.floor(ago / 3600000)} h`;
 	return `Cable: ${names[c.a]} to ${names[c.b]} · ${n} message${n === 1 ? "" : "s"}, newest ${when} ago · last was ${/^[aeiou]/.test(kind(c.recent[0]!)) ? "an" : "a"} ${kind(c.recent[0]!)}`;
 }
-/** Where the path starts and ends, and where an unanswered ask waits at each end. */
-type Geometry = { len: number; a: Pt; b: Pt; wait: [Pt, Pt] | null };
-const at = (el: SVGPathElement, dist: number): Pt => {
-	const p = el.getPointAtLength(dist);
-	return { x: p.x, y: p.y };
-};
-
 export function CableEdge({ data, selected }: EdgeProps<CableType>) {
-	const { d, exits, vertical, cable, pulses, names, tone, onPick, sleeve, waiting, since, out } = data ?? FALLBACK;
+	const { d, curve, exits, vertical, cable, pulses, names, tone, onPick, sleeve, waiting, since, out } = data ?? FALLBACK;
 	const last = cable.recent[0]!;
 	const stamp = typeof last.at === "string" ? last.at : "";
 	const latest = kind(last);
@@ -79,27 +76,13 @@ export function CableEdge({ data, selected }: EdgeProps<CableType>) {
 		return () => clearInterval(id);
 	}, [owed]);
 
+	// Ends, length and the spot of an unanswered ask come from the curve itself, never from a measurement made after the render:
+	// a measured copy lags a layout change by frames and leaves ports where the cable no longer is.
 	const path = useRef<SVGPathElement>(null);
-	const [geo, setGeo] = useState<Geometry | null>(null);
-	useLayoutEffect(() => {
-		const el = path.current;
-		if (!el || !d) return;
-		try {
-			const len = el.getTotalLength();
-			setGeo({
-				len,
-				a: at(el, 0),
-				b: at(el, len),
-				// An ask waiting for its answer sits just inside the receiver's jack.
-				wait: waiting[0] || waiting[1] ? [at(el, 20), at(el, len - 20)] : null,
-			});
-		} catch {
-			setGeo(null);
-		}
-	}, [d, waiting]);
-	const len = geo?.len ?? 0;
-	const a = geo?.a ?? { x: 0, y: 0 };
-	const b = geo?.b ?? { x: 0, y: 0 };
+	const a = curve[0];
+	const b = curve[3];
+	const len = d ? curveLength(curve) : 0;
+	const wait = waiting[0] || waiting[1] ? [along(curve, 20), along(curve, 20, true)] : null;
 	const heads = useRef(new Map<string, SVGGElement>());
 	const rides = useRef(new Map<string, HTMLDivElement>());
 	// Reduced motion places a packet at its end at once; the feed carries its text.
@@ -115,21 +98,23 @@ export function CableEdge({ data, selected }: EdgeProps<CableType>) {
 	// THE PULSE: one frame loop per cable, only while packets travel on it.
 	useEffect(() => {
 		if (!pulses.length || !len) return;
-		const place = (p: Pulse, t: number) => {
+		// t runs 0 to 1 along the cable; once docked, f runs 1 to 0 over FADE_MS.
+		const place = (p: Pulse, t: number, f: number) => {
 			const el = path.current;
 			if (!el) return;
 			const u = Math.max(0, t); // a replay waits for its moment at the sender's jack
 			const eased = u * u * (3 - 2 * u);
-			const dist = p.forward ? eased * len : (1 - eased) * len;
+			const total = el.getTotalLength();
+			const dist = p.forward ? eased * total : (1 - eased) * total;
 			const at = el.getPointAtLength(dist);
-			heads.current
-				.get(p.id)
-				?.setAttribute("transform", `translate(${at.x} ${at.y})`);
+			const head = heads.current.get(p.id);
+			head?.setAttribute("transform", `translate(${at.x} ${at.y})`);
+			if (head) head.style.opacity = String(f * (p.ghost ? 0.55 : 1));
 			rides.current
 				.get(p.id)
 				?.setAttribute(
 					"style",
-					`transform:${vertical ? "translate(14px, -50%)" : `translate(-50%, calc(-100% - ${p.forward ? 58 : 86}px))`} translate(${at.x}px, ${at.y}px)`,
+					`opacity:${f};transform:${vertical ? "translate(14px, -50%)" : `translate(-50%, calc(-100% - ${p.forward ? 58 : 86}px))`} translate(${at.x}px, ${at.y}px)`,
 				);
 			const tail = Math.min(130, len * 0.45);
 			const line = tails.current.get(p.id);
@@ -138,18 +123,24 @@ export function CableEdge({ data, selected }: EdgeProps<CableType>) {
 					"stroke-dashoffset",
 					String(p.forward ? tail - dist : -dist),
 				);
-				line.style.opacity = String(p.ghost ? 0.5 - u * 0.3 : 1 - u * 0.6);
+				line.style.opacity = String((p.ghost ? 0.5 - u * 0.3 : 1 - u * 0.6) * f);
 			}
 		};
 		if (matchMedia("(prefers-reduced-motion: reduce)").matches) {
-			for (const p of pulses) place(p, 1);
+			for (const p of pulses) place(p, 1, 1);
 			return;
 		}
 		let frame = 0;
 		const tick = () => {
 			const now = performance.now();
-			for (const p of pulses) place(p, Math.min(1, (now - p.at) / TRAVEL_MS));
-			frame = requestAnimationFrame(tick);
+			let live = false;
+			for (const p of pulses) {
+				const gone = now - p.at - TRAVEL_MS;
+				place(p, Math.min(1, (now - p.at) / TRAVEL_MS), Math.max(0, Math.min(1, 1 - gone / FADE_MS)));
+				if (gone < FADE_MS) live = true;
+			}
+			// Once every packet has faded the loop ends; the ring at the receiver finishes by itself.
+			if (live) frame = requestAnimationFrame(tick);
 		};
 		frame = requestAnimationFrame(tick);
 		return () => cancelAnimationFrame(frame);
@@ -208,7 +199,7 @@ export function CableEdge({ data, selected }: EdgeProps<CableType>) {
 						r="9"
 					/>
 				))}
-				{geo?.wait?.map((spot, end) => {
+				{wait?.map((spot, end) => {
 					const jack = end ? b : a;
 					return waiting[end] > 0 ? (
 						<g key={end} className="waiting" transform={`translate(${spot.x} ${spot.y})`}>

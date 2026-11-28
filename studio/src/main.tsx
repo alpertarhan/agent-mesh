@@ -8,7 +8,7 @@ import { IconPause, IconPower } from "./icons";
 import { Listbox } from "./Listbox";
 import { Inspector } from "./Inspector";
 import { cables, type Cable } from "./layout";
-import { delivery, harnessOf, kind, levelOf, unanswered, type Kind, type Selection, type Snapshot, type Traffic } from "./model";
+import { delivery, harnessOf, kind, needsYou, unanswered, type Kind, type Selection, type Snapshot, type Traffic } from "./model";
 import { useStudio } from "./useStudio";
 import "./style.css";
 
@@ -120,15 +120,18 @@ function App() {
 		return live.traffic.filter((t) => !shown.has(t.id)).length;
 	}, [live, snapshot]);
 	const awaiting = useMemo(() => unanswered(snapshot?.traffic ?? NO_TRAFFIC).length, [snapshot]);
-	// The agents that need someone: an unanswered ask waits at them, or their task is blocked. A housing
-	// that is linked but reports nothing shows no task, so it is counted only for its asks.
+	// The agents that need someone: an unanswered ask waits at them, their task is blocked, or they report that they
+	// are waiting (for the user). A housing that is linked but reports nothing shows neither, so it counts for its asks only.
 	const need = useMemo(() => {
 		const known = new Set((snapshot?.sessions ?? []).map((s) => s.id));
 		const out = new Set<string>();
 		for (const t of unanswered(snapshot?.traffic ?? NO_TRAFFIC)) if (known.has(t.to)) out.add(t.to);
-		for (const s of snapshot?.sessions ?? []) if (s.task?.state === "blocked" && levelOf(s) === "observed") out.add(s.id);
+		for (const s of snapshot?.sessions ?? []) if (needsYou(s)) out.add(s.id);
 		return out;
 	}, [snapshot]);
+	// The feed row under the pointer or the keyboard: its message lights its cable and both housings on the board.
+	const [pointedId, point] = useState<string | null>(null);
+	const pointed = useMemo(() => snapshot?.traffic.find((t) => t.id === pointedId) ?? null, [snapshot, pointedId]);
 	const needing = needOnly && need.size > 0;
 	useEffect(() => {
 		const off = (e: KeyboardEvent) => e.key === "Escape" && setNeedOnly(false);
@@ -243,6 +246,7 @@ function App() {
 							harness={shown}
 							need={need}
 							needOnly={needing}
+							pointed={pointed}
 							tape={tape}
 							onSelect={select}
 						/>
@@ -264,6 +268,17 @@ function App() {
 					aria-label="Find an agent or a message"
 					value={query}
 					onChange={(e) => setQuery(e.target.value)}
+					onKeyDown={(e) => {
+						// Enter picks the best match by name: the housing is selected and the board brings it into view.
+						if (e.key !== "Enter" || !q) return;
+						const hit = sessions
+							.filter((s) => (s.name ?? s.id).toLowerCase().includes(q) || s.id.toLowerCase().includes(q))
+							.sort((a, b) => {
+								const rank = (s: (typeof sessions)[number]) => ((s.name ?? s.id).toLowerCase() === q ? 0 : (s.name ?? s.id).toLowerCase().startsWith(q) ? 1 : 2);
+								return rank(a) - rank(b) || (a.name ?? a.id).localeCompare(b.name ?? b.id);
+							})[0];
+						if (hit) select({ type: "agent", id: hit.id });
+					}}
 				/>
 				<div className="keys" role="group" aria-label="Message kind">
 					{KINDS.map((k) => (
@@ -307,7 +322,7 @@ function App() {
 					data-n={need.size || undefined}
 					aria-pressed={needing}
 					disabled={!need.size}
-					title="Agents with an unanswered ask or a blocked task. Press to show only them; Escape clears."
+					title="Agents with an unanswered ask, a blocked task or a waiting state. Press to show only them; Escape clears."
 					onClick={() => setNeedOnly((v) => !v)}
 				>
 					<i />
@@ -351,6 +366,7 @@ function App() {
 				empty={empty}
 				pair={pair ? `${names(pair[0])} and ${names(pair[1])}` : null}
 				onClearPair={() => setPair(null)}
+				onPoint={point}
 				onHeight={() => setTape((t) => (t === "collapsed" ? "normal" : t === "normal" ? "tall" : "collapsed"))}
 				onPick={(id) => select({ type: "message", id })}
 				state={(m) => delivery(snapshot?.traffic ?? NO_TRAFFIC, m)}

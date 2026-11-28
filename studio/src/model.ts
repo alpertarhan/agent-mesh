@@ -9,7 +9,13 @@ export type Session = {
 	connected?: boolean;
 	queued: number;
 	activity?: string;
-	presence?: { model?: string; provider?: string; context?: { tokens: number; window: number } };
+	presence?: {
+		model?: string;
+		provider?: string;
+		context?: { tokens: number; window: number };
+		/** What a waiting agent waits for: a short string such as "permission" or "prompt". Optional; the broker may not send it. */
+		waiting_for?: string;
+	};
 	task?: { summary: string; state?: string; waiting_for?: string };
 	role?: Role;
 	/** From the broker's presence, when the host has one. Not drawn yet. */
@@ -55,6 +61,22 @@ export const stateOf = (s: Session) =>
 export type Level = "mailbox" | "linked" | "observed";
 export const levelOf = (s: Session): Level =>
 	!(s.live || s.connected) ? "mailbox" : s.presence && !s.stale ? "observed" : "linked";
+/**
+ * The display's second line: a blocked task says why, in amber; a waiting agent says what it waits for, in amber;
+ * otherwise the task's summary. Null when there is nothing to say.
+ */
+export function secondLine(s: Session): { text: string; amber: boolean; title: string } | null {
+	const task = s.task && (s.task.summary || s.task.waiting_for) ? s.task : null;
+	if (task?.state === "blocked") {
+		const why = task.waiting_for || task.summary;
+		return { text: `blocked · ${why}`, amber: true, title: `${task.summary}${task.waiting_for ? ` — waiting for ${task.waiting_for}` : ""} (agm task)` };
+	}
+	const reason = s.presence?.waiting_for?.trim();
+	if (stateOf(s) === "waiting" && reason) return { text: reason, amber: true, title: `Waiting for ${reason} (agm observe)` };
+	return task ? { text: task.summary, amber: false, title: `${task.summary}${task.waiting_for ? ` — waiting for ${task.waiting_for}` : ""} (agm task)` } : null;
+}
+/** An agent that waits for the user: its reported state is waiting, or its task is blocked. Only a housing that reports can say so. */
+export const needsYou = (s: Session) => levelOf(s) === "observed" && (stateOf(s) === "waiting" || s.task?.state === "blocked");
 export const harnessOf = (s: Session) => s.harness || "unknown";
 export const clock = (v: string | undefined) =>
 	v

@@ -77,9 +77,10 @@ input {
 	scrollbar-width: thin;
 	scrollbar-color: #2f566b transparent;
 }
+/* An ask needs its receiver: amber. Replies and sends are traffic: cyan. */
 .ask,
 [data-kind="ask"] {
-	--signal: var(--cyan);
+	--signal: var(--amber);
 }
 .reply,
 [data-kind="reply"] {
@@ -535,7 +536,7 @@ input {
 .agent {
 	position: relative;
 	width: 196px;
-	height: 96px;
+	height: 104px;
 	border-radius: 12px;
 	background: linear-gradient(180deg, #dfe4e6 0%, #b7c2c7 50%, #97a4aa 100%);
 	box-shadow:
@@ -658,7 +659,7 @@ input {
 .screen {
 	position: absolute;
 	inset: 22px 56px 16px 8px;
-	padding: 4px 8px 0;
+	padding: 5px 8px 0;
 	border-radius: 7px;
 	background: #0a1318;
 	box-shadow:
@@ -674,9 +675,9 @@ input {
 	display: flex;
 	align-items: center;
 	gap: 6px;
-	height: 16px;
+	height: 18px;
 	font-size: 14px;
-	line-height: 16px;
+	line-height: 18px;
 	color: #e3edf0;
 	white-space: nowrap;
 	overflow: hidden;
@@ -696,12 +697,12 @@ input {
 }
 .screen p.task,
 .screen p.tools {
-	height: 15px;
+	height: 17px;
 	font-size: 14px;
-	line-height: 15px;
+	line-height: 17px;
 	color: #b4c7ce;
 }
-.screen p.task[data-state="blocked"] {
+.screen p.task[data-amber] {
 	color: var(--ask);
 }
 .screen p.dim {
@@ -709,18 +710,18 @@ input {
 }
 /* The hero: the first line says the state, large. */
 .screen p.hero {
-	height: 18px;
+	height: 20px;
 	gap: 7px;
 	font-size: 16px;
 	font-weight: 600;
-	line-height: 18px;
+	line-height: 20px;
 }
 .screen p.hero .led {
 	width: 9px;
 	height: 9px;
 }
 .screen p.hero time {
-	font: 600 14px/18px var(--mono);
+	font: 600 14px/20px var(--mono);
 }
 /* No queue, no number: the display takes the room. */
 .agent[data-quiet] .screen {
@@ -1407,7 +1408,7 @@ input {
 }
 /* Labels ride above the housings: they never cover one by accident, only when pointed at. */
 .react-flow__edgelabel-renderer {
-	z-index: 3;
+	z-index: 4;
 }
 /* A label lands on its cable, rests, then fades until it is pointed at again. */
 .tag {
@@ -1613,29 +1614,105 @@ input {
 	}
 }
 
-/* Harness layout: a plate above each column. Not a node anyone can reach. */
+/* Harness layout: one rack per harness. The frame stands under the cables; it takes no pointer and no focus. */
+.react-flow__node-rack,
 .react-flow__node-plate {
 	pointer-events: none;
 }
-.plate {
-	width: 196px;
-	height: 26px;
-	line-height: 24px;
-	text-align: center;
+.rack {
+	position: relative;
+	width: 100%;
+	height: 100%;
+	box-sizing: border-box;
 	border: 1px solid #2b546c;
+	border-radius: 10px;
+	background: linear-gradient(180deg, #102c3d, #0b2231);
+	box-shadow:
+		inset 0 1px 0 rgba(255, 255, 255, 0.07),
+		0 16px 28px -14px rgba(2, 10, 16, 0.8);
+	transition: opacity 0.25s;
+	animation: rack-in 0.4s var(--ease-out) backwards;
+}
+.rack[data-dim],
+.faceplate[data-dim] {
+	opacity: 0.38;
+}
+@keyframes rack-in {
+	from {
+		opacity: 0;
+	}
+}
+/* The faceplate: an engraved plate across the top of the rack. */
+.faceplate {
+	width: 100%;
+	height: 100%;
+	box-sizing: border-box;
+	animation: rack-in 0.4s var(--ease-out) backwards;
+	padding: 3px 9px 0;
+	border: 1px solid #23465a;
 	border-radius: 6px;
-	background: #0d2433;
-	color: var(--dim);
+	background: #0a1c28;
 	font-size: 14px;
-	font-weight: 650;
-	font-variant-caps: all-small-caps;
-	letter-spacing: 0.08em;
+	line-height: 22px;
 	white-space: nowrap;
+}
+.faceplate p {
+	display: flex;
+	align-items: center;
+	gap: 8px;
+	height: 22px;
+}
+.plate-name .badge {
+	position: static;
+	width: 18px;
+	height: 18px;
+	flex: none;
+}
+.plate-name .engrave {
+	flex: 1;
+	min-width: 0;
+	overflow: hidden;
+	text-overflow: ellipsis;
+	color: var(--ink);
+	font-weight: 650;
+	letter-spacing: 0.06em;
+	text-transform: uppercase;
+	text-shadow: none;
+}
+.plate-total {
+	flex: none;
+	color: var(--dim);
 	font-variant-numeric: tabular-nums;
 }
-.plate b {
-	font-weight: inherit;
+.plate-counts {
+	justify-content: space-between;
+	color: var(--dim);
+	font-variant-numeric: tabular-nums;
+}
+.plate-counts b {
+	font-weight: 650;
+}
+/* Cyan is traffic, amber needs someone; a count of none is quiet. */
+.plate-counts span:not([data-n]) {
+	opacity: 0.55;
+}
+.plate-counts [data-kind="busy"][data-n] b {
+	color: var(--cyan);
+}
+.plate-counts [data-kind="waiting"][data-n] b {
+	color: var(--amber);
+}
+.plate-counts [data-kind="quiet"][data-n] b {
 	color: var(--ink);
+}
+
+/* A message pointed at in the tape lights both its housings: a steady white rim, no animation. */
+.agent[data-point] {
+	box-shadow:
+		inset 0 1px 0 #fff,
+		inset 0 -2px 0 rgba(9, 20, 27, 0.25),
+		0 18px 28px -10px rgba(2, 10, 16, 0.75),
+		0 0 0 3px var(--white);
 }
 
 /* The key to a housing: a button in the legend and a popover above it */
@@ -1681,7 +1758,7 @@ input {
 .key-stage {
 	position: relative;
 	width: 720px;
-	height: 380px;
+	height: 420px;
 }
 .key-stage .agent {
 	position: absolute;

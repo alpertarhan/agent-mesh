@@ -29,7 +29,7 @@ export interface Cable {
 	recent: LayoutTraffic[];
 }
 export const NODE_W = 196;
-export const NODE_H = 96;
+export const NODE_H = 104;
 /** A cable meets the housing at a jack this far outside the node box. */
 export const JACK = 9;
 
@@ -186,7 +186,9 @@ const extent = (m: Map<string, Pt>) => {
 };
 const lean = (m: Map<string, Pt>) => {
 	const { w, h } = extent(m);
-	return Math.abs(Math.log(w / h / ASPECT));
+	// A box the free rectangle cannot hold at the Fit floor loses to any that it can.
+	const over = Math.max(w / ROOM.w, h / ROOM.h);
+	return Math.abs(Math.log(w / h / ASPECT)) + (over > 1.001 ? 10 * over : 0);
 };
 /** Spacing never makes a box bigger than the free rectangle of a 1440 x 900 window holds at the Fit floor of 0.86. */
 const ROOM = { w: 1646, h: 700 };
@@ -307,14 +309,13 @@ function teams(sessions: LayoutSession[], links: Pick<Cable, "a" | "b">[], out: 
 		(kids.get(s.parent) ?? kids.set(s.parent, []).get(s.parent)!).push(s.id);
 	}
 	for (const l of kids.values()) l.sort(cmp);
-	type T = { id: string; kids: T[]; width: number };
+	type T = { id: string; kids: T[] };
 	const done = new Set<string>();
 	// A node already placed (a cycle) is skipped, so every cycle member becomes a root once.
 	const grow = (id: string): T => {
 		done.add(id);
-		const t: T = { id, kids: [], width: 0 };
+		const t: T = { id, kids: [] };
 		for (const k of kids.get(id) ?? []) if (!done.has(k)) t.kids.push(grow(k));
-		t.width = Math.max(1, t.kids.reduce((n, k) => n + k.width, 0));
 		return t;
 	};
 	const sorted = [...kids.keys()].sort(cmp);
@@ -323,69 +324,187 @@ function teams(sessions: LayoutSession[], links: Pick<Cable, "a" | "b">[], out: 
 	const count = (t: T): number => 1 + t.kids.reduce((n, k) => n + count(k), 0);
 	const size = new Map(roots.map((t) => [t, count(t)]));
 	roots.sort((p, q) => size.get(q)! - size.get(p)! || cmp(p.id, q.id));
-	const pitch = NODE_W + 56;
-	const put = (t: T, start: number, depth: number) => {
-		out.set(t.id, { x: (start + t.width / 2) * pitch, y: depth * ROW });
-		for (const k of t.kids) (put(k, start, depth + 1), (start += k.width));
+	const pitch = NODE_W + 40;
+	// A wide tree wraps: the children of a node (and the roots) fill lines of at most cap slots, one line under the other.
+	type Shape = { w: number; rows: number; lines: T[][] };
+	const wrap = (list: T[], cap: number, gap: number): T[][] => {
+		const lines: T[][] = [];
+		let w = 0;
+		for (const t of list) {
+			const need = width(t, cap) + (lines.at(-1)?.length ? gap : 0);
+			if (!lines.length || w + need > cap) (lines.push([t]), (w = width(t, cap)));
+			else (lines.at(-1)!.push(t), (w += need));
+		}
+		return lines;
 	};
-	let start = 0;
-	for (const t of roots) (put(t, start, 0), (start += t.width + 1));
-	centreX(out);
-	const rest = byTraffic(sessions.map((s) => s.id).filter((id) => !out.has(id)), links);
+	let memo = new Map<T, Shape>();
+	const shape = (t: T, cap: number): Shape => {
+		let s = memo.get(t);
+		if (!s) {
+			const lines = wrap(t.kids, cap, 0);
+			const w = Math.max(1, ...lines.map((l) => l.reduce((n, k) => n + width(k, cap), 0)));
+			const rows = 1 + lines.reduce((n, l) => n + Math.max(...l.map((k) => shape(k, cap).rows)), 0);
+			memo.set(t, (s = { w, rows, lines }));
+		}
+		return s;
+	};
+	const width = (t: T, cap: number) => shape(t, cap).w;
+	const put = (t: T, start: number, depth: number, cap: number, to: Map<string, Pt>) => {
+		const s = shape(t, cap);
+		to.set(t.id, { x: (start + s.w / 2) * pitch, y: depth * ROW });
+		let row = depth + 1;
+		for (const l of s.lines) {
+			let x = start + (s.w - l.reduce((n, k) => n + width(k, cap), 0)) / 2;
+			for (const k of l) (put(k, x, row, cap, to), (x += width(k, cap)));
+			row += Math.max(...l.map((k) => shape(k, cap).rows));
+		}
+	};
+	const rest = byTraffic(sessions.map((s) => s.id).filter((id) => !hasParent.has(id) && !kids.has(id)), links);
 	const options: Map<string, Pt>[] = [];
-	for (let per = 1; per <= Math.max(1, Math.min(6, rest.length)); per++) {
-		const c = new Map([...out].map(([id, p]) => [id, { ...p }] as const));
-		agents(rest, below(c), c, rest.length ? per : undefined);
-		options.push(c);
+	const total = roots.reduce((n, t) => n + width(t, 99) + 1, 0);
+	for (let cap = 1; cap <= Math.min(24, Math.max(1, total)); cap++) {
+		memo = new Map();
+		const tree = new Map<string, Pt>();
+		let row = 0;
+		for (const l of wrap(roots, cap, 1)) {
+			const lw = l.reduce((n, t) => n + width(t, cap) + 1, -1);
+			let x = (Math.min(cap, total) - lw) / 2;
+			for (const t of l) (put(t, x, row, cap, tree), (x += width(t, cap) + 1));
+			row += Math.max(...l.map((t) => shape(t, cap).rows));
+		}
+		centreX(tree);
+		// Agents with neither parent nor child follow below, in rows of their own.
+		for (let per = 1; per <= Math.max(1, Math.min(6, rest.length)); per++) {
+			const c = new Map([...tree].map(([id, p]) => [id, { ...p }] as const));
+			agents(rest, below(c), c, rest.length ? per : undefined);
+			options.push(c);
+		}
 	}
 	for (const [id, p] of nearest(options)[0]) out.set(id, p);
 }
 
-/** One list of ids per Harness column, largest harness first; a harness of more than five agents continues in the next column. */
-function harnessColumns(sessions: LayoutSession[], links: Pick<Cable, "a" | "b">[]) {
+/** A rack: the frame of one harness, a faceplate on top and its housings stacked under it, at most three to a column. */
+export const RACK_PAD = 12;
+/** Between the columns of one rack. */
+export const RACK_GAP = 48;
+/** Between two housings in a column. */
+export const UNIT_GAP = 34;
+/** The faceplate: badge, name, count and the three small counts. */
+export const PLATE_H = 56;
+/** Space between the racks, where cables run. */
+export const GUTTER = 56;
+/** Space between two rows of racks. */
+export const SHELF = 32;
+const RACK_TOP = PLATE_H + 8;
+const RACK_BASE = 10;
+const PER_COLUMN = 3;
+/** The free rectangle of a 1440 x 900 window at zoom 1. */
+const FREE = { w: 1416, h: 604 };
+const rackW = (cols: number) => 2 * RACK_PAD + cols * NODE_W + (cols - 1) * RACK_GAP;
+const rackH = (units: number) => RACK_TOP + units * NODE_H + (units - 1) * UNIT_GAP + RACK_BASE;
+export interface Rack {
+	key: string;
+	/** "unknown" for agents without a harness */
+	label: string;
+	count: number;
+	/** In column order, top to bottom */
+	ids: string[];
+	/** The same ids, a list per column */
+	columns: string[][];
+	/** Top-left of the frame (the faceplate is its top PLATE_H rows) */
+	slot: Pt;
+	w: number;
+	h: number;
+	cols: number;
+	/** Which row of racks it stands in */
+	row: number;
+}
+/** The racks of the Harness layout and where each housing stands (top-left). Largest harness first; racks wrap to a second row when the free rectangle is better filled that way. */
+function rackPlan(sessions: LayoutSession[], links: Pick<Cable, "a" | "b">[]): { racks: Rack[]; at: Map<string, Pt> } {
 	const groups = new Map<string, string[]>();
 	for (const s of sessions) {
 		const h = s.harness || "agent";
 		(groups.get(h) ?? groups.set(h, []).get(h)!).push(s.id);
 	}
-	const cols: { harness: string; ids: string[] }[] = [];
 	const order = [...groups].sort((p, q) => q[1].length - p[1].length || cmp(p[0], q[0]));
+	const racks: Rack[] = [];
+	const columns = new Map<Rack, string[][]>();
 	for (const [h, ids] of order) {
 		const ordered = byTraffic(ids, links);
-		for (let i = 0; i < ordered.length; i += 5) cols.push({ harness: h === "agent" ? "" : h, ids: ordered.slice(i, i + 5) });
+		const cols = Math.ceil(ordered.length / PER_COLUMN);
+		const cs: string[][] = [];
+		for (let c = 0, at = 0; c < cols; c++) {
+			const n = Math.floor(ordered.length / cols) + (c < ordered.length % cols ? 1 : 0);
+			cs.push(ordered.slice(at, (at += n)));
+		}
+		const rack: Rack = {
+			key: ordered[0]!,
+			label: h === "agent" ? "unknown" : h,
+			count: ordered.length,
+			ids: cs.flat(),
+			columns: cs,
+			slot: { x: 0, y: 0 },
+			w: rackW(cols),
+			h: rackH(cs[0]!.length),
+			cols,
+			row: 0,
+		};
+		racks.push(rack);
+		columns.set(rack, cs);
 	}
-	return cols;
+	// Rows of racks of at most maxW wide, in order; the width that fills the free rectangle best wins.
+	const shelve = (maxW: number) => {
+		const rows: Rack[][] = [];
+		let used = 0;
+		for (const r of racks) {
+			if (!rows.length || used + GUTTER + r.w > maxW) (rows.push([r]), (used = r.w));
+			else (rows.at(-1)!.push(r), (used += GUTTER + r.w));
+		}
+		const wide = rows.map((row) => row.reduce((n, r) => n + r.w, 0) + GUTTER * (row.length - 1));
+		const tall = rows.map((row) => Math.max(...row.map((r) => r.h)));
+		return { rows, wide, w: Math.max(...wide), h: tall.reduce((n, v) => n + v, 0) + SHELF * (rows.length - 1), tall };
+	};
+	const widths = new Set<number>();
+	for (let i = 0; i < racks.length; i++) {
+		let w = -GUTTER;
+		for (let j = i; j < racks.length; j++) widths.add((w += GUTTER + racks[j]!.w));
+	}
+	let best: ReturnType<typeof shelve> | null = null;
+	let bestScore = [-Infinity, -Infinity];
+	for (const maxW of [...widths].sort((x, y) => x - y)) {
+		const c = shelve(maxW);
+		const score = [Math.min(1.25, FREE.w / c.w, FREE.h / c.h), -Math.abs(Math.log(c.w / c.h / ASPECT))];
+		if (score[0]! > bestScore[0]! + 1e-9 || (Math.abs(score[0]! - bestScore[0]!) <= 1e-9 && score[1]! > bestScore[1]! + 1e-9)) (best = c), (bestScore = score);
+	}
+	const at = new Map<string, Pt>();
+	if (!best) return { racks, at };
+	let y = -best.h / 2;
+	best.rows.forEach((row, i) => {
+		let x = -best!.wide[i]! / 2;
+		for (const r of row) {
+			r.slot = { x, y };
+			r.row = i;
+			columns.get(r)!.forEach((ids, c) =>
+				ids.forEach((id, k) => at.set(id, { x: x + RACK_PAD + c * (NODE_W + RACK_GAP), y: y + RACK_TOP + k * (NODE_H + UNIT_GAP) })),
+			);
+			x += r.w + GUTTER;
+		}
+		y += best!.tall[i]! + SHELF;
+	});
+	return { racks, at };
 }
 function harness(sessions: LayoutSession[], links: Pick<Cable, "a" | "b">[], out: Map<string, Pt>) {
-	const cols = harnessColumns(sessions, links).map((c) => c.ids);
-	cols.forEach((ids, c) =>
-		ids.forEach((id, r) =>
-			out.set(id, { x: (c - (cols.length - 1) / 2) * COL, y: (r - (ids.length - 1) / 2) * ROW }),
-		),
-	);
+	// arrange() turns centres into corners
+	for (const [id, p] of rackPlan(sessions, links).at) out.set(id, { x: p.x + NODE_W / 2, y: p.y + NODE_H / 2 });
 }
-
-/** A plate is as wide as a housing and this tall; it sits one row above the top housing of its column. */
-export const PLATE_H = 26;
-export interface Plate {
-	key: string;
-	/** "unknown" for agents without a harness */
-	label: string;
-	count: number;
-	/** Top-left of the row above the column's top housing: what Fit and cable routing treat as a housing. */
-	slot: Pt;
-}
-/** Harness layout only: one plate per column, following wherever its top housing is now. */
-export function harnessPlates(
-	sessions: LayoutSession[],
-	links: Pick<Cable, "a" | "b">[],
-	at: (id: string) => Pt | undefined,
-): Plate[] {
-	return harnessColumns(sessions, links).flatMap((c) => {
-		const top = c.ids.map((id) => at(id)).filter((p): p is Pt => !!p).sort((p, q) => p.y - q.y)[0];
-		return top
-			? [{ key: c.ids[0]!, label: c.harness || "unknown", count: c.ids.length, slot: { x: top.x, y: top.y - ROW } }]
-			: [];
+/** Harness layout only: the racks, one per harness. (Once a plate above each column; a rack carries it as its faceplate.) */
+export function harnessPlates(sessions: LayoutSession[], links: Pick<Cable, "a" | "b">[]): Rack[] {
+	const { racks } = rackPlan(sessions, links);
+	const at = new Map(arrange(sessions, links, "harness"));
+	// slots are the frame's top-left in the same rounding as the housings
+	return racks.map((r) => {
+		const first = at.get(r.ids[0]!)!;
+		return { ...r, slot: { x: first.x - RACK_PAD, y: first.y - RACK_TOP } };
 	});
 }
 
@@ -419,6 +538,8 @@ export type Route = {
 	bridge: boolean;
 	/** Control length of a bridge that must clear the whole cluster. */
 	k?: number;
+	/** Both control points, when the route sets them itself (racks). */
+	ctl?: [Pt, Pt];
 };
 
 export interface Rect {
@@ -500,6 +621,60 @@ export function route(from: Pt | undefined, to: Pt | undefined, boxes: Pt[], pla
 	}
 	return best;
 }
+/** Where a housing stands in its rack. */
+export type Seat = { rack: Rack; col: number; row: number };
+export function seats(racks: Rack[]): Map<string, Seat> {
+	const out = new Map<string, Seat>();
+	for (const rack of racks) rack.columns.forEach((ids, col) => ids.forEach((id, row) => out.set(id, { rack, col, row })));
+	return out;
+}
+/**
+ * Jacks for a cable in the Harness layout, from where each housing sits in its rack. Housings of one rack and of racks
+ * side by side meet through the gap between them; every other cable leaves by a side jack, rises through the gutter and
+ * arches outside the room. The kind of route follows the seats, so it stays the same while housings glide to them.
+ */
+export function rackRoute(from: Pt | undefined, to: Pt | undefined, A: Seat | undefined, B: Seat | undefined, racks: Rack[]): Route | null {
+	if (!from || !to || !A || !B) return null;
+	const same = A.rack === B.rack;
+	const sign = (side: Side) => (side === "right" ? 1 : -1);
+	// Facing sides, a gentle S through the gap.
+	const through = (l: Side, r: Side, leftward: boolean): Route => {
+		const a = port(from, leftward ? r : l),
+			b = port(to, leftward ? l : r);
+		const mx = (a.x + b.x) / 2;
+		return { a, b, vertical: false, down: true, side: 1, bridge: false, ctl: [{ x: mx, y: a.y }, { x: mx, y: b.y }] };
+	};
+	if (same && A.col === B.col && Math.abs(A.row - B.row) === 1) {
+		const down = A.row < B.row;
+		return { a: port(from, down ? "bottom" : "top"), b: port(to, down ? "top" : "bottom"), vertical: true, down, side: 1, bridge: false };
+	}
+	if (same && Math.abs(A.col - B.col) === 1) return through("right", "left", A.col > B.col);
+	const left = (same ? A.col < B.col : A.rack.slot.x < B.rack.slot.x) ? 1 : -1; // which way B lies from A
+	if (!same && A.rack.row === B.rack.row) {
+		const row = racks.filter((r) => r.row === A.rack.row).sort((p, q) => p.slot.x - q.slot.x);
+		const [l, r] = left > 0 ? [A, B] : [B, A];
+		if (row.indexOf(r.rack) - row.indexOf(l.rack) === 1 && l.col === l.rack.cols - 1 && r.col === 0) return through("right", "left", left < 0);
+	}
+	// Out by a side jack that is not hemmed in by another column of its own rack.
+	const out = (u: Seat, towards: number): Side =>
+		towards >= 0 ? (u.col === u.rack.cols - 1 ? "right" : "left") : u.col === 0 ? "left" : "right";
+	const sa = out(A, left),
+		sb = out(B, -left);
+	const a = port(from, sa),
+		b = port(to, sb);
+	if (same && A.col === B.col) {
+		// Skipping a housing in the same column: round the outer side.
+		const k = 64 * sign(sa);
+		return { a, b: port(to, sa), vertical: false, down: true, side: sign(sa), bridge: true, ctl: [{ x: a.x + k, y: a.y }, { x: port(to, sa).x + k, y: port(to, sa).y }] };
+	}
+	const top = Math.min(...racks.map((r) => r.slot.y)) - 36;
+	const bottom = Math.max(...racks.map((r) => r.slot.y + r.h)) + 36;
+	const mid = (A.rack.slot.y + A.rack.h / 2 + B.rack.slot.y + B.rack.h / 2) / 2;
+	const up = mid < (top + bottom) / 2;
+	const peak = up ? top : bottom;
+	const y = (8 * peak - a.y - b.y) / 6;
+	return { a, b, vertical: false, down: !up, side: sign(sa), bridge: true, ctl: [{ x: a.x + 50 * sign(sa), y }, { x: b.x + 50 * sign(sb), y }] };
+}
 function bounds(a: Pt, b: Pt, pad: number): Rect {
 	const x = Math.min(a.x, b.x) - pad;
 	const y = Math.min(a.y, b.y) - pad;
@@ -534,8 +709,20 @@ export function along(c: Curve, d: number, fromEnd = false): Pt {
 	}
 	return pts[24]!;
 }
+/** The length of a curve, flattened into 24 steps. */
+export function curveLength(c: Curve): number {
+	let len = 0;
+	let p = c[0];
+	for (let i = 1; i <= 24; i++) {
+		const q = pointAt(c, i / 24);
+		len += Math.hypot(q.x - p.x, q.y - p.y);
+		p = q;
+	}
+	return len;
+}
 export function curve(r: Route): Curve {
 	const { a, b } = r;
+	if (r.ctl) return [a, r.ctl[0], r.ctl[1], b];
 	const k = r.bridge
 		? arch(r)
 		: clamp(0.5 * Math.abs(r.vertical ? b.y - a.y : b.x - a.x), 110, 280);
@@ -606,4 +793,103 @@ export function pendingAsks(
 		out.set(k, (out.get(k) ?? 0) + 1);
 	}
 	return out;
+}
+
+/** In and out: a reflow starts gently instead of collapsing in its first frames (the glide's easing, also the camera's). */
+export const glideEase = (t: number) => (t < 0.5 ? 8 * t * t * t * t : 1 - Math.pow(-2 * t + 2, 4) / 2);
+
+/** How much of a glide one housing's own trip takes. */
+const TRIP = 0.34;
+/** Sideways pull of a housing's arc, tried in turn. */
+const BOWS = [0, 110, -110];
+/** The most pairs of housings allowed to overlap at any moment of a glide. */
+export const GLIDE_OVERLAP = 2;
+/**
+ * The paths housings take when the layout changes. Each housing has its own lane: it arcs away from the middle of the
+ * board instead of cutting through it, and starts as early as the housings already under way leave room for: the ones whose
+ * places it needs leave first, so at most GLIDE_OVERLAP pairs overlap in any moment when the layout allows it.
+ * Returns the positions at t in [0, 1] of the whole glide.
+ */
+export function glidePlan(from: Map<string, Pt>, to: Map<string, Pt>): (t: number) => Map<string, Pt> {
+	const movers = [...to.keys()].filter((id) => from.has(id) && !same(from.get(id)!, to.get(id)!)).sort(cmp);
+	const rect = (p: Pt): Rect => ({ x: p.x, y: p.y, w: NODE_W, h: NODE_H });
+	// Order: a housing goes once nothing stands where it is going; in a swap or a ring, the shortest way first.
+	const now = new Map<string, Pt>([...to].map(([id, p]) => [id, from.get(id) ?? p] as const));
+	const order: string[] = [];
+	for (const left = new Set(movers); left.size; ) {
+		let ready = [...left].filter((id) => ![...now].some(([o, p]) => o !== id && hit(rect(p), rect(to.get(id)!))));
+		if (!ready.length) {
+			const dist = (id: string) => Math.hypot(to.get(id)!.x - now.get(id)!.x, to.get(id)!.y - now.get(id)!.y);
+			ready = [[...left].sort((x, y) => dist(x) - dist(y) || cmp(x, y))[0]!];
+		}
+		for (const id of ready) (order.push(id), left.delete(id), now.set(id, to.get(id)!));
+	}
+	const all = [...to.values()];
+	const centre = { x: mean(all.map((p) => p.x)), y: mean(all.map((p) => p.y)) };
+	const ctl = new Map<string, Pt>();
+	order.forEach((id, rank) => {
+		const p = from.get(id)!,
+			q = to.get(id)!;
+		const m = { x: (p.x + q.x) / 2, y: (p.y + q.y) / 2 };
+		const out = Math.hypot(m.x - centre.x, m.y - centre.y) || 1;
+		const bow = clamp(0.25 * Math.hypot(q.x - p.x, q.y - p.y), 30, 110) + 18 * (rank % 3);
+		ctl.set(id, { x: m.x + ((m.x - centre.x) / out) * bow, y: m.y + ((m.y - centre.y) / out) * bow });
+	});
+	const trip = (id: string, local: number): Pt => {
+		const e = glideEase(clamp(local, 0, 1)),
+			u = 1 - e,
+			p = from.get(id)!,
+			q = to.get(id)!,
+			c = ctl.get(id)!;
+		return { x: u * u * p.x + 2 * u * e * c.x + e * e * q.x, y: u * u * p.y + 2 * u * e * c.y + e * e * q.y };
+	};
+	// Starts: each housing in turn takes the earliest start at which the overlaps stay within the allowance.
+	const K = 48;
+	const SAMPLES = Array.from({ length: K + 1 }, (_, k) => k / K);
+	const start = new Map<string, number>();
+	const where = (id: string, k: number): Pt => (start.has(id) ? trip(id, (SAMPLES[k]! - start.get(id)!) / TRIP) : from.get(id) ?? to.get(id)!);
+	// Later passes place each housing again among the final trips of the others.
+	for (const id of [...order, ...order]) {
+		const others = [...to.keys()].filter((o) => o !== id);
+		const base = SAMPLES.map((_, k) => {
+			const ps = others.map((o) => where(o, k));
+			let n = 0;
+			for (let i = 0; i < ps.length; i++) for (let j = i + 1; j < ps.length; j++) if (hit(rect(ps[i]!), rect(ps[j]!))) n++;
+			return n;
+		});
+		const grid = Math.round((1 - TRIP) / 0.025);
+		const p = from.get(id)!,
+			q = to.get(id)!;
+		const m = { x: (p.x + q.x) / 2, y: (p.y + q.y) / 2 };
+		const len = Math.hypot(q.x - p.x, q.y - p.y) || 1;
+		const n = { x: -(q.y - p.y) / len, y: (q.x - p.x) / len };
+		// Fewest pairs at the worst moment first, then the least overlap over the whole glide, then the gentlest arc.
+		let best = Infinity;
+		let at = 0;
+		let arc: Pt = ctl.get(id)!;
+		for (const bow of BOWS) {
+			ctl.set(id, { x: m.x + n.x * bow, y: m.y + n.y * bow });
+			for (let g = 0; g <= grid; g++) {
+				const s0 = (g / grid) * (1 - TRIP);
+				let worst = 0;
+				let total = 0;
+				for (let k = 0; k <= K; k++) {
+					const mine = rect(trip(id, (SAMPLES[k]! - s0) / TRIP));
+					let c = base[k]!;
+					for (const o of others) if (hit(mine, rect(where(o, k)))) c++;
+					worst = Math.max(worst, c);
+					total += c;
+				}
+				const cost = worst * 1e4 + total + Math.abs(bow) * 0.01;
+				if (cost < best - 1e-9) (best = cost), (at = s0), (arc = ctl.get(id)!);
+			}
+		}
+		ctl.set(id, arc);
+		start.set(id, at);
+	}
+	return (t) => {
+		const out = new Map(to);
+		for (const id of movers) out.set(id, trip(id, (t - start.get(id)!) / TRIP));
+		return out;
+	};
 }

@@ -14,6 +14,10 @@ import {
 	pathD,
 	pendingAsks,
 	placeSleeve,
+	rackRoute,
+	seats,
+	PLATE_H,
+	RACK_PAD,
 	port,
 	PRESETS,
 	route,
@@ -211,13 +215,62 @@ test("teams: a cycle or a missing parent does not hang", () => {
 	assert.equal(p.size, 3);
 });
 
-test("harness: groups by harness, wraps 7 into two columns, nothing below", () => {
+test("harness: one rack per harness, at most three housings to a column, a rack continues in a second column", () => {
 	const seven = Array.from({ length: 7 }, (_, i) => ({ id: "p" + i, harness: "pi" }));
-	const p = arrange([...seven, { id: "o", harness: "omp" }, { id: "n" }], [], "harness");
-	assert.equal(new Set([...seven.map((s) => p.get(s.id)!.x)]).size, 2);
-	assert.equal(p.get("o")!.x === p.get("n")!.x, false);
-	const rows = Math.max(...[...p.values()].map((q) => q.y)) - Math.min(...[...p.values()].map((q) => q.y));
-	assert.ok(rows <= 4 * (NODE_H + 58));
+	const five = Array.from({ length: 5 }, (_, i) => ({ id: "q" + i, harness: "omp" }));
+	const p = arrange([...seven, ...five, { id: "n" }], [], "harness");
+	const cols = (ids: { id: string }[]) => [...new Set(ids.map((s) => p.get(s.id)!.x))];
+	assert.equal(cols(seven).length, 3);
+	assert.equal(cols(five).length, 2);
+	for (const c of [...cols(seven), ...cols(five)]) assert.ok([...p.values()].filter((q) => q.x === c).length <= 3);
+	assert.equal(p.get("n")!.x === p.get("q0")!.x, false);
+});
+
+/** A mesh of 14 agents on 7 harnesses, 5 3 2 1 1 1 1, as the demo has. */
+const demo = [["pi", 5], ["codex", 3], ["muse", 2], ["omp", 1], ["shell", 1], ["claude", 1], ["droid", 1]].flatMap(([h, n]) =>
+	Array.from({ length: n as number }, (_, i) => ({ id: h + i, harness: h as string })),
+);
+
+test("harness: 14 agents on 7 harnesses fit the free rectangle at 0.86 or more, racks side by side, the biggest first", () => {
+	const racks = harnessPlates(demo, []);
+	assert.deepEqual(racks.map((r) => r.label), ["pi", "codex", "muse", "claude", "droid", "omp", "shell"]);
+	assert.equal(racks[1]!.w, 220);
+	const x0 = Math.min(...racks.map((r) => r.slot.x)), x1 = Math.max(...racks.map((r) => r.slot.x + r.w));
+	const y0 = Math.min(...racks.map((r) => r.slot.y)), y1 = Math.max(...racks.map((r) => r.slot.y + r.h));
+	assert.ok(Math.min(1416 / (x1 - x0), 604 / (y1 - y0)) >= 0.86, `${x1 - x0} x ${y1 - y0}`);
+	assert.ok(new Set(racks.map((r) => r.row)).size >= 2, "wraps to a second row when it is too wide");
+	// housings stand inside their rack, under its faceplate
+	const at = arrange(demo, []  , "harness");
+	for (const r of racks)
+		for (const id of r.ids) {
+			const q = at.get(id)!;
+			assert.ok(q.x >= r.slot.x + RACK_PAD - 1 && q.x + NODE_W <= r.slot.x + r.w && q.y >= r.slot.y + PLATE_H && q.y + NODE_H <= r.slot.y + r.h);
+		}
+});
+
+test("rack route: neighbours in a column meet top to bottom, racks side by side through the gap, the rest arch outside the room", () => {
+	const racks = harnessPlates(demo, []);
+	const at = arrange(demo, [], "harness");
+	const seat = seats(racks);
+	const go = (x: string, y: string) => rackRoute(at.get(x), at.get(y), seat.get(x), seat.get(y), racks)!;
+	const ids = (r: number) => racks[r]!.ids;
+	const first = racks.filter((r) => r.row === 0);
+	assert.equal(go(ids(0)[0]!, ids(0)[1]!).vertical, true);
+	assert.equal(go(ids(0)[0]!, ids(0)[1]!).bridge, false);
+	const far = go(first[0]!.ids.at(-1)!, first.at(-1)!.ids[0]!);
+	assert.equal(far.bridge, true);
+	const c = curve(far);
+	assert.ok((c[0].y + 3 * c[1].y + 3 * c[2].y + c[3].y) / 8 < Math.min(...racks.map((r) => r.slot.y)), "the arch peaks above the room");
+	assert.equal(go(first[1]!.ids[0]!, first[2]!.ids[0]!).bridge, false, "adjacent racks: through the gap");
+	assert.equal(rackRoute(undefined, at.get(ids(0)[0]!), undefined, seat.get(ids(0)[0]!), racks), null);
+});
+
+test("teams: a wide tree wraps onto more rows so the box takes the shape of the free rectangle", () => {
+	const lead = [{ id: "lead" }, ...Array.from({ length: 13 }, (_, i) => ({ id: "w" + String(i).padStart(2, "0"), parent: "lead" }))];
+	const p = arrange(lead, [], "teams");
+	assert.ok(new Set([...p.values()].map((q) => q.y)).size >= 3, "children fill more than one line");
+	assert.ok(aspect(p) < 3 && aspect(p) > 1.4, aspect(p).toFixed(2));
+	for (const [id, q] of p) if (id !== "lead") assert.ok(q.y > p.get("lead")!.y);
 });
 
 const row: Pt[] = [{ x: 0, y: 0 }, { x: 400, y: 0 }, { x: 800, y: 0 }];
@@ -324,16 +377,10 @@ test("a rows block keeps every row centred, the short last one too", () => {
 	for (const y of rows) assert.ok(Math.abs(xs(y)[0]! + xs(y).at(-1)! + NODE_W) <= 1, "each row is symmetrical about the middle");
 });
 
-test("harness plates: one per column, a row above its top housing, unknown without a harness", () => {
+test("racks: one per harness with its count, unknown without a harness", () => {
 	const seven = Array.from({ length: 7 }, (_, i) => ({ id: "p" + i, harness: "pi" }));
-	const s = [...seven, { id: "o", harness: "omp" }, { id: "n" }];
-	const at = arrange(s, [], "harness");
-	const plates = harnessPlates(s, [], (id) => at.get(id));
-	assert.deepEqual(plates.map((p) => [p.label, p.count]), [["pi", 5], ["pi", 2], ["unknown", 1], ["omp", 1]]);
-	for (const p of plates) {
-		const top = Math.min(...[...at].filter(([, q]) => q.x === p.slot.x).map(([, q]) => q.y));
-		assert.equal(p.slot.y, top - (NODE_H + 58));
-	}
+	const racks = harnessPlates([...seven, { id: "o", harness: "omp" }, { id: "n" }], []);
+	assert.deepEqual(racks.map((r) => [r.label, r.count, r.cols]), [["pi", 7, 3], ["unknown", 1, 1], ["omp", 1, 1]]);
 });
 
 test("a bridge over the top of a column with a plate goes under it instead", () => {
