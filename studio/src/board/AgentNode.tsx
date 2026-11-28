@@ -1,7 +1,9 @@
 import { Handle, Position, type NodeProps } from "@xyflow/react";
 import { toMs } from "../layout";
 import { levelOf, stateOf, type Session } from "../model";
+import { Badge } from "./Badges";
 import { waited } from "./CableEdge";
+import { harnessKey } from "./finish";
 import type { AgentType } from "./MeshBoard";
 
 /** The whole self-declared task, for tooltips. */
@@ -29,6 +31,7 @@ export function AgentNode({ id, data }: NodeProps<AgentType>) {
 			className="agent"
 			data-state={state}
 			data-level={level}
+			data-harness={harnessKey(s.harness)}
 			data-dim={data.dim || undefined}
 			data-blip={data.blip || undefined}
 			data-floating={data.float || undefined}
@@ -93,9 +96,10 @@ export function AgentNode({ id, data }: NodeProps<AgentType>) {
 				<b key={s.queued}>{s.queued}</b>
 				<span>queued</span>
 			</div>
+			<Badge harness={s.harness} />
 			<div className="engraving">
 				<span className="engrave" title="Harness">
-					{s.harness ?? ""}
+					{harnessKey(s.harness) === "unknown" ? (s.harness ?? "") : harnessKey(s.harness)}
 				</span>
 				<span className="model" title={s.presence?.model ? `Model: ${s.presence.model} (agm observe)` : undefined}>
 					{s.presence?.model ?? ""}

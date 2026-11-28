@@ -1,4 +1,5 @@
 import { useEffect, useRef } from "react";
+import { Badge } from "./Badges";
 
 const TITLE = "What the parts of a housing mean";
 /** Where each note sits (side, top) and the leader from its first line to the part; x and y are the part's end of the leader. */
@@ -12,11 +13,12 @@ const LEFT = [
 	{ text: "Task line: the task it declared; amber when blocked (agm task).", x: 80, y: 50 },
 	{ text: "Tool line: the tools in use now, each with a lit lamp (agm inspect).", x: 60, y: 65 },
 	{ text: "Fuse: the context window in use; amber from 80% (agm observe).", x: 60, y: 77 },
+	{ text: "Badge: the harness's own mark, on a body tinted for it.", x: 15, y: 89 },
 	{ text: "Harness engraving: the harness it runs in; blank if it names none.", x: 50, y: 89 },
 ];
 const RIGHT = [
 	{ text: "Lamp: lit while the session is connected (agm list).", x: 180, y: 10 },
-	{ text: "Body: the aluminium case that carries the name, harness and model.", x: 193, y: 40 },
+	{ text: "Body: the metal case, tinted for its harness, that carries the name, harness and model.", x: 193, y: 40 },
 	{ text: "Queue number: messages waiting in its inbox (agm inbox).", x: 170, y: 51 },
 	{ text: "Display: what is happening now; dark when not connected, \"no signal\" when silent.", x: 130, y: 68 },
 	{ text: "Model tag: the model its harness reported; blank if none (agm observe).", x: 160, y: 89 },
@@ -74,7 +76,7 @@ export function Key({ open, onOpen }: { open: boolean; onOpen: (open: boolean) =
 					}}
 				>
 					<div className="key-stage">
-						<article className="agent" data-state="busy" data-level="observed">
+						<article className="agent" data-state="busy" data-level="observed" data-harness="pi">
 							<h3>docs</h3>
 							<i className="link" />
 							<div className="screen">
@@ -101,6 +103,7 @@ export function Key({ open, onOpen }: { open: boolean; onOpen: (open: boolean) =
 								<b>3</b>
 								<span>queued</span>
 							</div>
+							<Badge harness="pi" />
 							<div className="engraving">
 								<span className="engrave">pi</span>
 								<span className="model">glm-5.4</span>

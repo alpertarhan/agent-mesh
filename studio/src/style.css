@@ -536,7 +536,7 @@ input {
 /* 14px keeps this row at 12px on screen at the Fit zoom (about 0.86 with 14 agents). */
 .engraving {
 	position: absolute;
-	left: 26px; /* room before the harness for a badge, at 10px to 24px */
+	left: 31px; /* room before the harness for the badge, at 9px to 27px */
 	right: 9px;
 	bottom: 2px;
 	display: flex;
@@ -1551,4 +1551,119 @@ input {
 .key-note[data-at="r"] {
 	left: 484px;
 	text-align: left;
+}
+
+/* Finish: the metal takes a desaturated, mid-dark tint of the harness's brand colour, so lamps and signals stay loudest. */
+.agent[data-harness="pi"] {
+	--hi: #526e7e;
+	--mid: #416071;
+	--lo: #334b58;
+	--ink: #eceff1;
+}
+.agent[data-harness="omp"] {
+	--hi: #7d618d;
+	--mid: #705182;
+	--lo: #573f65;
+	--ink: #f1eef3;
+}
+.agent[data-harness="claude"] {
+	--hi: #905d4c;
+	--mid: #854d3a;
+	--lo: #683c2d;
+	--ink: #f3edeb;
+}
+.agent[data-harness="codex"] {
+	--hi: #626a86;
+	--mid: #535b7a;
+	--lo: #41475f;
+	--ink: #eeeff2;
+}
+.agent[data-harness="muse"] {
+	--hi: #4a587c;
+	--mid: #38476f;
+	--lo: #2c3757;
+	--ink: #ebedf1;
+}
+.agent[data-harness="droid"] {
+	--hi: #626b6f;
+	--mid: #535c61;
+	--lo: #41484c;
+	--ink: #eeefef;
+}
+.agent[data-harness="opencode"] {
+	--hi: #6c6964;
+	--mid: #5e5a55;
+	--lo: #494642;
+	--ink: #efefee;
+}
+.agent[data-harness="crush"] {
+	--hi: #905977;
+	--mid: #854969;
+	--lo: #683952;
+	--ink: #f3edf0;
+}
+.agent[data-harness="agy"] {
+	--hi: #536a98;
+	--mid: #425b8e;
+	--lo: #33476f;
+	--ink: #eceff4;
+}
+.agent[data-harness="grok"] {
+	--hi: #3f4346;
+	--mid: #2c3034;
+	--lo: #222529;
+	--ink: #eaeaeb;
+}
+.agent[data-harness="shell"] {
+	--hi: #636c70;
+	--mid: #545d62;
+	--lo: #42494c;
+	--ink: #eeefef;
+}
+.agent[data-harness="unknown"] {
+	--hi: #636c70;
+	--mid: #545d62;
+	--lo: #42494c;
+	--ink: #eeefef;
+}
+.agent[data-harness] {
+	background: linear-gradient(180deg, var(--hi), var(--mid) 52%, var(--lo));
+	box-shadow:
+		inset 0 1px 0 rgba(255, 255, 255, 0.26),
+		inset 0 -2px 0 rgba(0, 0, 0, 0.28),
+		0 18px 28px -10px rgba(2, 10, 16, 0.75),
+		0 3px 6px rgba(2, 10, 16, 0.35);
+}
+.agent[data-harness]::before {
+	background-image: radial-gradient(circle, rgba(0, 0, 0, 0.55) 0 1.3px, transparent 2px);
+}
+.react-flow__node-agent.selected .agent[data-harness] {
+	box-shadow:
+		inset 0 1px 0 rgba(255, 255, 255, 0.26),
+		inset 0 -2px 0 rgba(0, 0, 0, 0.28),
+		0 18px 28px -10px rgba(2, 10, 16, 0.75),
+		0 0 0 3px var(--reply);
+}
+.agent[data-harness] h3,
+.agent[data-harness] .engraving,
+.agent[data-harness] .queue {
+	color: var(--ink);
+}
+.agent[data-harness] .engrave {
+	text-shadow: 0 -1px 0 rgba(0, 0, 0, 0.45);
+}
+.agent[data-harness] .queue span {
+	color: var(--ink);
+}
+.badge {
+	position: absolute;
+	left: 9px;
+	bottom: 3px;
+	width: 18px;
+	height: 18px;
+	pointer-events: none;
+}
+.agent[data-harness] .queue[data-empty] b {
+	color: var(--ink);
+	opacity: 0.6;
 }
