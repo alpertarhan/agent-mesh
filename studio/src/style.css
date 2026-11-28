@@ -446,7 +446,7 @@ input {
 .agent {
 	position: relative;
 	width: 196px;
-	height: 78px;
+	height: 96px;
 	border-radius: 12px;
 	background: linear-gradient(180deg, #dfe4e6 0%, #b7c2c7 50%, #97a4aa 100%);
 	box-shadow:
@@ -496,10 +496,80 @@ input {
 		0 18px 28px -10px rgba(2, 10, 16, 0.75),
 		0 0 0 3px var(--reply);
 }
+/* Body: the name, and the harness and model engraved along the bottom. */
+.agent h3 {
+	position: absolute;
+	left: 12px;
+	right: 28px;
+	top: 3px;
+	height: 18px;
+	font-size: 16px;
+	font-weight: 600;
+	line-height: 18px;
+	letter-spacing: -0.02em;
+	color: #0e1a20;
+	white-space: nowrap;
+	overflow: hidden;
+	text-overflow: ellipsis;
+}
+/* A link lamp: lit while the session is live or connected. Neutral white, never a signal colour. */
+.agent .link {
+	position: absolute;
+	right: 12px;
+	top: 7px;
+	width: 7px;
+	height: 7px;
+	border-radius: 50%;
+	background: #56646b;
+	box-shadow:
+		inset 0 1px 1px rgba(0, 0, 0, 0.6),
+		0 1px 0 rgba(255, 255, 255, 0.4);
+}
+.agent[data-level="linked"] .link,
+.agent[data-level="observed"] .link {
+	background: #f4f7f2;
+	box-shadow:
+		0 0 0 1px rgba(0, 0, 0, 0.5),
+		0 0 5px rgba(244, 247, 242, 0.9);
+}
+/* Engraved: the harness at the left (room before it for a badge), the model at the right. */
+/* 14px keeps this row at 12px on screen at the Fit zoom (about 0.86 with 14 agents). */
+.engraving {
+	position: absolute;
+	left: 26px; /* room before the harness for a badge, at 10px to 24px */
+	right: 9px;
+	bottom: 2px;
+	display: flex;
+	gap: 8px;
+	height: 14px;
+	font-size: 14px;
+	line-height: 14px;
+	color: #22333b;
+	white-space: nowrap;
+}
+.engraving span {
+	min-width: 0;
+	overflow: hidden;
+	text-overflow: ellipsis;
+}
+.engrave {
+	/* The harness is the identity: it keeps its width and the model name gives way. */
+	flex-shrink: 0;
+	max-width: 62%;
+	font-weight: 650;
+	letter-spacing: 0.02em;
+	text-transform: uppercase;
+	text-shadow: 0 1px 0 rgba(255, 255, 255, 0.55);
+}
+.model {
+	margin-left: auto;
+	font-weight: 600;
+}
+/* Display: what is happening now. Off when only the mailbox is known. */
 .screen {
 	position: absolute;
-	inset: 7px 54px 7px 8px;
-	padding: 9px 9px 8px;
+	inset: 22px 56px 16px 8px;
+	padding: 4px 8px 0;
 	border-radius: 7px;
 	background: #0a1318;
 	box-shadow:
@@ -508,36 +578,59 @@ input {
 		0 1px 0 rgba(255, 255, 255, 0.5);
 	overflow: hidden;
 }
-.screen h3 {
-	font-size: 16px;
-	font-weight: 600;
-	line-height: 1.2;
-	letter-spacing: -0.02em;
-	white-space: nowrap;
-	overflow: hidden;
-	text-overflow: ellipsis;
+.agent[data-level="mailbox"] .screen {
+	background: linear-gradient(128deg, rgba(255, 255, 255, 0.05) 0 38%, transparent 38%), #05090c;
 }
-/* 14px keeps the housing state line at 12px on screen at the Fit zoom (about 0.86 with 14 agents). */
 .screen p {
 	display: flex;
 	align-items: center;
 	gap: 6px;
-	margin-top: 5px;
+	height: 16px;
 	font-size: 14px;
-	line-height: 1.2;
-	color: #a9bdc5;
+	line-height: 16px;
+	color: #e3edf0;
 	white-space: nowrap;
 	overflow: hidden;
-	text-overflow: ellipsis;
 }
 .screen p span {
 	min-width: 0;
-	white-space: nowrap;
 	overflow: hidden;
 	text-overflow: ellipsis;
 }
 .screen p i {
 	flex: none;
+}
+.screen p time {
+	font: 600 14px/16px var(--mono);
+	font-variant-numeric: tabular-nums;
+	color: #9fb5bf;
+}
+.screen p.task,
+.screen p.tools {
+	height: 15px;
+	font-size: 14px;
+	line-height: 15px;
+	color: #b4c7ce;
+}
+.screen p.task[data-state="blocked"] {
+	color: var(--ask);
+}
+.screen p.dim {
+	color: #8ea3ac;
+}
+.tools i {
+	width: 5px;
+	height: 5px;
+	border-radius: 50%;
+	background: #f4f7f2;
+	box-shadow: 0 0 4px rgba(244, 247, 242, 0.85);
+}
+.tools span {
+	flex: none;
+}
+.tools span + span::before {
+	content: "\00b7";
+	margin-right: 6px;
 }
 .led {
 	width: 7px;
@@ -555,14 +648,10 @@ input {
 .agent[data-state="error"] {
 	--signal: var(--danger);
 }
-.agent[data-state="offline"] .screen h3,
-.agent[data-state="offline"] .screen p {
-	color: #6f858e;
-}
 .queue {
 	position: absolute;
-	inset: 7px 8px 7px auto;
-	width: 40px;
+	inset: 22px 4px 16px auto;
+	width: 50px;
 	display: flex;
 	flex-direction: column;
 	align-items: center;
@@ -576,8 +665,8 @@ input {
 	animation: tick 0.5s var(--ease-out);
 }
 .queue span {
-	margin-top: 3px;
-	font-size: 12px;
+	margin-top: 2px;
+	font-size: 14px;
 	line-height: 1;
 	color: #24343c;
 }
@@ -1278,9 +1367,9 @@ input {
 .screen:has(.gauge)::after {
 	content: "";
 	position: absolute;
-	left: 9px;
-	right: 9px;
-	bottom: 4px;
+	left: 8px;
+	right: 8px;
+	bottom: 3px;
 	height: 2px;
 	border-radius: 1px;
 	background: #16262e;
@@ -1288,9 +1377,9 @@ input {
 .gauge {
 	position: absolute;
 	z-index: 1; /* above the track drawn by .screen::after */
-	left: 9px;
-	bottom: 4px;
-	max-width: calc(100% - 18px);
+	left: 8px;
+	bottom: 3px;
+	max-width: calc(100% - 16px);
 	height: 2px;
 	border-radius: 1px;
 	background: var(--reply);
@@ -1302,45 +1391,6 @@ input {
 .gauge[data-high] {
 	background: var(--ask);
 	opacity: 1;
-}
-/* Self-declared work in motion or stuck (agm task). */
-.task {
-	position: absolute;
-	top: 8px;
-	right: 9px;
-	padding: 1px 6px;
-	border-radius: 999px;
-	background: #132a38;
-	color: var(--reply);
-	font-size: 9px;
-	font-weight: 650;
-	letter-spacing: 0.08em;
-	text-transform: uppercase;
-}
-.task[data-state="blocked"] {
-	background: #2a2110;
-	color: var(--ask);
-	animation: blink 1.8s ease-in-out infinite;
-}
-.screen:has(.task) h3 {
-	padding-right: 64px;
-}
-/* What a blocked agent says it waits for: its task, then what it waits on. */
-.blocked-for {
-	display: block;
-	margin-top: 3px;
-	color: var(--ask);
-	font-size: 14px;
-	line-height: 1.2;
-	white-space: nowrap;
-	overflow: hidden;
-	text-overflow: ellipsis;
-}
-.screen:has(.blocked-for) {
-	padding-top: 6px;
-}
-.screen:has(.blocked-for) p {
-	margin-top: 3px;
 }
 /* How long an unanswered ask has waited, beside its ring. */
 .cable .waiting .age {
@@ -1387,8 +1437,7 @@ input {
 @media (prefers-reduced-motion: reduce) {
 	.led::after,
 	.agent[data-state="error"] .led,
-	.cable .waiting .pulse,
-	.task[data-state="blocked"] {
+	.cable .waiting .pulse {
 		animation: none;
 	}
 }
@@ -1460,13 +1509,13 @@ input {
 }
 .key-stage {
 	position: relative;
-	width: 640px;
-	height: 262px;
+	width: 720px;
+	height: 380px;
 }
 .key-stage .agent {
 	position: absolute;
-	left: 222px;
-	top: 22px;
+	left: 262px;
+	top: 150px;
 	animation: none;
 }
 /* The drawn housing is a picture: nothing on it moves. */
@@ -1490,7 +1539,7 @@ input {
 .key-note {
 	position: absolute;
 	left: 0;
-	width: 196px;
+	width: 236px;
 	margin: 0;
 	color: var(--ink);
 	font-size: 13px;
@@ -1500,6 +1549,6 @@ input {
 	text-wrap: pretty;
 }
 .key-note[data-at="r"] {
-	left: 444px;
+	left: 484px;
 	text-align: left;
 }

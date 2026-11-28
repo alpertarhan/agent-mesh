@@ -29,7 +29,7 @@ export interface Cable {
 	recent: LayoutTraffic[];
 }
 export const NODE_W = 196;
-export const NODE_H = 78;
+export const NODE_H = 96;
 /** A cable meets the housing at a jack this far outside the node box. */
 export const JACK = 9;
 

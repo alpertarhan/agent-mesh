@@ -55,24 +55,22 @@ System stacks only; no external fonts or assets.
 
 ## Agent housing (`AgentNode`)
 
-A 196 x 78 px brushed-aluminium case, radius 12, with four screws drawn as a radial-gradient background. Inside:
+A 196 x 96 px case, radius 12, brushed aluminium with four screws drawn as a radial-gradient background. One finish for every harness for now. About 168 x 82 px on screen at the Fit zoom (0.86) with 14 agents. Three layers:
 
-- **Display window** (left): near-black #0a1318, inset shadow. Holds the name (16px, one line, ellipsis) and one line of
-  harness, state and role (the state is left out while it is "unknown"; the accessible name keeps it). An LED before the state is lit in `--signal`: cyan by default, amber when `waiting`, red on
-  `error`; unlit when idle, unknown or offline. An offline agent's text drops to #6f858e.
-- **Queue** (right, 40px): the queued count in dark ink on the aluminium, labelled "queued". Empty is muted. The number
-  re-keys on change and ticks in from above.
-- **Lamp** (7px): cyan while busy, its glow breathing; amber while waiting; red while error; dim steel while idle;
-  unlit offline or unknown.
-- **Context fuse** (2px, along the bottom of the screen): the share of the context window in use (`agm observe`), amber
-  from 80%. **Task chip** (top right of the screen, 9px caps): "blocked" only, the self-declared task from
-  `agm task`; work in progress is the agent's normal state and lives in the tooltip and the inspector. A blocked
-  agent prints what it waits for (`waiting_for`), else its summary, on one line under the state; the full text is the tooltip.
-- Tooltips name the command behind each value: state (`agm list`), queue (`agm inbox`), context (`agm observe`), task
-  (`agm task`). The inspector's CLI row gives the read-only command for what it shows: `agm inspect`, `agm show`,
-  `agm track`, `agm wait -reply-to`, `agm history -with`.
-- A housing plugs in (fade and scale from 0.9) when it appears, lifts 2px on hover, takes a 3px cyan ring when selected, an
-  amber 3px outline on keyboard focus, and fades to 0.38 opacity when dimmed.
+- **Body** (the aluminium). Top row: the name (16px, one line, ellipsis) and, at the right, the link lamp (7px, neutral white, never a signal colour): lit while the session is live or connected. Bottom row, engraved at 14px: the harness in small caps at the left (blank without one; room is left before it for a badge, drawn later) and the model (`presence.model`, blank without one) at the right. Both shrink with an ellipsis. The queue number (24px; "queued" under it, 14px) sits at the right of the display, in dark ink on the metal; empty is muted. The number re-keys on change and ticks in from above.
+- **Display** (what is happening now): near-black #0a1318 window, inset shadow, three lines.
+  1. State lamp, then the state and its age (`state_since`, monospace, tabular), then the role: "busy · 12m · reviewer". The word "unknown" and an absent age are left out. The lamp is cyan while busy (glow breathing), amber while waiting, red on error, dim steel when idle.
+  2. The task (`agm task`): its summary; for a blocked task, "blocked · " and what it waits for (`waiting_for`, else the summary) in amber. The full text is the tooltip.
+  3. The tools in use (`presence.active_tools`): plain names separated by middle dots, each with a small lit lamp.
+  Empty lines stay empty; there is no filler. The context fuse (2px, along the bottom of the display) is the share of the window in use (`agm observe`), amber from 80%.
+- **Jack and plug**: the cable's end seats 9px outside the case. Connection level shows on all three layers:
+  - *mailbox only* (neither live nor connected): link lamp off, display off (blank glass), and the plug of every cable at that housing sits withdrawn 8px.
+  - *linked* (live or connected, but no presence or stale presence): link lamp on, display shows one dim line, "no signal".
+  - *observed* (fresh presence): link lamp and display on as above.
+  The accessible name says the level: "no signal from its harness" or "not connected, messages queue up", else the state.
+- Tooltips name the command behind each value: state (`agm list`), queue (`agm inbox`), context (`agm observe`), task (`agm task`). The inspector's CLI row gives the read-only command for what it shows: `agm inspect`, `agm show`, `agm track`, `agm wait -reply-to`, `agm history -with`.
+- A housing plugs in (fade and scale from 0.9) when it appears, lifts 2px on hover, takes a 3px cyan ring when selected, an amber 3px outline on keyboard focus, and fades to 0.38 opacity when dimmed.
+- Every piece of housing text is 14px or more (the name 16px), so it stays at 12px or more on screen down to a Fit zoom of 0.86.
 - React Flow needs handles; they are 1px invisible jacks. The visible jacks are the cable ferrules.
 
 ## Cable (`CableEdge`)
@@ -181,7 +179,7 @@ on arrival order. Columns are 328px apart (NODE_W + 132) and rows 136px (NODE_H 
   pans instead). The board keeps fitting on resize and when the inspector opens until the user pans or zooms.
   **Arrange** clears the saved positions of the current preset and returns to it.
 - The layout switch, Fit and Arrange sit top right as one row of controls. The legend (ask, reply, send, "a message in
-  flight", "an unanswered ask") sits bottom left and hides on narrow screens. Its "?" button opens a key above it: one housing drawn with the real parts (name, queue, lamp and state line, context fuse, "blocked" chip, the amber ring on a jack, a short cable), each named by a leader line and one sentence. It is a dialog without an overlay: focus moves into it, Escape or a click outside closes it and returns focus to the button, and cable labels are hidden while it is open.
+  flight", "an unanswered ask") sits bottom left and hides on narrow screens. Its "?" button opens a key above it: one housing drawn with the real parts (body, name, harness engraving, model tag, display, lamp, state and age, task line, tool line, fuse, queue number, jack and plug, the amber ring, a short cable), each named by a leader line and one sentence. It is a dialog without an overlay: focus moves into it, Escape or a click outside closes it and returns focus to the button, and cable labels are hidden while it is open.
 
 ## Keyboard order
 

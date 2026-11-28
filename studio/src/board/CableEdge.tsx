@@ -26,6 +26,7 @@ const FALLBACK: CableData = {
 	sleeve: null,
 	waiting: [0, 0],
 	since: [0, 0],
+	out: [false, false],
 };
 
 /** "48s", "4m", "1h 20m": how long an ask has waited. */
@@ -50,7 +51,7 @@ const at = (el: SVGPathElement, dist: number): Pt => {
 };
 
 export function CableEdge({ data, selected }: EdgeProps<CableType>) {
-	const { d, exits, vertical, cable, pulses, names, tone, onPick, sleeve, waiting, since } = data ?? FALLBACK;
+	const { d, exits, vertical, cable, pulses, names, tone, onPick, sleeve, waiting, since, out } = data ?? FALLBACK;
 	const last = cable.recent[0]!;
 	const stamp = typeof last.at === "string" ? last.at : "";
 	const latest = kind(last);
@@ -190,8 +191,13 @@ export function CableEdge({ data, selected }: EdgeProps<CableType>) {
 				<path ref={path} className="hit" d={d}>
 					<title>{cableLabel(cable, names)}</title>
 				</path>
-				<g transform={`translate(${a.x} ${a.y}) rotate(${exits[0]})`}>{ferrule}</g>
-				<g transform={`translate(${b.x} ${b.y}) rotate(${exits[1]})`}>{ferrule}</g>
+				{/* The path leaves a away from its housing and arrives at b toward its own, so the plug at b backs off the other way. */}
+				<g transform={`translate(${a.x} ${a.y}) rotate(${exits[0]})`}>
+					<g transform={out[0] ? "translate(8 0)" : undefined}>{ferrule}</g>
+				</g>
+				<g transform={`translate(${b.x} ${b.y}) rotate(${exits[1]})`}>
+					<g transform={out[1] ? "translate(-8 0)" : undefined}>{ferrule}</g>
+				</g>
 				{pulses.filter((p) => !p.ghost).map((p) => (
 					<circle
 						key={p.id}

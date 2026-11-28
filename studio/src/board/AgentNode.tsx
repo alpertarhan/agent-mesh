@@ -1,9 +1,11 @@
 import { Handle, Position, type NodeProps } from "@xyflow/react";
-import { stateOf, type Session } from "../model";
+import { toMs } from "../layout";
+import { levelOf, stateOf, type Session } from "../model";
+import { waited } from "./CableEdge";
 import type { AgentType } from "./MeshBoard";
 
 /** The whole self-declared task, for tooltips. */
-const blockedTitle = (t: NonNullable<Session["task"]>) =>
+const taskTitle = (t: NonNullable<Session["task"]>) =>
 	`${t.summary}${t.waiting_for ? ` — waiting for ${t.waiting_for}` : ""} (agm task)`;
 
 /** The id of the hidden description a housing points at. */
@@ -12,17 +14,21 @@ export const descId = (id: string) => "about-" + id.replace(/\W/g, "_");
 export function AgentNode({ id, data }: NodeProps<AgentType>) {
 	const s = data.session;
 	const name = s.name || s.id;
-	const state = stateOf(s);
+	const level = levelOf(s);
+	// Only an observed session shows its reported state; a linked one has no fresh word to show.
+	const state = level === "observed" ? stateOf(s) : level === "mailbox" ? "offline" : "unknown";
 	const ctx = s.presence?.context;
 	const used = ctx && ctx.window > 0 ? Math.min(1, ctx.tokens / ctx.window) : null;
-	// The state leads, so a long harness name never hides it. The line leaves out "unknown"; the accessible name still says it.
-	const line = [state === "unknown" ? "" : state, s.harness || "agent", s.role?.name ?? ""].filter(Boolean).join(" · ");
-	// Only a blocked task takes room on the housing; work in progress is the agent's normal state.
-	const blocked = s.task?.state === "blocked" ? s.task : null;
+	const since = s.state_since ? Date.now() - toMs(s.state_since) : NaN;
+	const age = Number.isNaN(since) ? null : <time>{waited(since)}</time>;
+	const task = s.task && (s.task.summary || s.task.waiting_for) ? s.task : null;
+	const blocked = task?.state === "blocked";
+	const tools = s.active_tools ?? [];
 	return (
 		<article
 			className="agent"
 			data-state={state}
+			data-level={level}
 			data-dim={data.dim || undefined}
 			data-blip={data.blip || undefined}
 			data-floating={data.float || undefined}
@@ -34,29 +40,50 @@ export function AgentNode({ id, data }: NodeProps<AgentType>) {
 					{data.about}
 				</span>
 			) : null}
+			<h3>{name}</h3>
+			<i className="link" title={level === "mailbox" ? "Mailbox only (agm list)" : "Connected (agm list)"} />
 			<div className="screen">
-				<h3>{name}</h3>
-				<p>
-					<i className="led" title={`${state} (agm list)`} />
-					<span>{line}</span>
-				</p>
-				{blocked ? (
-					<b className="task" data-state="blocked" title={blockedTitle(blocked)}>
-						blocked
-					</b>
+				{level === "linked" ? (
+					<p className="dim">
+						<i className="led" />
+						<span>no signal</span>
+					</p>
 				) : null}
-				{blocked ? (
-					<span className="blocked-for" title={blockedTitle(blocked)}>
-						{blocked.waiting_for || blocked.summary}
-					</span>
-				) : null}
-				{used !== null ? (
-					<i
-						className="gauge"
-						data-high={used >= 0.8 || undefined}
-						style={{ width: `${Math.round(used * 100)}%` }}
-						title={`Context ${ctx?.tokens} of ${ctx?.window} tokens (agm observe)`}
-					/>
+				{level === "observed" ? (
+					<>
+						<p>
+							<i className="led" title={`${state} (agm list)`} />
+							<span>
+								{[state === "unknown" ? "" : state, age, s.role?.name ?? ""].filter(Boolean).flatMap((part, i) => [i ? " · " : "", part])}
+							</span>
+						</p>
+						{task ? (
+							<p
+								className="task"
+								data-state={blocked ? "blocked" : undefined}
+								title={taskTitle(task)}
+							>
+								<span>{blocked ? `blocked · ${task.waiting_for || task.summary}` : task.summary}</span>
+							</p>
+						) : null}
+						{tools.length ? (
+							<p className="tools" title="Tools in use (agm inspect)">
+								{tools.map((t) => (
+									<span key={t}>
+										<i /> {t}
+									</span>
+								))}
+							</p>
+						) : null}
+						{used !== null ? (
+							<i
+								className="gauge"
+								data-high={used >= 0.8 || undefined}
+								style={{ width: `${Math.round(used * 100)}%` }}
+								title={`Context ${ctx?.tokens} of ${ctx?.window} tokens (agm observe)`}
+							/>
+						) : null}
+					</>
 				) : null}
 			</div>
 			{/* React Flow needs one handle per side to place a cable; the jacks are drawn on the cable. */}
@@ -65,6 +92,14 @@ export function AgentNode({ id, data }: NodeProps<AgentType>) {
 			<div className="queue" data-empty={!s.queued || undefined} title={`${s.queued} in the inbox (agm inbox)`}>
 				<b key={s.queued}>{s.queued}</b>
 				<span>queued</span>
+			</div>
+			<div className="engraving">
+				<span className="engrave" title="Harness">
+					{s.harness ?? ""}
+				</span>
+				<span className="model" title={s.presence?.model ? `Model: ${s.presence.model} (agm observe)` : undefined}>
+					{s.presence?.model ?? ""}
+				</span>
 			</div>
 		</article>
 	);

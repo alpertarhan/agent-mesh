@@ -51,6 +51,10 @@ export const kind = (m: { reply_to?: string | null; expects_reply?: boolean | nu
 /** A session shows the state its harness reported while it is reachable, otherwise offline. */
 export const stateOf = (s: Session) =>
 	s.live || s.connected ? s.activity || "unknown" : "offline";
+/** How far the daemon reaches the session: mailbox only, linked (live or connected, no fresh presence) or observed. */
+export type Level = "mailbox" | "linked" | "observed";
+export const levelOf = (s: Session): Level =>
+	!(s.live || s.connected) ? "mailbox" : s.presence && !s.stale ? "observed" : "linked";
 export const harnessOf = (s: Session) => s.harness || "unknown";
 export const clock = (v: string | undefined) =>
 	v

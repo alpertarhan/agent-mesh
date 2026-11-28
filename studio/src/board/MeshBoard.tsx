@@ -44,6 +44,7 @@ import {
 import {
 	harnessOf,
 	kind,
+	levelOf,
 	stateOf,
 	unanswered,
 	type Kind,
@@ -77,6 +78,8 @@ export type CableData = Path & {
 	waiting: [number, number];
 	/** When the oldest of them was sent (ms), per end; 0 for none. */
 	since: [number, number];
+	/** The plug at each end sits withdrawn: that housing is known by its mailbox only. */
+	out: [boolean, boolean];
 };
 export type TraceData = Path & { tone: Tone };
 export type CableType = Edge<CableData, "cable">;
@@ -84,6 +87,13 @@ export type TraceType = Edge<TraceData, "trace">;
 export type EdgeType = CableType | TraceType;
 type FlowProps = ComponentProps<typeof ReactFlow<BoardNode, EdgeType>>;
 type Hover = { type: "agent"; id: string } | { type: "cable"; key: string } | null;
+
+/** What the accessible name of a housing says about how far the daemon reaches it. */
+const LEVEL_SAYS = {
+	mailbox: () => "not connected, messages queue up",
+	linked: () => "no signal from its harness",
+	observed: stateOf,
+};
 
 /** Dragged housings stay where the user put them, per layout; Arrange returns to the layout. */
 const positionsKey = (preset: Preset) => `studio.positions.${preset}`;
@@ -586,12 +596,13 @@ export function MeshBoard({ snapshot, inflow, links, flowing, selection, query, 
 						sleeve: sleeves.get(c.key) ?? null,
 						waiting: [pending.get(c.b + "\u0000" + c.a) ?? 0, pending.get(c.a + "\u0000" + c.b) ?? 0],
 						since: [oldest.get(c.b + "\u0000" + c.a) ?? 0, oldest.get(c.a + "\u0000" + c.b) ?? 0],
+						out: [c.a, c.b].map((id) => !!byId.get(id) && levelOf(byId.get(id)!) === "mailbox") as [boolean, boolean],
 					},
 				},
 			];
 		});
 		return [...traces, ...cables];
-	}, [nodes, links, focus, q, dimmed, filter, selection, hover, pulses, onSelect, traffic, pending, oldest, resting, now, gliding, moving, camera, plates, keyOpen]);
+	}, [nodes, links, focus, q, dimmed, filter, selection, hover, pulses, onSelect, traffic, pending, oldest, resting, now, gliding, moving, camera, plates, keyOpen, byId]);
 
 	/** What each housing's cables say, for screen readers: the cables themselves are not Tab stops. */
 	const abouts = useMemo(() => {
@@ -616,7 +627,7 @@ export function MeshBoard({ snapshot, inflow, links, flowing, selection, query, 
 				return {
 					...n,
 					selected: selection?.type === "agent" && selection.id === n.id,
-					ariaLabel: `${name}, ${session.harness ?? "agent"}, ${stateOf(session)}, ${session.queued} queued`,
+					ariaLabel: `${name}, ${session.harness ?? "agent"}, ${LEVEL_SAYS[levelOf(session)](session)}, ${session.queued} queued`,
 					zIndex: gliding ? 10 : 0,
 					domAttributes: about ? { "aria-describedby": descId(n.id) } : undefined,
 					data: { session, dim: dimmed.has(n.id) || (!!harness && harnessOf(session) !== harness), blip: blips.has(n.id), float: gliding, about },
