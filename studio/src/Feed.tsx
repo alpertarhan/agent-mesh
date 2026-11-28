@@ -25,7 +25,7 @@ export function Feed({ rows, total, names, selected, fresh, open, empty, onToggl
 					<span className="feed-title">Messages</span>
 					<span className="count">{rows.length === total ? total : `${rows.length} of ${total}`}</span>
 				</button>
-				<span className="feed-note">Newest first. Select a message to read it in full.</span>
+				<span className="feed-note">Newest first. Select a message to read it in full. A dash means no seen mark yet.</span>
 			</header>
 			{open && (
 				<div className="feed-body">
