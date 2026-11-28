@@ -155,3 +155,63 @@ func TestPresenceValidationAndBinding(t *testing.T) {
 		t.Fatal("metadata request acted outside its bound session")
 	}
 }
+
+func TestPresenceWaitingFor(t *testing.T) {
+	b := newBroker(t, nil)
+	owner := hello(t, b, "a", "alice")
+	long := "permission " + strings.Repeat("x", 200)
+	if err := b.Observe("a", &Presence{State: "waiting", WaitingFor: long}, true, owner); err != nil {
+		t.Fatal(err)
+	}
+	info, _ := b.Resolve("a")
+	if got := info.Presence.WaitingFor; len([]rune(got)) != WaitingForMax || !strings.HasPrefix(got, "permission x") {
+		t.Fatalf("waiting_for = %q, want %d characters", got, WaitingForMax)
+	}
+	if err := b.Observe("a", &Presence{State: "busy", WaitingFor: "prompt"}, true, owner); err != nil {
+		t.Fatal(err)
+	}
+	if info, _ = b.Resolve("a"); info.Presence.WaitingFor != "" {
+		t.Fatalf("a busy agent waits for %q", info.Presence.WaitingFor)
+	}
+}
+
+// Hook reporters connect for one event: their observation survives the connection,
+// keeps the last model, and expires with the harness or after HookPresenceTTL.
+func TestPresenceDetachedFromHooks(t *testing.T) {
+	b := newBroker(t, nil)
+	now := time.Now()
+	b.now = func() time.Time { return now }
+	pidAlive := true
+	b.alive = func(int) bool { return pidAlive }
+	conn := hello(t, b, "a", "alice")
+	b.Hello(SessionInfo{ID: "a", PID: 4242}, conn, false, false)
+	if err := b.ObserveDetached("a", &Presence{State: "idle", Model: "m-1"}, true, conn); err != nil {
+		t.Fatal(err)
+	}
+	b.Detach("a", conn) // the hook process exits
+	if err := b.ObserveDetached("a", &Presence{State: "busy", ActiveTools: []string{"Bash"}}, true, conn); err != nil {
+		t.Fatal(err)
+	}
+	b.Detach("a", conn)
+	now = now.Add(5 * time.Minute) // far beyond PresenceTTL
+	info, _ := b.Resolve("a")
+	if info.Activity != "busy" || info.Presence.Stale || info.Presence.Model != "m-1" || info.Presence.ActiveTools[0] != "Bash" {
+		t.Fatalf("hook presence lost: %+v %+v", info, info.Presence)
+	}
+	pidAlive = false
+	if info, _ = b.Resolve("a"); info.Activity != "unknown" || !info.Presence.Stale {
+		t.Fatal("presence of a dead harness stayed live")
+	}
+	pidAlive = true
+	now = now.Add(HookPresenceTTL)
+	if info, _ = b.Resolve("a"); !info.Presence.Stale {
+		t.Fatal("hook presence never expires")
+	}
+	// A regular observation goes back to connection-bound rules.
+	if err := b.Observe("a", &Presence{State: "idle"}, true, conn); err != nil {
+		t.Fatal(err)
+	}
+	if info, _ = b.Resolve("a"); info.Presence.Model != "" {
+		t.Fatal("a regular observation inherited the hook model")
+	}
+}

@@ -358,7 +358,7 @@ export default function agentMesh(pi) {
 		lastObservation = Date.now();
 		try {
 			await sessionRequest({ op: "observe", progress, presence: {
-				state: promptDepth ? "waiting" : activity,
+				state: promptDepth ? "waiting" : activity, waiting_for: promptDepth ? "prompt" : undefined,
 				provider: ctx?.model?.provider, model: ctx?.model?.id,
 				active_tools: [...new Set(activeTools.values())].slice(0, 8), context, metrics,
 			} });

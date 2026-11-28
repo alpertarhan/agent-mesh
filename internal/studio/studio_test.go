@@ -514,11 +514,11 @@ func TestViewSessionsCopiesPresenceAndDropsPaths(t *testing.T) {
 	tools := []string{"a", "b", "c", "d", "e", "f", "g", "h", "i", "j"}
 	in := []broker.SessionInfo{
 		{ID: "x", Cwd: "/secret/dir", PID: 4242, Pane: "pane-9",
-			Presence: &broker.Presence{State: "busy", Stale: true, UpdatedAt: at, StateSince: at, ActiveTools: tools}},
+			Presence: &broker.Presence{State: "waiting", WaitingFor: "permission", Stale: true, UpdatedAt: at, StateSince: at, ActiveTools: tools}},
 		{ID: "y", Cwd: "/secret/dir"},
 	}
 	out := ViewSessions(in)
-	if !out[0].Stale || out[0].StateSince == nil || !out[0].StateSince.Equal(at) || out[0].UpdatedAt == nil || len(out[0].ActiveTools) != 8 {
+	if !out[0].Stale || out[0].StateSince == nil || !out[0].StateSince.Equal(at) || out[0].UpdatedAt == nil || len(out[0].ActiveTools) != 8 || out[0].WaitingFor != "permission" {
 		t.Fatalf("presence fields %+v", out[0])
 	}
 	if out[1].Stale || out[1].StateSince != nil || out[1].UpdatedAt != nil || out[1].ActiveTools != nil {

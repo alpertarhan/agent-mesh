@@ -302,6 +302,9 @@ func dispatch(b *Broker, c *conn, self *string, req *Request) (any, error) {
 	}
 	switch req.Op {
 	case "observe":
+		if req.Detached {
+			return nil, b.ObserveDetached(*self, req.Presence, req.Progress, c)
+		}
 		return nil, b.Observe(*self, req.Presence, req.Progress, c)
 	case "task":
 		return nil, b.SetTask(*self, req.Task)

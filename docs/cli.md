@@ -104,6 +104,22 @@ or recovery can still be active at that event. Pi settlement (including aborts)
 requests a fresh observation; older hosts are also sampled by the 10-second
 heartbeat. An unavailable native signal reports `unknown`.
 
+Harnesses without an adapter report presence from their hook events: one small
+`observe` per event (about 300 bytes, written without waiting for an answer; never
+on the delivery path). Claude Code, Codex, Droid, Muse, Grok Build, Crush and Antigravity
+map prompt, turn and tool events: a prompt or `PreToolUse` (which carries the tool
+name) is `busy`, `Stop` / `TurnEnd` / `Interrupt` is `idle`, and a permission request or
+Claude Code/Droid `Notification` (`permission_prompt`, `elicitation_dialog`) is `waiting`
+with `waiting_for` `permission` or `input`. Pi and OMP set `waiting_for: prompt` while a UI prompt is
+open. The model is shown when an event carries it (Codex, Antigravity, Claude Code
+`SessionStart`). `agm install` registers the extra events (`Stop` for Droid, Muse and Grok;
+`PreToolUse`/`Notification` for Claude Code; `PreToolUse`, `PermissionRequest`, `Interrupt` for
+Codex; turn events for Crush); mail is still taken only on the events that carry context.
+Droid, Muse and Grok report no tool (only prompt and stop are installed), and Grok's
+`Notification` names no type, so it never shows `waiting`. OpenCode is not covered: its plugin sees run completions but no run start. Hook-reported presence
+has no heartbeat: it stays until the next event, up to two hours or until the harness
+exits, then reads `stale`.
+
 Context tokens are the host's estimate, not raw conversation contents. TPS and TTFT
 are for the **last completed model request**, not the whole turn or live token rate.
 Generation TPS excludes the first-token wait and tool/user waits. `~` marks locally

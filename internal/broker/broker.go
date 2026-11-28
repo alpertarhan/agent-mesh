@@ -56,6 +56,7 @@ type session struct {
 	refill        time.Time
 	presence      *Presence // ephemeral: never serialized into the spool
 	presenceOwner Sink
+	presenceHook  bool // reported by hooks: no owning connection, longer expiry
 }
 
 type pendingAsk struct {

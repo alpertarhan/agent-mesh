@@ -36,13 +36,18 @@ type hookEvent struct {
 	GrokSessionID string `json:"sessionId"`
 	GrokEvent     string `json:"hookEventName"`
 
-	SessionID      string `json:"session_id"`
-	Cwd            string `json:"cwd"`
-	Event          string `json:"hook_event_name"`
-	StopHookActive bool   `json:"stop_hook_active"`
-	Prompt         string `json:"prompt"` // UserPromptSubmit
-	ToolName       string `json:"tool_name"`
-	ToolInput      struct {
+	SessionID        string `json:"session_id"`
+	Cwd              string `json:"cwd"`
+	Event            string `json:"hook_event_name"`
+	StopHookActive   bool   `json:"stop_hook_active"`
+	Prompt           string `json:"prompt"` // UserPromptSubmit
+	ToolName         string `json:"tool_name"`
+	GrokToolName     string `json:"toolName"`
+	Source           string `json:"source"`            // SessionStart
+	Model            string `json:"model"`             // Codex every event; Claude Code and Muse SessionStart
+	ModelName        string `json:"modelName"`         // Antigravity
+	NotificationType string `json:"notification_type"` // Notification
+	ToolInput        struct {
 		Command string `json:"command"`
 	} `json:"tool_input"`
 }
@@ -107,6 +112,10 @@ func hook(harness string, args []string, in io.Reader, out, errOut io.Writer) er
 	if err != nil {
 		return nil
 	}
+	reportPresence(c, hookPresence(harness, ev))
+	if presenceOnly(harness, ev.Event) {
+		return nil // no context channel on this event: leave mail queued for the next one that has
+	}
 	if harness == "grok" {
 		return nil // Grok ignores hook output: mail stays queued until the agent runs agm inbox
 	}
@@ -157,6 +166,20 @@ func hook(harness string, args []string, in io.Reader, out, errOut io.Writer) er
 	enc := json.NewEncoder(out)
 	enc.SetEscapeHTML(false)
 	return requeueOnErr(c, msgs, enc.Encode(resp))
+}
+
+// presenceOnly lists the events we install only to learn state: their output cannot
+// carry mail, so taking it there would lose it.
+func presenceOnly(harness, event string) bool {
+	switch harness {
+	case "claude":
+		return event == "PreToolUse" || event == "Notification" || event == "PermissionRequest"
+	case "codex":
+		return event == "PreToolUse" || event == "PermissionRequest" || event == "Interrupt"
+	case "crush":
+		return event == "TurnStart" || event == "TurnEnd" || event == "Interrupt"
+	}
+	return false
 }
 
 // requeueOnErr puts taken mail back if it could not be written to the harness.

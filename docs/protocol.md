@@ -108,6 +108,7 @@ not nested):
 | `thread` | `history` | only this message's reply thread |
 | `presence` | `observe` | bounded full observation; requires `coordination >= 1` |
 | `progress` | `observe` | true only for actual work progress, not a heartbeat |
+| `detached` | `observe` | hook report: the observation outlives the connection (expires after 2 hours or when the harness exits) and an omitted `model` keeps the previous one |
 | `task` | `task` | self-declared task; an empty object clears it |
 | `role` | `role` | self-declared role; an empty object clears it |
 
@@ -409,7 +410,8 @@ says `hello` with that name is linked to the parent. State-changing; works befor
 Requires a bound session and `coordination >= 1` in the `protocol` result.
 Replaces that session's ephemeral `presence`; it never writes the message spool.
 `presence.state` is `idle`, `busy`, `waiting`, `error`, or `unknown`. Optional fields
-are `provider`, `model`, up to eight `active_tools`, `context: {tokens, window}`,
+are `provider`, `model`, up to eight `active_tools`, `waiting_for` (at most 80 characters, kept only
+while `state` is `waiting`; for example `prompt`, `permission`, `input`), `context: {tokens, window}`,
 and `metrics` for the last completed model request. No prompts, tool arguments or
 transcripts belong in this observation.
 

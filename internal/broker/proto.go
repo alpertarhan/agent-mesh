@@ -98,6 +98,7 @@ type Request struct {
 	Thread    string       `json:"thread,omitempty"`   // history: only the reply thread of this message
 	Presence  *Presence    `json:"presence,omitempty"` // observe: full ephemeral observation
 	Progress  bool         `json:"progress,omitempty"` // observe: actual work progress, not a heartbeat
+	Detached  bool         `json:"detached,omitempty"` // observe: hook report; outlives the connection, empty model keeps the last
 	Task      *TaskInfo    `json:"task,omitempty"`     // task: self-declared work; empty object clears
 	Role      *RoleInfo    `json:"role,omitempty"`     // role: self-declared responsibility; empty object clears
 	SendReq
