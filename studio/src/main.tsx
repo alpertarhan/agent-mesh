@@ -6,7 +6,7 @@ import { Feed } from "./Feed";
 import { IconPause, IconPlay, IconPower } from "./icons";
 import { Inspector } from "./Inspector";
 import { cables, type Cable } from "./layout";
-import { delivery, kind, unanswered, type Kind, type Selection, type Snapshot, type Traffic } from "./model";
+import { delivery, harnessOf, kind, unanswered, type Kind, type Selection, type Snapshot, type Traffic } from "./model";
 import { useStudio } from "./useStudio";
 import "./style.css";
 
@@ -60,6 +60,7 @@ function App() {
 	const { snapshot, live, status, error } = studio;
 	const [query, setQuery] = useState("");
 	const [filter, setFilter] = useState<"all" | Kind>("all");
+	const [harness, setHarness] = useState("");
 	const [selection, select] = useState<Selection>(null);
 	const [feedOpen, setFeedOpen] = useState(true);
 	useEffect(() => {
@@ -82,6 +83,13 @@ function App() {
 		(id: string) => snapshot?.sessions.find((s) => s.id === id)?.name || id,
 		[snapshot],
 	);
+	const harnesses = useMemo(() => {
+		const n = new Map<string, number>();
+		for (const s of snapshot?.sessions ?? []) n.set(harnessOf(s), (n.get(harnessOf(s)) ?? 0) + 1);
+		return [...n].sort((a, b) => b[1] - a[1] || (a[0] < b[0] ? -1 : 1));
+	}, [snapshot]);
+	// A harness that has left the mesh no longer dims anyone.
+	const shown = harnesses.some(([h]) => h === harness) ? harness : "";
 	const q = query.trim().toLowerCase();
 	const rows = useMemo(
 		() =>
@@ -216,6 +224,14 @@ function App() {
 						</button>
 					))}
 				</div>
+				<select className="pick" aria-label="Harness" value={shown} onChange={(e) => setHarness(e.target.value)}>
+					<option value="">All harnesses</option>
+					{harnesses.map(([h, n]) => (
+						<option key={h} value={h}>
+							{h} · {n}
+						</option>
+					))}
+				</select>
 				<span className="spacer" />
 				<span className="status" data-status={status} role="status">
 					<i />
@@ -257,6 +273,7 @@ function App() {
 							selection={selection}
 							query={q}
 							filter={filter}
+							harness={shown}
 							onSelect={select}
 						/>
 					)}

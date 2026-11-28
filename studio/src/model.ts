@@ -3,7 +3,6 @@ export type Session = {
 	id: string;
 	name?: string;
 	harness?: string;
-	cwd?: string;
 	parent?: string;
 	depth?: number;
 	live: boolean;
@@ -13,6 +12,11 @@ export type Session = {
 	presence?: { model?: string; provider?: string; context?: { tokens: number; window: number } };
 	task?: { summary: string; state?: string; waiting_for?: string };
 	role?: Role;
+	/** From the broker's presence, when the host has one. Not drawn yet. */
+	stale?: boolean;
+	state_since?: string;
+	updated_at?: string;
+	active_tools?: string[];
 };
 export type Kind = "ask" | "reply" | "send";
 export type Traffic = {
@@ -47,6 +51,7 @@ export const kind = (m: { reply_to?: string | null; expects_reply?: boolean | nu
 /** A session shows the state its harness reported while it is reachable, otherwise offline. */
 export const stateOf = (s: Session) =>
 	s.live || s.connected ? s.activity || "unknown" : "offline";
+export const harnessOf = (s: Session) => s.harness || "unknown";
 export const clock = (v: string | undefined) =>
 	v
 		? new Date(v).toLocaleTimeString(undefined, {

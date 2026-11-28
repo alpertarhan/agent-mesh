@@ -5,6 +5,7 @@ import {
 	cables,
 	curve,
 	exits,
+	harnessPlates,
 	JACK,
 	NODE_H,
 	NODE_W,
@@ -285,4 +286,28 @@ test("a rows block keeps every row centred, the short last one too", () => {
 		ids.filter((_, i) => Math.floor(i / 4) === row).map((id) => Math.round(p.get(id)!.x));
 	assert.deepEqual(xs(1), xs(0));
 	assert.ok(Math.abs(xs(0)[0]! + xs(0).at(-1)! + NODE_W) <= 1, "symmetrical about the middle");
+});
+
+test("harness plates: one per column, a row above its top housing, unknown without a harness", () => {
+	const seven = Array.from({ length: 7 }, (_, i) => ({ id: "p" + i, harness: "pi" }));
+	const s = [...seven, { id: "o", harness: "omp" }, { id: "n" }];
+	const at = arrange(s, [], "harness");
+	const plates = harnessPlates(s, [], (id) => at.get(id));
+	assert.deepEqual(plates.map((p) => [p.label, p.count]), [["pi", 5], ["pi", 2], ["unknown", 1], ["omp", 1]]);
+	for (const p of plates) {
+		const top = Math.min(...[...at].filter(([, q]) => q.x === p.slot.x).map(([, q]) => q.y));
+		assert.equal(p.slot.y, top - (NODE_H + 58));
+	}
+});
+
+test("a bridge over the top of a column with a plate goes under it instead", () => {
+	const from = { x: 0, y: 0 },
+		to = { x: 660, y: 0 },
+		mid = { x: 330, y: 0 };
+	const plate = { x: 330, y: -136 };
+	const without = route(from, to, [from, to, mid])!;
+	assert.equal(without.bridge, true);
+	const withPlate = route(from, to, [from, to, mid], [plate])!;
+	assert.equal(withPlate.down, true);
+	assert.ok(withPlate.a.y > NODE_H);
 });

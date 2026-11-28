@@ -137,7 +137,7 @@ travels the cable and docks at the receiver.
 Hovering or selecting an agent, a cable or a message names a set of agents (the agent; both ends of the cable; sender and
 receiver of the message). Housings outside the set fade to 0.38. Cables touching the set are `hot` (core lit); others drop
 to 0.2. The search box dims housings that match neither by name, id nor message preview; the kind filter dims cables with no
-message of that kind. Hover wins over selection while the pointer is on an element.
+message of that kind; the harness select in the header (all harnesses, or one with its count) dims every housing of another harness. Messages and cables are never filtered by harness, and the choice is not remembered. Hover wins over selection while the pointer is on an element.
 
 ## Motion
 
@@ -170,7 +170,7 @@ on arrival order. Columns are 328px apart (NODE_W + 132) and rows 136px (NODE_H 
   subtree size. Agents with neither parent nor child on the board go to the rows block, ordered so that agents that
   talk to each other sit side by side.
 - **Harness:** one column per harness, largest first; a column holds at most five agents and a longer group continues
-  in the next column. Within a column, agents that talk to each other sit together.
+  in the next column. Within a column, agents that talk to each other sit together. Each column carries a small-caps plate one row above its top housing, the harness and the column's count ("pi · 4", "unknown · 1"); a plate takes no focus and cannot be dragged, counts as board content for Fit, and blocks cables like a housing, so a bridge that would cross one goes the other way round.
 - **Gliding:** when the layout changes (a preset switch, an agent starts or stops carrying traffic, Arrange), housings
   nobody has dragged glide to their place over 520 ms with a quart ease-out; the cables follow every frame because the
   positions are animated in state. Dragged housings keep their place.
@@ -181,11 +181,11 @@ on arrival order. Columns are 328px apart (NODE_W + 132) and rows 136px (NODE_H 
   pans instead). The board keeps fitting on resize and when the inspector opens until the user pans or zooms.
   **Arrange** clears the saved positions of the current preset and returns to it.
 - The layout switch, Fit and Arrange sit top right as one row of controls. The legend (ask, reply, send, "a message in
-  flight", "an unanswered ask") sits bottom left and hides on narrow screens.
+  flight", "an unanswered ask") sits bottom left and hides on narrow screens. Its "?" button opens a key above it: one housing drawn with the real parts (name, queue, lamp and state line, context fuse, "blocked" chip, the amber ring on a jack, a short cable), each named by a leader line and one sentence. It is a dialog without an overlay: focus moves into it, Escape or a click outside closes it and returns focus to the button, and cable labels are hidden while it is open.
 
 ## Keyboard order
 
-A "Skip to messages" link is the first stop of the page: invisible until focused, then drawn in the header style, and it moves focus to the feed's stop. Tab then visits the header, the housings, the layout controls (Flow, Teams, Harness, Fit, Arrange) and the feed.
+A "Skip to messages" link is the first stop of the page: invisible until focused, then drawn in the header style, and it moves focus to the feed's stop. Tab then visits the header (search, the message kinds, the harness select, the view buttons), the housings, the layout controls (Flow, Teams, Harness, Fit, Arrange), the legend's "?" button and the feed.
 
 ## Feed
 

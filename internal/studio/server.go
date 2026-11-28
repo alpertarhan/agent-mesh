@@ -184,7 +184,7 @@ func (s *Server) handleSnapshot(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if snap.Sessions == nil {
-		snap.Sessions = []broker.SessionInfo{}
+		snap.Sessions = []SessionView{}
 	}
 	if snap.Traffic == nil {
 		snap.Traffic = []TrafficRow{}
@@ -219,7 +219,7 @@ func (s *Server) handleEvents(w http.ResponseWriter, r *http.Request) {
 			data = []byte(`{"daemon":false}`)
 		} else {
 			if snap.Sessions == nil {
-				snap.Sessions = []broker.SessionInfo{}
+				snap.Sessions = []SessionView{}
 			}
 			if snap.Traffic == nil {
 				snap.Traffic = []TrafficRow{}

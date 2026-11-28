@@ -166,6 +166,20 @@ input {
 	background: var(--ink);
 	color: #0b2231;
 }
+.pick {
+	height: 32px;
+	padding: 0 8px;
+	border: 1px solid #2b546c;
+	border-radius: 8px;
+	background: #0d2433;
+	color: var(--ink);
+	font-size: 13px;
+	font-weight: 600;
+	transition: border-color 0.15s;
+}
+.pick:hover {
+	border-color: #3a6c88;
+}
 .spacer {
 	flex: 1;
 }
@@ -1273,6 +1287,7 @@ input {
 }
 .gauge {
 	position: absolute;
+	z-index: 1; /* above the track drawn by .screen::after */
 	left: 9px;
 	bottom: 4px;
 	max-width: calc(100% - 18px);
@@ -1376,4 +1391,115 @@ input {
 	.task[data-state="blocked"] {
 		animation: none;
 	}
+}
+
+/* Harness layout: a plate above each column. Not a node anyone can reach. */
+.react-flow__node-plate {
+	pointer-events: none;
+}
+.plate {
+	width: 196px;
+	height: 26px;
+	line-height: 24px;
+	text-align: center;
+	border: 1px solid #2b546c;
+	border-radius: 6px;
+	background: #0d2433;
+	color: var(--dim);
+	font-size: 14px;
+	font-weight: 650;
+	font-variant-caps: all-small-caps;
+	letter-spacing: 0.08em;
+	white-space: nowrap;
+	font-variant-numeric: tabular-nums;
+}
+.plate b {
+	font-weight: inherit;
+	color: var(--ink);
+}
+
+/* The key to a housing: a button in the legend and a popover above it */
+.legend .key-btn {
+	display: inline-grid;
+	place-items: center;
+	flex: none;
+	width: 22px;
+	height: 22px;
+	margin: -3px -5px -3px 0;
+	padding: 0;
+	border: 1px solid #2b546c;
+	border-radius: 50%;
+	background: #17394d;
+	color: var(--ink);
+	font-size: 13px;
+	font-weight: 700;
+	line-height: 1;
+	transition:
+		background 0.15s,
+		border-color 0.15s;
+}
+.legend .key-btn:hover,
+.legend .key-btn[aria-expanded="true"] {
+	background: #1d455c;
+	border-color: #3a6c88;
+}
+.key-pop {
+	position: absolute;
+	left: 0;
+	bottom: calc(100% + 10px);
+	z-index: 5;
+	padding: 14px;
+	border: 1px solid var(--rule);
+	border-radius: 12px;
+	background: var(--panel);
+	box-shadow: 0 18px 32px -12px rgba(2, 10, 16, 0.85);
+	cursor: default;
+}
+.key-pop:focus-visible {
+	outline-offset: -2px;
+}
+.key-stage {
+	position: relative;
+	width: 640px;
+	height: 262px;
+}
+.key-stage .agent {
+	position: absolute;
+	left: 222px;
+	top: 22px;
+	animation: none;
+}
+/* The drawn housing is a picture: nothing on it moves. */
+.key-stage .agent *,
+.key-stage .agent *::after {
+	animation: none !important;
+}
+.key-wire {
+	position: absolute;
+	inset: 0;
+	overflow: visible;
+}
+.leader path {
+	fill: none;
+	stroke: var(--dim);
+	stroke-width: 1;
+}
+.leader circle {
+	fill: var(--dim);
+}
+.key-note {
+	position: absolute;
+	left: 0;
+	width: 196px;
+	margin: 0;
+	color: var(--ink);
+	font-size: 13px;
+	line-height: 18px;
+	white-space: normal;
+	text-align: right;
+	text-wrap: pretty;
+}
+.key-note[data-at="r"] {
+	left: 444px;
+	text-align: left;
 }

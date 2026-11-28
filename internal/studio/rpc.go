@@ -128,7 +128,7 @@ func FetchSnapshot(ctx context.Context, socketPath string) (Snapshot, error) {
 	if sessions == nil {
 		sessions = []broker.SessionInfo{}
 	}
-	snap := Snapshot{Sessions: sessions, Traffic: []TrafficRow{}}
+	snap := Snapshot{Sessions: ViewSessions(sessions), Traffic: []TrafficRow{}}
 	if caps["studio_traffic"] >= TrafficSupport {
 		snap.TrafficSupported = true
 		raw, err = c.call(broker.Request{Op: "studio_traffic"})

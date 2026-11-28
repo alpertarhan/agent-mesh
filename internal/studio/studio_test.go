@@ -62,7 +62,7 @@ func request(t *testing.T, s string, method, path string, headers map[string]str
 
 func TestSnapshotRequiresBearerAndReturnsBrokerRows(t *testing.T) {
 	s, _ := testServer(t, func(context.Context) (Snapshot, error) {
-		return Snapshot{Sessions: []broker.SessionInfo{{ID: "alice", Name: "alice"}}, Traffic: []TrafficRow{}, TrafficSupported: true}, nil
+		return Snapshot{Sessions: []SessionView{{ID: "alice", Name: "alice"}}, Traffic: []TrafficRow{}, TrafficSupported: true}, nil
 	})
 	r := request(t, s, http.MethodGet, "/api/snapshot", nil)
 	if r.StatusCode != http.StatusOK {
@@ -280,7 +280,7 @@ func nextEvent(t *testing.T, r *bufio.Reader) map[string]json.RawMessage {
 
 func TestEventsStreamSnapshotThenUpdatesAndOfflineTransition(t *testing.T) {
 	var mu sync.Mutex
-	sessions := []broker.SessionInfo{{ID: "alice"}}
+	sessions := []SessionView{{ID: "alice"}}
 	offline := false
 	s, addr, _ := newTestServer(t, func(context.Context) (Snapshot, error) {
 		mu.Lock()
@@ -288,7 +288,7 @@ func TestEventsStreamSnapshotThenUpdatesAndOfflineTransition(t *testing.T) {
 		if offline {
 			return Snapshot{}, errors.New("offline")
 		}
-		return Snapshot{Sessions: append([]broker.SessionInfo(nil), sessions...), TrafficSupported: true}, nil
+		return Snapshot{Sessions: append([]SessionView(nil), sessions...), TrafficSupported: true}, nil
 	})
 	r, closeStream := openEvents(t, addr)
 	defer closeStream()
@@ -297,7 +297,7 @@ func TestEventsStreamSnapshotThenUpdatesAndOfflineTransition(t *testing.T) {
 		t.Fatalf("first event %v", ev)
 	}
 	mu.Lock()
-	sessions = append(sessions, broker.SessionInfo{ID: "bob"})
+	sessions = append(sessions, SessionView{ID: "bob"})
 	mu.Unlock()
 	s.Changed()
 	if ev = nextEvent(t, r); !strings.Contains(string(ev["sessions"]), "bob") {
@@ -507,4 +507,35 @@ func TestWatcherSignalsWhenDaemonBecomesReachable(t *testing.T) {
 	time.Sleep(100 * time.Millisecond)
 	fakeDaemon(t, sock, map[string]int{"studio_watch": 1})
 	waitSignal(t, ch, 5*time.Second)
+}
+
+func TestViewSessionsCopiesPresenceAndDropsPaths(t *testing.T) {
+	at := time.Date(2026, 1, 2, 3, 4, 5, 0, time.UTC)
+	tools := []string{"a", "b", "c", "d", "e", "f", "g", "h", "i", "j"}
+	in := []broker.SessionInfo{
+		{ID: "x", Cwd: "/secret/dir", PID: 4242, Pane: "pane-9",
+			Presence: &broker.Presence{State: "busy", Stale: true, UpdatedAt: at, StateSince: at, ActiveTools: tools}},
+		{ID: "y", Cwd: "/secret/dir"},
+	}
+	out := ViewSessions(in)
+	if !out[0].Stale || out[0].StateSince == nil || !out[0].StateSince.Equal(at) || out[0].UpdatedAt == nil || len(out[0].ActiveTools) != 8 {
+		t.Fatalf("presence fields %+v", out[0])
+	}
+	if out[1].Stale || out[1].StateSince != nil || out[1].UpdatedAt != nil || out[1].ActiveTools != nil {
+		t.Fatalf("no presence must carry nothing: %+v", out[1])
+	}
+	raw, err := json.Marshal(out)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, leak := range []string{"secret", "4242", "pane", "cwd", "pid"} {
+		if strings.Contains(string(raw), leak) {
+			t.Fatalf("%q leaked: %s", leak, raw)
+		}
+	}
+	for _, want := range []string{`"stale":true`, `"state_since"`, `"updated_at"`, `"active_tools":["a"`} {
+		if !strings.Contains(string(raw), want) {
+			t.Fatalf("missing %s: %s", want, raw)
+		}
+	}
 }

@@ -296,23 +296,52 @@ function teams(sessions: LayoutSession[], links: Pick<Cable, "a" | "b">[], out: 
 	agents(byTraffic(sessions.map((s) => s.id).filter((id) => !out.has(id)), links), below(out), out);
 }
 
-function harness(sessions: LayoutSession[], links: Pick<Cable, "a" | "b">[], out: Map<string, Pt>) {
+/** One list of ids per Harness column, largest harness first; a harness of more than five agents continues in the next column. */
+function harnessColumns(sessions: LayoutSession[], links: Pick<Cable, "a" | "b">[]) {
 	const groups = new Map<string, string[]>();
 	for (const s of sessions) {
 		const h = s.harness || "agent";
 		(groups.get(h) ?? groups.set(h, []).get(h)!).push(s.id);
 	}
-	const cols: string[][] = [];
+	const cols: { harness: string; ids: string[] }[] = [];
 	const order = [...groups].sort((p, q) => q[1].length - p[1].length || cmp(p[0], q[0]));
-	for (const [, ids] of order) {
+	for (const [h, ids] of order) {
 		const ordered = byTraffic(ids, links);
-		for (let i = 0; i < ordered.length; i += 5) cols.push(ordered.slice(i, i + 5));
+		for (let i = 0; i < ordered.length; i += 5) cols.push({ harness: h === "agent" ? "" : h, ids: ordered.slice(i, i + 5) });
 	}
+	return cols;
+}
+function harness(sessions: LayoutSession[], links: Pick<Cable, "a" | "b">[], out: Map<string, Pt>) {
+	const cols = harnessColumns(sessions, links).map((c) => c.ids);
 	cols.forEach((ids, c) =>
 		ids.forEach((id, r) =>
 			out.set(id, { x: (c - (cols.length - 1) / 2) * COL, y: (r - (ids.length - 1) / 2) * ROW }),
 		),
 	);
+}
+
+/** A plate is as wide as a housing and this tall; it sits one row above the top housing of its column. */
+export const PLATE_H = 26;
+export interface Plate {
+	key: string;
+	/** "unknown" for agents without a harness */
+	label: string;
+	count: number;
+	/** Top-left of the row above the column's top housing: what Fit and cable routing treat as a housing. */
+	slot: Pt;
+}
+/** Harness layout only: one plate per column, following wherever its top housing is now. */
+export function harnessPlates(
+	sessions: LayoutSession[],
+	links: Pick<Cable, "a" | "b">[],
+	at: (id: string) => Pt | undefined,
+): Plate[] {
+	return harnessColumns(sessions, links).flatMap((c) => {
+		const top = c.ids.map((id) => at(id)).filter((p): p is Pt => !!p).sort((p, q) => p.y - q.y)[0];
+		return top
+			? [{ key: c.ids[0]!, label: c.harness || "unknown", count: c.ids.length, slot: { x: top.x, y: top.y - ROW } }]
+			: [];
+	});
 }
 
 /** Top-left corners. Deterministic and independent of input order. */
@@ -366,11 +395,16 @@ const housing = (p: Pt, pad: number): Rect => ({
 });
 const same = (p: Pt, q: Pt) => p.x === q.x && p.y === q.y;
 
-/** Jacks for a cable between two housings, bridging around any housing in between. */
-export function route(from: Pt | undefined, to: Pt | undefined, boxes: Pt[]): Route | null {
+/**
+ * Jacks for a cable between two housings, bridging around any housing in between.
+ * plates are the rows reserved for harness plates: they block like housings, and a bridge that
+ * would cross one takes the other side whenever that side is clear of them.
+ */
+export function route(from: Pt | undefined, to: Pt | undefined, boxes: Pt[], plates: Pt[] = []): Route | null {
 	if (!from || !to) return null;
 	const others = boxes.filter((p) => !same(p, from) && !same(p, to));
-	const blockers = (r: Rect) => others.filter((p) => hit(housing(p, 6), r)).length;
+	const onPlate = (r: Rect) => plates.filter((p) => hit(housing(p, 6), r)).length;
+	const blockers = (r: Rect) => others.filter((p) => hit(housing(p, 6), r)).length + onPlate(r);
 	const dx = to.x - from.x;
 	const dy = to.y - from.y;
 	const mx = boxes.length ? mean(boxes.map((p) => p.x)) : 0;
@@ -407,15 +441,16 @@ export function route(from: Pt | undefined, to: Pt | undefined, boxes: Pt[]): Ro
 		const box = bounds(r.a, r.b, 14);
 		if (vertical) o.sign < 0 ? ((box.x -= reach), (box.w += reach)) : (box.w += reach);
 		else o.sign < 0 ? ((box.y -= reach), (box.h += reach)) : (box.h += reach);
-		const n = blockers(box);
+		const n = blockers(box) + 1000 * onPlate(box);
 		if (n < bestN || (n === bestN && o.towards)) (best = r, (bestN = n));
 	}
 	// A cable that spans three or more columns goes around the outside of the cluster, not between its rows.
 	if (best?.bridge && best.vertical && Math.abs(dx) >= 3 * COL - 1) {
 		const mid = (best.a.y + best.b.y) / 2;
+		const all = [...boxes, ...plates];
 		const edge = best.down
-			? Math.max(...boxes.map((p) => p.y)) + NODE_H + 40
-			: Math.min(...boxes.map((p) => p.y)) - 40;
+			? Math.max(...all.map((p) => p.y)) + NODE_H + 40
+			: Math.min(...all.map((p) => p.y)) - 40;
 		best.k = Math.max(arch(best), (best.down ? edge - mid : mid - edge) / 0.75);
 	}
 	return best;

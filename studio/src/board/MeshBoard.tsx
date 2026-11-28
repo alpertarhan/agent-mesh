@@ -1,6 +1,8 @@
 
 
 export type AgentType = Node<{ session: Session; dim: boolean; blip: boolean; float: boolean; about: string }, "agent">;
+export type PlateType = Node<{ label: string; count: number }, "plate">;
+type BoardNode = AgentType | PlateType;
 export type Tone = "" | "hot" | "dim";
 /** A cable or trace as drawn: its path and where the ferrules point. */
 export type Path = { d: string; exits: [number, number]; vertical: boolean };
@@ -20,10 +22,12 @@ import { Arrow, IconArrange, IconFit } from "../icons";
 import {
 	NODE_H,
 	NODE_W,
+	PLATE_H,
 	PRESETS,
 	arrange,
 	curve,
 	exits,
+	harnessPlates,
 	pairKey,
 	pathD,
 	pendingAsks,
@@ -38,6 +42,7 @@ import {
 	type Sleeve,
 } from "../layout";
 import {
+	harnessOf,
 	kind,
 	stateOf,
 	unanswered,
@@ -49,10 +54,12 @@ import {
 } from "../model";
 import { AgentNode, descId } from "./AgentNode";
 import { CableEdge, cableLabel } from "./CableEdge";
+import { Key } from "./Key";
+import { Plate } from "./Plate";
 import { TraceEdge } from "./TraceEdge";
 import { usePulses, type Pulse } from "./usePulses";
 
-const nodeTypes = { agent: AgentNode };
+const nodeTypes = { agent: AgentNode, plate: Plate };
 const edgeTypes = { cable: CableEdge, trace: TraceEdge };
 const count = (c: Cable, k: Kind) =>
 	k === "ask" ? c.asks : k === "reply" ? c.replies : c.sends;
@@ -75,7 +82,7 @@ export type TraceData = Path & { tone: Tone };
 export type CableType = Edge<CableData, "cable">;
 export type TraceType = Edge<TraceData, "trace">;
 export type EdgeType = CableType | TraceType;
-type FlowProps = ComponentProps<typeof ReactFlow<AgentType, EdgeType>>;
+type FlowProps = ComponentProps<typeof ReactFlow<BoardNode, EdgeType>>;
 type Hover = { type: "agent"; id: string } | { type: "cable"; key: string } | null;
 
 /** Dragged housings stay where the user put them, per layout; Arrange returns to the layout. */
@@ -166,14 +173,18 @@ type Props = {
 	selection: Selection;
 	query: string;
 	filter: "all" | Kind;
+	/** "" shows every harness; another housings are dimmed */
+	harness: string;
 	onSelect: (s: Selection) => void;
 };
 
-export function MeshBoard({ snapshot, inflow, links, flowing, selection, query, filter, onSelect }: Props) {
+export function MeshBoard({ snapshot, inflow, links, flowing, selection, query, filter, harness, onSelect }: Props) {
 	const rf = useReactFlow();
 	const [nodes, setNodes, onNodesChange] = useNodesState<AgentType>([]);
 	const [hover, setHover] = useState<Hover>(null);
 	const [far, setFar] = useState(false);
+	/** the housing key is open: cable labels step aside */
+	const [keyOpen, setKeyOpen] = useState(false);
 	/** housings are in flight, or the camera is: labels wait for both */
 	const [gliding, setGliding] = useState(false);
 	const [moving, setMoving] = useState(false);
@@ -281,9 +292,13 @@ export function MeshBoard({ snapshot, inflow, links, flowing, selection, query, 
 	// Housings have fixed sizes, so the view is fitted from their boxes, not from measurements.
 	const frame = useRef<HTMLDivElement>(null);
 	const touched = useRef(false);
-	const fit = (duration = 0, list: { position: Pt }[] = latest.current) => {
+	const platesFor = useRef<undefined | ((at: (id: string) => Pt | undefined) => ReturnType<typeof harnessPlates>)>(undefined);
+	const fit = (duration = 0, list: { id: string; position: Pt }[] = latest.current) => {
 		const box = frame.current;
 		if (!box || !list.length) return;
+		// The plates over the Harness columns are board content too.
+		const at = new Map(list.map((n) => [n.id, n.position] as const));
+		list = [...list, ...(platesFor.current?.((id) => at.get(id)) ?? []).map((p) => ({ id: "", position: p.slot }))];
 		if (matchMedia("(prefers-reduced-motion: reduce)").matches) duration = 0;
 		touched.current = false;
 		const xs = list.map((n) => n.position.x),
@@ -323,6 +338,12 @@ export function MeshBoard({ snapshot, inflow, links, flowing, selection, query, 
 		return () => observer.disconnect();
 	}, []);
 
+	platesFor.current = (at) => (preset === "harness" && sessions ? harnessPlates(sessions, links, at) : []);
+	// Plates follow the top housing of their column. Cables treat them as housings, so none runs through one.
+	const plates = useMemo(
+		() => (preset === "harness" && sessions ? harnessPlates(sessions, links, (id) => nodes.find((n) => n.id === id)?.position) : []),
+		[preset, sessions, links, nodes],
+	);
 	const ids = sessions?.map((s) => s.id).sort().join("\u0000");
 	const wiring = [...new Set(links.flatMap((l) => [l.a, l.b]))].sort().join("\u0000");
 	const placed = useRef(false);
@@ -357,7 +378,7 @@ export function MeshBoard({ snapshot, inflow, links, flowing, selection, query, 
 		if (!touched.current)
 			fit(
 				GLIDE_MS,
-				sessions.map((s) => ({ position: to.get(s.id) ?? auto.get(s.id) ?? { x: 0, y: 0 } })),
+				sessions.map((s) => ({ id: s.id, position: to.get(s.id) ?? auto.get(s.id) ?? { x: 0, y: 0 } })),
 			);
 		glide(to);
 		// eslint-disable-next-line react-hooks/exhaustive-deps
@@ -410,7 +431,10 @@ export function MeshBoard({ snapshot, inflow, links, flowing, selection, query, 
 					: "";
 	const edges = useMemo<EdgeType[]>(() => {
 		const at = new Map(nodes.map((n) => [n.id, n.position] as const));
-		const boxes = nodes.map((n) => n.position);
+		const housings = nodes.map((n) => n.position);
+		const slots = plates.map((p) => p.slot);
+		// Labels keep clear of plates as they do of housings.
+		const boxes = [...housings, ...slots];
 		const names: Record<string, string> = {};
 		for (const n of nodes) names[n.id] = n.data.session.name || n.id;
 		const drawn = new Map<string, { path: Path; curve: Curve; side: 1 | -1 }>();
@@ -420,7 +444,7 @@ export function MeshBoard({ snapshot, inflow, links, flowing, selection, query, 
 			if (!drawn.has(key)) {
 				const pa = at.get(from),
 					pb = at.get(to);
-				const r = pa && pb ? route(pa, pb, boxes) : null;
+				const r = pa && pb ? route(pa, pb, housings, slots) : null;
 				if (!r) return null;
 				const c = curve(r);
 				drawn.set(key, {
@@ -437,7 +461,7 @@ export function MeshBoard({ snapshot, inflow, links, flowing, selection, query, 
 		const taken: Rect[] = [];
 		/** the board's own controls: a label keeps clear of them if it can */
 		const reserved: Rect[] = [];
-		const still = !gliding && !moving;
+		const still = !gliding && !moving && !keyOpen;
 		// The board's own controls keep their corners.
 		const vp = camera;
 		const board = frame.current?.getBoundingClientRect();
@@ -452,7 +476,7 @@ export function MeshBoard({ snapshot, inflow, links, flowing, selection, query, 
 		for (const sel of [".board-tools", ".legend"]) {
 			const r = frame.current?.querySelector(sel)?.getBoundingClientRect();
 			if (r && board)
-				reserved.push({
+				(sel === ".legend" ? taken : reserved).push({
 					x: (r.left - board.left - vp.x) / vp.zoom - 10,
 					y: (r.top - board.top - vp.y) / vp.zoom - 10,
 					w: r.width / vp.zoom + 20,
@@ -567,7 +591,7 @@ export function MeshBoard({ snapshot, inflow, links, flowing, selection, query, 
 			];
 		});
 		return [...traces, ...cables];
-	}, [nodes, links, focus, q, dimmed, filter, selection, hover, pulses, onSelect, traffic, pending, oldest, resting, now, gliding, moving, camera]);
+	}, [nodes, links, focus, q, dimmed, filter, selection, hover, pulses, onSelect, traffic, pending, oldest, resting, now, gliding, moving, camera, plates, keyOpen]);
 
 	/** What each housing's cables say, for screen readers: the cables themselves are not Tab stops. */
 	const abouts = useMemo(() => {
@@ -583,9 +607,9 @@ export function MeshBoard({ snapshot, inflow, links, flowing, selection, query, 
 		}
 		return out;
 	}, [sessions, links, byId]);
-	const view = useMemo<AgentType[]>(
-		() =>
-			nodes.map((n) => {
+	const view = useMemo<BoardNode[]>(
+		() => [
+			...nodes.map((n): AgentType => {
 				const session = byId.get(n.id) ?? n.data.session;
 				const name = session.name || n.id;
 				const about = abouts.get(n.id) ?? "";
@@ -595,10 +619,27 @@ export function MeshBoard({ snapshot, inflow, links, flowing, selection, query, 
 					ariaLabel: `${name}, ${session.harness ?? "agent"}, ${stateOf(session)}, ${session.queued} queued`,
 					zIndex: gliding ? 10 : 0,
 					domAttributes: about ? { "aria-describedby": descId(n.id) } : undefined,
-					data: { session, dim: dimmed.has(n.id), blip: blips.has(n.id), float: gliding, about },
+					data: { session, dim: dimmed.has(n.id) || (!!harness && harnessOf(session) !== harness), blip: blips.has(n.id), float: gliding, about },
 				};
 			}),
-		[nodes, byId, selection, dimmed, blips, gliding, abouts],
+			...plates.map(
+				(p): PlateType => ({
+					id: "plate:" + p.key,
+					type: "plate",
+					position: { x: p.slot.x, y: p.slot.y + NODE_H - PLATE_H },
+					data: { label: p.label, count: p.count },
+					width: NODE_W,
+					height: PLATE_H,
+					draggable: false,
+					selectable: false,
+					focusable: false,
+					connectable: false,
+					deletable: false,
+					domAttributes: { "aria-hidden": true },
+				}),
+			),
+		],
+		[nodes, byId, selection, dimmed, blips, gliding, abouts, harness, plates],
 	);
 
 	const onNodeClick: FlowProps["onNodeClick"] = (_, n) => onSelect({ type: "agent", id: n.id });
@@ -614,18 +655,18 @@ export function MeshBoard({ snapshot, inflow, links, flowing, selection, query, 
 		if (!sessions) return;
 		localStorage.removeItem(positionsKey(preset));
 		const auto = arrange(sessions, links, preset);
-		fit(GLIDE_MS, sessions.map((s) => ({ position: auto.get(s.id) ?? { x: 0, y: 0 } })));
+		fit(GLIDE_MS, sessions.map((s) => ({ id: s.id, position: auto.get(s.id) ?? { x: 0, y: 0 } })));
 		glide(auto);
 	};
 
 	return (
 		<div ref={frame} className="board" data-zoom={far ? "far" : undefined} data-gliding={gliding || undefined}>
-			<ReactFlow<AgentType, EdgeType>
+			<ReactFlow<BoardNode, EdgeType>
 				nodes={view}
 				edges={edges}
 				nodeTypes={nodeTypes}
 				edgeTypes={edgeTypes}
-				onNodesChange={onNodesChange}
+				onNodesChange={onNodesChange as FlowProps["onNodesChange"]}
 				onNodeClick={onNodeClick}
 				onEdgeClick={onEdgeClick}
 				onPaneClick={() => onSelect(null)}
@@ -669,6 +710,7 @@ export function MeshBoard({ snapshot, inflow, links, flowing, selection, query, 
 					<span><i className="dot" data-kind="send" />send</span>
 					<span className="legend-note"><Arrow /> a message in flight</span>
 					<span className="legend-note"><i className="ring" /> an unanswered ask</span>
+					<Key open={keyOpen} onOpen={setKeyOpen} />
 				</Panel>
 			</ReactFlow>
 		</div>
