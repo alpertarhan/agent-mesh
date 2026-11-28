@@ -6,6 +6,9 @@ import {
 	along,
 	curve,
 	exits,
+	FLY,
+	GLIDE_OVERLAP,
+	glidePlan,
 	harnessPlates,
 	JACK,
 	NODE_H,
@@ -393,4 +396,28 @@ test("a bridge over the top of a column with a plate goes under it instead", () 
 	const withPlate = route(from, to, [from, to, mid], [plate])!;
 	assert.equal(withPlate.down, true);
 	assert.ok(withPlate.a.y > NODE_H);
+});
+
+test("a glide ends where the layout puts each housing and never overlaps more than the allowance", () => {
+	// Two rows of four whose neighbours trade places: every housing travels, and each pair crosses itself once.
+	const from = new Map<string, Pt>();
+	const to = new Map<string, Pt>();
+	const cell = (i: number): Pt => ({ x: (i % 4) * 328, y: Math.floor(i / 4) * 154 });
+	for (let i = 0; i < 8; i++) {
+		from.set("h" + i, cell(i));
+		to.set("h" + i, cell(i ^ 1));
+	}
+	const plan = glidePlan(from, to);
+	assert.deepEqual([...plan(1)], [...to]);
+	assert.deepEqual([...plan(0)], [...from]);
+	let worst = 0;
+	for (let t = 0; t <= 1; t += 0.004) {
+		// A flying housing is drawn at FLY, about its middle.
+		const r = [...plan(t).values()].map((p) => ({ x: p.x + (NODE_W * (1 - FLY)) / 2, y: p.y + (NODE_H * (1 - FLY)) / 2, w: NODE_W * FLY, h: NODE_H * FLY }));
+		let n = 0;
+		for (let i = 0; i < r.length; i++)
+			for (let j = i + 1; j < r.length; j++) if (r[i]!.x < r[j]!.x + r[j]!.w && r[j]!.x < r[i]!.x + r[i]!.w && r[i]!.y < r[j]!.y + r[j]!.h && r[j]!.y < r[i]!.y + r[i]!.h) n++;
+		worst = Math.max(worst, n);
+	}
+	assert.ok(worst <= GLIDE_OVERLAP, "overlapping pairs: " + worst);
 });

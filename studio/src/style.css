@@ -548,6 +548,7 @@ input {
 	transition:
 		opacity 0.25s,
 		translate 0.25s var(--ease-out),
+		scale 0.12s var(--ease-out),
 		box-shadow 0.2s;
 	animation: plug 0.5s var(--ease-out);
 }
@@ -710,11 +711,16 @@ input {
 }
 /* The hero: the first line says the state, large. */
 .screen p.hero {
+	/* The word keeps its width; an age that does not fit wraps below and is clipped whole, never half-shown. */
+	flex-wrap: wrap;
 	height: 20px;
-	gap: 7px;
+	gap: 20px 7px;
 	font-size: 16px;
 	font-weight: 600;
 	line-height: 20px;
+}
+.screen p.hero > span {
+	flex: none;
 }
 .screen p.hero .led {
 	width: 9px;
@@ -782,6 +788,8 @@ input {
 	color: #0e1a20;
 }
 .queue b {
+	white-space: nowrap;
+	font-variant-numeric: tabular-nums;
 	font-size: 24px;
 	font-weight: 650;
 	line-height: 1;
@@ -1419,6 +1427,7 @@ input {
 /* A housing in flight lifts off the board and settles back where it lands. */
 .agent[data-floating]:not([data-dim]) {
 	translate: 0 -5px;
+	scale: 0.92; /* FLY in layout.ts */
 	box-shadow:
 		inset 0 1px 0 #fff,
 		inset 0 -2px 0 rgba(9, 20, 27, 0.25),
@@ -1694,7 +1703,7 @@ input {
 }
 /* Cyan is traffic, amber needs someone; a count of none is quiet. */
 .plate-counts span:not([data-n]) {
-	opacity: 0.55;
+	opacity: 0.7;
 }
 .plate-counts [data-kind="busy"][data-n] b {
 	color: var(--cyan);
@@ -1742,8 +1751,8 @@ input {
 }
 .key-pop {
 	position: absolute;
-	right: 0;
-	top: calc(100% + 10px);
+	right: -1px; /* the panel's border: 12px from the window like the tray */
+	top: calc(100% + 13px);
 	z-index: 5;
 	padding: 14px;
 	border: 1px solid var(--rule);

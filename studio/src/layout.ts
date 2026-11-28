@@ -391,6 +391,8 @@ export const RACK_GAP = 48;
 export const UNIT_GAP = 34;
 /** The faceplate: badge, name, count and the three small counts. */
 export const PLATE_H = 56;
+/** How far past the racks a cable arches, above or below the room; Fit and the plan count it as room. */
+const ARCH = 14;
 /** Space between the racks, where cables run. */
 export const GUTTER = 56;
 /** Space between two rows of racks. */
@@ -473,7 +475,7 @@ function rackPlan(sessions: LayoutSession[], links: Pick<Cable, "a" | "b">[]): {
 	let bestScore = [-Infinity, -Infinity];
 	for (const maxW of [...widths].sort((x, y) => x - y)) {
 		const c = shelve(maxW);
-		const score = [Math.min(1.25, FREE.w / c.w, FREE.h / c.h), -Math.abs(Math.log(c.w / c.h / ASPECT))];
+		const score = [Math.min(1.25, FREE.w / c.w, FREE.h / (c.h + 2 * (ARCH + 5))), -Math.abs(Math.log(c.w / c.h / ASPECT))];
 		if (score[0]! > bestScore[0]! + 1e-9 || (Math.abs(score[0]! - bestScore[0]!) <= 1e-9 && score[1]! > bestScore[1]! + 1e-9)) (best = c), (bestScore = score);
 	}
 	const at = new Map<string, Pt>();
@@ -667,8 +669,8 @@ export function rackRoute(from: Pt | undefined, to: Pt | undefined, A: Seat | un
 		const k = 64 * sign(sa);
 		return { a, b: port(to, sa), vertical: false, down: true, side: sign(sa), bridge: true, ctl: [{ x: a.x + k, y: a.y }, { x: port(to, sa).x + k, y: port(to, sa).y }] };
 	}
-	const top = Math.min(...racks.map((r) => r.slot.y)) - 36;
-	const bottom = Math.max(...racks.map((r) => r.slot.y + r.h)) + 36;
+	const top = Math.min(...racks.map((r) => r.slot.y)) - ARCH;
+	const bottom = Math.max(...racks.map((r) => r.slot.y + r.h)) + ARCH;
 	const mid = (A.rack.slot.y + A.rack.h / 2 + B.rack.slot.y + B.rack.h / 2) / 2;
 	const up = mid < (top + bottom) / 2;
 	const peak = up ? top : bottom;
@@ -799,9 +801,13 @@ export function pendingAsks(
 export const glideEase = (t: number) => (t < 0.5 ? 8 * t * t * t * t : 1 - Math.pow(-2 * t + 2, 4) / 2);
 
 /** How much of a glide one housing's own trip takes. */
-const TRIP = 0.34;
+const TRIP = 0.3;
 /** Sideways pull of a housing's arc, tried in turn. */
 const BOWS = [0, 110, -110];
+/** A housing in flight is drawn at this scale (style.css, `data-floating`), so the planner counts overlaps at that size. */
+export const FLY = 0.92;
+/** Plans tried per glide (the first by distance, the rest in fixed shuffles). */
+const RESTARTS = 4;
 /** The most pairs of housings allowed to overlap at any moment of a glide. */
 export const GLIDE_OVERLAP = 2;
 /**
@@ -812,7 +818,8 @@ export const GLIDE_OVERLAP = 2;
  */
 export function glidePlan(from: Map<string, Pt>, to: Map<string, Pt>): (t: number) => Map<string, Pt> {
 	const movers = [...to.keys()].filter((id) => from.has(id) && !same(from.get(id)!, to.get(id)!)).sort(cmp);
-	const rect = (p: Pt): Rect => ({ x: p.x, y: p.y, w: NODE_W, h: NODE_H });
+	// A margin of 4px: between two samples a quick housing is further along than the sample shows.
+	const rect = (p: Pt): Rect => ({ x: p.x + (NODE_W * (1 - FLY)) / 2 - 4, y: p.y + (NODE_H * (1 - FLY)) / 2 - 4, w: NODE_W * FLY + 8, h: NODE_H * FLY + 8 });
 	// Order: a housing goes once nothing stands where it is going; in a swap or a ring, the shortest way first.
 	const now = new Map<string, Pt>([...to].map(([id, p]) => [id, from.get(id) ?? p] as const));
 	const order: string[] = [];
@@ -822,11 +829,13 @@ export function glidePlan(from: Map<string, Pt>, to: Map<string, Pt>): (t: numbe
 			const dist = (id: string) => Math.hypot(to.get(id)!.x - now.get(id)!.x, to.get(id)!.y - now.get(id)!.y);
 			ready = [[...left].sort((x, y) => dist(x) - dist(y) || cmp(x, y))[0]!];
 		}
-		for (const id of ready) (order.push(id), left.delete(id), now.set(id, to.get(id)!));
+		// A housing with a long way to go starts before one with a short way.
+		const way = (id: string) => Math.hypot(to.get(id)!.x - from.get(id)!.x, to.get(id)!.y - from.get(id)!.y);
+		for (const id of ready.sort((x, y) => way(y) - way(x) || cmp(x, y))) (order.push(id), left.delete(id), now.set(id, to.get(id)!));
 	}
 	const all = [...to.values()];
 	const centre = { x: mean(all.map((p) => p.x)), y: mean(all.map((p) => p.y)) };
-	const ctl = new Map<string, Pt>();
+	let ctl = new Map<string, Pt>();
 	order.forEach((id, rank) => {
 		const p = from.get(id)!,
 			q = to.get(id)!;
@@ -843,50 +852,80 @@ export function glidePlan(from: Map<string, Pt>, to: Map<string, Pt>): (t: numbe
 			c = ctl.get(id)!;
 		return { x: u * u * p.x + 2 * u * e * c.x + e * e * q.x, y: u * u * p.y + 2 * u * e * c.y + e * e * q.y };
 	};
-	// Starts: each housing in turn takes the earliest start at which the overlaps stay within the allowance.
-	const K = 48;
-	const SAMPLES = Array.from({ length: K + 1 }, (_, k) => k / K);
-	const start = new Map<string, number>();
-	const where = (id: string, k: number): Pt => (start.has(id) ? trip(id, (SAMPLES[k]! - start.get(id)!) / TRIP) : from.get(id) ?? to.get(id)!);
-	// Later passes place each housing again among the final trips of the others.
-	for (const id of [...order, ...order]) {
-		const others = [...to.keys()].filter((o) => o !== id);
-		const base = SAMPLES.map((_, k) => {
-			const ps = others.map((o) => where(o, k));
-			let n = 0;
-			for (let i = 0; i < ps.length; i++) for (let j = i + 1; j < ps.length; j++) if (hit(rect(ps[i]!), rect(ps[j]!))) n++;
-			return n;
-		});
-		const grid = Math.round((1 - TRIP) / 0.025);
-		const p = from.get(id)!,
-			q = to.get(id)!;
-		const m = { x: (p.x + q.x) / 2, y: (p.y + q.y) / 2 };
-		const len = Math.hypot(q.x - p.x, q.y - p.y) || 1;
-		const n = { x: -(q.y - p.y) / len, y: (q.x - p.x) / len };
-		// Fewest pairs at the worst moment first, then the least overlap over the whole glide, then the gentlest arc.
-		let best = Infinity;
-		let at = 0;
-		let arc: Pt = ctl.get(id)!;
-		for (const bow of BOWS) {
-			ctl.set(id, { x: m.x + n.x * bow, y: m.y + n.y * bow });
-			for (let g = 0; g <= grid; g++) {
-				const s0 = (g / grid) * (1 - TRIP);
-				let worst = 0;
-				let total = 0;
-				for (let k = 0; k <= K; k++) {
-					const mine = rect(trip(id, (SAMPLES[k]! - s0) / TRIP));
-					let c = base[k]!;
-					for (const o of others) if (hit(mine, rect(where(o, k)))) c++;
-					worst = Math.max(worst, c);
-					total += c;
+	// Starts: each housing in turn takes the start and arc at which the overlaps stay within the allowance.
+	const K = 96; // the quart ease moves a housing far between two samples
+	const ks = Array.from({ length: K + 1 }, (_, k) => k / K);
+	const ids = [...to.keys()];
+	const ctl0 = new Map(ctl);
+	let start = new Map<string, number>();
+	const where = (id: string, k: number): Pt => (start.has(id) ? trip(id, (ks[k]! - start.get(id)!) / TRIP) : from.get(id) ?? to.get(id)!);
+	const solve = (seq: string[]) => {
+		start = new Map();
+		for (const [id, c] of ctl0) ctl.set(id, c);
+		// Later passes place each housing again among the final trips of the others.
+		for (const id of seq) {
+			const others = ids.filter((o) => o !== id);
+			const there = ks.map((_, k) => others.map((o) => rect(where(o, k))));
+			const base = there.map((rs) => {
+				let n = 0;
+				for (let a = 0; a < rs.length; a++) for (let b = a + 1; b < rs.length; b++) if (hit(rs[a]!, rs[b]!)) n++;
+				return n;
+			});
+			const grid = Math.round((1 - TRIP) / 0.02);
+			const p = from.get(id)!,
+				q = to.get(id)!;
+			const m = { x: (p.x + q.x) / 2, y: (p.y + q.y) / 2 };
+			const len = Math.hypot(q.x - p.x, q.y - p.y) || 1;
+			const n = { x: -(q.y - p.y) / len, y: (q.x - p.x) / len };
+			// Fewest moments over the allowance first, then the fewest pairs at the worst moment, then the least overlap overall, then the gentlest arc.
+			let best = Infinity;
+			let at = 0;
+			let arc: Pt = ctl.get(id)!;
+			for (const bow of BOWS) {
+				ctl.set(id, { x: m.x + n.x * bow, y: m.y + n.y * bow });
+				for (let g = 0; g <= grid; g++) {
+					const s0 = (g / grid) * (1 - TRIP);
+					let worst = 0;
+					let total = 0;
+					let excess = 0;
+					for (let k = 0; k <= K; k++) {
+						const mine = rect(trip(id, (ks[k]! - s0) / TRIP));
+						let c = base[k]!;
+						for (const o of there[k]!) if (hit(mine, o)) c++;
+						worst = Math.max(worst, c);
+						excess += Math.max(0, c - GLIDE_OVERLAP);
+						total += c;
+					}
+					const cost = excess * 1e6 + worst * 1e4 + total + Math.abs(bow) * 0.01;
+					if (cost < best - 1e-9) (best = cost), (at = s0), (arc = ctl.get(id)!);
 				}
-				const cost = worst * 1e4 + total + Math.abs(bow) * 0.01;
-				if (cost < best - 1e-9) (best = cost), (at = s0), (arc = ctl.get(id)!);
 			}
+			ctl.set(id, arc);
+			start.set(id, at);
 		}
-		ctl.set(id, arc);
-		start.set(id, at);
+		let cost = 0;
+		for (let k = 0; k <= K; k++) {
+			const rs = ids.map((o) => rect(where(o, k)));
+			let c = 0;
+			for (let a = 0; a < rs.length; a++) for (let b = a + 1; b < rs.length; b++) if (hit(rs[a]!, rs[b]!)) c++;
+			cost += Math.max(0, c - GLIDE_OVERLAP) * 1e6 + c * c;
+		}
+		return { cost, start, ctl: new Map(ctl) };
+	};
+	// The longest trips first, then a few fixed reshuffles of that order: the plan with the fewest overlaps wins.
+	const shuffles = [order];
+	for (let r = 1, seed = 7; r < RESTARTS; r++) {
+		const a = [...order];
+		for (let x = a.length - 1; x > 0; x--) {
+			seed = (seed * 1103515245 + 12345) % 2147483648;
+			const y = seed % (x + 1);
+			[a[x], a[y]] = [a[y]!, a[x]!];
+		}
+		shuffles.push(a);
 	}
+	const best = shuffles.map((seq) => solve([...seq, ...seq])).reduce((a, b) => (b.cost < a.cost ? b : a));
+	start = best.start;
+	ctl = best.ctl;
 	return (t) => {
 		const out = new Map(to);
 		for (const id of movers) out.set(id, trip(id, (t - start.get(id)!) / TRIP));

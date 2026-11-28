@@ -41,6 +41,7 @@ import {
 	route,
 	seats,
 	toMs,
+	type Seat,
 	type Cable,
 	type Curve,
 	type Preset,
@@ -106,12 +107,14 @@ const LEVEL_SAYS = {
 /** Dragged housings stay where the user put them, per layout; Arrange returns to the layout. */
 const positionsKey = (preset: Preset) => `studio.positions.${preset}`;
 const PRESET_KEY = "studio.preset";
-const GLIDE_MS = 520;
+const GLIDE_MS = 640;
 /** A landed label stays on its cable for this long; at most this many show at once. */
 const SLEEVE_MS = 20000;
 const SLEEVES = 3;
 const FADE_MS = 320;
 const SLEEVE_H = 28;
+/** The narrowest resting label: about 24 characters of the preview at 14px. */
+const SLEEVE_MIN = 210;
 /** Fit never zooms out below this: a bigger cluster is centred and the board pans. */
 const MIN_FIT = 0.86;
 /** What the tray covers on the right of the free rectangle when it opens: its width and the 12px beside it. */
@@ -310,6 +313,9 @@ export function MeshBoard({ snapshot, inflow, links, flowing, selection, query, 
 	};
 	const touched = useRef(false);
 	const racksNow = useRef<Rack[]>([]);
+	const seatsNow = useRef(new Map<string, Seat>());
+	const linksNow = useRef(links);
+	linksNow.current = links;
 	const fit = (duration = 0, list: { id: string; position: Pt }[] = latest.current) => {
 		const area = freeRect();
 		if (!area || !list.length) return;
@@ -318,6 +324,19 @@ export function MeshBoard({ snapshot, inflow, links, flowing, selection, query, 
 			...list.map((n) => ({ x: n.position.x, y: n.position.y, w: NODE_W, h: NODE_H })),
 			...racksNow.current.map((r) => ({ x: r.slot.x, y: r.slot.y, w: r.w, h: r.h })),
 		];
+		// In the rack room cables arch outside the racks: the frame holds their whole extent, so none runs under the tape.
+		if (racksNow.current.length) {
+			const at = new Map(list.map((n) => [n.id, n.position] as const));
+			for (const c of linksNow.current) {
+				const r = rackRoute(at.get(c.a), at.get(c.b), seatsNow.current.get(c.a), seatsNow.current.get(c.b), racksNow.current);
+				if (!r) continue;
+				const cv = curve(r);
+				const pts = Array.from({ length: 13 }, (_, i) => pointAt(cv, i / 12));
+				const x = Math.min(...pts.map((p) => p.x)) - 8,
+					y = Math.min(...pts.map((p) => p.y)) - 8;
+				boxes.push({ x, y, w: Math.max(...pts.map((p) => p.x)) + 8 - x, h: Math.max(...pts.map((p) => p.y)) + 8 - y });
+			}
+		}
 		if (matchMedia("(prefers-reduced-motion: reduce)").matches) duration = 0;
 		touched.current = false;
 		const minX = Math.min(...boxes.map((b) => b.x)),
@@ -419,6 +438,7 @@ export function MeshBoard({ snapshot, inflow, links, flowing, selection, query, 
 	);
 	racksNow.current = racks;
 	const seatOf = useMemo(() => seats(racks), [racks]);
+	seatsNow.current = seatOf;
 	const placed = useRef(false);
 	useEffect(() => {
 		if (!sessions) {
@@ -575,8 +595,8 @@ export function MeshBoard({ snapshot, inflow, links, flowing, selection, query, 
 			if (pulses.some((p) => p.key === c.key) || !still) return;
 			const last = c.recent[0]!;
 			const full = Math.min(330, 30 + 7.8 * Math.min(last.preview?.length ?? 0, 42));
-			// A narrow gap gets a shorter label rather than none.
-			for (const w of [full, 230, 160, 110]) {
+			// A narrow gap gets a shorter label, never one under about 24 characters: the feed carries the preview.
+			for (const w of [full, 230, SLEEVE_MIN].filter((x, i) => i === 0 || x < full)) {
 				const spot = sleeveSpot(g.curve, w, g.side, boxes, taken, within);
 				if (!spot) continue;
 				sleeves.set(c.key, { ...spot, w });
@@ -584,9 +604,10 @@ export function MeshBoard({ snapshot, inflow, links, flowing, selection, query, 
 				return;
 			}
 			if (forced) {
-				// Nothing was free: it goes over the middle and in front.
+				// Nothing was free: it goes over the middle and in front. Between two rows it sits beside its cable, in the gap, clear of both housings and of the ask's ring.
 				const m = mid(g.curve);
-				sleeves.set(c.key, { x: m.x, y: m.y - SLEEVE_H / 2 - 12, vertical: false, side: g.side, w: Math.min(full, 180), front: true });
+				const w = Math.min(full, 230);
+				sleeves.set(c.key, g.path.vertical ? { x: m.x - w / 2 - 16, y: m.y, vertical: false, side: g.side, w, front: true } : { x: m.x, y: m.y - SLEEVE_H / 2 - 12, vertical: false, side: g.side, w, front: true });
 			}
 		};
 		for (const c of resting) {

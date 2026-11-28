@@ -30,8 +30,8 @@ export function RackPlate({ data }: NodeProps<RackType>) {
 					<span data-n={waiting || undefined} data-kind="waiting" title="Waiting for someone (agm observe)">
 						<b>{waiting}</b> waiting
 					</span>
-					<span data-n={quiet || undefined} data-kind="quiet" title="Not reporting: connected without a fresh report, or not connected (agm list)">
-						<b>{quiet}</b> quiet
+					<span data-n={quiet || undefined} data-kind="quiet" title="Not reporting (the display says no signal): connected without a fresh report, or not connected (agm list)">
+						<b>{quiet}</b> not reporting
 					</span>
 				</p>
 			</div>

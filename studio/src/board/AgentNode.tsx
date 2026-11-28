@@ -55,7 +55,7 @@ export function AgentNode({ id, data }: NodeProps<AgentType>) {
 				) : null}
 				{level === "observed" ? (
 					<>
-						<p className="hero">
+						<p className="hero" title={age ? `${state} for ${waited(since)}` : undefined}>
 							<i className="led" title={`${state} (agm list)`} />
 							<span>{state === "unknown" ? "" : state}</span>
 							{age}

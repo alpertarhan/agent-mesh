@@ -36,9 +36,20 @@ window or of the tape's height refits it.
 - **Free rectangle:** the part of the window between the rail and layout controls above and the tape below (1416 x 604 at
   1440 x 900 with the tape normal; `.free` in the board measures it). Fit, label placement and the layouts' aspect
   all use it.
-- **N need you:** the number of housings with an unanswered ask at them or a blocked task (a housing that is linked but
-  reports nothing shows no task and is counted for its asks only). Pressing it dims every other housing and rims those in
-  amber; Escape or a second press clears it.
+- **N need you:** the number of housings that need someone: a reported state of waiting, or a blocked task (`needsYou` in
+  `model.ts`). A housing that is linked but reports nothing shows neither and is not counted. Pressing it dims every other
+  housing and rims those in amber, and the camera brings them into the free rectangle (see Motion); Escape or a second press
+  clears it. The asks button in the rail counts unanswered asks, a different thing.
+- **The rack room:** the Harness layout is a room of racks, one frame per harness, each with a faceplate (see Layout). Cables
+  that leave a rack arch outside the room, 14px past the racks above or below; Fit counts the cables' own extent, so none runs
+  under the tape.
+- **Amber asks:** an ask nobody has answered is amber at its receiver (the ring and its age on the cable) and in the feed
+  ("awaiting reply"); a waiting housing and a blocked task are amber too. Nothing else on the board is amber.
+- **The camera follows a choice:** selecting a housing or a message, or pressing need you, moves the view only as far as it must
+  for the housings chosen to lie whole in the free rectangle (less the tray's 372px when it opens), at the current zoom and never
+  below the Fit floor. Already whole and in view: nothing moves. Under reduced motion it jumps.
+- **A feed row lights its route:** pointing at or focusing a row in the tape lights its cable (core in the signal colour, label
+  in front) and rims both housings in white, steadily, with no motion. Leaving the row puts everything back.
 
 ## Palette
 
@@ -80,12 +91,12 @@ System stacks only; no external fonts or assets.
 
 ## Agent housing (`AgentNode`)
 
-A 196 x 96 px case, radius 12, brushed metal with four screws drawn as a radial-gradient background, finished per harness (see Finish and badge). About 168 x 82 px on screen at the Fit zoom (0.86) with 14 agents. Three layers:
+A 196 x 104 px case (`NODE_W` x `NODE_H`), radius 12, brushed metal with four screws drawn as a radial-gradient background, finished per harness (see Finish and badge). About 168 x 89 px on screen at the Fit zoom (0.86) with 14 agents. Three layers:
 
 - **Body** (the aluminium). Top row: the name (16px, one line, ellipsis) and, at the right, the link lamp (7px, neutral white, never a signal colour): lit while the session is live or connected. Bottom row, engraved at 14px: the harness in small caps at the left (blank without one; the badge sits before it) and the model (`presence.model`, blank without one) at the right. Both shrink with an ellipsis. The queue number (24px; "queued" under it, 14px) sits at the right of the display, in light ink on the metal, and only when it is not zero: with none, the display takes the room. The number re-keys on change and ticks in from above.
 - **Display** (what is happening now): near-black #0a1318 window, inset shadow, three lines.
-  1. The hero: a 9px lamp, the state word at 16px, then its age (`state_since`, monospace 14px, tabular): "busy 12m". The word "unknown" and an absent age are left out; the role is in the tray. The lamp is cyan while busy (glow breathing), amber while waiting or while the task is blocked, steel when idle. Waiting and blocked also get a 1.5px amber rim inside the display.
-  2. The task (`agm task`): its summary; for a blocked task, "blocked · " and what it waits for (`waiting_for`, else the summary) in amber. The full text is the tooltip.
+  1. The hero: a 9px lamp, the state word at 16px, then its age (`state_since`, monospace 14px, tabular): "busy 12m". The word "unknown" and an absent age are left out; the role is in the tray. The word keeps its width and never truncates: the age gives way, and when it does not fit beside the word it is left out whole (its tooltip on the line still says it), never shown clipped. The queue number sits in a fixed 50px box, so a three-digit count (345) does not narrow the display. The lamp is cyan while busy (glow breathing), amber while waiting or while the task is blocked, steel when idle. Waiting and blocked also get a 1.5px amber rim inside the display.
+  2. The task (`agm task`): its summary; for a blocked task, "blocked · " and what it waits for (`waiting_for`, else the summary) in amber. A waiting agent that reports why (`presence.waiting_for`) shows that reason in amber. The full text is the tooltip.
   3. The tools in use (`presence.active_tools`): plain names separated by middle dots, each with a small lit lamp.
   Empty lines stay empty; there is no filler. The context fuse (2px, along the bottom of the display) is the share of the window in use (`agm observe`), steel grey at rest, amber from 80%.
 - **Finish and badge.** `data-harness` on the housing selects a finish: the metal takes a desaturated, mid-dark tint of the harness's brand colour, so the amber and cyan signals stay the loudest thing on the board, with name, engraving and queue in a light ink. shell, unknown and any harness without an entry get the bare brushed finish. No texture. An 18px badge (the harness's own mark, an `img` from the map in `board/Badges.tsx`, files in `board/badges/`, bundled by Vite, `aria-hidden`; ) sits before the engraved name. The marks are the vendors' own artwork and belong to them; `board/badges/NOTICE.md` records owner, source and licence per file. The engraving is the short harness name, so Claude Code reads CLAUDE. Nothing here animates.
@@ -95,7 +106,7 @@ A 196 x 96 px case, radius 12, brushed metal with four screws drawn as a radial-
   - *observed* (fresh presence): link lamp and display on as above.
   The accessible name says the level: "no signal from its harness" or "not connected, messages queue up", else the state.
 - Tooltips name the command behind each value: state (`agm list`), queue (`agm inbox`), context (`agm observe`), task (`agm task`). The inspector's CLI row gives the read-only command for what it shows: `agm inspect`, `agm show`, `agm track`, `agm wait -reply-to`, `agm history -with`.
-- A housing plugs in (fade and scale from 0.9) when it appears, lifts 2px on hover, takes a 3px white ring when selected, a 3px white outline on keyboard focus (Enter or Space selects it and opens its tray), an amber 3px rim in the need-you view, and fades to 0.38 opacity when dimmed.
+- A housing plugs in (fade and scale from 0.9) when it appears, shrinks to 0.92 and lifts while it glides (`FLY` in `layout.ts`; it settles back on landing), lifts 2px on hover, takes a 3px white ring when selected, a 3px white outline on keyboard focus (Enter or Space selects it and opens its tray), an amber 3px rim in the need-you view, and fades to 0.38 opacity when dimmed.
 - Every piece of housing text is 14px or more (the name 16px), so it stays at 12px or more on screen down to a Fit zoom of 0.86.
 - React Flow needs handles; they are 1px invisible jacks. The visible jacks are the cable ferrules.
 
@@ -136,7 +147,7 @@ The label is a printed sleeve strapped to its cable: a small dark pill (#07151d,
 latest message's signal) with a dot and the latest message's preview, one line, ellipsis. At most three rest on the
 board, the newest messages first, for 20 s after each reached Studio; then they fade (320 ms). While a packet rides the
 cable its label travels with it instead. A sleeve is placed on the first free stretch of its cable, middle first, then
-outward, and shrinks through 230, 160 and 110px before it gives up: it never covers a housing, another sleeve, the ring of an unanswered ask with its age, or a label riding a packet (sampled along its cable). The
+outward, and shrinks through 230 and 210px (about 24 characters) before it gives up: a sleeve is never squeezed narrower, since the feed carries the preview. It never covers a housing, another sleeve, the ring of an unanswered ask with its age, or a label riding a packet (sampled along its cable). The
 cable of a hovered or selected agent, cable or message always shows its label, in front and opened to 330px. Labels
 render above the housings. A resting label is accepted only where its whole rectangle lies inside the free rectangle with 8px to spare (in flow coordinates, re-placed when the camera comes to rest); if no width fits it is not shown, while a pointed-at or selected label keeps its fallback. Below zoom 0.5 labels hide so a far view reads as wiring only. Dimmed cables drop their
 label to 0.22.
@@ -150,7 +161,7 @@ travels the cable and docks at the receiver.
   to 130px or 45% of the cable) that fades to 40% by the end; a rounded rider label with the preview (46 characters max)
   that travels offset 14px from the cable; a dock ring at the receiver (r 9, expands to 2.8x over 1s, starts after the travel).
 - Timing: `TRAVEL_MS = 1400`, smoothstep easing, driven by one `requestAnimationFrame` loop per cable that exists only while
-  that cable has packets. A pulse is removed after the travel plus 1.1 s.
+  that cable has packets. Once docked, the pip, tail and rider fade out over 400ms (`FADE_MS`) instead of vanishing; the dock ring finishes by itself, and a pulse is removed after the travel plus 1.1 s.
 - The feed waits: a live update reaches the screen (feed row, queue count, status counts) once `TRAVEL_MS` has passed, so
   the row appears as the pulse docks. A new row is lit for about 3.5 s.
 - The first snapshot is retained history and spawns no pulse. Nothing travels while frozen or offline.
@@ -172,7 +183,7 @@ rest in amber. One mechanism does all of it. Hover wins over selection while the
 - **THE PULSE** is the authored moment (1.4 s travel). The cable lights ahead of its packet and cools 2.2 s after the
   packet docks. A message picked in the feed replays as a quieter ghost along its cable. The rider label follows its cable (it
   is placed by the same transform every frame).
-- **Continuity:** housings glide for 520 ms (quart ease-out) when the layout changes; the viewport refits over the same
+- **Continuity:** housings glide for 640 ms when the layout changes; the viewport refits, and the camera follows a choice, over the same
   time. A resize of the window or a change of the tape's height refits in 250 ms. A label lands on its cable in 320 ms and fades in 320 ms.
 - **Feedback:** focus on hover and selection 150-300 ms; the queue count ticks in from above; the lamp's glow breathes
   while the agent works and while it waits; an unanswered ask's ring pulses every 2.2 s; a receiver that confirms seeing
@@ -202,15 +213,18 @@ the shape of the free rectangle: a bounding box about 2.1 to 1 (`ASPECT`).
   subtree size. Agents with neither parent nor child on the board go to the rows block, ordered so that agents that
   talk to each other sit side by side; its row length is chosen like Flow's. A wide spawn tree is not wrapped: it can be wider
   than the window and pans.
-- **Harness:** one column per harness, largest first; a column holds at most five agents and a longer group continues
-  in the next column. Within a column, agents that talk to each other sit together. Each column carries a small-caps plate one row above its top housing, the harness and the column's count ("pi · 4", "unknown · 1"); a plate takes no focus and cannot be dragged, counts as board content for Fit, and blocks cables like a housing, so a bridge that would cross one goes the other way round. It is the next stage's to rebuild.
+- **Harness (the rack room):** one rack per harness, largest first, a column of at most three housings and more columns for a longer group, racks wrapped into rows to fill the free rectangle (the plan counts the 19px a cable arches past the room). Within a column agents that talk to each other sit together. Each rack is a frame under the cables and an engraved faceplate over them: badge, the harness, "n agents", and three counts: busy (cyan), waiting (amber) and **not reporting** (connected without a fresh report, or not connected; the housing's display says "no signal" for the same fact). A count of none is dimmed. Frames and faceplates take no pointer or focus and cannot be dragged; they count as board content for Fit. Cables between neighbours meet through the gap; every other cable leaves by a side jack and arches outside the room.
 - **Gliding:** when the layout changes (a preset switch, an agent starts or stops carrying traffic, Arrange), housings
-  nobody has dragged glide to their place over 520 ms with a quart ease-out; the cables follow every frame because the
-  positions are animated in state. Dragged housings keep their place.
+  nobody has dragged glide to their place over 640 ms (`GLIDE_MS`); the cables follow every frame because the
+  positions are animated in state. Dragged housings keep their place. Each housing has its own lane and start (`glidePlan`):
+  it arcs away from the middle of the board, one trip takes 30% of the glide, and the housings with the longest way to go start
+  first. Starts and arcs are searched, in a few fixed orders, so that at most two pairs of housings overlap at once, counted at
+  the flying size (0.92). Measured on 14 agents: 1 to 2 pairs from Flow to Teams, 2 from Flow to Harness in three runs of three,
+  and 0 under reduced motion, where housings jump straight to the end.
 - **Saved positions:** a drag is stored in `localStorage` (`studio.positions.<preset>`) per agent id; the chosen preset is
   `studio.preset`.
 - **Long cables:** a bridging cable whose ends are three or more columns apart (a horizontal run with a housing in the way) arches clear of the whole cluster, above or below it, instead of passing between rows. A cable shorter than 140px between its jacks is straight.
-- **Fit** frames all housings in the free rectangle (see The room): zoom from 0.86 to 1.25. A cluster that is larger at 0.86
+- **Fit** frames all housings (and, in the rack room, the cables' extent) in the free rectangle (see The room): zoom from 0.86 to 1.25. A cluster that is larger at 0.86
   keeps that zoom, is centred and the board pans. The board keeps fitting on resize until the user pans or zooms; a change of the
   tape's height always refits. The tray never refits it. **Arrange** clears the saved positions of the current preset and returns to it.
 - The layout switch, Fit, Arrange and the Key button sit top right under the rail as one floating group. The Key's "?" opens a
@@ -258,5 +272,5 @@ Text selection is white with dark text; the caret and focus ring (2px, offset 2p
 ## Not canonized
 
 - The chip in the tape header and the "no message" hints use pill shapes (radius 999) only for transient chips; panels and controls use 8px.
-- In a narrow gap a label shrinks to 110px, so its preview stays short until it is pointed at. Bridges arch high over
-  the top row on a busy board. These are known limits, not rules.
+- In a narrow gap a label stops at 210px or is not shown, and is shown whole only when it is pointed at. Bridges arch high over
+  the top row on a busy board, and in the Teams layout cables of a spawn tree wider than the window can run under the tape. These are known limits, not rules.
