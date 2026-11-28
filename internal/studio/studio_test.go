@@ -120,13 +120,26 @@ func TestAssetCSPIsAssetOnlyWithInlineStyles(t *testing.T) {
 	}
 }
 
+// sockDir is a private directory with a short path for a unix socket: sun_path is
+// limited to 104 bytes on macOS, and a test's own TempDir can be longer than that.
+func sockDir(t *testing.T) string {
+	t.Helper()
+	dir, err := os.MkdirTemp("/tmp", "studio")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { os.RemoveAll(dir) })
+	if err := os.Chmod(dir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	return dir
+}
+
 func TestFetchSnapshotDirectUnixDial(t *testing.T) {
 	// Start a broker, call FetchSnapshot against its socket, then close broker.
 	// Use a daemon-free minimal broker listener via broker.Listen. The RPCs are
 	// protocol/list/studio_traffic only; no hello is sent.
-	sockDir := t.TempDir()
-	_ = os.Chmod(sockDir, 0o700)
-	sock := sockDir + "/s.sock"
+	sock := sockDir(t) + "/s.sock"
 	ln, err := broker.Listen(sock)
 	if err != nil {
 		t.Fatal(err)
@@ -458,9 +471,7 @@ func waitSignal(t *testing.T, ch chan struct{}, d time.Duration) {
 }
 
 func TestWatcherSignalsBrokerChangesWithoutBinding(t *testing.T) {
-	dir := t.TempDir()
-	_ = os.Chmod(dir, 0o700)
-	sock := filepath.Join(dir, "s.sock")
+	sock := filepath.Join(sockDir(t), "s.sock")
 	ln, err := broker.Listen(sock)
 	if err != nil {
 		t.Fatal(err)
@@ -488,7 +499,7 @@ func TestWatcherSignalsBrokerChangesWithoutBinding(t *testing.T) {
 }
 
 func TestWatcherPollsOldDaemonAndOnlySendsReadOps(t *testing.T) {
-	sock := filepath.Join(t.TempDir(), "s.sock")
+	sock := filepath.Join(sockDir(t), "s.sock")
 	ops := fakeDaemon(t, sock, map[string]int{})
 	ch, _ := signals(t, sock, 20*time.Millisecond)
 	waitSignal(t, ch, 2*time.Second)
@@ -501,7 +512,7 @@ func TestWatcherPollsOldDaemonAndOnlySendsReadOps(t *testing.T) {
 }
 
 func TestWatcherSignalsWhenDaemonBecomesReachable(t *testing.T) {
-	sock := filepath.Join(t.TempDir(), "s.sock")
+	sock := filepath.Join(sockDir(t), "s.sock")
 	ch, _ := signals(t, sock, time.Hour)
 	waitSignal(t, ch, 2*time.Second) // unreachable
 	time.Sleep(100 * time.Millisecond)
