@@ -41,6 +41,7 @@ func TestHookPresenceMapping(t *testing.T) {
 		{"droid", "", `{"hook_event_name":"Notification","session_id":"s","notification_type":"permission_prompt"}`, &want{"waiting", "permission", "", ""}},
 		{"droid", "", `{"hook_event_name":"Notification","session_id":"s","notification_type":"idle_prompt"}`, &want{"idle", "", "", ""}},
 		{"droid", "", `{"hook_event_name":"Stop","session_id":"s"}`, &want{"idle", "", "", ""}},
+		{"droid", "", `{"hook_event_name":"Notification","session_id":"s","notification_type":"elicitation_dialog"}`, &want{"waiting", "input", "", ""}},
 		{"muse", "", `{"hook_event_name":"UserPromptSubmit","session_id":"m","model":"unknown","permission_mode":"default"}`, &want{"busy", "", "", ""}},
 		{"muse", "", `{"hook_event_name":"SessionStart","session_id":"m","source":"startup","model":"muse-spark"}`, &want{"idle", "", "", "muse-spark"}},
 		{"muse", "", `{"hook_event_name":"Stop","session_id":"m"}`, &want{"idle", "", "", ""}},
@@ -88,6 +89,13 @@ func TestHookPresenceMapping(t *testing.T) {
 		if got != *tc.want {
 			t.Errorf("%s: got %+v, want %+v", name, got, *tc.want)
 		}
+	}
+}
+
+// Droid's Notification output cannot carry mail, so the hook must not take any.
+func TestDroidNotificationIsPresenceOnly(t *testing.T) {
+	if !presenceOnly("droid", "Notification") || presenceOnly("droid", "UserPromptSubmit") {
+		t.Fatal("droid presence-only events wrong")
 	}
 }
 

@@ -174,6 +174,8 @@ func presenceOnly(harness, event string) bool {
 	switch harness {
 	case "claude":
 		return event == "PreToolUse" || event == "Notification" || event == "PermissionRequest"
+	case "droid":
+		return event == "Notification"
 	case "codex":
 		return event == "PreToolUse" || event == "PermissionRequest" || event == "Interrupt"
 	case "crush":

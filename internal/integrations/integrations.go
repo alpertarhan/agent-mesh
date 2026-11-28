@@ -92,9 +92,11 @@ var Targets = []Target{
 		Events: []string{"SessionStart", "UserPromptSubmit", "Stop", "SessionEnd"}}}}},
 	// Droid: hooks in ~/.factory/hooks.json with events at the root. Mail is
 	// only taken on SessionStart/UserPromptSubmit, which inject additional
-	// context; SessionEnd sends bye. Identity is the stdin session_id (Droid
+	// context; SessionEnd sends bye. Stop and Notification (permission_prompt,
+	// idle_prompt, elicitation_dialog; https://docs.factory.com/harness/hooks) only feed
+	// presence. Identity is the stdin session_id (Droid
 	// sets the same value as session_id in the hook env).
-	{Name: "droid", Detect: ".factory", Edits: []Edit{&hookEdit{File: ".factory/hooks.json", Harness: "droid", Root: true, Events: []string{"SessionStart", "UserPromptSubmit", "Stop", "SessionEnd"}}}},
+	{Name: "droid", Detect: ".factory", Edits: []Edit{&hookEdit{File: ".factory/hooks.json", Harness: "droid", Root: true, Events: []string{"SessionStart", "UserPromptSubmit", "Stop", "Notification", "SessionEnd"}}}},
 	// Antigravity CLI: hooks under our own key in the global hooks.json, and an
 	// allow rule for plain mesh messaging commands (anchored: agy matches unanchored
 	// regexes against any part of a chained command).

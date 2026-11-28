@@ -113,10 +113,10 @@ Claude Code/Droid `Notification` (`permission_prompt`, `elicitation_dialog`) is 
 with `waiting_for` `permission` or `input`. Pi and OMP set `waiting_for: prompt` while a UI prompt is
 open. The model is shown when an event carries it (Codex, Antigravity, Claude Code
 `SessionStart`). `agm install` registers the extra events (`Stop` for Droid, Muse and Grok;
-`PreToolUse`/`Notification` for Claude Code; `PreToolUse`, `PermissionRequest`, `Interrupt` for
+`Notification` for Droid; `PreToolUse`/`Notification` for Claude Code; `PreToolUse`, `PermissionRequest`, `Interrupt` for
 Codex; turn events for Crush); mail is still taken only on the events that carry context.
 Droid, Muse and Grok report no tool (only prompt and stop are installed), and Grok's
-`Notification` names no type, so it never shows `waiting`. OpenCode is not covered: its plugin sees run completions but no run start. Hook-reported presence
+`Notification` names no type, so it never shows `waiting`. The opencode plugin reports presence from server events (`session.execution.*`, `session.tool.input.started`/`success`/`failed`, `permission.asked`/`replied`, `form.created`/`replied`/`cancelled`): one write per event, no polling. Hook-reported presence
 has no heartbeat: it stays until the next event, up to two hours or until the harness
 exits, then reads `stale`.
 

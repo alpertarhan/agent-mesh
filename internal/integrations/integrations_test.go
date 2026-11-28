@@ -214,8 +214,8 @@ func TestFactoryLifecycle(t *testing.T) {
 			t.Fatalf("hooks.json missing event %s: %s", ev, body)
 		}
 	}
-	if strings.Count(body, "hook droid") != 4 {
-		t.Fatalf("want 4 droid hooks, got: %s", body)
+	if strings.Count(body, "hook droid") != 5 {
+		t.Fatalf("want 5 droid hooks, got: %s", body)
 	}
 	if s := tg.Status(home, "/opt/agm"); s != "current" {
 		t.Fatalf("status %q, want current", s)
@@ -224,7 +224,7 @@ func TestFactoryLifecycle(t *testing.T) {
 		t.Fatal(err)
 	}
 	data, _ = os.ReadFile(cfg)
-	if strings.Count(string(data), "hook droid") != 4 {
+	if strings.Count(string(data), "hook droid") != 5 {
 		t.Fatalf("duplicate hooks after re-install: %s", data)
 	}
 	if err := tg.Uninstall(home); err != nil {
@@ -274,8 +274,8 @@ func TestFactoryLeavesUnrelatedRootValuesAlone(t *testing.T) {
 			t.Fatalf("unrelated root value rewritten, missing %q: %s", keep, body)
 		}
 	}
-	if strings.Count(body, "hook droid") != 4 {
-		t.Fatalf("want 4 droid hooks: %s", body)
+	if strings.Count(body, "hook droid") != 5 {
+		t.Fatalf("want 5 droid hooks: %s", body)
 	}
 	if err := tg.Uninstall(home); err != nil {
 		t.Fatal(err)
