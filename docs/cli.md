@@ -76,7 +76,7 @@ traffic needs a restart. Local socket users can see traffic metadata; do not for
 the HTTP port or share the private launch link.
 
 Three layouts sit top right: **Flow** (the busiest agent in the middle, partners beside it),
-**Teams** (who spawned whom) and **Harness** (one column per harness). Housings glide between
+**Teams** (who spawned whom) and **Harness** (one rack per harness, counting busy, waiting and not reporting). Housings glide between
 them, and a housing you drag is remembered per layout. An amber ring marks an ask that is still
 waiting for its reply.
 

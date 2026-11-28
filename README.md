@@ -20,12 +20,12 @@ macOS and Linux, on both Apple Silicon/ARM64 and x86-64.
 [Socket protocol](https://github.com/alpertarhan/agent-mesh/blob/main/docs/protocol.md) ·
 [Contributing](https://github.com/alpertarhan/agent-mesh/blob/main/CONTRIBUTING.md)
 
-## v0.7.0
+## v0.8.0
 
-Check what happened to a message with `agm track`, publish a session's role, and
-connect Grok Build, Factory Droid or Muse Code. Automatically started daemons now
-exit when idle without discarding queued mail. See the
-[release notes and upgrade steps](docs/releases/v0.7.0.md).
+Open `agm studio` for a read-only, live board of your mesh: what each agent is
+doing, the messages travelling between them, and one rack per harness. Claude Code,
+Codex, Droid, Muse Code, Crush, Antigravity, Grok Build and OpenCode now report what
+an agent is doing. See the [release notes and upgrade steps](docs/releases/v0.8.0.md).
 
 ## Quick start
 
