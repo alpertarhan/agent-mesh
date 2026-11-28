@@ -1,5 +1,5 @@
 import { useRef, useState, type KeyboardEvent } from "react";
-import { Arrow, IconChevron } from "./icons";
+import { Arrow, IconChevron, IconClose } from "./icons";
 import { clock, kind, type Traffic } from "./model";
 
 type Props = {
@@ -10,14 +10,20 @@ type Props = {
 	names: (id: string) => string;
 	selected: string | null;
 	fresh: Set<string>;
-	open: boolean;
+	height: "collapsed" | "normal" | "tall";
 	empty: string;
-	onToggle: () => void;
+	/** "A and B" while the feed shows one conversation */
+	pair: string | null;
+	onClearPair: () => void;
+	/** collapsed, normal and tall in turn */
+	onHeight: () => void;
 	onPick: (id: string) => void;
 	state: (m: Traffic) => string;
 };
 
-export function Feed({ rows, total, names, selected, fresh, open, empty, onToggle, onPick, state }: Props) {
+export function Feed({ rows, total, names, selected, fresh, height, empty, pair, onClearPair, onHeight, onPick, state }: Props) {
+	const open = height !== "collapsed";
+	const next = height === "collapsed" ? "normal" : height === "normal" ? "tall" : "collapsed";
 	// One Tab stop for the list: the row the arrow keys are on, else the selected row, else the first.
 	const [cursor, setCursor] = useState<string | null>(null);
 	const list = useRef<HTMLOListElement>(null);
@@ -33,14 +39,26 @@ export function Feed({ rows, total, names, selected, fresh, open, empty, onToggl
 		all[Math.max(0, Math.min(all.length - 1, to))]?.focus();
 	};
 	return (
-		<section id="messages" className="feed" data-open={open || undefined} aria-label="Messages">
+		<section id="messages" className="feed" data-height={height} aria-label="Messages">
 			<header className="feed-head">
-				<button type="button" className="feed-toggle" aria-expanded={open} onClick={onToggle}>
-					<IconChevron down={open} />
-					<span className="feed-title">Messages</span>
-					<span className="count">{rows.length === total ? total : `${rows.length} of ${total}`}</span>
-				</button>
+				<span className="feed-title">Messages</span>
+				<span className="count">{rows.length === total ? total : `${rows.length} of ${total}`}</span>
+				{pair && (
+					<button type="button" className="chip" aria-label={`Showing ${pair}. Show every message`} onClick={onClearPair}>
+						{pair}
+						<IconClose />
+					</button>
+				)}
 				<span className="feed-note">Newest first. Select a message to read it in full. A dash means no seen mark yet.</span>
+				<button
+					type="button"
+					className="feed-toggle"
+					aria-label={`Message tape: ${height}. Switch to ${next}`}
+					title={`Tape height: ${height}. Next: ${next}`}
+					onClick={onHeight}
+				>
+					<IconChevron down={height === "tall"} />
+				</button>
 			</header>
 			{open && (
 				<div className="feed-body">

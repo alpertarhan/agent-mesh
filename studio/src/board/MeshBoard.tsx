@@ -1,6 +1,6 @@
 
 
-export type AgentType = Node<{ session: Session; dim: boolean; blip: boolean; float: boolean; about: string }, "agent">;
+export type AgentType = Node<{ session: Session; dim: boolean; flag: boolean; blip: boolean; float: boolean; about: string }, "agent">;
 export type PlateType = Node<{ label: string; count: number }, "plate">;
 type BoardNode = AgentType | PlateType;
 export type Tone = "" | "hot" | "dim";
@@ -18,13 +18,14 @@ import {
 } from "@xyflow/react";
 import "@xyflow/react/dist/style.css";
 import { useEffect, useMemo, useRef, useState, type ComponentProps } from "react";
-import { Arrow, IconArrange, IconFit } from "../icons";
+import { IconArrange, IconFit } from "../icons";
 import {
 	NODE_H,
 	NODE_W,
 	PLATE_H,
 	PRESETS,
 	arrange,
+	along,
 	curve,
 	exits,
 	harnessPlates,
@@ -32,6 +33,7 @@ import {
 	pathD,
 	pendingAsks,
 	placeSleeve,
+	pointAt,
 	route,
 	toMs,
 	type Cable,
@@ -103,7 +105,9 @@ const GLIDE_MS = 520;
 const SLEEVE_MS = 20000;
 const SLEEVES = 3;
 const FADE_MS = 320;
-const SLEEVE_H = 26;
+const SLEEVE_H = 28;
+/** Fit never zooms out below this: a bigger cluster is centred and the board pans. */
+const MIN_FIT = 0.86;
 const read = (key: string): unknown => {
 	try {
 		return JSON.parse(localStorage.getItem(key) ?? "null");
@@ -151,10 +155,11 @@ function useClock(times: number[]) {
 	return now;
 }
 /** Agents that just confirmed seeing a message: their housing blinks once. */
-function useBlips(traffic: Traffic[]) {
+function useBlips(traffic: Traffic[] | null) {
 	const [blips, setBlips] = useState<Set<string>>(new Set());
 	const before = useRef<Map<string, string | undefined> | null>(null);
 	useEffect(() => {
+		if (!traffic) return; // retained history blinks for nothing
 		const seen = new Map(traffic.map((t) => [t.id, t.seen_at]));
 		const was = before.current;
 		before.current = seen;
@@ -175,8 +180,8 @@ function useBlips(traffic: Traffic[]) {
 type Props = {
 	/** on screen */
 	snapshot: Snapshot | null;
-	/** newest, undelayed: pulses leave from here */
-	inflow: Traffic[];
+	/** newest, undelayed: pulses leave from here; null before the first snapshot */
+	inflow: Traffic[] | null;
 	links: Cable[];
 	/** false while held or offline: nothing travels */
 	flowing: boolean;
@@ -185,10 +190,16 @@ type Props = {
 	filter: "all" | Kind;
 	/** "" shows every harness; another housings are dimmed */
 	harness: string;
+	/** Agents with an unanswered ask or a blocked task. */
+	need: Set<string>;
+	/** Only those housings stay lit, with an amber rim. */
+	needOnly: boolean;
+	/** The tape's height: the free rectangle changes with it and the board refits. */
+	tape: string;
 	onSelect: (s: Selection) => void;
 };
 
-export function MeshBoard({ snapshot, inflow, links, flowing, selection, query, filter, harness, onSelect }: Props) {
+export function MeshBoard({ snapshot, inflow, links, flowing, selection, query, filter, harness, need, needOnly, tape, onSelect }: Props) {
 	const rf = useReactFlow();
 	const [nodes, setNodes, onNodesChange] = useNodesState<AgentType>([]);
 	const [hover, setHover] = useState<Hover>(null);
@@ -214,7 +225,7 @@ export function MeshBoard({ snapshot, inflow, links, flowing, selection, query, 
 	const pulses = usePulses(inflow, links, flowing, replay);
 	const byId = useMemo(() => new Map(sessions?.map((s) => [s.id, s] as const)), [sessions]);
 	const arrivals = useArrivals(traffic);
-	const blips = useBlips(traffic);
+	const blips = useBlips(snapshot ? traffic : null);
 	const pending = useMemo(() => pendingAsks(traffic), [traffic]);
 	const oldest = useMemo(() => {
 		const out = new Map<string, number>();
@@ -301,11 +312,18 @@ export function MeshBoard({ snapshot, inflow, links, flowing, selection, query, 
 
 	// Housings have fixed sizes, so the view is fitted from their boxes, not from measurements.
 	const frame = useRef<HTMLDivElement>(null);
+	const free = useRef<HTMLDivElement>(null);
+	/** The free rectangle between rail and tape, in the board's own pixels. */
+	const freeRect = (): Rect | null => {
+		const box = frame.current?.getBoundingClientRect();
+		const f = free.current?.getBoundingClientRect();
+		return box && f ? { x: f.left - box.left, y: f.top - box.top, w: f.width, h: f.height } : null;
+	};
 	const touched = useRef(false);
 	const platesFor = useRef<undefined | ((at: (id: string) => Pt | undefined) => ReturnType<typeof harnessPlates>)>(undefined);
 	const fit = (duration = 0, list: { id: string; position: Pt }[] = latest.current) => {
-		const box = frame.current;
-		if (!box || !list.length) return;
+		const area = freeRect();
+		if (!area || !list.length) return;
 		// The plates over the Harness columns are board content too.
 		const at = new Map(list.map((n) => [n.id, n.position] as const));
 		list = [...list, ...(platesFor.current?.((id) => at.get(id)) ?? []).map((p) => ({ id: "", position: p.slot }))];
@@ -317,16 +335,12 @@ export function MeshBoard({ snapshot, inflow, links, flowing, selection, query, 
 			minY = Math.min(...ys),
 			w = Math.max(...xs) + NODE_W - minX,
 			h = Math.max(...ys) + NODE_H - minY;
-		// Room above and below for the labels that ride the cables.
-		const zoom = Math.max(
-			// A narrow board stays readable and pans; it does not shrink to a thumbnail.
-			box.clientWidth < 640 ? 0.5 : 0.15,
-			Math.min(1.25, (box.clientWidth * 0.9) / w, (box.clientHeight - 90) / h),
-		);
+		// The cluster fills the free rectangle; below MIN_FIT it stays that size, centred, and the board pans.
+		const zoom = Math.max(MIN_FIT, Math.min(1.25, area.w / w, area.h / h));
 		void rf.setViewport(
 			{
-				x: box.clientWidth / 2 - (minX + w / 2) * zoom,
-				y: box.clientHeight / 2 - (minY + h / 2) * zoom,
+				x: area.x + area.w / 2 - (minX + w / 2) * zoom,
+				y: area.y + area.h / 2 - (minY + h / 2) * zoom,
 				zoom,
 			},
 			{ duration },
@@ -336,10 +350,10 @@ export function MeshBoard({ snapshot, inflow, links, flowing, selection, query, 
 	useEffect(() => {
 		if (populated) requestAnimationFrame(() => fit());
 	}, [populated]);
-	// The board keeps fitting while the user has not panned or zoomed, also when the
-	// inspector opens or the window changes shape.
+	// The board keeps fitting while the user has not panned or zoomed, when the window changes shape.
+	// The tray floats over the board and changes nothing here.
 	useEffect(() => {
-		const box = frame.current;
+		const box = free.current;
 		if (!box) return;
 		const observer = new ResizeObserver(() => {
 			if (!touched.current) fit(250);
@@ -347,6 +361,14 @@ export function MeshBoard({ snapshot, inflow, links, flowing, selection, query, 
 		observer.observe(box);
 		return () => observer.disconnect();
 	}, []);
+	// A change of tape height is the user's own: refit even after a pan.
+	const tapeWas = useRef(tape);
+	useEffect(() => {
+		if (tapeWas.current === tape) return;
+		tapeWas.current = tape;
+		requestAnimationFrame(() => fit(250));
+		// eslint-disable-next-line react-hooks/exhaustive-deps
+	}, [tape]);
 
 	platesFor.current = (at) => (preset === "harness" && sessions ? harnessPlates(sessions, links, at) : []);
 	// Plates follow the top housing of their column. Cables treat them as housings, so none runs through one.
@@ -374,7 +396,7 @@ export function MeshBoard({ snapshot, inflow, links, flowing, selection, query, 
 						type: "agent" as const,
 						position: saved[s.id] ?? auto.get(s.id) ?? { x: 0, y: 0 },
 						ariaLabel: s.name || s.id,
-						data: { session: s, dim: false, blip: false, float: false, about: "" },
+						data: { session: s, dim: false, flag: false, blip: false, float: false, about: "" },
 					},
 			);
 		});
@@ -411,7 +433,7 @@ export function MeshBoard({ snapshot, inflow, links, flowing, selection, query, 
 	const q = query.trim().toLowerCase();
 	const dimmed = useMemo(() => {
 		const out = new Set<string>();
-		if (!sessions || (!focus && !q)) return out;
+		if (!sessions || (!focus && !q && !needOnly)) return out;
 		for (const s of sessions) {
 			const found =
 				!q ||
@@ -422,17 +444,17 @@ export function MeshBoard({ snapshot, inflow, links, flowing, selection, query, 
 						(t.from === s.id || t.to === s.id) &&
 						!!t.preview?.toLowerCase().includes(q),
 				);
-			if ((focus && !focus.has(s.id)) || !found) out.add(s.id);
+			if ((focus && !focus.has(s.id)) || !found || (needOnly && !need.has(s.id))) out.add(s.id);
 		}
 		return out;
-	}, [sessions, focus, q, traffic]);
+	}, [sessions, focus, q, traffic, needOnly, need]);
 
 	const tone = (c: Cable): Tone =>
 		focus
 			? focus.has(c.a) || focus.has(c.b)
 				? "hot"
 				: "dim"
-			: q
+			: q || needOnly
 				? dimmed.has(c.a) && dimmed.has(c.b)
 					? "dim"
 					: ""
@@ -468,41 +490,51 @@ export function MeshBoard({ snapshot, inflow, links, flowing, selection, query, 
 
 		// Labels: the newest few while they are fresh, then whatever is pointed at or lit.
 		const sleeves = new Map<string, SleeveAt>();
+		// Where a label may not go: the ring of an unanswered ask with its age, and the labels that ride a packet.
 		const taken: Rect[] = [];
-		/** the board's own controls: a label keeps clear of them if it can */
-		const reserved: Rect[] = [];
-		const still = !gliding && !moving && !keyOpen;
-		// The board's own controls keep their corners.
-		const vp = camera;
-		const board = frame.current?.getBoundingClientRect();
-		// A resting label lies wholly inside the visible board, 8px to spare.
-		const edge = 8 / vp.zoom;
-		const within = board && {
-			x: -vp.x / vp.zoom + edge,
-			y: -vp.y / vp.zoom + edge,
-			w: board.width / vp.zoom - 2 * edge,
-			h: board.height / vp.zoom - 2 * edge,
-		};
-		for (const sel of [".board-tools", ".legend"]) {
-			const r = frame.current?.querySelector(sel)?.getBoundingClientRect();
-			if (r && board)
-				(sel === ".legend" ? taken : reserved).push({
-					x: (r.left - board.left - vp.x) / vp.zoom - 10,
-					y: (r.top - board.top - vp.y) / vp.zoom - 10,
-					w: r.width / vp.zoom + 20,
-					h: r.height / vp.zoom + 20,
-				});
+		for (const c of links) {
+			const owed: [number, number] = [pending.get(c.b + "\u0000" + c.a) ?? 0, pending.get(c.a + "\u0000" + c.b) ?? 0];
+			const g = owed[0] || owed[1] ? draw(c.a, c.b) : null;
+			owed.forEach((n, end) => {
+				if (!g || !n) return;
+				const p = along(g.curve, 20, end === 1);
+				taken.push({ x: p.x - 56, y: p.y - 26, w: 112, h: 52 });
+			});
 		}
+		if (!matchMedia("(prefers-reduced-motion: reduce)").matches)
+			for (const p of pulses) {
+				const c = p.ghost ? undefined : links.find((l) => l.key === p.key);
+				const g = c && draw(c.a, c.b);
+				if (!g) continue;
+				const w = Math.min(280, 40 + 7.5 * Math.min(46, p.preview.length));
+				for (const t of [0.15, 0.3, 0.45, 0.6, 0.75, 0.9]) {
+					const pt = pointAt(g.curve, t);
+					taken.push(g.path.vertical ? { x: pt.x + 14, y: pt.y - 15, w, h: 30 } : { x: pt.x - w / 2, y: pt.y - (p.forward ? 58 : 86) - 30, w, h: 30 });
+				}
+			}
+		const still = !gliding && !moving && !keyOpen;
+		// A resting label lies wholly inside the free rectangle, 8px to spare.
+		const vp = camera;
+		const area = freeRect();
+		const edge = 8 / vp.zoom;
+		const within = area
+			? {
+					x: (area.x - vp.x) / vp.zoom + edge,
+					y: (area.y - vp.y) / vp.zoom + edge,
+					w: area.w / vp.zoom - 2 * edge,
+					h: area.h / vp.zoom - 2 * edge,
+				}
+			: undefined;
 		const put = (c: Cable, forced: boolean) => {
 			const g = draw(c.a, c.b);
 			if (!g || sleeves.has(c.key)) return;
 			// While a packet rides the cable its label travels with it, and it waits for the board to be still.
 			if (pulses.some((p) => p.key === c.key) || !still) return;
 			const last = c.recent[0]!;
-			const full = Math.min(320, 30 + 7.2 * Math.min(last.preview?.length ?? 0, 42));
+			const full = Math.min(330, 30 + 7.8 * Math.min(last.preview?.length ?? 0, 42));
 			// A narrow gap gets a shorter label rather than none.
 			for (const w of [full, 230, 160, 110]) {
-				const spot = sleeveSpot(g.curve, w, g.side, boxes, [...reserved, ...taken], within) ?? sleeveSpot(g.curve, w, g.side, boxes, taken, within);
+				const spot = sleeveSpot(g.curve, w, g.side, boxes, taken, within);
 				if (!spot) continue;
 				sleeves.set(c.key, { ...spot, w });
 				taken.push({ x: spot.x - w / 2, y: spot.y - SLEEVE_H / 2, w, h: SLEEVE_H });
@@ -550,7 +582,7 @@ export function MeshBoard({ snapshot, inflow, links, flowing, selection, query, 
 				? focus.has(s.parent) && focus.has(s.id)
 					? ""
 					: "dim"
-				: q
+				: q || needOnly
 					? dimmed.has(s.parent) && dimmed.has(s.id)
 						? "dim"
 						: ""
@@ -602,7 +634,7 @@ export function MeshBoard({ snapshot, inflow, links, flowing, selection, query, 
 			];
 		});
 		return [...traces, ...cables];
-	}, [nodes, links, focus, q, dimmed, filter, selection, hover, pulses, onSelect, traffic, pending, oldest, resting, now, gliding, moving, camera, plates, keyOpen, byId]);
+	}, [nodes, links, focus, q, dimmed, filter, selection, hover, pulses, onSelect, traffic, pending, oldest, resting, now, gliding, moving, camera, plates, keyOpen, byId, needOnly]);
 
 	/** What each housing's cables say, for screen readers: the cables themselves are not Tab stops. */
 	const abouts = useMemo(() => {
@@ -630,7 +662,7 @@ export function MeshBoard({ snapshot, inflow, links, flowing, selection, query, 
 					ariaLabel: `${name}, ${session.harness ?? "agent"}, ${LEVEL_SAYS[levelOf(session)](session)}, ${session.queued} queued`,
 					zIndex: gliding ? 10 : 0,
 					domAttributes: about ? { "aria-describedby": descId(n.id) } : undefined,
-					data: { session, dim: dimmed.has(n.id) || (!!harness && harnessOf(session) !== harness), blip: blips.has(n.id), float: gliding, about },
+					data: { session, dim: dimmed.has(n.id) || (!!harness && harnessOf(session) !== harness), flag: needOnly && need.has(n.id), blip: blips.has(n.id), float: gliding, about },
 				};
 			}),
 			...plates.map(
@@ -650,7 +682,7 @@ export function MeshBoard({ snapshot, inflow, links, flowing, selection, query, 
 				}),
 			),
 		],
-		[nodes, byId, selection, dimmed, blips, gliding, abouts, harness, plates],
+		[nodes, byId, selection, dimmed, blips, gliding, abouts, harness, plates, need, needOnly],
 	);
 
 	const onNodeClick: FlowProps["onNodeClick"] = (_, n) => onSelect({ type: "agent", id: n.id });
@@ -670,8 +702,17 @@ export function MeshBoard({ snapshot, inflow, links, flowing, selection, query, 
 		glide(auto);
 	};
 
+	// Enter or Space on a focused housing selects it and opens its tray.
+	const onKeyDown = (e: React.KeyboardEvent) => {
+		if (e.key !== "Enter" && e.key !== " ") return;
+		const node = e.target instanceof HTMLElement && e.target.classList.contains("react-flow__node-agent") ? e.target : null;
+		if (!node?.dataset.id) return;
+		e.preventDefault();
+		onSelect({ type: "agent", id: node.dataset.id });
+	};
 	return (
-		<div ref={frame} className="board" data-zoom={far ? "far" : undefined} data-gliding={gliding || undefined}>
+		<div ref={frame} className="board" data-zoom={far ? "far" : undefined} data-gliding={gliding || undefined} onKeyDown={onKeyDown}>
+			<div ref={free} className="free" aria-hidden="true" />
 			<ReactFlow<BoardNode, EdgeType>
 				nodes={view}
 				edges={edges}
@@ -700,6 +741,7 @@ export function MeshBoard({ snapshot, inflow, links, flowing, selection, query, 
 				deleteKeyCode={null}
 			>
 				<Background variant={BackgroundVariant.Dots} gap={26} size={1.5} color="#244f68" />
+				{populated && (
 				<Panel position="top-right" className="board-tools">
 					<div className="seg" role="group" aria-label="Layout">
 						{PRESETS.map((p) => (
@@ -714,15 +756,9 @@ export function MeshBoard({ snapshot, inflow, links, flowing, selection, query, 
 					<button type="button" className="btn" onClick={arrangeAll}>
 						<IconArrange /> Arrange
 					</button>
-				</Panel>
-				<Panel position="bottom-left" className="legend">
-					<span><i className="dot" data-kind="ask" />ask</span>
-					<span><i className="dot" data-kind="reply" />reply</span>
-					<span><i className="dot" data-kind="send" />send</span>
-					<span className="legend-note"><Arrow /> a message in flight</span>
-					<span className="legend-note"><i className="ring" /> an unanswered ask</span>
 					<Key open={keyOpen} onOpen={setKeyOpen} />
 				</Panel>
+				)}
 			</ReactFlow>
 		</div>
 	);

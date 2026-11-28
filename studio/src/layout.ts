@@ -133,8 +133,8 @@ function settle(to: Map<string, Pt>, links: Pick<Cable, "a" | "b">[], fixed: str
 }
 
 /** Centred rows of at most 6 starting at y = 0 (wide rather than tall: the board is a landscape). */
-function agents(ids: string[], top: number, out: Map<string, Pt>) {
-	const per = Math.min(6, Math.max(1, Math.ceil(Math.sqrt(ids.length * 1.8))));
+function agents(ids: string[], top: number, out: Map<string, Pt>, columns?: number) {
+	const per = columns ?? Math.min(6, Math.max(1, Math.ceil(Math.sqrt(ids.length * 1.8))));
 	ids.forEach((id, i) => {
 		const n = Math.min(per, ids.length - i + (i % per)); // agents in this row
 		out.set(id, { x: ((i % per) - (n - 1) / 2) * COL, y: top + Math.floor(i / per) * ROW });
@@ -177,8 +177,46 @@ function centreX(out: Map<string, Pt>) {
 	for (const p of out.values()) p.x -= m;
 }
 
-/** Width to height the cluster aims for: a landscape board with room above and below for labels. */
-const WIDE = 4;
+/** Width to height Flow and Teams aim for: the free rectangle between the console rail and the tape of a 1440 x 900 window. */
+export const ASPECT = 2.1;
+const extent = (m: Map<string, Pt>) => {
+	const xs = [...m.values()].map((p) => p.x);
+	const ys = [...m.values()].map((p) => p.y);
+	return { w: Math.max(...xs) - Math.min(...xs) + NODE_W, h: Math.max(...ys) - Math.min(...ys) + NODE_H };
+};
+const lean = (m: Map<string, Pt>) => {
+	const { w, h } = extent(m);
+	return Math.abs(Math.log(w / h / ASPECT));
+};
+/** Spacing never makes a box bigger than the free rectangle of a 1440 x 900 window holds at the Fit floor of 0.86. */
+const ROOM = { w: 1646, h: 700 };
+/** A copy spaced out towards ASPECT: rows move apart when it is too wide (up to 1.5x), columns when too tall (up to 1.3x). */
+function spaced(m: Map<string, Pt>): Map<string, Pt> {
+	const out = new Map([...m].map(([id, p]) => [id, { ...p }] as const));
+	if (out.size < 2) return out;
+	const { w, h } = extent(out);
+	const tall = w / h > ASPECT;
+	const axis = tall ? "y" : "x";
+	const [now, box, want] = tall ? [h - NODE_H, NODE_H, w / ASPECT] : [w - NODE_W, NODE_W, h * ASPECT];
+	if (now <= 0) return out;
+	const k = clamp((want - box) / now, 1, Math.min(tall ? 1.5 : 1.3, Math.max(1, ((tall ? ROOM.h : ROOM.w) - box) / now)));
+	const vs = [...out.values()];
+	const mid = (Math.min(...vs.map((p) => p[axis])) + Math.max(...vs.map((p) => p[axis]))) / 2;
+	for (const p of vs) (p as Pt)[axis] = mid + (p[axis] - mid) * k;
+	return out;
+}
+/** The candidate whose spaced-out box is nearest ASPECT (the first of equals), spaced out, and its index. */
+function nearest(candidates: Map<string, Pt>[]): [Map<string, Pt>, number] {
+	let best = spaced(candidates[0]!);
+	let at = 0;
+	let gap = lean(best);
+	candidates.forEach((c, i) => {
+		const s = spaced(c);
+		const g = lean(s);
+		if (g < gap - 1e-9) (gap = g), (best = s), (at = i);
+	});
+	return [best, at];
+}
 const slot = (s: number) => (s % 2 ? (s + 1) / 2 : -s / 2); // columns 0, 1, -1, 2, -2, ...
 
 function flow(sessions: LayoutSession[], links: Pick<Cable, "a" | "b">[], out: Map<string, Pt>) {
@@ -239,24 +277,24 @@ function flow(sessions: LayoutSession[], links: Pick<Cable, "a" | "b">[], out: M
 				to.set(id, { x: slot(s) * COL, y: y.get(id)! });
 			});
 		}
-		if (all.length) settle(to, links, all[0]!);
 		centreX(to);
-		agents(idle.slice(fill), below(to), to);
+		return idle.slice(fill);
 	};
-	// The column count that makes the cluster's width to height closest to the board's.
-	let best: Map<string, Pt> | null = null;
-	let gap = Infinity;
+	// The column count (and, for agents below, the row length) that brings the box nearest ASPECT.
+	const options: Map<string, Pt>[] = [];
 	for (let cols = 1; cols <= Math.max(1, all.length); cols++) {
 		const to = new Map<string, Pt>();
-		place(cols, to);
-		const xs = [...to.values()].map((p) => p.x);
-		const ys = [...to.values()].map((p) => p.y);
-		const w = Math.max(...xs) - Math.min(...xs) + NODE_W;
-		const h = Math.max(...ys) - Math.min(...ys) + NODE_H;
-		const off = Math.abs(Math.log(w / h / WIDE));
-		if (off < gap) (gap = off, (best = to));
+		const rest = place(cols, to);
+		for (let per = 1; per <= Math.max(1, Math.min(6, rest.length)); per++) {
+			const c = new Map([...to].map(([id, p]) => [id, { ...p }] as const));
+			agents(rest, below(c), c, rest.length ? per : undefined);
+			options.push(c);
+		}
 	}
-	for (const [id, p] of best ?? []) out.set(id, p);
+	// Spacing depends only on the set of places, so the swaps that shorten cables come after it.
+	const best = nearest(options)[0];
+	if (all.length) settle(best, links, all[0]!);
+	for (const [id, p] of best) out.set(id, p);
 }
 
 function teams(sessions: LayoutSession[], links: Pick<Cable, "a" | "b">[], out: Map<string, Pt>) {
@@ -293,7 +331,14 @@ function teams(sessions: LayoutSession[], links: Pick<Cable, "a" | "b">[], out: 
 	let start = 0;
 	for (const t of roots) (put(t, start, 0), (start += t.width + 1));
 	centreX(out);
-	agents(byTraffic(sessions.map((s) => s.id).filter((id) => !out.has(id)), links), below(out), out);
+	const rest = byTraffic(sessions.map((s) => s.id).filter((id) => !out.has(id)), links);
+	const options: Map<string, Pt>[] = [];
+	for (let per = 1; per <= Math.max(1, Math.min(6, rest.length)); per++) {
+		const c = new Map([...out].map(([id, p]) => [id, { ...p }] as const));
+		agents(rest, below(c), c, rest.length ? per : undefined);
+		options.push(c);
+	}
+	for (const [id, p] of nearest(options)[0]) out.set(id, p);
 }
 
 /** One list of ids per Harness column, largest harness first; a harness of more than five agents continues in the next column. */
@@ -464,11 +509,39 @@ function bounds(a: Pt, b: Pt, pad: number): Rect {
 const arch = (r: Route) => r.k ?? clamp(0.35 * Math.abs(r.vertical ? r.b.y - r.a.y : r.b.x - r.a.x), 120, 260);
 
 export type Curve = [Pt, Pt, Pt, Pt];
+/** A cable whose jacks are closer than this is drawn straight. */
+const STRAIGHT = 140;
+/** The point of a cubic at t. */
+export function pointAt([p0, p1, p2, p3]: Curve, t: number): Pt {
+	const u = 1 - t;
+	return {
+		x: u * u * u * p0.x + 3 * u * u * t * p1.x + 3 * u * t * t * p2.x + t * t * t * p3.x,
+		y: u * u * u * p0.y + 3 * u * u * t * p1.y + 3 * u * t * t * p2.y + t * t * t * p3.y,
+	};
+}
+/** The point d px along the curve from its start, or from its end; flattened into 24 steps, close enough to reserve room. */
+export function along(c: Curve, d: number, fromEnd = false): Pt {
+	const pts = Array.from({ length: 25 }, (_, i) => pointAt(c, i / 24));
+	const steps = pts.slice(1).map((p, i) => Math.hypot(p.x - pts[i]!.x, p.y - pts[i]!.y));
+	const len = steps.reduce((s, n) => s + n, 0);
+	let want = clamp(fromEnd ? len - d : d, 0, len);
+	for (let i = 0; i < steps.length; i++) {
+		if (want <= steps[i]! || i === steps.length - 1) {
+			const f = steps[i]! ? Math.min(1, want / steps[i]!) : 0;
+			return { x: pts[i]!.x + (pts[i + 1]!.x - pts[i]!.x) * f, y: pts[i]!.y + (pts[i + 1]!.y - pts[i]!.y) * f };
+		}
+		want -= steps[i]!;
+	}
+	return pts[24]!;
+}
 export function curve(r: Route): Curve {
 	const { a, b } = r;
 	const k = r.bridge
 		? arch(r)
 		: clamp(0.5 * Math.abs(r.vertical ? b.y - a.y : b.x - a.x), 110, 280);
+	// A short run is a straight line: an S over so little cable reads as a kink.
+	if (!r.bridge && Math.hypot(b.x - a.x, b.y - a.y) < STRAIGHT)
+		return [a, { x: a.x + (b.x - a.x) / 3, y: a.y + (b.y - a.y) / 3 }, { x: a.x + (2 * (b.x - a.x)) / 3, y: a.y + (2 * (b.y - a.y)) / 3 }, b];
 	const s = r.down ? 1 : -1;
 	const sb = r.bridge ? s : -s;
 	return r.vertical

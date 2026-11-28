@@ -88,20 +88,34 @@ test("watch a live mesh, read a thread in full and exit only Studio", async ({ p
 		await expect(inspector).toContainText(
 			"2 retained messages in this thread",
 		);
+		// The tray floats over the board: opening it does not move the viewport.
+		const viewport = () => page.locator(".react-flow__viewport").evaluate((el) => (el as HTMLElement).style.transform);
+		const before = await viewport();
+		await page.locator(".row.ask").click();
+		await expect(inspector).toBeVisible();
+		expect(await viewport()).toBe(before);
+		// Show conversation narrows the feed to the pair, both ways, and the chip brings the rest back.
+		await inspector.getByRole("button", { name: "Show conversation" }).click();
+		await expect(page.locator(".row")).toHaveCount(2);
+		await page.getByRole("button", { name: /Show every message/ }).click();
+		await expect(page.locator(".row")).toHaveCount(3);
 		await page.getByRole("button", { name: "Close details" }).click();
+		// Enter on a focused housing opens its tray; Escape closes it.
+		await page.locator(".react-flow__node-agent").first().focus();
+		await page.keyboard.press("Enter");
+		await expect(inspector).toBeVisible();
+		await page.keyboard.press("Escape");
+		await expect(inspector).toBeHidden();
 		// A message accepted while the page is open reaches the feed without a reload.
 		await lead("send", { to: "docs", text: "live one" });
 		await expect(page.locator(".row")).toHaveCount(4);
 		await expect(page.locator(".row").first()).toContainText("live one");
 		// Freeze holds the view; Resume applies what arrived meanwhile.
-		await page.getByRole("button", { name: "Freeze view" }).click();
+		await page.getByRole("button", { name: "Freeze", exact: true }).click();
 		await lead("send", { to: "ops", text: "held one" });
-		await page.getByRole("button", { name: /Resume view/ }).waitFor();
+		await expect(page.locator(".status")).toContainText("Frozen · 1 new since");
 		await expect(page.locator(".row")).toHaveCount(4);
-		await expect(
-			page.getByRole("button", { name: /Resume view \(1 new\)/ }),
-		).toBeVisible();
-		await page.getByRole("button", { name: /Resume view/ }).click();
+		await page.getByRole("button", { name: "Freeze", exact: true }).click();
 		await expect(page.locator(".row")).toHaveCount(5);
 		await page.locator(".agent").filter({ has: page.getByRole("heading", { name: "Compiler", exact: true }) }).click();
 		await expect(

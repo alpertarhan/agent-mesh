@@ -25,10 +25,11 @@ const LIFE = TRAVEL_MS + 1100;
  * sender and docks at the receiver. The first snapshot is retained history and
  * spawns nothing.
  */
-export function usePulses(inflow: Traffic[], links: Cable[], flowing: boolean, replay: Traffic | null) {
+export function usePulses(inflow: Traffic[] | null, links: Cable[], flowing: boolean, replay: Traffic | null) {
 	const [pulses, setPulses] = useState<Pulse[]>([]);
 	const known = useRef<Set<string> | null>(null);
 	useEffect(() => {
+		if (!inflow) return; // nothing has arrived yet; the first snapshot is history
 		if (!known.current) known.current = new Set(inflow.map((t) => t.id));
 		else {
 			const seen = known.current;

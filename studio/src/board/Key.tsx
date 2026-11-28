@@ -9,20 +9,20 @@ const Y0 = 150;
 const STEP = 52;
 const LEFT = [
 	{ text: "Name: the agent's name. Its session id is in the tooltip.", x: 40, y: 12 },
-	{ text: "State and age: what its harness reports, and for how long (agm list).", x: 60, y: 34 },
+	{ text: "State and age: what it reports, how long; amber if waiting (agm list).", x: 60, y: 34 },
 	{ text: "Task line: the task it declared; amber when blocked (agm task).", x: 80, y: 50 },
 	{ text: "Tool line: the tools in use now, each with a lit lamp (agm inspect).", x: 60, y: 65 },
-	{ text: "Fuse: the context window in use; amber from 80% (agm observe).", x: 60, y: 77 },
+	{ text: "Fuse: context in use, steel; amber from 80% (agm observe).", x: 60, y: 77 },
 	{ text: "Badge: the harness's own mark, on a body tinted for it.", x: 15, y: 89 },
 	{ text: "Harness engraving: the harness it runs in; blank if it names none.", x: 50, y: 89 },
 ];
 const RIGHT = [
 	{ text: "Lamp: lit while the session is connected (agm list).", x: 180, y: 10 },
-	{ text: "Body: the metal case, tinted for its harness, that carries the name, harness and model.", x: 193, y: 40 },
-	{ text: "Queue number: messages waiting in its inbox (agm inbox).", x: 170, y: 51 },
-	{ text: "Display: what is happening now; dark when not connected, \"no signal\" when silent.", x: 130, y: 68 },
+	{ text: "Body: the metal case, tinted for its harness.", x: 193, y: 40 },
+	{ text: "Queue number: messages in its inbox; none, no number (agm inbox).", x: 170, y: 51 },
+	{ text: "Display: what is happening now; dark if not connected.", x: 130, y: 68 },
 	{ text: "Model tag: the model its harness reported; blank if none (agm observe).", x: 160, y: 89 },
-	{ text: "Jack and plug: where a cable seats; the plug sits out when only the mailbox is known.", x: 98, y: 105 },
+	{ text: "Jack and plug: where a cable seats; out when only the mailbox is known.", x: 98, y: 105 },
 	{ text: "Ring: an unanswered ask waiting at this agent, with its age (agm wait).", x: 98, y: 125 },
 ];
 const NOTES = [
@@ -70,7 +70,7 @@ export function Key({ open, onOpen }: { open: boolean; onOpen: (open: boolean) =
 					className="key-pop nodrag nopan nowheel"
 					onKeyDown={(e) => {
 						if (e.key !== "Escape") return;
-						e.stopPropagation();
+						e.nativeEvent.stopPropagation(); // the tray behind it stays open
 						onOpen(false);
 						button.current?.focus();
 					}}
@@ -80,11 +80,10 @@ export function Key({ open, onOpen }: { open: boolean; onOpen: (open: boolean) =
 							<h3>docs</h3>
 							<i className="link" />
 							<div className="screen">
-								<p>
+								<p className="hero">
 									<i className="led" />
-									<span>
-										busy · <time>12m</time>
-									</span>
+									<span>busy</span>
+									<time>12m</time>
 								</p>
 								<p className="task">
 									<span>Frame-based limits</span>
@@ -124,9 +123,9 @@ export function Key({ open, onOpen }: { open: boolean; onOpen: (open: boolean) =
 									<rect className="collar" x="3" y="-4" width="5" height="8" rx="1.5" />
 								</g>
 								<g className="waiting" transform="translate(360 275)">
-									<circle r="8" />
-									<text y="3.5">1</text>
-									<text className="age" x="-13" y="4" style={{ textAnchor: "end" }}>
+									<circle r="11" />
+									<text y="5">1</text>
+									<text className="age" x="-17" y="5" style={{ textAnchor: "end" }}>
 										4m
 									</text>
 								</g>

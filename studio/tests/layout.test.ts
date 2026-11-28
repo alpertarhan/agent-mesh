@@ -3,6 +3,7 @@ import assert from "node:assert/strict";
 import {
 	arrange,
 	cables,
+	along,
 	curve,
 	exits,
 	harnessPlates,
@@ -113,12 +114,12 @@ function shape(n: number, mesh: boolean) {
 	};
 }
 
-test("flow: 14 agents take at least 4 columns and at most 3 rows, 8 take at most 2 rows", () => {
+test("flow: 14 agents take at least 4 columns and at most 4 rows, 8 take at most 3 rows", () => {
 	for (const mesh of [false, true]) {
 		const big = shape(14, mesh);
-		assert.ok(big.cols >= 4 && big.rows <= 3, `14: ${big.cols} x ${big.rows}`);
+		assert.ok(big.cols >= 4 && big.rows <= 4, `14: ${big.cols} x ${big.rows}`);
 		const small = shape(8, mesh);
-		assert.ok(small.rows <= 2, `8: ${small.cols} x ${small.rows}`);
+		assert.ok(small.rows <= 3, `8: ${small.cols} x ${small.rows}`);
 		for (const { pts } of [big, small])
 			for (let i = 0; i < pts.length; i++)
 				for (let j = i + 1; j < pts.length; j++)
@@ -156,7 +157,42 @@ test("flow: unlinked agents fill free grid cells, the rest sit below in rows of 
 	// A mesh with one agent short of a full grid gives that agent the free cell.
 	const r = [...arrange([...Array.from({ length: 13 }, (_, i) => ({ id: "m" + String(i).padStart(2, "0") })), { id: "lone" }],
 		Array.from({ length: 12 }, (_, i) => link("m" + String(i + 1).padStart(2, "0"), "m00"))).values()];
-	assert.ok(new Set(r.map((pt) => pt.x)).size >= 4 && Math.max(...[...new Set(r.map((pt) => pt.x))].map((x) => r.filter((pt) => pt.x === x).length)) <= 3);
+	assert.ok(new Set(r.map((pt) => pt.x)).size >= 4 && Math.max(...[...new Set(r.map((pt) => pt.x))].map((x) => r.filter((pt) => pt.x === x).length)) <= 4);
+});
+
+/** Width to height of a layout's bounding box. */
+const aspect = (p: Map<string, Pt>) => {
+	const xs = [...p.values()].map((q) => q.x),
+		ys = [...p.values()].map((q) => q.y);
+	return (Math.max(...xs) - Math.min(...xs) + NODE_W) / (Math.max(...ys) - Math.min(...ys) + NODE_H);
+};
+
+test("flow and teams: 8, 14 and 20 agents fill a box within 15 percent of 2.1 to 1", () => {
+	for (const n of [8, 14, 20])
+		for (const shape of ["idle", "chain", "tree"]) {
+			const ss = Array.from({ length: n }, (_, i) => ({
+				id: "n" + String(i).padStart(2, "0"),
+				// a lead with two helpers; the rest stand alone
+				parent: shape === "tree" && i > 0 && i < 3 ? "n00" : undefined,
+			}));
+			const ls = shape === "chain" ? ss.slice(1).map((s, i) => link(s.id, ss[i]!.id)) : [];
+			for (const preset of ["flow", "teams"] as const) {
+				const a = aspect(arrange(ss, ls, preset));
+				if (preset === "teams" && shape === "chain") continue; // no spawn lineage: same as idle
+				assert.ok(Math.abs(a / 2.1 - 1) <= 0.15, `${preset} ${shape} ${n}: ${a.toFixed(2)}`);
+			}
+		}
+});
+
+test("a cable shorter than 140px is a straight line", () => {
+	const a = { x: 0, y: 0 };
+	const c = curve({ a, b: { x: 90, y: 60 }, vertical: false, down: true, side: 1, bridge: false });
+	assert.deepEqual([c[1], c[2]], [{ x: 30, y: 20 }, { x: 60, y: 40 }]);
+});
+
+test("along walks the curve from either end", () => {
+	const c = curve({ a: { x: 0, y: 0 }, b: { x: 300, y: 0 }, vertical: false, down: true, side: 1, bridge: false });
+	assert.ok(Math.abs(along(c, 20).x - 20) < 1 && Math.abs(along(c, 20, true).x - 280) < 1);
 });
 
 test("teams: a child sits below its parent, a lonely agent in the block", () => {
@@ -282,10 +318,10 @@ test("a port sits in the middle of a side, outside the housing", () => {
 test("a rows block keeps every row centred, the short last one too", () => {
 	const ids = "abcdefgh".split("");
 	const p = arrange(ids.map((id) => ({ id })), []);
-	const xs = (row: number) =>
-		ids.filter((_, i) => Math.floor(i / 4) === row).map((id) => Math.round(p.get(id)!.x));
-	assert.deepEqual(xs(1), xs(0));
-	assert.ok(Math.abs(xs(0)[0]! + xs(0).at(-1)! + NODE_W) <= 1, "symmetrical about the middle");
+	const rows = [...new Set([...p.values()].map((q) => q.y))].sort((u, v) => u - v);
+	const xs = (y: number) => [...p.values()].filter((q) => q.y === y).map((q) => q.x).sort((u, v) => u - v);
+	assert.ok(rows.length >= 2);
+	for (const y of rows) assert.ok(Math.abs(xs(y)[0]! + xs(y).at(-1)! + NODE_W) <= 1, "each row is symmetrical about the middle");
 });
 
 test("harness plates: one per column, a row above its top housing, unknown without a harness", () => {

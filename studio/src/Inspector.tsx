@@ -1,9 +1,11 @@
 import { useEffect, useState, type ReactNode } from "react";
 import { Arrow, IconClose } from "./icons";
-import type { Cable } from "./layout";
+import { waited } from "./board/CableEdge";
+import { toMs, type Cable } from "./layout";
 import {
 	clock,
 	kind,
+	levelOf,
 	stateOf,
 	thread,
 	type Message,
@@ -30,8 +32,24 @@ type Props = {
 	names: (id: string) => string;
 	load: (id: string) => Promise<Message | null>;
 	onPick: (id: string) => void;
+	/** Filter the feed to the messages between two agents, in both directions. */
+	onConversation: (a: string, b: string) => void;
 	onClose: (byKey?: boolean) => void;
 };
+
+/** The read-only commands that show the same thing in a terminal: one full-width row each, never split. */
+function Cli({ lines }: { lines: string[] }) {
+	return (
+		<div className="cli">
+			<span>CLI</span>
+			{lines.map((l) => (
+				<code key={l} tabIndex={0}>
+					{l}
+				</code>
+			))}
+		</div>
+	);
+}
 
 function List({ title, rows, names, current, onPick }: { title: string; rows: Row[]; names: Props["names"]; current?: string; onPick: Props["onPick"] }) {
 	return (
@@ -62,7 +80,7 @@ function List({ title, rows, names, current, onPick }: { title: string; rows: Ro
 	);
 }
 
-export function Inspector({ selection, snapshot, links, names, load, onPick, onClose }: Props) {
+export function Inspector({ selection, snapshot, links, names, load, onPick, onConversation, onClose }: Props) {
 	const traffic = snapshot.traffic;
 	const pick = (id: string) => () => onPick(id);
 	const [full, setFull] = useState<Message | null | undefined>(undefined);
@@ -111,13 +129,12 @@ export function Inspector({ selection, snapshot, links, names, load, onPick, onC
 						<dt>Delivery</dt>
 						<dd>{row.seen_at ? `Seen ${clock(row.seen_at)}` : "Not seen yet"}</dd>
 						{row.expects_reply && !row.reply_to && <><dt>Reply</dt><dd>{traffic.some((t) => t.reply_to === row.id) ? "Received" : "Awaited"}</dd></>}
-					{/* The read-only commands that show the same thing in a terminal. */}
-					<dt>CLI</dt>
-					<dd><code>agm show {row.id}</code></dd>
-					<dd><code>agm track {row.id}</code></dd>
-					{row.expects_reply && !row.reply_to && <dd><code>agm wait -reply-to {row.id}</code></dd>}
 					</dl>
 				)}
+				{row && <Cli lines={[`agm show ${row.id}`, `agm track ${row.id}`, ...(row.expects_reply && !row.reply_to ? [`agm wait -reply-to ${row.id}`] : [])]} />}
+				<button type="button" className="act" onClick={() => onConversation(m.from, m.to)}>
+					Show conversation
+				</button>
 				<List
 					title={`${related.size} retained message${related.size === 1 ? "" : "s"} in this thread`}
 					rows={traffic.filter((t) => related.has(t.id)).sort((a, b) => Date.parse(a.at) - Date.parse(b.at))} names={names} current={selection.id} onPick={onPick} />
@@ -135,7 +152,11 @@ export function Inspector({ selection, snapshot, links, names, load, onPick, onC
 				<p className="insp-sub">{s.id} · {s.harness || "agent"}</p>
 				<dl className="facts">
 					<dt>State</dt>
-					<dd>{stateOf(s)}</dd>
+					<dd>
+						{stateOf(s)}
+						{levelOf(s) === "observed" && s.state_since ? <> · <time>{waited(Date.now() - toMs(s.state_since))}</time></> : null}
+					</dd>
+					{s.task?.state === "blocked" && (<><dt>Blocked</dt><dd>{s.task.waiting_for || s.task.summary || "no reason given"}</dd></>)}
 					<dt>Queue</dt>
 					<dd>{s.queued} waiting</dd>
 					{s.role && (<><dt>Role</dt><dd>{s.role.name}{s.role.description ? ` · ${s.role.description}` : ""}</dd></>)}
@@ -143,9 +164,8 @@ export function Inspector({ selection, snapshot, links, names, load, onPick, onC
 					{s.parent && (<><dt>Parent</dt><dd>{names(s.parent)}</dd></>)}
 					{s.presence?.model && (<><dt>Model</dt><dd>{s.presence.model}</dd></>)}
 					{context?.window ? (<><dt>Context</dt><dd>{Math.round((context.tokens / context.window) * 100)}% of {context.window.toLocaleString()}</dd></>) : null}
-					<dt>CLI</dt>
-					<dd><code>agm inspect {s.id}</code></dd>
 				</dl>
+				<Cli lines={[`agm inspect ${s.id}`]} />
 				<List title={`Messages involving ${s.name || s.id}`} rows={traffic.filter((t) => t.from === s.id || t.to === s.id).slice(0, 12)} names={names} onPick={onPick} />
 			</>
 		);
@@ -165,9 +185,8 @@ export function Inspector({ selection, snapshot, links, names, load, onPick, onC
 					<dt>Replies</dt><dd>{c.replies}</dd>
 					<dt>Sends</dt><dd>{c.sends}</dd>
 					<dt>Last</dt><dd>{clock(String(c.recent[0]?.at ?? ""))}</dd>
-					<dt>CLI</dt>
-					<dd><code>agm history -with {c.a}</code></dd>
 				</dl>
+				<Cli lines={[`agm history -with ${c.a}`]} />
 				<List title="Messages along this cable" rows={c.recent} names={names} onPick={onPick} />
 			</>
 		);

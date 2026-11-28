@@ -129,7 +129,7 @@ export function CableEdge({ data, selected }: EdgeProps<CableType>) {
 				.get(p.id)
 				?.setAttribute(
 					"style",
-					`transform:${vertical ? "translate(14px, -50%)" : "translate(-50%, calc(-100% - ${p.forward ? 58 : 86}px))"} translate(${at.x}px, ${at.y}px)`,
+					`transform:${vertical ? "translate(14px, -50%)" : `translate(-50%, calc(-100% - ${p.forward ? 58 : 86}px))`} translate(${at.x}px, ${at.y}px)`,
 				);
 			const tail = Math.min(130, len * 0.45);
 			const line = tails.current.get(p.id);
@@ -215,14 +215,14 @@ export function CableEdge({ data, selected }: EdgeProps<CableType>) {
 							<title>
 {`${waiting[end]} unanswered ${waiting[end] === 1 ? "ask" : "asks"} at ${names[end ? cable.a : cable.b]}`}
 							</title>
-							<circle r="8" />
-							<circle className="pulse" r="8" />
-							<text y="3.5">{waiting[end]}</text>
+							<circle r="11" />
+							<circle className="pulse" r="11" />
+							<text y="5">{waiting[end]}</text>
 							{since[end] > 0 && (
 								<text
 									className="age"
-									x={vertical ? 13 : spot.x >= jack.x ? -4 : 4}
-									y={vertical ? 4 : -13}
+									x={vertical ? 17 : spot.x >= jack.x ? -4 : 4}
+									y={vertical ? 5 : -17}
 									style={{ textAnchor: vertical || spot.x >= jack.x ? "start" : "end" }}
 								>
 									{waited(wall - since[end])}

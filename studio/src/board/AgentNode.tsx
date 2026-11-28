@@ -26,12 +26,17 @@ export function AgentNode({ id, data }: NodeProps<AgentType>) {
 	const task = s.task && (s.task.summary || s.task.waiting_for) ? s.task : null;
 	const blocked = task?.state === "blocked";
 	const tools = s.active_tools ?? [];
+	// Waiting and a blocked task need someone; a housing that reports nothing cannot say so.
+	const need = level === "observed" && (state === "waiting" || blocked);
 	return (
 		<article
 			className="agent"
 			data-state={state}
 			data-level={level}
 			data-harness={harnessKey(s.harness)}
+			data-need={need || undefined}
+			data-quiet={!s.queued || undefined}
+			data-flag={data.flag || undefined}
 			data-dim={data.dim || undefined}
 			data-blip={data.blip || undefined}
 			data-floating={data.float || undefined}
@@ -54,11 +59,10 @@ export function AgentNode({ id, data }: NodeProps<AgentType>) {
 				) : null}
 				{level === "observed" ? (
 					<>
-						<p>
+						<p className="hero">
 							<i className="led" title={`${state} (agm list)`} />
-							<span>
-								{[state === "unknown" ? "" : state, age, s.role?.name ?? ""].filter(Boolean).flatMap((part, i) => [i ? " · " : "", part])}
-							</span>
+							<span>{state === "unknown" ? "" : state}</span>
+							{age}
 						</p>
 						{task ? (
 							<p
@@ -92,10 +96,12 @@ export function AgentNode({ id, data }: NodeProps<AgentType>) {
 			{/* React Flow needs one handle per side to place a cable; the jacks are drawn on the cable. */}
 			<Handle type="source" position={Position.Right} id="out" className="jack" />
 			<Handle type="target" position={Position.Left} id="in" className="jack" />
-			<div className="queue" data-empty={!s.queued || undefined} title={`${s.queued} in the inbox (agm inbox)`}>
-				<b key={s.queued}>{s.queued}</b>
-				<span>queued</span>
-			</div>
+			{s.queued ? (
+				<div className="queue" title={`${s.queued} in the inbox (agm inbox)`}>
+					<b key={s.queued}>{s.queued}</b>
+					<span>queued</span>
+				</div>
+			) : null}
 			<Badge harness={s.harness} />
 			<div className="engraving">
 				<span className="engrave" title="Harness">
