@@ -200,6 +200,7 @@ func handle(ctx context.Context, nc net.Conn, b *Broker) {
 	var self string
 	defer func() {
 		c.Close()
+		b.UnwatchStudio(c)
 		if self != "" {
 			b.Detach(self, c)
 		}
@@ -215,6 +216,9 @@ func handle(ctx context.Context, nc net.Conn, b *Broker) {
 			err = errf(CodeBadRequest, "invalid json: %v", err)
 		} else {
 			result, err = dispatch(b, c, &self, &req)
+			if err == nil && !readOnlyOp(req.Op) {
+				b.StudioPing()
+			}
 		}
 		resp := Response{ID: req.ID, Result: result}
 		if err != nil {
@@ -230,6 +234,19 @@ func handle(ctx context.Context, nc net.Conn, b *Broker) {
 	}
 }
 
+// readOnlyOp names the ops that cannot change what Studio observes; every other op
+// is followed by a ping, so a new op can never leave a viewer stale by omission.
+func readOnlyOp(op string) bool {
+	switch op {
+	case "protocol", "list", "resolve", "studio_traffic", "studio_watch", "studio_show", "history", "show", "inbox", "wait":
+		return true
+	}
+	return false
+}
+
+// studioWatcher is the part of a connection Studio pings go through.
+type studioWatcher interface{ write(any) bool }
+
 func dispatch(b *Broker, c *conn, self *string, req *Request) (any, error) {
 	switch req.Op {
 	case "list":
@@ -239,9 +256,20 @@ func dispatch(b *Broker, c *conn, self *string, req *Request) (any, error) {
 			"protocol": Protocol, "bridge": BridgeSupport,
 			"coordination": CoordinationSupport, "idempotency": IdempotencySupport,
 			"take_ids": TakeIDsSupport, "task_lifecycle": TaskLifecycleSupport, "role": RoleSupport, "delivery_tracking": 1,
+			"studio_traffic": StudioTrafficSupport, "studio_watch": StudioWatchSupport,
 		}, nil
 	case "resolve": // read-only, like list
 		return b.Resolve(req.To)
+	case "studio_traffic": // read-only, like list; local only, the link gate refuses it
+		return b.Traffic(), nil
+	case "studio_watch": // this unbound connection gets studio_changed pings until it closes
+		b.WatchStudio(c)
+		return true, nil
+	case "studio_show": // read-only, like show; local only, the link gate refuses it
+		if len(req.IDs) != 1 {
+			return nil, errf(CodeBadRequest, "studio_show needs exactly one id")
+		}
+		return b.StudioShow(req.IDs[0])
 	case "shutdown":
 		b.Shutdown()
 		return nil, nil
@@ -274,6 +302,9 @@ func dispatch(b *Broker, c *conn, self *string, req *Request) (any, error) {
 	}
 	switch req.Op {
 	case "observe":
+		if req.Detached {
+			return nil, b.ObserveDetached(*self, req.Presence, req.Progress, c)
+		}
 		return nil, b.Observe(*self, req.Presence, req.Progress, c)
 	case "task":
 		return nil, b.SetTask(*self, req.Task)

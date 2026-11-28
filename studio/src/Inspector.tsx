@@ -1,0 +1,209 @@
+import { useEffect, useState, type ReactNode } from "react";
+import { Arrow, IconClose } from "./icons";
+import { waited } from "./board/CableEdge";
+import { toMs, type Cable } from "./layout";
+import {
+	clock,
+	kind,
+	levelOf,
+	stateOf,
+	thread,
+	type Message,
+	type Selection,
+	type Snapshot,
+	type Traffic,
+} from "./model";
+
+/** A retained row as the board, the cable or the thread holds it. */
+type Row = {
+	id: string;
+	from: string;
+	to: string;
+	at: unknown;
+	reply_to?: string | null;
+	expects_reply?: boolean | null;
+	preview?: string;
+};
+
+type Props = {
+	selection: Exclude<Selection, null>;
+	snapshot: Snapshot;
+	links: Cable[];
+	names: (id: string) => string;
+	load: (id: string) => Promise<Message | null>;
+	onPick: (id: string) => void;
+	/** Filter the feed to the messages between two agents, in both directions. */
+	onConversation: (a: string, b: string) => void;
+	onClose: (byKey?: boolean) => void;
+};
+
+/** The read-only commands that show the same thing in a terminal: one full-width row each, never split. */
+function Cli({ lines }: { lines: string[] }) {
+	return (
+		<div className="cli">
+			<span>CLI</span>
+			{lines.map((l) => (
+				<code key={l} tabIndex={0}>
+					{l}
+				</code>
+			))}
+		</div>
+	);
+}
+
+function List({ title, rows, names, current, onPick }: { title: string; rows: Row[]; names: Props["names"]; current?: string; onPick: Props["onPick"] }) {
+	return (
+		<section className="insp-section">
+			<h3>{title}</h3>
+			{rows.length ? (
+				<ol className="mini">
+					{rows.map((m) => (
+						<li key={m.id}>
+							<button type="button" className="mini-row" aria-current={m.id === current || undefined} onClick={() => onPick(m.id)}>
+								<time dateTime={String(m.at)}>{clock(String(m.at))}</time>
+								<span className="route">
+									{names(m.from)} <Arrow /> {names(m.to)}
+									<span className="kind">
+										<i className="dot" data-kind={kind(m)} />
+										{kind(m)}
+									</span>
+								</span>
+								<span className="preview">{m.preview || "No text"}</span>
+							</button>
+						</li>
+					))}
+				</ol>
+			) : (
+				<p className="insp-empty">Nothing retained.</p>
+			)}
+		</section>
+	);
+}
+
+export function Inspector({ selection, snapshot, links, names, load, onPick, onConversation, onClose }: Props) {
+	const traffic = snapshot.traffic;
+	const pick = (id: string) => () => onPick(id);
+	const [full, setFull] = useState<Message | null | undefined>(undefined);
+	const id = selection.type === "message" ? selection.id : null;
+
+	useEffect(() => {
+		const onKey = (e: KeyboardEvent) => e.key === "Escape" && onClose(true);
+		window.addEventListener("keydown", onKey);
+		return () => window.removeEventListener("keydown", onKey);
+	}, [onClose]);
+
+	// The full text is fetched for the selected message only.
+	useEffect(() => {
+		if (!id) return;
+		let live = true;
+		setFull(undefined);
+		void load(id).then((m) => live && setFull(m));
+		return () => {
+			live = false;
+		};
+	}, [id, load]);
+
+	let body: ReactNode;
+	let label = "Details";
+	if (selection.type === "message") {
+		const row = traffic.find((t) => t.id === id);
+		const m = full ?? row;
+		label = "Message";
+		const related = thread(traffic, selection.id);
+		body = !m ? (
+			<p className="insp-empty">This message is no longer retained. The daemon keeps the newest 200.</p>
+		) : (
+			<>
+				<h2>
+					<span className={`signal ${kind(m)}`}>{kind(m)}</span>
+				</h2>
+				<p className="insp-route">
+					{names(m.from)} <Arrow /> {names(m.to)}
+				</p>
+				<p className="insp-when">Sent {clock(m.at)}</p>
+				<p className="full">{full ? full.text : row?.preview}</p>
+				{full === null && <p className="insp-empty">The full text could not be loaded.</p>}
+				{row && (
+					<dl className="facts">
+						{!!full?.attachments && (<><dt>Attachments</dt><dd>{full.attachments}</dd></>)}
+						<dt>Delivery</dt>
+						<dd>{row.seen_at ? `Seen ${clock(row.seen_at)}` : "Not seen yet"}</dd>
+						{row.expects_reply && !row.reply_to && <><dt>Reply</dt><dd>{traffic.some((t) => t.reply_to === row.id) ? "Received" : "Awaited"}</dd></>}
+					</dl>
+				)}
+				{row && <Cli lines={[`agm show ${row.id}`, `agm track ${row.id}`, ...(row.expects_reply && !row.reply_to ? [`agm wait -reply-to ${row.id}`] : [])]} />}
+				<button type="button" className="act" onClick={() => onConversation(m.from, m.to)}>
+					Show conversation
+				</button>
+				<List
+					title={`${related.size} retained message${related.size === 1 ? "" : "s"} in this thread`}
+					rows={traffic.filter((t) => related.has(t.id)).sort((a, b) => Date.parse(a.at) - Date.parse(b.at))} names={names} current={selection.id} onPick={onPick} />
+			</>
+		);
+	} else if (selection.type === "agent") {
+		const s = snapshot.sessions.find((x) => x.id === selection.id);
+		label = "Agent";
+		const context = s?.presence?.context;
+		body = !s ? (
+			<p className="insp-empty">This agent left the mesh.</p>
+		) : (
+			<>
+				<h2>{s.name || s.id}</h2>
+				<p className="insp-sub">{s.id} · {s.harness || "agent"}</p>
+				<dl className="facts">
+					<dt>State</dt>
+					<dd>
+						{stateOf(s)}
+						{levelOf(s) === "observed" && s.state_since ? <> · <time>{waited(Date.now() - toMs(s.state_since))}</time></> : null}
+					</dd>
+					{s.task?.state === "blocked" && (<><dt>Blocked</dt><dd>{s.task.waiting_for || s.task.summary || "no reason given"}</dd></>)}
+					{s.presence?.waiting_for?.trim() && (<><dt>Waiting for</dt><dd>{s.presence.waiting_for}</dd></>)}
+					<dt>Queue</dt>
+					<dd>{s.queued} waiting</dd>
+					{s.role && (<><dt>Role</dt><dd>{s.role.name}{s.role.description ? ` · ${s.role.description}` : ""}</dd></>)}
+					{s.task?.summary && (<><dt>Task</dt><dd>{s.task.summary}</dd></>)}
+					{s.parent && (<><dt>Parent</dt><dd>{names(s.parent)}</dd></>)}
+					{s.presence?.model && (<><dt>Model</dt><dd>{s.presence.model}</dd></>)}
+					{context?.window ? (<><dt>Context</dt><dd>{Math.round((context.tokens / context.window) * 100)}% of {context.window.toLocaleString()}</dd></>) : null}
+				</dl>
+				<Cli lines={[`agm inspect ${s.id}`]} />
+				<List title={`Messages involving ${s.name || s.id}`} rows={traffic.filter((t) => t.from === s.id || t.to === s.id).slice(0, 12)} names={names} onPick={onPick} />
+			</>
+		);
+	} else {
+		const c = links.find((l) => l.key === selection.key);
+		label = "Cable";
+		body = !c ? (
+			<p className="insp-empty">No message runs along this cable any more.</p>
+		) : (
+			<>
+				<h2 className="insp-pair">{names(c.a)}</h2>
+				<p className="insp-route">
+					<Arrow /> {names(c.b)}
+				</p>
+				<dl className="facts">
+					<dt>Asks</dt><dd>{c.asks}</dd>
+					<dt>Replies</dt><dd>{c.replies}</dd>
+					<dt>Sends</dt><dd>{c.sends}</dd>
+					<dt>Last</dt><dd>{clock(String(c.recent[0]?.at ?? ""))}</dd>
+				</dl>
+				<Cli lines={[`agm history -with ${c.a}`]} />
+				<List title="Messages along this cable" rows={c.recent} names={names} onPick={onPick} />
+			</>
+		);
+	}
+	const key = JSON.stringify(selection);
+	return (
+		<aside className="inspector" aria-label="Details">
+			<div className="insp-head">
+				<span className="insp-kind">{label}</span>
+				<button type="button" className="icon-btn" aria-label="Close details" onClick={() => onClose()}>
+					<IconClose />
+				</button>
+			</div>
+			<div className="insp-body" key={key}>
+				{body}
+			</div>
+		</aside>
+	);
+}

@@ -214,8 +214,8 @@ func TestFactoryLifecycle(t *testing.T) {
 			t.Fatalf("hooks.json missing event %s: %s", ev, body)
 		}
 	}
-	if strings.Count(body, "hook droid") != 3 {
-		t.Fatalf("want 3 droid hooks, got: %s", body)
+	if strings.Count(body, "hook droid") != 5 {
+		t.Fatalf("want 5 droid hooks, got: %s", body)
 	}
 	if s := tg.Status(home, "/opt/agm"); s != "current" {
 		t.Fatalf("status %q, want current", s)
@@ -224,7 +224,7 @@ func TestFactoryLifecycle(t *testing.T) {
 		t.Fatal(err)
 	}
 	data, _ = os.ReadFile(cfg)
-	if strings.Count(string(data), "hook droid") != 3 {
+	if strings.Count(string(data), "hook droid") != 5 {
 		t.Fatalf("duplicate hooks after re-install: %s", data)
 	}
 	if err := tg.Uninstall(home); err != nil {
@@ -274,8 +274,8 @@ func TestFactoryLeavesUnrelatedRootValuesAlone(t *testing.T) {
 			t.Fatalf("unrelated root value rewritten, missing %q: %s", keep, body)
 		}
 	}
-	if strings.Count(body, "hook droid") != 3 {
-		t.Fatalf("want 3 droid hooks: %s", body)
+	if strings.Count(body, "hook droid") != 5 {
+		t.Fatalf("want 5 droid hooks: %s", body)
 	}
 	if err := tg.Uninstall(home); err != nil {
 		t.Fatal(err)
@@ -358,7 +358,7 @@ func TestClaudeHooksMerge(t *testing.T) {
 			t.Fatalf("missing %s in\n%s", want, got)
 		}
 	}
-	if strings.Contains(got, "/old/agm") || strings.Contains(got, `"Bash(agm *)"`) || strings.Contains(got, "file") || strings.Count(got, "/new/agm hook claude\"") != 5 {
+	if strings.Contains(got, "/old/agm") || strings.Contains(got, `"Bash(agm *)"`) || strings.Contains(got, "file") || strings.Count(got, "/new/agm hook claude\"") != 7 {
 		t.Fatalf("stale or duplicate entries:\n%s", got)
 	}
 	if strings.Index(got, `"hooks"`) > strings.Index(got, `"theme"`) || strings.Index(got, `"theme"`) > strings.Index(got, `"permissions"`) {
@@ -494,8 +494,8 @@ func TestGrokLegacyBinaryHooks(t *testing.T) {
 		}
 		data, _ := os.ReadFile(cfg)
 		body := string(data)
-		if strings.Count(body, "/opt/agm hook grok") != 3 {
-			t.Fatalf("legacy %q: want 3 current hooks, got: %s", legacy, body)
+		if strings.Count(body, "/opt/agm hook grok") != 4 {
+			t.Fatalf("legacy %q: want 4 current hooks, got: %s", legacy, body)
 		}
 		if strings.Contains(body, "/legacy/path/"+legacy+" hook grok") {
 			t.Fatalf("legacy %q: old entry duplicated: %s", legacy, body)
@@ -534,7 +534,7 @@ func TestGrokForeignBinaryHookUntouched(t *testing.T) {
 	}
 	data, _ := os.ReadFile(cfg)
 	body := string(data)
-	if strings.Count(body, "/opt/agm hook grok") != 3 || !strings.Contains(body, "/foreign/my-agm hook grok") {
+	if strings.Count(body, "/opt/agm hook grok") != 4 || !strings.Contains(body, "/foreign/my-agm hook grok") {
 		t.Fatalf("foreign entry duplicated or removed: %s", body)
 	}
 	if err := tg.Uninstall(home); err != nil {
@@ -581,8 +581,8 @@ func TestGrokHooksFile(t *testing.T) {
 
 	ok(tg.Install(home, "/opt/agm"))
 	got := read(file)
-	if n := strings.Count(got, "/opt/agm hook grok"); n != 3 {
-		t.Errorf("after install: %d mesh hook commands, want SessionStart, UserPromptSubmit and SessionEnd: %s", n, got)
+	if n := strings.Count(got, "/opt/agm hook grok"); n != 4 {
+		t.Errorf("after install: %d mesh hook commands, want SessionStart, UserPromptSubmit, Stop and SessionEnd: %s", n, got)
 	}
 	for _, unwanted := range []string{"PreToolUse", "PostToolUse", "--wait", "permissions"} {
 		if strings.Contains(got, unwanted) {
@@ -650,7 +650,10 @@ func TestCrushLine(t *testing.T) {
 	tg.Install(home, "/a/agm")
 	tg.Install(home, "/b/agm")
 	data, _ := os.ReadFile(rc)
-	want := "hook add PreToolUse --command \"x.py hook\" --name intercom\nhook add PreToolUse --command \"/b/agm hook crush\" --name agm\n"
+	want := "hook add PreToolUse --command \"x.py hook\" --name intercom\n"
+	for _, ev := range []string{"PreToolUse", "TurnStart", "TurnEnd", "Interrupt"} {
+		want += "hook add " + ev + " --command \"/b/agm hook crush\" --name agm\n"
+	}
 	if string(data) != want {
 		t.Fatalf("got:\n%s", data)
 	}
@@ -866,7 +869,7 @@ func TestMuseHooksSettings(t *testing.T) {
 	}
 	// Muse skips a handler with a field outside its closed set, so each is exactly type,
 	// command and timeout, with no matcher and no waiter.
-	for _, ev := range []string{"SessionEnd", "SessionStart", "UserPromptSubmit"} {
+	for _, ev := range []string{"SessionEnd", "SessionStart", "Stop", "UserPromptSubmit"} {
 		groups, _ := hooks[ev].([]any)
 		if len(groups) != 1 {
 			t.Errorf("%s: %d matcher groups", ev, len(groups))
@@ -883,7 +886,7 @@ func TestMuseHooksSettings(t *testing.T) {
 			t.Errorf("%s: handler %v", ev, h)
 		}
 	}
-	if len(hooks) != 3 {
+	if len(hooks) != 4 {
 		t.Errorf("events: %v", hooks)
 	}
 	if s := tg.Status(home, "/opt/agm"); s != "current" {

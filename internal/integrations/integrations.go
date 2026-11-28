@@ -66,7 +66,9 @@ var Targets = []Target{
 		Edits: []Edit{&listEdit{File: ".config/opencode/cli.json", Path: []string{"plugins"},
 			Value: func(string) string { return "./agent-mesh" },
 			Ours:  func(v string) bool { return v == "./agent-mesh" }}}},
-	{Name: "claude", Detect: ".claude", Edits: []Edit{&hookEdit{File: ".claude/settings.json", Harness: "claude", Wait: true, Allow: true}}},
+	// PreToolUse and Notification only feed presence (hook.go never takes mail on them).
+	{Name: "claude", Detect: ".claude", Edits: []Edit{&hookEdit{File: ".claude/settings.json", Harness: "claude", Wait: true, Allow: true,
+		Events: append(slices.Clone(hookEvents), "PreToolUse", "Notification")}}},
 	// Codex sandboxes shell commands (no access to the mesh socket); this execpolicy
 	// rule runs the messaging subcommands outside the sandbox without prompting.
 	{Name: "codex", Detect: ".codex", Path: ".codex/rules/agent-mesh.rules",
@@ -80,17 +82,21 @@ var Targets = []Target{
 )
 `, bin, bin+" reply 1 ok")
 		},
-		Edits: []Edit{&hookEdit{File: ".codex/hooks.json", Harness: "codex"}}},
+		Edits: []Edit{&hookEdit{File: ".codex/hooks.json", Harness: "codex",
+			Events: append(slices.Clone(hookEvents), "PreToolUse", "PermissionRequest", "Interrupt")}}}, // the last three feed presence only
 	{Name: "crush", Detect: ".config/crush", Edits: []Edit{crushHook}},
 	// Grok ignores hook output: its hooks only register, refresh and end the session,
 	// and the agent reads mail with agm inbox.
+	// Stop is there for presence: it ends the busy state UserPromptSubmit began.
 	{Name: "grok", Detect: ".grok", Edits: []Edit{ownFile{&hookEdit{File: ".grok/hooks/agent-mesh.json", Harness: "grok",
-		Events: []string{"SessionStart", "UserPromptSubmit", "SessionEnd"}}}}},
+		Events: []string{"SessionStart", "UserPromptSubmit", "Stop", "SessionEnd"}}}}},
 	// Droid: hooks in ~/.factory/hooks.json with events at the root. Mail is
 	// only taken on SessionStart/UserPromptSubmit, which inject additional
-	// context; SessionEnd sends bye. Identity is the stdin session_id (Droid
+	// context; SessionEnd sends bye. Stop and Notification (permission_prompt,
+	// idle_prompt, elicitation_dialog; https://docs.factory.com/harness/hooks) only feed
+	// presence. Identity is the stdin session_id (Droid
 	// sets the same value as session_id in the hook env).
-	{Name: "droid", Detect: ".factory", Edits: []Edit{&hookEdit{File: ".factory/hooks.json", Harness: "droid", Root: true, Events: []string{"SessionStart", "UserPromptSubmit", "SessionEnd"}}}},
+	{Name: "droid", Detect: ".factory", Edits: []Edit{&hookEdit{File: ".factory/hooks.json", Harness: "droid", Root: true, Events: []string{"SessionStart", "UserPromptSubmit", "Stop", "Notification", "SessionEnd"}}}},
 	// Antigravity CLI: hooks under our own key in the global hooks.json, and an
 	// allow rule for plain mesh messaging commands (anchored: agy matches unanchored
 	// regexes against any part of a chained command).
@@ -116,7 +122,7 @@ var Targets = []Target{
 	// Prompts only: Muse 1.4.25 passes nothing on from the other events, and mail is not
 	// pushed at Stop.
 	{Name: "muse", Detect: ".config/muse", Edits: []Edit{&hookEdit{File: ".config/muse/settings.json", Harness: "muse", Keep: "schema_version",
-		Events: []string{"SessionStart", "UserPromptSubmit", "SessionEnd"}}}},
+		Events: []string{"SessionStart", "UserPromptSubmit", "Stop", "SessionEnd"}}}},
 	{Name: "skill", Detect: ".agents/skills", Path: ".agents/skills/agent-mesh/SKILL.md", render: skill("skill")},
 	{Name: "claude-skill", Detect: ".claude", Path: ".claude/skills/agent-mesh/SKILL.md", render: skill("claude-skill")},
 }
@@ -755,8 +761,13 @@ type lineEdit struct {
 
 var crushHook = &lineEdit{
 	File: ".config/crush/crushrc",
+	// Tool calls deliver mail; the turn events only feed presence (hook.go).
 	Line: func(bin string) string {
-		return fmt.Sprintf("hook add PreToolUse --command %q --name agm", bin+" hook crush")
+		var lines []string
+		for _, ev := range []string{"PreToolUse", "TurnStart", "TurnEnd", "Interrupt"} {
+			lines = append(lines, fmt.Sprintf("hook add %s --command %q --name agm", ev, bin+" hook crush"))
+		}
+		return strings.Join(lines, "\n")
 	},
 	Ours: func(l string) bool { return strings.Contains(l, "--name agm") && strings.Contains(l, "hook crush") },
 }

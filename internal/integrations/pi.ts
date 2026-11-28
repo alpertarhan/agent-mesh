@@ -358,7 +358,7 @@ export default function agentMesh(pi) {
 		lastObservation = Date.now();
 		try {
 			await sessionRequest({ op: "observe", progress, presence: {
-				state: promptDepth ? "waiting" : activity,
+				state: promptDepth ? "waiting" : activity, waiting_for: promptDepth ? "prompt" : undefined,
 				provider: ctx?.model?.provider, model: ctx?.model?.id,
 				active_tools: [...new Set(activeTools.values())].slice(0, 8), context, metrics,
 			} });
@@ -774,7 +774,11 @@ export default function agentMesh(pi) {
 	pi.on("agent_settled", (event, c) => {
 		if (!currentContext(c)) return;
 		queueObservation(true); // aborts also end activity, but must not restart queued work
-		if (event.aborted || !ctx?.isIdle()) return;
+		let idle = false;
+		try {
+			idle = ctx?.isIdle() === true;
+		} catch {} // an unavailable native signal is not evidence of idle
+		if (event.aborted || !idle) return;
 		deliveryBytes = [...inflight.values()].reduce((sum, bytes) => sum + bytes, 0);
 		flushDeferred();
 	});

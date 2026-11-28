@@ -87,7 +87,7 @@ const Protocol = 2
 
 type Request struct {
 	ID        int64        `json:"id"`
-	Op        string       `json:"op"` // protocol | hello | list | resolve | send | inbox | ack | take | history | show | wait | bye | shutdown | spawn | requeue | observe | task | role
+	Op        string       `json:"op"` // protocol | hello | list | resolve | send | inbox | ack | take | history | show | wait | bye | shutdown | spawn | requeue | observe | task | role | studio_traffic | studio_watch | studio_show
 	Session   *SessionInfo `json:"session,omitempty"`
 	Subscribe bool         `json:"subscribe,omitempty"`
 	Wait      bool         `json:"wait,omitempty"`     // exclusive subscriber: replaces the previous waiter
@@ -98,6 +98,7 @@ type Request struct {
 	Thread    string       `json:"thread,omitempty"`   // history: only the reply thread of this message
 	Presence  *Presence    `json:"presence,omitempty"` // observe: full ephemeral observation
 	Progress  bool         `json:"progress,omitempty"` // observe: actual work progress, not a heartbeat
+	Detached  bool         `json:"detached,omitempty"` // observe: hook report; outlives the connection, empty model keeps the last
 	Task      *TaskInfo    `json:"task,omitempty"`     // task: self-declared work; empty object clears
 	Role      *RoleInfo    `json:"role,omitempty"`     // role: self-declared responsibility; empty object clears
 	SendReq

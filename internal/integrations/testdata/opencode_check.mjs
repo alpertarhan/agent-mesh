@@ -56,7 +56,7 @@ function harness() {
   const connection = start('session-one', '/tmp', message => notices.push(message), 1);
   sockets[0].emit('connect');
   return {
-    sockets, timers, calls, puts, notices, close: connection.close, observe: connection.observe, context,
+    sockets, timers, calls, puts, notices, close: connection.close, observe: connection.observe, context, sendEvent: connection.event,
     fire(ms) {
       const timer = [...timers].find(t => t.ms === ms);
       assert(timer, `missing ${ms}ms timer`);
@@ -139,6 +139,35 @@ function harness() {
   h.calls[0].callback(null); await tick();
   h.close();
   console.log('PASS: a frame split inside a UTF-8 rune is decoded intact');
+}
+
+{
+  // Presence: one observe per proving event, scoped to this session, never before hello.
+  const h = harness();
+  const ev = (type, data) => ({ type, data: { sessionID: 'session-one', ...data } });
+  const obs = () => h.sockets[0].frames.filter(f => f.op === 'observe').map(f => f.presence);
+  const cases = [
+    [ev('session.execution.started'), { state: 'busy' }],
+    [ev('session.tool.input.started', { name: 'bash' }), { state: 'busy', active_tools: ['bash'] }],
+    [ev('session.tool.success'), { state: 'busy' }],
+    [ev('permission.asked'), { state: 'waiting', waiting_for: 'permission' }],
+    [ev('permission.replied'), { state: 'busy' }],
+    [{ type: 'form.created', data: { form: { sessionID: 'session-one' } } }, { state: 'waiting', waiting_for: 'input' }],
+    [ev('form.cancelled'), { state: 'busy' }],
+    [ev('session.execution.interrupted'), { state: 'idle' }],
+    [ev('session.execution.succeeded'), { state: 'idle' }],
+  ];
+  for (const [e] of cases) h.sendEvent(e);
+  assert.deepEqual(obs(), cases.map(c => c[1]));
+  h.sendEvent(ev('session.text.delta')); h.sendEvent(ev('session.execution.started', { sessionID: 'other' }));
+  h.sendEvent({ type: 'permission.asked', data: { sessionID: 'other' } });
+  assert.equal(obs().length, cases.length, 'unrelated or foreign events wrote presence');
+  assert.equal(h.timers.size, 0, 'presence armed a timer');
+  h.sockets[0].emit('close'); h.sendEvent(ev('session.execution.started'));
+  assert.equal(obs().length, cases.length, 'presence written on a closed connection');
+  h.close();
+  assert.ok(h.sockets[0].frames.filter(f => f.op === 'observe').every(f => f.detached === true), 'presence frames outlive the plugin socket');
+  console.log('PASS: opencode presence from execution, tool, permission and form events');
 }
 
 const large = '😀'.repeat(6000);

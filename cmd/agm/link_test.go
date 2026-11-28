@@ -62,7 +62,7 @@ func TestCheckLinkRequest(t *testing.T) {
 	for _, op := range []string{"protocol", "list", "resolve", "inbox", "ack", "take", "history", "show", "wait", "bye", "observe", "task"} {
 		allowed("op "+op, &broker.Request{ID: 1, Op: op})
 	}
-	for _, op := range []string{"shutdown", "spawn", "requeue", "role", "bogus", ""} {
+	for _, op := range []string{"shutdown", "spawn", "requeue", "role", "studio_traffic", "studio_watch", "studio_show", "bogus", ""} {
 		refused("op "+op, &broker.Request{ID: 1, Op: op}, "not allowed")
 	}
 

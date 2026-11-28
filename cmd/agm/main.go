@@ -65,6 +65,8 @@ const usage = `usage: agm [-as SESSION] <command> [args]
   link [-name NAME] [-remote-socket PATH] DEST
                                   serve DEST's remote socket from this daemon
                                   over ssh, restricted to NAME/ sessions (runs until interrupted)
+  studio [-no-open]             run the localhost Studio host
+                                  ephemeral port; opens the browser unless -no-open
 
 Common workflows:
   Find who is available:  agm list -metrics → agm inspect TARGET
@@ -130,6 +132,9 @@ func run(as, cmd string, args []string) error {
 
 	case "restart":
 		return restart()
+
+	case "studio":
+		return studioCommand(args)
 
 	case "version":
 		return printlnOut(buildVersion())
@@ -715,6 +720,7 @@ func daemonMode(auto bool) error {
 				if gone := b.Sweep(); len(gone) > 0 {
 					log.Printf("gc: removed %v", gone)
 				}
+				b.StudioPing() // liveness and queue changes no request reported
 				w.prune()
 				if auto {
 					// The broker checks under its own lock that the grace is over since

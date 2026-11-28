@@ -13,6 +13,13 @@ const TaskLifecycleSupport = 1
 const RoleSupport = 1
 const PresenceTTL = 30 * time.Second
 
+// HookPresenceTTL bounds a hook-reported state: hooks fire only on events, so a long
+// tool call or an idle prompt sends nothing for minutes. A dead harness ends it sooner.
+const HookPresenceTTL = 2 * time.Hour
+
+// WaitingForMax is the longest waiting_for, in characters.
+const WaitingForMax = 80
+
 // Presence is a bounded, ephemeral observation, not a transcript. The broker sets
 // timestamps/staleness; heartbeats do not imply work progress.
 type Presence struct {
@@ -20,6 +27,7 @@ type Presence struct {
 	Provider    string          `json:"provider,omitempty"`
 	Model       string          `json:"model,omitempty"`
 	ActiveTools []string        `json:"active_tools,omitempty"`
+	WaitingFor  string          `json:"waiting_for,omitempty"` // state waiting only: prompt, permission, input
 	Context     *ContextUsage   `json:"context"`
 	Metrics     *RequestMetrics `json:"metrics"`
 	UpdatedAt   time.Time       `json:"updated_at"`
@@ -117,11 +125,26 @@ func copyTask(t *TaskInfo) *TaskInfo {
 
 // Observe replaces the bound session's ephemeral observation. No spool write.
 func (b *Broker) Observe(id string, value *Presence, progress bool, owner Sink) error {
+	return b.observe(id, value, progress, owner, false)
+}
+
+// ObserveDetached is Observe for hook reporters: their connection lives for one event,
+// so the observation outlives it (see HookPresenceTTL) and an omitted model keeps the
+// previous one, because most hook events do not carry it.
+func (b *Broker) ObserveDetached(id string, value *Presence, progress bool, owner Sink) error {
+	return b.observe(id, value, progress, owner, true)
+}
+
+func (b *Broker) observe(id string, value *Presence, progress bool, owner Sink, detached bool) error {
 	if value == nil || owner == nil || !ValidActivity(value.State) {
 		return errf(CodeBadRequest, "presence needs a state: idle, busy, waiting, error, or unknown")
 	}
 	p := copyPresence(value)
 	p.Provider, p.Model = CleanLine(p.Provider, 128), CleanLine(p.Model, 256)
+	p.WaitingFor = CleanLine(p.WaitingFor, WaitingForMax)
+	if p.State != "waiting" {
+		p.WaitingFor = ""
+	}
 	if len(p.ActiveTools) > 8 {
 		return errf(CodeBadRequest, "at most 8 active tool names")
 	}
@@ -177,8 +200,11 @@ func (b *Broker) Observe(id string, value *Presence, progress bool, owner Sink) 
 		if !progress && prev.State == p.State {
 			p.ProgressAt = prev.ProgressAt
 		}
+		if detached && p.Model == "" {
+			p.Provider, p.Model = prev.Provider, prev.Model
+		}
 	}
-	s.presence, s.presenceOwner = p, owner
+	s.presence, s.presenceOwner, s.presenceHook = p, owner, detached
 	s.info.LastSeen = now
 	return nil
 }
@@ -285,13 +311,18 @@ func (b *Broker) SetTask(id string, value *TaskInfo) error {
 func (b *Broker) sessionInfo(s *session) SessionInfo {
 	info := s.info
 	info.Live, info.Queued = b.live(s), len(s.mailbox)
-	info.Connected = len(s.subs) > 0 || s.presenceOwner != nil
+	info.Connected = len(s.subs) > 0 || (s.presenceOwner != nil && !s.presenceHook)
 	info.Task = copyTask(s.info.Task)
 	info.Role = copyRole(s.info.Role)
 	info.Presence = copyPresence(s.presence)
 	info.Activity = "unknown"
 	if p := info.Presence; p != nil {
-		p.Stale = s.presenceOwner == nil || b.now().Sub(p.UpdatedAt) >= PresenceTTL
+		age := b.now().Sub(p.UpdatedAt)
+		if s.presenceHook {
+			p.Stale = !b.live(s) || age >= HookPresenceTTL
+		} else {
+			p.Stale = s.presenceOwner == nil || age >= PresenceTTL
+		}
 		if !p.Stale {
 			info.Activity = p.State
 		}

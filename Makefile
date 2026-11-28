@@ -22,3 +22,7 @@ check: fmt-check vet test
 
 clean:
 	rm -f agm
+
+.PHONY: studio
+studio:
+	cd studio && npm ci && npm test && npm run build

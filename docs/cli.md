@@ -43,6 +43,7 @@ agm [-as SESSION] <command> [args]
 | `uninstall <harness...>` | Remove adapters/hooks. Needs at least one name. |
 | `status [-json] [harness...]` | Whether the daemon is running (never starts it), the adapter install state per target, and how each harness receives mail. Installed does not mean connected: `agm list` shows live sessions. |
 | `restart` | Stop the running daemon and start one from this binary. |
+| `studio [-no-open]` | Open the local read-only live board of sessions and message traffic. Use `-no-open` to print its private launch URL instead of opening the browser. |
 | `daemon [-auto]` | Run the broker in the foreground. Without flags it stays up; launchers pass `-auto` to allow idle exit. |
 | `hook <harness> [--wait]` | Hook entry point for `crush`, `claude`, `codex`, `agy`, `grok`, `droid` and `muse`, called by those harnesses. Not for interactive use. |
 | `link [-name NAME] [-remote-socket PATH] DEST` | Serve a restricted mesh socket on a remote host over ssh (see `agm link`). |
@@ -54,6 +55,33 @@ run `` `...` `` as a command). Messages are plain UTF-8 text. A lone `-` argumen
 literal text; only the `*-file` verbs read stdin. Flags go before `<to>`/`<msg-id>`:
 a word after it matching one of the command's flags is a `usage` error, unless `--`
 comes before `<to>` (e.g. `agm send -- bob -json` sends the text `-json`).
+
+## Mesh Studio
+
+Run `agm studio` on the machine that owns the socket. Studio dials the socket only
+to read: a snapshot, one selected message, and change notices from the broker. It
+does not start a dormant mesh or bind an agent identity. An open tab receives
+events as the broker accepts messages, with no polling; that connection keeps an
+automatic daemon awake while the viewer runs. When disconnected, the last
+snapshot is stale, not evidence that a session ended.
+
+The map distinguishes recorded spawn ancestry from directed message routes.
+The board and feed show a 200-code-point preview of each retained message, not
+transcripts; missing messages and private subagents are not reconstructed. The
+full text is fetched only for the selected message and never includes attachment
+paths. A message reaches the feed when its pulse docks at the receiver. Select an
+agent to see its traffic, or a message to follow retained replies. Freeze view
+holds the display without stopping delivery. Older daemons show sessions only, with a hint that
+traffic needs a restart. Local socket users can see traffic metadata; do not forward
+the HTTP port or share the private launch link.
+
+Three layouts sit top right: **Flow** (the busiest agent in the middle, partners beside it),
+**Teams** (who spawned whom) and **Harness** (one rack per harness, counting busy, waiting and not reporting). Housings glide between
+them, and a housing you drag is remembered per layout. An amber ring marks an ask that is still
+waiting for its reply.
+
+**Close Studio** or Ctrl+C ends only the local viewer. Closing its last tab
+also releases the viewer after a short reconnection grace period.
 
 ## Coordination and metric meaning
 
@@ -75,6 +103,22 @@ native `isIdle()` getter when publishing presence, not an `agent_end` guess: ret
 or recovery can still be active at that event. Pi settlement (including aborts)
 requests a fresh observation; older hosts are also sampled by the 10-second
 heartbeat. An unavailable native signal reports `unknown`.
+
+Harnesses without an adapter report presence from their hook events: one small
+`observe` per event (about 300 bytes, written without waiting for an answer; never
+on the delivery path). Claude Code, Codex, Droid, Muse, Grok Build, Crush and Antigravity
+map prompt, turn and tool events: a prompt or `PreToolUse` (which carries the tool
+name) is `busy`, `Stop` / `TurnEnd` / `Interrupt` is `idle`, and a permission request or
+Claude Code/Droid `Notification` (`permission_prompt`, `elicitation_dialog`) is `waiting`
+with `waiting_for` `permission` or `input`. Pi and OMP set `waiting_for: prompt` while a UI prompt is
+open. The model is shown when an event carries it (Codex, Antigravity, Claude Code
+`SessionStart`). `agm install` registers the extra events (`Stop` for Droid, Muse and Grok;
+`Notification` for Droid; `PreToolUse`/`Notification` for Claude Code; `PreToolUse`, `PermissionRequest`, `Interrupt` for
+Codex; turn events for Crush); mail is still taken only on the events that carry context.
+Droid, Muse and Grok report no tool (only prompt and stop are installed), and Grok's
+`Notification` names no type, so it never shows `waiting`. The opencode plugin reports presence from server events (`session.execution.*`, `session.tool.input.started`/`success`/`failed`, `permission.asked`/`replied`, `form.created`/`replied`/`cancelled`): one write per event, no polling. Hook-reported presence
+has no heartbeat: it stays until the next event, up to two hours or until the harness
+exits, then reads `stale`.
 
 Context tokens are the host's estimate, not raw conversation contents. TPS and TTFT
 are for the **last completed model request**, not the whole turn or live token rate.

@@ -53,6 +53,33 @@ function format(m, sessionID) {
 	);
 }
 
+// presenceOf maps one server event to the presence it proves, or undefined. Event names
+// and payloads: https://v2.opencode.ai/docs/build/plugins/cli/ (data.on / data.listen) and
+// the V2Event types in @opencode/client 2.4.2 (session.execution.*, session.tool.*,
+// permission.*, form.*). The tool name only; never inputs or results.
+function presenceOf(e) {
+	const x = e?.data;
+	switch (e?.type) {
+		case "session.execution.started":
+		case "session.tool.success":
+		case "session.tool.failed":
+		case "permission.replied":
+		case "form.replied":
+		case "form.cancelled":
+			return { state: "busy" };
+		case "session.tool.input.started":
+			return { state: "busy", active_tools: typeof x?.name === "string" && x.name ? [x.name.slice(0, 64)] : undefined };
+		case "session.execution.succeeded":
+		case "session.execution.failed":
+		case "session.execution.interrupted":
+			return { state: "idle" };
+		case "permission.asked":
+			return { state: "waiting", waiting_for: "permission" };
+		case "form.created":
+			return { state: "waiting", waiting_for: "input" };
+	}
+}
+
 // One mesh connection for one opencode session.
 function connectSession(sessionID, directory, toast, initialIdle) {
 	let sock;
@@ -67,6 +94,7 @@ function connectSession(sessionID, directory, toast, initialIdle) {
 	let reservedBytes = 0; // an API request crossing an idle observation counts in both windows
 	let budgetWake;
 	let paused = false;
+	let ready = false; // hello written on the live socket: observe frames may follow
 	const write = (req) => sock?.write(JSON.stringify({ id: ++reqId, ...req }) + "\n");
 
 	// Durable per-session instruction (the opencode analog of a system prompt note).
@@ -132,6 +160,7 @@ function connectSession(sessionID, directory, toast, initialIdle) {
 				subscribe: true,
 				session: { id: sessionID, name: process.env.AGM_NAME || undefined, harness: "opencode", cwd: directory, pid: process.pid, pane: process.env.HERDR_ENV === "1" ? process.env.HERDR_PANE_ID : undefined },
 			});
+			ready = true;
 		});
 		s.on("data", (chunk) => {
 			buf += chunk;
@@ -154,6 +183,7 @@ function connectSession(sessionID, directory, toast, initialIdle) {
 			}
 		});
 		s.on("close", () => {
+			if (sock === s) ready = false;
 			if (closed || sock !== s) return;
 			retry = setTimeout(connect, backoff);
 			retry.unref?.();
@@ -165,6 +195,13 @@ function connectSession(sessionID, directory, toast, initialIdle) {
 	// Switching away keeps the mesh session (and its queued mail); the next TUI that
 	// selects it resumes delivery.
 	return {
+		// One small write per server event; no timer, and it never touches delivery. Detached,
+		// like a hook report: an idle stretch is not a lost signal, and the session ends it.
+		event(e) {
+			const p = presenceOf(e);
+			const sid = e?.data?.sessionID ?? e?.data?.form?.sessionID;
+			if (p && ready && !closed && sid === sessionID) write({ op: "observe", progress: p.state === "busy", detached: true, presence: p });
+		},
 		observe(info) {
 			const idle = info?.time?.idle;
 			if (closed || info?.id !== sessionID || !Number.isFinite(idle) || (lastIdle !== undefined && idle <= lastIdle)) return;
@@ -217,7 +254,7 @@ function setup(api) {
 		if (id) connection = connectSession(id, session?.location?.directory || process.cwd(), (message) => api.ui?.toast?.({ variant: "warning", message }), session?.time?.idle);
 	};
 
-	const unsubscribe = api.data.listen(() => sync());
+	const unsubscribe = api.data.listen((e) => { sync(); connection?.event(e?.details); });
 	sync();
 	const poll = setInterval(sync, POLL_MS);
 	return () => {
