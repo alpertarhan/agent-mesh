@@ -103,7 +103,7 @@ test("watch a live mesh, read a thread in full and exit only Studio", async ({ p
 		).toBeVisible();
 		await page.getByRole("button", { name: /Resume view/ }).click();
 		await expect(page.locator(".row")).toHaveCount(5);
-		await page.locator(".agent").filter({ hasText: "Compiler" }).click();
+		await page.locator(".agent").filter({ has: page.getByRole("heading", { name: "Compiler", exact: true }) }).click();
 		await expect(
 			inspector.getByRole("heading", { name: "Compiler", exact: true }),
 		).toBeVisible();

@@ -1,3 +1,4 @@
+import { useRef, useState, type KeyboardEvent } from "react";
 import { Arrow, IconChevron } from "./icons";
 import { clock, kind, type Traffic } from "./model";
 
@@ -17,8 +18,22 @@ type Props = {
 };
 
 export function Feed({ rows, total, names, selected, fresh, open, empty, onToggle, onPick, state }: Props) {
+	// One Tab stop for the list: the row the arrow keys are on, else the selected row, else the first.
+	const [cursor, setCursor] = useState<string | null>(null);
+	const list = useRef<HTMLOListElement>(null);
+	const has = (id: string | null) => !!id && rows.some((m) => m.id === id);
+	const stop = has(cursor) ? cursor : has(selected) ? selected : rows[0]?.id;
+	const onKeys = (e: KeyboardEvent<HTMLOListElement>) => {
+		const all = [...(list.current?.querySelectorAll<HTMLElement>(".row") ?? [])];
+		const at = all.indexOf(document.activeElement as HTMLElement);
+		const to =
+			e.key === "ArrowDown" ? at + 1 : e.key === "ArrowUp" ? at - 1 : e.key === "Home" ? 0 : e.key === "End" ? all.length - 1 : null;
+		if (to === null || at < 0) return;
+		e.preventDefault();
+		all[Math.max(0, Math.min(all.length - 1, to))]?.focus();
+	};
 	return (
-		<section className="feed" data-open={open || undefined} aria-label="Messages">
+		<section id="messages" className="feed" data-open={open || undefined} aria-label="Messages">
 			<header className="feed-head">
 				<button type="button" className="feed-toggle" aria-expanded={open} onClick={onToggle}>
 					<IconChevron down={open} />
@@ -30,7 +45,14 @@ export function Feed({ rows, total, names, selected, fresh, open, empty, onToggl
 			{open && (
 				<div className="feed-body">
 					{rows.length ? (
-						<ol className="rows">
+						<ol
+							ref={list}
+							className="rows"
+							onKeyDown={onKeys}
+							onBlur={(e) => {
+								if (!e.currentTarget.contains(e.relatedTarget)) setCursor(null);
+							}}
+						>
 							{rows.map((m) => {
 								const k = kind(m);
 								const wait = state(m) === "awaiting reply";
@@ -40,6 +62,8 @@ export function Feed({ rows, total, names, selected, fresh, open, empty, onToggl
 											type="button"
 											className={`row ${k}${fresh.has(m.id) ? " fresh" : ""}`}
 											aria-pressed={selected === m.id}
+											tabIndex={m.id === stop ? 0 : -1}
+											onFocus={() => setCursor(m.id)}
 											onClick={() => onPick(m.id)}
 										>
 											<time dateTime={m.at}>{clock(m.at)}</time>

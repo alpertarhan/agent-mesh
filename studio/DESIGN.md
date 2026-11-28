@@ -85,6 +85,8 @@ one, taking the side with fewer housings in the way (a tie goes toward the middl
 120-260px along the arch. A cable is dark at rest: it lights, 2.25px in the signal colour, only while a packet takes it
 and for 2.2 s after the packet docks, so colour means something is happening now.
 
+A cable is clickable but not a Tab stop (`tabIndex` -1, as are its labels): what it says is carried by the housing at each end, whose `aria-describedby` points to a visually hidden line such as "Talks to frontend (61 messages), Overseer (2 messages)." (none for an agent without cables). A cable that has focus lights its core in the signal colour; it has no focus outline.
+
 Layers, bottom to top, all the same path:
 
 1. **shadow** #04090c, 13px wide.
@@ -112,7 +114,7 @@ board, the newest messages first, for 20 s after each reached Studio; then they 
 cable its label travels with it instead. A sleeve is placed on the first free stretch of its cable, middle first, then
 outward, and shrinks through 230, 160 and 110px before it gives up: it never covers a housing or another sleeve. The
 cable of a hovered or selected agent, cable or message always shows its label, in front and opened to 330px. Labels
-render above the housings. Below zoom 0.5 labels hide so a far view reads as wiring only. Dimmed cables drop their
+render above the housings. A resting label is accepted only where its whole rectangle lies inside the visible board with 8px to spare (in flow coordinates, re-placed when the camera comes to rest); if no width fits it is not shown, while a pointed-at or selected label keeps its fallback. Below zoom 0.5 labels hide so a far view reads as wiring only. Dimmed cables drop their
 label to 0.22.
 
 ## THE PULSE
@@ -174,17 +176,22 @@ on arrival order. Columns are 328px apart (NODE_W + 132) and rows 136px (NODE_H 
   positions are animated in state. Dragged housings keep their place.
 - **Saved positions:** a drag is stored in `localStorage` (`studio.positions.<preset>`) per agent id; the chosen preset is
   `studio.preset`.
+- **Long cables:** a bridging cable whose ends are three or more columns apart (a horizontal run with a housing in the way) arches clear of the whole cluster, above or below it, instead of passing between rows.
 - **Fit** frames all housings (zoom 0.15-2.2, up to 1.25 on fit; a board narrower than 640px fits no lower than 0.5 and
   pans instead). The board keeps fitting on resize and when the inspector opens until the user pans or zooms.
   **Arrange** clears the saved positions of the current preset and returns to it.
 - The layout switch, Fit and Arrange sit top right as one row of controls. The legend (ask, reply, send, "a message in
   flight", "an unanswered ask") sits bottom left and hides on narrow screens.
 
+## Keyboard order
+
+A "Skip to messages" link is the first stop of the page: invisible until focused, then drawn in the header style, and it moves focus to the feed's stop. Tab then visits the header, the housings, the layout controls (Flow, Teams, Harness, Fit, Arrange) and the feed.
+
 ## Feed
 
 A panel under the board, 232px tall, collapsible, newest first. A row rises in (220 ms) when its pulse docks. Row columns: time (mono), route, kind with dot, preview
 (200 code points, one line), delivery state (replied in cyan, awaiting reply in amber, seen in quiet text, unseen as a muted en dash named "unseen"). The count reads "n" or
-"n of total" when filtered. Selecting a row selects the message everywhere. On narrow screens (<= 900px) it starts folded and
+"n of total" when filtered. The rows are one Tab stop (roving tabindex): Tab lands on the selected row, else the first; ArrowUp and ArrowDown move between rows, Home and End jump to the ends, Enter and Space select; new rows never take focus. Selecting a row selects the message everywhere. On narrow screens (<= 900px) it starts folded and
 drops the kind and state columns.
 
 ## Inspector
@@ -203,7 +210,7 @@ A 356px right panel (a bottom sheet at 48% height on narrow screens), closed wit
 - **No agents:** a note says agents appear when they register.
 - **Older daemon:** sessions only, with a hint in the board that traffic needs a restarted daemon.
 - **No cables yet:** hint "Cables appear with the first message."
-- **Frozen:** the button reads "Resume view (n new)".
+- **Frozen:** the button reads "Resume view (n new)", and a thin amber band along the top of the board reads "View frozen · n new" (it fades in over 200 ms, or appears at once under reduced motion).
 - **Expired link or closed:** a plain private-view or "Studio closed" page.
 - Empty messages: "No message matches." or a sentence naming why there are none.
 

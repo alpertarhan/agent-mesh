@@ -343,6 +343,8 @@ export type Route = {
 	side: 1 | -1;
 	/** Both ends leave the same way, so the cable arches over or around something. */
 	bridge: boolean;
+	/** Control length of a bridge that must clear the whole cluster. */
+	k?: number;
 };
 
 export interface Rect {
@@ -408,6 +410,14 @@ export function route(from: Pt | undefined, to: Pt | undefined, boxes: Pt[]): Ro
 		const n = blockers(box);
 		if (n < bestN || (n === bestN && o.towards)) (best = r, (bestN = n));
 	}
+	// A cable that spans three or more columns goes around the outside of the cluster, not between its rows.
+	if (best?.bridge && best.vertical && Math.abs(dx) >= 3 * COL - 1) {
+		const mid = (best.a.y + best.b.y) / 2;
+		const edge = best.down
+			? Math.max(...boxes.map((p) => p.y)) + NODE_H + 40
+			: Math.min(...boxes.map((p) => p.y)) - 40;
+		best.k = Math.max(arch(best), (best.down ? edge - mid : mid - edge) / 0.75);
+	}
 	return best;
 }
 function bounds(a: Pt, b: Pt, pad: number): Rect {
@@ -416,7 +426,7 @@ function bounds(a: Pt, b: Pt, pad: number): Rect {
 	return { x, y, w: Math.max(a.x, b.x) + pad - x, h: Math.max(a.y, b.y) + pad - y };
 }
 /** Control length k of a bridge. */
-const arch = (r: Route) => clamp(0.35 * Math.abs(r.vertical ? r.b.y - r.a.y : r.b.x - r.a.x), 120, 260);
+const arch = (r: Route) => r.k ?? clamp(0.35 * Math.abs(r.vertical ? r.b.y - r.a.y : r.b.x - r.a.x), 120, 260);
 
 export type Curve = [Pt, Pt, Pt, Pt];
 export function curve(r: Route): Curve {
@@ -454,6 +464,7 @@ export function placeSleeve(
 	side: 1 | -1,
 	boxes: Pt[],
 	taken: Rect[],
+	within?: Rect,
 ): Sleeve | null {
 	const walls = boxes.map((p) => housing(p, 6));
 	const pads = taken.map((r) => ({ x: r.x - 8, y: r.y - 8, w: r.w + 16, h: r.h + 16 }));
@@ -469,6 +480,7 @@ export function placeSleeve(
 		const x = vertical ? px + side * (12 + w / 2) : px;
 		const y = vertical ? py : py - 12 - h / 2;
 		const r = { x: x - w / 2, y: y - h / 2, w, h };
+		if (within && (r.x < within.x || r.y < within.y || r.x + r.w > within.x + within.w || r.y + r.h > within.y + within.h)) continue;
 		if (!walls.some((q) => hit(r, q)) && !pads.some((q) => hit(r, q))) return { x, y, vertical, side };
 	}
 	return null;

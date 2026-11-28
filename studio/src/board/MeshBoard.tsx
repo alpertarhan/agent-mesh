@@ -1,6 +1,6 @@
 
 
-export type AgentType = Node<{ session: Session; dim: boolean; blip: boolean; float: boolean }, "agent">;
+export type AgentType = Node<{ session: Session; dim: boolean; blip: boolean; float: boolean; about: string }, "agent">;
 export type Tone = "" | "hot" | "dim";
 /** A cable or trace as drawn: its path and where the ferrules point. */
 export type Path = { d: string; exits: [number, number]; vertical: boolean };
@@ -47,7 +47,7 @@ import {
 	type Snapshot,
 	type Traffic,
 } from "../model";
-import { AgentNode } from "./AgentNode";
+import { AgentNode, descId } from "./AgentNode";
 import { CableEdge, cableLabel } from "./CableEdge";
 import { TraceEdge } from "./TraceEdge";
 import { usePulses, type Pulse } from "./usePulses";
@@ -101,11 +101,12 @@ const flipped = (c: Curve, boxes: Pt[], taken: Rect[]) => ({
 	taken: taken.map((r) => ({ x: r.x, y: -r.y - r.h, w: r.w, h: r.h })),
 });
 /** A free spot above a label's cable, or below it. */
-function sleeveSpot(c: Curve, w: number, side: 1 | -1, boxes: Pt[], taken: Rect[]): Sleeve | null {
-	const above = placeSleeve(c, w, SLEEVE_H, side, boxes, taken);
+function sleeveSpot(c: Curve, w: number, side: 1 | -1, boxes: Pt[], taken: Rect[], within: Rect | undefined): Sleeve | null {
+	const above = placeSleeve(c, w, SLEEVE_H, side, boxes, taken, within);
 	if (above) return above;
 	const m = flipped(c, boxes, taken);
-	const below = placeSleeve(m.curve, w, SLEEVE_H, side, m.boxes, m.taken);
+	const mirror = within && { x: within.x, y: -within.y - within.h, w: within.w, h: within.h };
+	const below = placeSleeve(m.curve, w, SLEEVE_H, side, m.boxes, m.taken, mirror);
 	return below && { ...below, y: -below.y };
 }
 /** The middle of a cubic, where a label goes when nothing else is free. */
@@ -176,6 +177,8 @@ export function MeshBoard({ snapshot, inflow, links, flowing, selection, query, 
 	/** housings are in flight, or the camera is: labels wait for both */
 	const [gliding, setGliding] = useState(false);
 	const [moving, setMoving] = useState(false);
+	/** the camera at rest: labels are placed against what it shows */
+	const [camera, setCamera] = useState({ x: 0, y: 0, zoom: 1 });
 	const [preset, setPresetState] = useState<Preset>(
 		() => PRESETS.find((p) => p.id === read(PRESET_KEY))?.id ?? "flow",
 	);
@@ -340,7 +343,7 @@ export function MeshBoard({ snapshot, inflow, links, flowing, selection, query, 
 						type: "agent" as const,
 						position: saved[s.id] ?? auto.get(s.id) ?? { x: 0, y: 0 },
 						ariaLabel: s.name || s.id,
-						data: { session: s, dim: false, blip: false, float: false },
+						data: { session: s, dim: false, blip: false, float: false, about: "" },
 					},
 			);
 		});
@@ -436,8 +439,16 @@ export function MeshBoard({ snapshot, inflow, links, flowing, selection, query, 
 		const reserved: Rect[] = [];
 		const still = !gliding && !moving;
 		// The board's own controls keep their corners.
-		const vp = rf.getViewport();
+		const vp = camera;
 		const board = frame.current?.getBoundingClientRect();
+		// A resting label lies wholly inside the visible board, 8px to spare.
+		const edge = 8 / vp.zoom;
+		const within = board && {
+			x: -vp.x / vp.zoom + edge,
+			y: -vp.y / vp.zoom + edge,
+			w: board.width / vp.zoom - 2 * edge,
+			h: board.height / vp.zoom - 2 * edge,
+		};
 		for (const sel of [".board-tools", ".legend"]) {
 			const r = frame.current?.querySelector(sel)?.getBoundingClientRect();
 			if (r && board)
@@ -457,7 +468,7 @@ export function MeshBoard({ snapshot, inflow, links, flowing, selection, query, 
 			const full = Math.min(320, 30 + 7.2 * Math.min(last.preview?.length ?? 0, 42));
 			// A narrow gap gets a shorter label rather than none.
 			for (const w of [full, 230, 160, 110]) {
-				const spot = sleeveSpot(g.curve, w, g.side, boxes, [...reserved, ...taken]) ?? sleeveSpot(g.curve, w, g.side, boxes, taken);
+				const spot = sleeveSpot(g.curve, w, g.side, boxes, [...reserved, ...taken], within) ?? sleeveSpot(g.curve, w, g.side, boxes, taken, within);
 				if (!spot) continue;
 				sleeves.set(c.key, { ...spot, w });
 				taken.push({ x: spot.x - w / 2, y: spot.y - SLEEVE_H / 2, w, h: SLEEVE_H });
@@ -536,6 +547,8 @@ export function MeshBoard({ snapshot, inflow, links, flowing, selection, query, 
 					targetHandle: "in",
 					selected: picked,
 					ariaLabel: cableLabel(c, names),
+					// Clickable, not a Tab stop: each housing carries what its cables say.
+					domAttributes: { tabIndex: -1 },
 					interactionWidth: 0,
 					// Drawn above the rest while a packet takes it or it is pointed at.
 					zIndex: pulses.some((p) => p.key === c.key) ? 2 : picked || hover?.type === "cable" && hover.key === c.key ? 1 : 0,
@@ -554,22 +567,38 @@ export function MeshBoard({ snapshot, inflow, links, flowing, selection, query, 
 			];
 		});
 		return [...traces, ...cables];
-	}, [nodes, links, focus, q, dimmed, filter, selection, hover, pulses, onSelect, traffic, pending, oldest, resting, now, gliding, moving]);
+	}, [nodes, links, focus, q, dimmed, filter, selection, hover, pulses, onSelect, traffic, pending, oldest, resting, now, gliding, moving, camera]);
 
+	/** What each housing's cables say, for screen readers: the cables themselves are not Tab stops. */
+	const abouts = useMemo(() => {
+		const out = new Map<string, string>();
+		const name = (id: string) => byId.get(id)?.name || id;
+		for (const s of sessions ?? []) {
+			const mine = links
+				.filter((c) => c.a === s.id || c.b === s.id)
+				.map((c) => ({ who: name(c.a === s.id ? c.b : c.a), n: c.asks + c.replies + c.sends }))
+				.sort((x, y) => y.n - x.n || (x.who < y.who ? -1 : 1));
+			if (mine.length)
+				out.set(s.id, `Talks to ${mine.map((m) => `${m.who} (${m.n} message${m.n === 1 ? "" : "s"})`).join(", ")}.`);
+		}
+		return out;
+	}, [sessions, links, byId]);
 	const view = useMemo<AgentType[]>(
 		() =>
 			nodes.map((n) => {
 				const session = byId.get(n.id) ?? n.data.session;
 				const name = session.name || n.id;
+				const about = abouts.get(n.id) ?? "";
 				return {
 					...n,
 					selected: selection?.type === "agent" && selection.id === n.id,
 					ariaLabel: `${name}, ${session.harness ?? "agent"}, ${stateOf(session)}, ${session.queued} queued`,
 					zIndex: gliding ? 10 : 0,
-					data: { session, dim: dimmed.has(n.id), blip: blips.has(n.id), float: gliding },
+					domAttributes: about ? { "aria-describedby": descId(n.id) } : undefined,
+					data: { session, dim: dimmed.has(n.id), blip: blips.has(n.id), float: gliding, about },
 				};
 			}),
-		[nodes, byId, selection, dimmed, blips, gliding],
+		[nodes, byId, selection, dimmed, blips, gliding, abouts],
 	);
 
 	const onNodeClick: FlowProps["onNodeClick"] = (_, n) => onSelect({ type: "agent", id: n.id });
@@ -578,6 +607,7 @@ export function MeshBoard({ snapshot, inflow, links, flowing, selection, query, 
 		// A null event means the view moved by fitting, not by the user.
 		if (event) touched.current = true;
 		setFar(viewport.zoom < 0.5);
+		setCamera(viewport);
 		setMoving(false);
 	};
 	const arrangeAll = () => {

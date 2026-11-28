@@ -178,6 +178,16 @@ function App() {
 
 	return (
 		<div className="app">
+			<a
+				className="skip"
+				href="#messages"
+				onClick={(e) => {
+					e.preventDefault();
+					(document.querySelector<HTMLElement>('.row[tabindex="0"]') ?? document.querySelector<HTMLElement>(".feed-toggle"))?.focus();
+				}}
+			>
+				Skip to messages
+			</a>
 			<header className="bar">
 				<span className="brand">
 					<Mark />
@@ -235,6 +245,9 @@ function App() {
 			)}
 			<main className={`stage${selection ? " inspecting" : ""}`}>
 				<div className="board-wrap">
+					{status === "live" && studio.held && (
+						<p className="frozen">View frozen{unseen ? ` · ${unseen} new` : ""}</p>
+					)}
 					{!waiting && (
 						<Board
 							snapshot={snapshot}

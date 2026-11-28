@@ -6,7 +6,10 @@ import type { AgentType } from "./MeshBoard";
 const blockedTitle = (t: NonNullable<Session["task"]>) =>
 	`${t.summary}${t.waiting_for ? ` — waiting for ${t.waiting_for}` : ""} (agm task)`;
 
-export function AgentNode({ data }: NodeProps<AgentType>) {
+/** The id of the hidden description a housing points at. */
+export const descId = (id: string) => "about-" + id.replace(/\W/g, "_");
+
+export function AgentNode({ id, data }: NodeProps<AgentType>) {
 	const s = data.session;
 	const name = s.name || s.id;
 	const state = stateOf(s);
@@ -24,7 +27,13 @@ export function AgentNode({ data }: NodeProps<AgentType>) {
 			data-blip={data.blip || undefined}
 			data-floating={data.float || undefined}
 			title={`${name} · ${s.id}`}
+			aria-describedby={data.about ? descId(id) : undefined}
 		>
+			{data.about ? (
+				<span id={descId(id)} className="sr-only">
+					{data.about}
+				</span>
+			) : null}
 			<div className="screen">
 				<h3>{name}</h3>
 				<p>

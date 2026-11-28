@@ -241,6 +241,7 @@ export function CableEdge({ data, selected }: EdgeProps<CableType>) {
 							e.stopPropagation();
 							onPick(last.id);
 						}}
+						tabIndex={-1}
 						aria-label={`Latest message from ${label}: ${last.preview ?? ""}`}
 						title={`${clock(stamp)} · ${label}`}
 					>

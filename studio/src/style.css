@@ -252,6 +252,68 @@ input {
 	inset: 0;
 	background: var(--board);
 }
+/* The view is held: a thin amber band along the top of the board. */
+.frozen {
+	position: absolute;
+	inset: 0 0 auto;
+	z-index: 4;
+	margin: 0;
+	padding: 3px 14px;
+	background: #3a2a0c;
+	border-bottom: 1px solid #5a4312;
+	color: #ffd98a;
+	font-size: 13px;
+	font-variant-numeric: tabular-nums;
+	pointer-events: none;
+	animation: frozen-in 0.2s var(--ease-out) backwards;
+}
+/* The board's own controls step below the band. */
+.board-wrap:has(.frozen) .react-flow__panel.top {
+	margin-top: 40px;
+}
+@keyframes frozen-in {
+	from {
+		opacity: 0;
+	}
+}
+@media (prefers-reduced-motion: reduce) {
+	.frozen {
+		animation: none;
+	}
+}
+/* Skip link: first in the page, invisible until it has focus. */
+.skip {
+	position: fixed;
+	left: 14px;
+	top: 7px;
+	z-index: 20;
+	padding: 6px 12px;
+	border: 1px solid var(--rule);
+	border-radius: 8px;
+	background: var(--bg);
+	color: var(--ink);
+	transform: translateY(-200%);
+}
+.skip:focus {
+	transform: none;
+}
+.sr-only {
+	position: absolute;
+	width: 1px;
+	height: 1px;
+	overflow: hidden;
+	clip-path: inset(50%);
+	white-space: nowrap;
+}
+/* A cable has no focus box: a focused cable lights its core in the signal colour. */
+.react-flow__edge:focus,
+.react-flow__edge:focus-visible {
+	outline: none;
+}
+.react-flow__edge:focus .cable .core {
+	stroke: var(--signal);
+	stroke-width: 2.25;
+}
 .react-flow {
 	color-scheme: dark;
 	--xy-background-color: transparent;
