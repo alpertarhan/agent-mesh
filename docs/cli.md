@@ -21,8 +21,9 @@ agm [-as SESSION] <command> [args]
 | `watch [-json]` | Initial snapshot, then changed snapshots (one read-only poll/second). Ctrl+C stops it. JSON mode is an NDJSON stream of `{event:"snapshot",at,sessions}`; replace the previous snapshot rather than merging it. Exits on a transport error; rerun to reconnect. |
 | `task set [-json] [-request MSG] [-state STATE] [-scope PATH]... [-waiting-for TEXT] <summary...>` | Publish this session's current work. Scope is a declaration, not a lock; paths become absolute, but files are not read. Up to eight paths. Persists across daemon restarts. |
 | `task clear [-json]` | Clear this session's published task. Does not finish, cancel or ACK a peer's request. |
-| `report-to [-json] <lead>` | Declare which session this one reports to; `<lead>` is an id, name or unique prefix, resolved like a `send` recipient. Prints `<name> reports to <lead name>`. Display only: routes no mail and grants nothing. |
-| `report-to -clear [-json]` | Report to no one. |
+| `report-to [-of SESSION] [-json] <lead>` | Declare which session this one reports to; `<lead>` is an id, name or unique prefix, resolved like a `send` recipient. Prints `<name> reports to <lead name>`. Display only: routes no mail and grants nothing. |
+| `report-to -of SESSION [-json] <lead>` | The same for another session: `SESSION` is an id, name or unique prefix, resolved like the lead. |
+| `report-to [-of SESSION] -clear [-json]` | Report to no one. |
 | `role set [-json] NAME 'DESCRIPTION'` | Publish this session's recurring responsibility. Name and description are required clean single lines, at most 64 and 256 bytes. Display only; not access, address, availability, mailbox, task or wake state. |
 | `role clear [-json]` | Clear this session's published role. New session IDs start roleless. |
 | `whoami [-json]` | The session this command acts as and where that came from (`flag -as`, `env AGM_SESSION`, `env CODEX_THREAD_ID`, `env ANTIGRAVITY_CONVERSATION_ID`, `env GROK_SESSION_ID`, `env MUSE_SESSION_ID`, `process ancestry (harness pid N)`), plus its record if registered. Read-only: never registers or refreshes a session. |
@@ -141,7 +142,8 @@ scope path describes work on that host; it is not a local file reference.
 
 ```sh
 agm report-to lead            # this session reports to the session named lead
-agm -as worker-7 report-to lead   # operator form: set it for another session
+agm report-to -of worker lead   # set it for another session (id, name or unique prefix)
+agm -as worker-7 report-to lead   # the same, acting as that session
 agm report-to -clear
 agm list -tree
 ```

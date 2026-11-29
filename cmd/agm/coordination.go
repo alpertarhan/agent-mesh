@@ -91,10 +91,11 @@ func roleCommand(as string, args []string) error {
 }
 
 func reportToCommand(as string, args []string) error {
-	const usage = "report-to [-json] <lead> | report-to -clear [-json]"
+	const usage = "report-to [-of SESSION] [-json] <lead> | report-to [-of SESSION] -clear [-json]"
 	fs := flag.NewFlagSet("report-to", flag.ContinueOnError)
 	asJSON := jsonFlag(fs)
 	clear := fs.Bool("clear", false, "report to no one")
+	of := fs.String("of", "", "set it for this session (id, name or unique prefix) instead of the caller")
 	if err := parse(fs, args); err != nil {
 		return err
 	}
@@ -102,6 +103,20 @@ func reportToCommand(as string, args []string) error {
 		return usageErr(usage)
 	}
 	rpcDeadline = time.Now().Add(10 * time.Second)
+	if *of != "" {
+		// The subject resolves like the lead, so an agent can say who reports to whom by name.
+		u, err := dial()
+		if err != nil {
+			return err
+		}
+		var who broker.SessionInfo
+		err = u.call(broker.Request{Op: "resolve", SendReq: broker.SendReq{To: *of}}, &who)
+		u.nc.Close()
+		if err != nil {
+			return err
+		}
+		as = who.ID
+	}
 	c, err := session(as, broker.SessionInfo{})
 	if err != nil {
 		return err

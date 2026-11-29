@@ -20,7 +20,7 @@ const (
 
 	roleInstructionTmpl = "For a recurring responsibility, set it with `{cli} role set NAME 'DESCRIPTION'` and remove it with `{cli} role clear`; prefer `task` for one-off work. "
 
-	hierarchyInstructionTmpl = "`{cli} whoami` names the agent you report to; `{cli} list -tree` shows who reports to whom. "
+	hierarchyInstructionTmpl = "`{cli} report-to <lead>` records who you report to, and `{cli} report-to -of <session> <lead>` does it for another session; `{cli} whoami` names yours and `{cli} list -tree` shows who reports to whom. "
 
 	// Live notes, one per turn: {who} is "name (state)", {list} the capped report list.
 	leadNoteTmpl    = "You report to {who}. Give it progress and blockers."

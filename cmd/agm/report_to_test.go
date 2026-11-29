@@ -86,6 +86,17 @@ func TestReportToWhoamiAndTreeCLI(t *testing.T) {
 	if err := json.Unmarshal([]byte(run("w-2", "report-to", "-clear", "-json")), &j); err != nil || j.ReportsTo != "" || !j.Cleared {
 		t.Fatalf("clear -json: %+v %v", j, err)
 	}
+
+	// -of sets another session's lead by name, with no -as.
+	if out := run("", "report-to", "-of", "solo", "w-2"); out != "solo reports to Archie\n" {
+		t.Fatalf("-of: %q", out)
+	}
+	if _, stderr, code := agm(t, "", "report-to", "-of", "nobody", "-json", "w-2"); code == 0 || jsonError(t, stderr) != broker.CodeUnknownTarget {
+		t.Fatalf("-of unknown: %s (%d)", stderr, code)
+	}
+	if out := run("", "report-to", "-of", "solo", "-clear"); out != "solo reports to no one\n" {
+		t.Fatalf("-of clear: %q", out)
+	}
 }
 
 // The reporting tree falls back to the spawning parent and survives a parent cycle.

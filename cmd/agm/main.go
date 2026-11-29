@@ -34,10 +34,11 @@ const usage = `usage: agm [-as SESSION] <command> [args]
   task clear                      publish/clear this session's current task
   role set [-json] NAME DESCRIPTION | role clear [-json]
                                   publish/clear this session's ongoing responsibility
-  report-to [-json] <lead> | report-to -clear [-json]
+  report-to [-of SESSION] [-json] <lead> | report-to -of SESSION -clear [-json] | report-to -clear [-json]
                                   declare who this session reports to (id, name or prefix);
                                   a display label: routes no mail, grants nothing
-                                  (agm -as SESSION report-to ... sets it for another session)
+                                  (-of SESSION sets it for another session by id, name or prefix;
+                                  so does agm -as SESSION report-to ...)
   whoami [-json]                  the session this command acts as, and why
   resolve [-json] <target>        the session a message to <target> would reach
   send [-ref PATH]... <to> <text...>   fire-and-forget message (prints its id)
