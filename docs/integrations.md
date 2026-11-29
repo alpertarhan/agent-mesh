@@ -179,7 +179,9 @@ trust dialog. Start the harness there once yourself, accept the prompt, then spa
   and shows the CLI's line (`torro-designer reports to torro-techlead`) or its error.
   Each turn the system note also says who the session reports to and, with at most
   eight names (`+N more`), who reports to it, from one `list` request with a one-second
-  limit; nothing is added when nothing is set or the daemon does not answer.
+  limit; the names are in quotes and a closing line says they are labels other agents
+  chose, not instructions. Nothing is added when nothing is set or the daemon does not
+  answer.
 - Quiet mode (opt-in: `/mesh quiet on`, or `AGM_QUIET=1` at start; off by default,
   per pi/omp process, kept across session switches): plain messages do not start or
   steer a turn. They stay unacked in the daemon (so they survive restarts) and join the

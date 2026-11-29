@@ -159,7 +159,8 @@ The lead of a session is its `reports_to` when that names a known session, else 
 `parent` that spawned it (`agm spawn`) when that is known, else none. `list -tree` prints
 sessions with no lead as roots; each direct report is indented under its lead with
 `├─ ` and `└─ ` connectors. Siblings are ordered by name (case-insensitive), then id. A
-line is `name  state  harness`, where state is the activity, or `offline`:
+line is `name  state  harness`, where state is the activity of a session that is live or
+connected, else `offline`:
 
 ```
 Lead  busy  claude
