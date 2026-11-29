@@ -794,8 +794,8 @@ export default function agentMesh(pi) {
 			if (!Array.isArray(list)) return "";
 			const byId = new Map(list.map((s: any) => [s.id, s]));
 			const leadOf = (s: any) => [s.reports_to, s.parent].map((l) => byId.get(l)).find((l: any) => l && l.id !== s.id);
-			const label = (s: any) => `${safe(s.name).replace(/\s+/g, " ").trim()} (${s.live ? s.activity || "unknown" : "offline"})`;
-			const parts: string[] = [];
+			// A name is another agent's text: quoted, without quote marks of its own.
+			const label = (s: any) => `"${safe(s.name).replace(/"/g, "").replace(/\s+/g, " ").trim()}" (${s.live || s.connected ? s.activity || "unknown" : "offline"})`;			const parts: string[] = [];
 			const me: any = byId.get(id);
 			const lead: any = me && leadOf(me);
 			if (lead) parts.push(TEXT.leadNote.replace("{who}", label(lead)));
@@ -805,7 +805,7 @@ export default function agentMesh(pi) {
 				if (reports.length > 8) names.push(`+${reports.length - 8} more`);
 				parts.push(TEXT.reportsNote.replace("{list}", names.join(", ")));
 			}
-			return parts.join(" ");
+			return parts.length ? parts.join(" ") + " " + TEXT.labelNote : "";
 		} catch {
 			return "";
 		} finally {

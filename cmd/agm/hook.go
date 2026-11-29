@@ -184,20 +184,19 @@ func hierarchyNote(c *client, id string) string {
 	if c.call(broker.Request{Op: "list"}, &list) != nil {
 		return ""
 	}
+	byID := indexByID(list)
+	// A name is another agent's text: quoted, without quote marks of its own.
 	label := func(s broker.SessionInfo) string {
-		state := "offline"
-		if s.Live {
-			state = cmp(s.Activity, "unknown")
-		}
-		return fmt.Sprintf("%s (%s)", strings.Join(strings.Fields(termSafe(s.Name)), " "), state)
+		name := strings.Join(strings.Fields(strings.ReplaceAll(termSafe(s.Name), `"`, "")), " ")
+		return fmt.Sprintf("%q (%s)", name, stateOf(s))
 	}
 	var parts []string
-	if me, ok := indexByID(list)[id]; ok {
-		if lead, ok := leadOf(me, indexByID(list)); ok {
+	if me, ok := byID[id]; ok {
+		if lead, ok := leadOf(me, byID); ok {
 			parts = append(parts, integrations.LeadNote(label(lead)))
 		}
 	}
-	if rs := reportsOf(id, list); len(rs) > 0 {
+	if rs := reportsOf(id, list, byID); len(rs) > 0 {
 		var names []string
 		for i, s := range rs {
 			if i == hierarchyNames {
@@ -211,7 +210,7 @@ func hierarchyNote(c *client, id string) string {
 	if len(parts) == 0 {
 		return ""
 	}
-	return "[agent-mesh] " + strings.Join(parts, " ") + "\n"
+	return "[agent-mesh] " + strings.Join(parts, " ") + " " + integrations.LabelNote() + "\n"
 }
 
 // presenceOnly lists the events we install only to learn state: their output cannot

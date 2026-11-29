@@ -9,6 +9,7 @@ import (
 	"testing"
 
 	"github.com/alpertarhan/agent-mesh/internal/broker"
+	"github.com/alpertarhan/agent-mesh/internal/integrations"
 )
 
 func TestWhoamiReportsLine(t *testing.T) {
@@ -42,9 +43,10 @@ func TestHookHierarchyNote(t *testing.T) {
 		return buf.String()
 	}
 	// Hook-registered sessions get generated names, so the notes are matched by shape.
+	// The names are quoted, and inside the JSON output a quote is written \".
 	const lead, report = "You report to ", "Agents that report to you: "
-	leadRe := regexp.MustCompile(`You report to \S+ \(\w+\)\. Give it progress and blockers\.`)
-	reportRe := regexp.MustCompile(`Agents that report to you: \S+ \(\w+\)\\n`)
+	leadRe := regexp.MustCompile(`You report to \\"[^\\"]+\\" \(\w+\)\. Give it progress and blockers\.`)
+	reportRe := regexp.MustCompile(`Agents that report to you: \\"[^\\"]+\\" \(\w+\)`)
 	run("hn-lead", "SessionStart")
 	if out := run("hn-worker", "SessionStart"); strings.Contains(out, lead) || strings.Contains(out, report) {
 		t.Fatalf("intro with no hierarchy: %q", out)
@@ -59,7 +61,7 @@ func TestHookHierarchyNote(t *testing.T) {
 		t.Fatalf("lead intro: %q", out)
 	}
 	// Told again on every prompt, but never on events that only record presence or can block.
-	if out := run("hn-worker", "UserPromptSubmit"); !leadRe.MatchString(out) {
+	if out := run("hn-worker", "UserPromptSubmit"); !leadRe.MatchString(out) || !strings.Contains(out, integrations.LabelNote()) {
 		t.Fatalf("prompt context: %q", out)
 	}
 	for _, event := range []string{"Stop", "PostToolUse"} {

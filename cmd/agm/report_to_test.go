@@ -104,6 +104,8 @@ func TestListTreeParentFallbackAndCycle(t *testing.T) {
 	mk := func(id, name, parent, reports string, live bool) broker.SessionInfo {
 		return broker.SessionInfo{ID: id, Name: name, Harness: "pi", Parent: parent, ReportsTo: reports, Live: live, Activity: "busy"}
 	}
+	connected := mk("d", "d", "a", "", false)
+	connected.Connected, connected.Activity = true, ""
 	var sb strings.Builder
 	printTree(&sb, &sb, []broker.SessionInfo{
 		mk("a", "a", "", "", true),
@@ -111,8 +113,9 @@ func TestListTreeParentFallbackAndCycle(t *testing.T) {
 		mk("c", "c", "a", "gone", false), // unknown reports_to: falls back to the parent
 		mk("x", "x", "y", "", true),      // x and y spawned each other
 		mk("y", "y", "x", "", true),
+		connected, // connected without a process: what it is doing, as in `agm list`
 	})
-	want := "a  busy  pi\n├─ b  busy  pi\n└─ c  offline  pi\nx  busy  pi\n└─ y  busy  pi\n"
+	want := "a  busy  pi\n├─ b  busy  pi\n├─ c  offline  pi\n└─ d  unknown  pi\nx  busy  pi\n└─ y  busy  pi\n"
 	if sb.String() != want {
 		t.Fatalf("tree:\n%s\nwant:\n%s", sb.String(), want)
 	}

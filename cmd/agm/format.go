@@ -296,10 +296,11 @@ func printWhoami(w io.Writer, who whoami, list []broker.SessionInfo) {
 		return
 	}
 	printSessionFields(w, *who.Session)
-	if lead, ok := leadOf(*who.Session, indexByID(list)); ok {
+	byID := indexByID(list)
+	if lead, ok := leadOf(*who.Session, byID); ok {
 		fmt.Fprintf(w, "reports to %s (%s)\n", peer(lead.Name), peer(lead.ID))
 	}
-	if rs := reportsOf(who.ID, list); len(rs) > 0 {
+	if rs := reportsOf(who.ID, list, byID); len(rs) > 0 {
 		names := make([]string, len(rs))
 		for i, s := range rs {
 			names[i] = peer(s.Name)
@@ -309,8 +310,7 @@ func printWhoami(w io.Writer, who whoami, list []broker.SessionInfo) {
 }
 
 // reportsOf lists the sessions whose lead is id, ordered by name then id.
-func reportsOf(id string, list []broker.SessionInfo) []broker.SessionInfo {
-	byID := indexByID(list)
+func reportsOf(id string, list []broker.SessionInfo, byID map[string]broker.SessionInfo) []broker.SessionInfo {
 	var out []broker.SessionInfo
 	for _, s := range list {
 		if l, ok := leadOf(s, byID); ok && l.ID == id {
@@ -322,6 +322,15 @@ func reportsOf(id string, list []broker.SessionInfo) []broker.SessionInfo {
 		return a < b || a == b && out[i].ID < out[j].ID
 	})
 	return out
+}
+
+// stateOf is one word for the list's link and activity columns: offline when nothing is
+// attached to the session, else what it is doing.
+func stateOf(s broker.SessionInfo) string {
+	if !s.Live && !s.Connected {
+		return "offline"
+	}
+	return cmp(s.Activity, "unknown")
 }
 
 func indexByID(list []broker.SessionInfo) map[string]broker.SessionInfo {
@@ -369,11 +378,7 @@ func printTree(w, errOut io.Writer, list []broker.SessionInfo) {
 	var walk func(s broker.SessionInfo, prefix string)
 	walk = func(s broker.SessionInfo, prefix string) {
 		seen[s.ID] = true
-		state := "offline"
-		if s.Live {
-			state = cmp(s.Activity, "unknown")
-		}
-		fmt.Fprintf(w, "%s  %s  %s\n", peer(s.Name), peer(state), peer(cmp(s.Harness, "-")))
+		fmt.Fprintf(w, "%s  %s  %s\n", peer(s.Name), peer(stateOf(s)), peer(cmp(s.Harness, "-")))
 		var open []broker.SessionInfo
 		for _, k := range kids[s.ID] {
 			if !seen[k.ID] {
