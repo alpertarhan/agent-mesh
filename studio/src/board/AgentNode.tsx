@@ -30,6 +30,8 @@ export function AgentNode({ id, data }: NodeProps<AgentType>) {
 			data-level={level}
 			data-harness={harnessKey(s.harness)}
 			data-need={need || undefined}
+			data-lead={data.lead ? "" : undefined}
+			data-reports={data.reports ? "" : undefined}
 			data-quiet={!s.queued || undefined}
 			data-flag={data.flag || undefined}
 			data-point={data.point || undefined}
@@ -45,6 +47,17 @@ export function AgentNode({ id, data }: NodeProps<AgentType>) {
 				</span>
 			) : null}
 			<h3 title={name}>{name}</h3>
+			{data.reports ? (
+				<b className="reports" title={`${data.reports} agent${data.reports === 1 ? "" : "s"} report${data.reports === 1 ? "s" : ""} to ${name}`}>
+					<span aria-hidden="true">{data.reports > 99 ? "99+" : data.reports}</span>
+					<span className="sr-only">{`${data.reports} agent${data.reports === 1 ? "" : "s"} report${data.reports === 1 ? "s" : ""} to ${name}`}</span>
+				</b>
+			) : null}
+			{data.lead ? (
+				<p className="under" title={`under ${data.lead}`}>
+					under {data.lead}
+				</p>
+			) : null}
 			<i className="link" title={level === "mailbox" ? "Mailbox only (agm list)" : "Connected (agm list)"} />
 			<div className="screen">
 				{level === "linked" ? (
@@ -59,19 +72,16 @@ export function AgentNode({ id, data }: NodeProps<AgentType>) {
 							<i className="led" title={`${state} (agm list)`} />
 							<span>{state === "unknown" ? "" : state}</span>
 							{age}
+							{tools.length ? (
+								<span className="tool" title={`Tools in use: ${tools.join(", ")}`}>
+									· {tools[0]}
+									{tools.length > 1 ? ` +${tools.length - 1}` : ""}
+								</span>
+							) : null}
 						</p>
 						{second ? (
 							<p className="task" data-amber={second.amber || undefined} title={second.title}>
 								<span>{second.text}</span>
-							</p>
-						) : null}
-						{tools.length ? (
-							<p className="tools" title="Tools in use (agm inspect)">
-								{tools.map((t) => (
-									<span key={t}>
-										<i /> {t}
-									</span>
-								))}
 							</p>
 						) : null}
 						{used !== null ? (

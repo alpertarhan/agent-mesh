@@ -602,6 +602,47 @@ input {
 	overflow: hidden;
 	text-overflow: ellipsis;
 }
+/* A session with a lead says whom it is under; the display makes room (the task drops to one line). */
+.agent .under {
+	position: absolute;
+	left: 12px;
+	right: 28px;
+	top: 21px;
+	height: 15px;
+	font-size: 14px;
+	line-height: 15px;
+	color: #22333b; /* the engraving's ink, as the model name */
+	white-space: nowrap;
+	overflow: hidden;
+	text-overflow: ellipsis;
+}
+.agent[data-lead] .screen,
+.agent[data-lead] .queue {
+	top: 37px;
+}
+.agent[data-lead]:not([data-quiet]) .under {
+	right: 56px; /* clear of the queue count */
+}
+/* How many agents report to this one, at the end of the name line. */
+.agent .reports {
+	position: absolute;
+	right: 26px;
+	top: 3px;
+	height: 18px;
+	min-width: 18px;
+	padding: 0 4px;
+	border-radius: 9px;
+	background: #3a4b53;
+	color: #e3edf0;
+	font-size: 14px;
+	font-weight: 600;
+	line-height: 18px;
+	text-align: center;
+	font-variant-numeric: tabular-nums;
+}
+.agent[data-reports] h3 {
+	right: 58px;
+}
 /* A link lamp: lit while the session is live or connected. Neutral white, never a signal colour. */
 .agent .link {
 	position: absolute;
@@ -695,12 +736,22 @@ input {
 	font-variant-numeric: tabular-nums;
 	color: #9fb5bf;
 }
-.screen p.task,
-.screen p.tools {
-	height: 17px;
+.screen p.task {
+	height: auto;
+	align-items: flex-start;
 	font-size: 14px;
 	line-height: 17px;
 	color: #b4c7ce;
+}
+/* The declared task: two lines, one under a lead (the name line has the extra row). */
+.screen p.task span {
+	display: -webkit-box;
+	-webkit-box-orient: vertical;
+	-webkit-line-clamp: 2;
+	white-space: normal;
+}
+.agent[data-lead] .screen p.task span {
+	-webkit-line-clamp: 1;
 }
 .screen p.task[data-amber] {
 	color: var(--ask);
@@ -727,6 +778,15 @@ input {
 }
 .screen p.hero time {
 	font: 600 14px/20px var(--mono);
+	flex: none;
+}
+/* The first tool in use yields first: the state word and the age never truncate. */
+.screen p.hero > span.tool {
+	flex: 1 1 0;
+	min-width: 3ch;
+	font-size: 14px;
+	font-weight: 400;
+	color: #9fb5bf;
 }
 /* No queue, no number: the display takes the room. */
 .agent[data-quiet] .screen {
@@ -745,20 +805,6 @@ input {
 		inset 0 0 0 1.5px var(--amber),
 		inset 0 2px 5px rgba(0, 0, 0, 0.85),
 		0 1px 0 rgba(255, 255, 255, 0.5);
-}
-.tools i {
-	width: 5px;
-	height: 5px;
-	border-radius: 50%;
-	background: #f4f7f2;
-	box-shadow: 0 0 4px rgba(244, 247, 242, 0.85);
-}
-.tools span {
-	flex: none;
-}
-.tools span + span::before {
-	content: "\00b7";
-	margin-right: 6px;
 }
 .led {
 	width: 7px;
@@ -1247,6 +1293,29 @@ input {
 .facts dd {
 	font-weight: 500;
 	overflow-wrap: anywhere;
+}
+.facts dd .dim {
+	color: var(--dim);
+	font-weight: 400;
+}
+.link-btn {
+	padding: 0;
+	border: 0;
+	background: none;
+	color: inherit;
+	font: inherit;
+	text-decoration: underline;
+	text-underline-offset: 2px;
+	text-decoration-color: var(--dim);
+	cursor: pointer;
+}
+.link-btn:hover {
+	text-decoration-color: currentColor;
+}
+.link-btn:focus-visible {
+	outline: 2px solid var(--white);
+	outline-offset: 2px;
+	border-radius: 2px;
 }
 .insp-section {
 	margin-top: 20px;
@@ -1932,6 +2001,7 @@ input {
 		0 0 0 3px var(--white);
 }
 .agent[data-harness] h3,
+.agent[data-harness] .under,
 .agent[data-harness] .engraving,
 .agent[data-harness] .queue {
 	color: var(--ink);

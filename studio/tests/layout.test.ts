@@ -11,6 +11,8 @@ import {
 	glidePlan,
 	harnessPlates,
 	JACK,
+	leadOf,
+	leads,
 	NODE_H,
 	NODE_W,
 	pairKey,
@@ -207,6 +209,23 @@ test("teams: a child sits below its parent, a lonely agent in the block", () => 
 	assert.ok(p.get("a")!.y > p.get("hub")!.y);
 	assert.ok(p.get("d")!.y > p.get("a")!.y);
 	assert.ok(p.get("e")!.y > p.get("d")!.y + NODE_H);
+});
+
+test("leadOf: reports_to wins, parent is the fallback, a lead that left counts for nothing", () => {
+	const ids = new Set(["lead", "boss", "kid"]);
+	assert.equal(leadOf({ id: "kid", parent: "boss", reportsTo: "lead" }, ids), "lead");
+	assert.equal(leadOf({ id: "kid", parent: "boss", reportsTo: "gone" }, ids), "boss");
+	assert.equal(leadOf({ id: "kid", parent: "gone", reportsTo: "gone" }, ids), undefined);
+	assert.equal(leadOf({ id: "kid", reportsTo: "kid" }, ids), undefined);
+	assert.deepEqual([...leads([{ id: "a", reportsTo: "b" }, { id: "b" }, { id: "c", parent: "zz" }])], [["a", "b"]]);
+});
+
+test("teams: reports_to places a child under its lead, parent is the fallback, a lead that left leaves a root", () => {
+	const p = arrange([{ id: "l" }, { id: "p" }, { id: "r", reportsTo: "l", parent: "p" }, { id: "f", parent: "p" }], [], "teams");
+	assert.ok(p.get("r")!.y > p.get("l")!.y && p.get("f")!.y > p.get("p")!.y);
+	assert.ok(p.get("l")!.y < p.get("r")!.y && p.get("p")!.y < p.get("f")!.y);
+	const q = arrange([{ id: "x", reportsTo: "gone" }, { id: "y", reportsTo: "x" }], [], "teams");
+	assert.ok(q.get("y")!.y > q.get("x")!.y);
 });
 
 test("teams: a cycle or a missing parent does not hang", () => {

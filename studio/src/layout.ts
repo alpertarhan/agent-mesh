@@ -6,7 +6,23 @@ export type Pt = { x: number; y: number };
 export interface LayoutSession {
 	id: string;
 	parent?: string;
+	reportsTo?: string;
 	harness?: string;
+}
+/** The lead of a session: reportsTo when it names a session of the snapshot, else parent when it does, else none. */
+export function leadOf(s: Pick<LayoutSession, "id" | "parent" | "reportsTo">, ids: Set<string>): string | undefined {
+	for (const id of [s.reportsTo, s.parent]) if (id && id !== s.id && ids.has(id)) return id;
+	return undefined;
+}
+/** Session id to the id of its lead, for the sessions that have one. */
+export function leads(sessions: LayoutSession[]): Map<string, string> {
+	const ids = new Set(sessions.map((s) => s.id));
+	const out = new Map<string, string>();
+	for (const s of sessions) {
+		const l = leadOf(s, ids);
+		if (l) out.set(s.id, l);
+	}
+	return out;
 }
 export interface LayoutTraffic {
 	id: string;
@@ -94,7 +110,7 @@ export type Preset = "flow" | "teams" | "harness";
 /** Toolbar order. hint is one plain sentence for a tooltip. */
 export const PRESETS: readonly { id: Preset; label: string; hint: string }[] = [
 	{ id: "flow", label: "Flow", hint: "The busiest agent in the middle, its partners beside it, theirs further out." },
-	{ id: "teams", label: "Teams", hint: "Who started whom: parents above the agents they spawned." },
+	{ id: "teams", label: "Teams", hint: "Who leads whom: leads above the agents that report to them or that they spawned." },
 	{ id: "harness", label: "Harness", hint: "One column per harness." },
 ];
 
@@ -300,13 +316,11 @@ function flow(sessions: LayoutSession[], links: Pick<Cable, "a" | "b">[], out: M
 }
 
 function teams(sessions: LayoutSession[], links: Pick<Cable, "a" | "b">[], out: Map<string, Pt>) {
-	const ids = new Set(sessions.map((s) => s.id));
 	const kids = new Map<string, string[]>();
 	const hasParent = new Set<string>();
-	for (const s of sessions) {
-		if (!s.parent || s.parent === s.id || !ids.has(s.parent)) continue;
-		hasParent.add(s.id);
-		(kids.get(s.parent) ?? kids.set(s.parent, []).get(s.parent)!).push(s.id);
+	for (const [id, lead] of leads(sessions)) {
+		hasParent.add(id);
+		(kids.get(lead) ?? kids.set(lead, []).get(lead)!).push(id);
 	}
 	for (const l of kids.values()) l.sort(cmp);
 	type T = { id: string; kids: T[] };

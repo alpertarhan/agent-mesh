@@ -1,6 +1,6 @@
 
 
-export type AgentType = Node<{ session: Session; dim: boolean; flag: boolean; point: boolean; blip: boolean; float: boolean; about: string }, "agent">;
+export type AgentType = Node<{ session: Session; dim: boolean; flag: boolean; point: boolean; blip: boolean; float: boolean; about: string; lead: string; reports: number }, "agent">;
 /** A rack of the Harness layout and what its housings report. */
 export type RackType = Node<{ rack: Rack; busy: number; waiting: number; quiet: number; dim: boolean }, "rack" | "plate">;
 type BoardNode = AgentType | RackType;
@@ -32,6 +32,7 @@ import {
 	glideEase,
 	glidePlan,
 	harnessPlates,
+	leads,
 	pairKey,
 	pathD,
 	pendingAsks,
@@ -240,6 +241,16 @@ export function MeshBoard({ snapshot, inflow, links, flowing, selection, query, 
 		(selection?.type === "message" ? traffic.find((t) => t.id === selection.id) : undefined) ?? null;
 	const pulses = usePulses(inflow, links, flowing, replay);
 	const byId = useMemo(() => new Map(sessions?.map((s) => [s.id, s] as const)), [sessions]);
+	// The layout reads camelCase; the snapshot carries reports_to.
+	const laid = useMemo(() => sessions?.map((s) => ({ id: s.id, harness: s.harness, parent: s.parent, reportsTo: s.reports_to })), [sessions]);
+	/** Session to its lead, and lead to its direct reports (in snapshot order). */
+	const lead = useMemo(() => leads(laid ?? []), [laid]);
+	const leadKey = useMemo(() => [...lead].join("\u0000"), [lead]);
+	const team = useMemo(() => {
+		const out = new Map<string, string[]>();
+		for (const [id, l] of lead) (out.get(l) ?? out.set(l, []).get(l)!).push(id);
+		return out;
+	}, [lead]);
 	const arrivals = useArrivals(traffic);
 	const blips = useBlips(snapshot ? traffic : null);
 	const pending = useMemo(() => pendingAsks(traffic), [traffic]);
@@ -433,7 +444,7 @@ export function MeshBoard({ snapshot, inflow, links, flowing, selection, query, 
 	const wiring = [...new Set(links.flatMap((l) => [l.a, l.b]))].sort().join("\u0000");
 	// The racks stand where the layout puts them, as the room's furniture: they change with the layout, not with a drag.
 	const racks = useMemo(
-		() => (preset === "harness" && sessions ? harnessPlates(sessions, links) : []),
+		() => (preset === "harness" && sessions ? harnessPlates(laid!, links) : []),
 		// eslint-disable-next-line react-hooks/exhaustive-deps
 		[preset, ids, wiring],
 	);
@@ -447,7 +458,7 @@ export function MeshBoard({ snapshot, inflow, links, flowing, selection, query, 
 			placed.current = false;
 			return;
 		}
-		const auto = arrange(sessions, links, preset);
+		const auto = arrange(laid!, links, preset);
 		const saved = (read(positionsKey(preset)) ?? {}) as Record<string, Pt>;
 		setNodes((prev) => {
 			const kept = new Map(prev.map((n) => [n.id, n] as const));
@@ -458,7 +469,7 @@ export function MeshBoard({ snapshot, inflow, links, flowing, selection, query, 
 						type: "agent" as const,
 						position: saved[s.id] ?? auto.get(s.id) ?? { x: 0, y: 0 },
 						ariaLabel: s.name || s.id,
-						data: { session: s, dim: false, flag: false, point: false, blip: false, float: false, about: "" },
+						data: { session: s, dim: false, flag: false, point: false, blip: false, float: false, about: "", lead: "", reports: 0 },
 					},
 			);
 		});
@@ -476,12 +487,15 @@ export function MeshBoard({ snapshot, inflow, links, flowing, selection, query, 
 			);
 		glide(to);
 		// eslint-disable-next-line react-hooks/exhaustive-deps
-	}, [ids, wiring, preset]);
+	}, [ids, wiring, preset, leadKey]);
 
 	/** The agents a selection or hover throws light on. */
 	const focus = useMemo(() => {
 		const target = hover ?? selection;
-		if (target?.type === "agent") return new Set([target.id]);
+		if (target?.type === "agent") {
+			const l = lead.get(target.id);
+			return new Set([target.id, ...(l ? [l] : []), ...(team.get(target.id) ?? [])]);
+		}
 		if (target?.type === "message") {
 			const m = traffic.find((t) => t.id === target.id);
 			return m ? new Set([m.from, m.to]) : null;
@@ -491,7 +505,7 @@ export function MeshBoard({ snapshot, inflow, links, flowing, selection, query, 
 			return c ? new Set([c.a, c.b]) : null;
 		}
 		return null;
-	}, [hover, selection, traffic, links]);
+	}, [hover, selection, traffic, links, lead, team]);
 	const q = query.trim().toLowerCase();
 	const dimmed = useMemo(() => {
 		const out = new Set<string>();
@@ -639,16 +653,18 @@ export function MeshBoard({ snapshot, inflow, links, flowing, selection, query, 
 		const cabled = new Set(links.map((c) => c.key));
 		// Who spawned whom, for pairs that carry no cable yet.
 		const traces: TraceType[] = (sessions ?? []).flatMap((s): TraceType[] => {
-			// The spawn trace means something only in Teams.
-			if (preset !== "teams" || !s.parent || s.parent === s.id || cabled.has(pairKey(s.id, s.parent))) return [];
-			const g = draw(s.parent, s.id);
+			const up = lead.get(s.id);
+			if (!up || cabled.has(pairKey(s.id, up))) return [];
+			// Teams shows every trace; the other layouts only the family in focus.
+			if (preset !== "teams" && !(focus?.has(up) && focus.has(s.id))) return [];
+			const g = draw(up, s.id);
 			if (!g) return [];
 			const dim = focus
-				? focus.has(s.parent) && focus.has(s.id)
+				? focus.has(up) && focus.has(s.id)
 					? ""
 					: "dim"
 				: q || needOnly
-					? dimmed.has(s.parent) && dimmed.has(s.id)
+					? dimmed.has(up) && dimmed.has(s.id)
 						? "dim"
 						: ""
 					: "";
@@ -656,7 +672,7 @@ export function MeshBoard({ snapshot, inflow, links, flowing, selection, query, 
 				{
 					id: "trace:" + s.id,
 					type: "trace",
-					source: s.parent,
+					source: up,
 					target: s.id,
 					interactionWidth: 0,
 					focusable: false,
@@ -699,7 +715,7 @@ export function MeshBoard({ snapshot, inflow, links, flowing, selection, query, 
 			];
 		});
 		return [...traces, ...cables];
-	}, [nodes, links, focus, q, dimmed, filter, selection, hover, pulses, onSelect, traffic, pending, oldest, resting, now, gliding, moving, camera, racks, seatOf, keyOpen, byId, needOnly, lit, preset]);
+	}, [nodes, links, focus, q, dimmed, filter, selection, hover, pulses, onSelect, traffic, pending, oldest, resting, now, gliding, moving, camera, racks, seatOf, keyOpen, byId, needOnly, lit, preset, lead]);
 
 	/** What each housing's cables say, for screen readers: the cables themselves are not Tab stops. */
 	const abouts = useMemo(() => {
@@ -712,9 +728,11 @@ export function MeshBoard({ snapshot, inflow, links, flowing, selection, query, 
 				.sort((x, y) => y.n - x.n || (x.who < y.who ? -1 : 1));
 			if (mine.length)
 				out.set(s.id, `Talks to ${mine.map((m) => `${m.who} (${m.n} message${m.n === 1 ? "" : "s"})`).join(", ")}.`);
+			const up = lead.get(s.id);
+			if (up) out.set(s.id, [`Reports to ${name(up)}.`, out.get(s.id)].filter(Boolean).join(" "));
 		}
 		return out;
-	}, [sessions, links, byId]);
+	}, [sessions, links, byId, lead]);
 	const view = useMemo<BoardNode[]>(
 		() => [
 			...nodes.map((n): AgentType => {
@@ -727,7 +745,7 @@ export function MeshBoard({ snapshot, inflow, links, flowing, selection, query, 
 					ariaLabel: `${name}, ${session.harness ?? "agent"}, ${LEVEL_SAYS[levelOf(session)](session)}, ${session.queued} queued`,
 					zIndex: gliding ? 10 : 0,
 					domAttributes: about ? { "aria-describedby": descId(n.id) } : undefined,
-					data: { session, dim: dimmed.has(n.id) || (!!harness && harnessOf(session) !== harness), flag: needOnly && need.has(n.id), point: !!pointed && (pointed.from === n.id || pointed.to === n.id), blip: blips.has(n.id), float: gliding, about },
+					data: { session, dim: dimmed.has(n.id) || (!!harness && harnessOf(session) !== harness), flag: needOnly && need.has(n.id), point: !!pointed && (pointed.from === n.id || pointed.to === n.id), blip: blips.has(n.id), float: gliding, about, lead: lead.has(n.id) ? byId.get(lead.get(n.id)!)?.name || lead.get(n.id)! : "", reports: team.get(n.id)?.length ?? 0 },
 				};
 			}),
 			...racks.flatMap(
@@ -764,7 +782,7 @@ export function MeshBoard({ snapshot, inflow, links, flowing, selection, query, 
 	const arrangeAll = () => {
 		if (!sessions) return;
 		localStorage.removeItem(positionsKey(preset));
-		const auto = arrange(sessions, links, preset);
+		const auto = arrange(laid!, links, preset);
 		fit(GLIDE_MS, sessions.map((s) => ({ id: s.id, position: auto.get(s.id) ?? { x: 0, y: 0 } })));
 		glide(auto);
 	};

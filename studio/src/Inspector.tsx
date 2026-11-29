@@ -1,7 +1,7 @@
 import { useEffect, useState, type ReactNode } from "react";
 import { Arrow, IconClose } from "./icons";
 import { waited } from "./board/CableEdge";
-import { toMs, type Cable } from "./layout";
+import { leadOf, toMs, type Cable } from "./layout";
 import {
 	clock,
 	kind,
@@ -144,6 +144,15 @@ export function Inspector({ selection, snapshot, links, names, load, onPick, onC
 		const s = snapshot.sessions.find((x) => x.id === selection.id);
 		label = "Agent";
 		const context = s?.presence?.context;
+		const known = new Set(snapshot.sessions.map((x) => x.id));
+		const reports = s ? snapshot.sessions.filter((x) => x.id !== s.id && leadOf({ id: x.id, parent: x.parent, reportsTo: x.reports_to }, known) === s.id) : [];
+		// A lead still in the snapshot can be picked; one that is gone says so.
+		const who = (id: string) =>
+			known.has(id) ? (
+				<button type="button" className="link-btn" onClick={pick(id)}>{names(id)}</button>
+			) : (
+				<>{names(id)} <span className="dim">(left the mesh)</span></>
+			);
 		body = !s ? (
 			<p className="insp-empty">This agent left the mesh.</p>
 		) : (
@@ -162,7 +171,9 @@ export function Inspector({ selection, snapshot, links, names, load, onPick, onC
 					<dd>{s.queued} waiting</dd>
 					{s.role && (<><dt>Role</dt><dd>{s.role.name}{s.role.description ? ` · ${s.role.description}` : ""}</dd></>)}
 					{s.task?.summary && (<><dt>Task</dt><dd>{s.task.summary}</dd></>)}
-					{s.parent && (<><dt>Parent</dt><dd>{names(s.parent)}</dd></>)}
+					{s.reports_to && (<><dt>Reports to</dt><dd>{who(s.reports_to)}</dd></>)}
+					{s.parent && (<><dt>Spawned by</dt><dd>{who(s.parent)}</dd></>)}
+					{reports.length ? (<><dt>Reports</dt><dd>{reports.map((r, i) => (<span key={r.id}>{i ? ", " : ""}{who(r.id)} <span className="dim">({stateOf(r)})</span></span>))}</dd></>) : null}
 					{s.presence?.model && (<><dt>Model</dt><dd>{s.presence.model}</dd></>)}
 					{context?.window ? (<><dt>Context</dt><dd>{Math.round((context.tokens / context.window) * 100)}% of {context.window.toLocaleString()}</dd></>) : null}
 				</dl>

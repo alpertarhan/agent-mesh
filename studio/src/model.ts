@@ -4,6 +4,8 @@ export type Session = {
 	name?: string;
 	harness?: string;
 	parent?: string;
+	/** Self-declared lead (agm report-to): a display label that routes no mail. */
+	reports_to?: string;
 	depth?: number;
 	live: boolean;
 	connected?: boolean;
