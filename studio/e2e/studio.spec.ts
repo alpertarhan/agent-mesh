@@ -114,12 +114,19 @@ test("watch a live mesh, read a thread in full and exit only Studio", async ({ p
 		await page.getByRole("button", { name: /Show every message/ }).click();
 		await expect(page.locator(".row")).toHaveCount(3);
 		await page.getByRole("button", { name: "Close details" }).click();
-		// Enter on a focused housing opens its tray; Escape closes it.
-		await page.locator(".react-flow__node-agent").first().focus();
+		// Enter on a focused housing opens its tray; Escape closes it. While the lead is selected,
+		// its family stays bright and its pairs without a cable get a trace.
+		await page
+			.locator(".react-flow__node-agent")
+			.filter({ has: page.getByRole("heading", { name: "Release lead", exact: true }) })
+			.focus();
 		await page.keyboard.press("Enter");
 		await expect(inspector).toBeVisible();
+		await expect(page.locator("path.trace")).toHaveCount(2);
+		await expect(page.locator(".agent[data-dim]")).toHaveCount(4);
 		await page.keyboard.press("Escape");
 		await expect(inspector).toBeHidden();
+		await expect(page.locator("path.trace")).toHaveCount(0);
 		// A message accepted while the page is open reaches the feed without a reload.
 		await lead("send", { to: "docs", text: "live one" });
 		await expect(page.locator(".row")).toHaveCount(4);
