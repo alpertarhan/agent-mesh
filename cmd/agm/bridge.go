@@ -631,7 +631,7 @@ func (p *bproxy) nudge() {
 func (b *Bridge) proxyID(p *bproxy) string { return b.pfx[p.home] + p.realID }
 
 // proxyInfo builds the session info for the proxy row: real harness and cwd,
-// prefixed name, no pid, pane, parent or depth, and a capped cwd (the far
+// prefixed name, no pid, pane, parent, depth or reports_to, and a capped cwd (the far
 // list's cwd is peer data; without a cap 64 sessions could park ~1 MiB each
 // in the near daemon's state). p.info is snapshotted under p.mu: the relay
 // worker reaches this through ackOn's re-hello fallback while the tick

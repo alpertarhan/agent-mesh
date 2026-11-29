@@ -1,7 +1,7 @@
 // @ts-nocheck — one file for pi and omp; node builtins plus the host's own TUI package
 // (loaded lazily, optional), no harness type imports.
 
-import { spawn } from "node:child_process";
+import { execFile, spawn } from "node:child_process";
 import { randomUUID } from "node:crypto";
 import net from "node:net";
 import os from "node:os";
@@ -783,12 +783,45 @@ export default function agentMesh(pi) {
 		flushDeferred();
 	});
 
-	pi.on("before_agent_start", (event) => {
+	// hierarchyNote: who this session reports to and who reports to it, from one list
+	// request. "" when nothing is set or the daemon is slow or away: the turn never waits long.
+	const hierarchyNote = async (id: string) => {
+		let timer: any;
+		try {
+			const req = sessionRequest({ op: "list" });
+			req.catch(() => {});
+			const list = await Promise.race([req, new Promise((r) => { timer = setTimeout(r, 1000); })]);
+			if (!Array.isArray(list)) return "";
+			const byId = new Map(list.map((s: any) => [s.id, s]));
+			const leadOf = (s: any) => [s.reports_to, s.parent].map((l) => byId.get(l)).find((l: any) => l && l.id !== s.id);
+			const label = (s: any) => `${safe(s.name).replace(/\s+/g, " ").trim()} (${s.live ? s.activity || "unknown" : "offline"})`;
+			const parts: string[] = [];
+			const me: any = byId.get(id);
+			const lead: any = me && leadOf(me);
+			if (lead) parts.push(TEXT.leadNote.replace("{who}", label(lead)));
+			const reports = list.filter((s: any) => leadOf(s)?.id === id).sort((a: any, b: any) => String(a.name).localeCompare(String(b.name)) || (a.id < b.id ? -1 : 1));
+			if (reports.length) {
+				const names = reports.slice(0, 8).map(label);
+				if (reports.length > 8) names.push(`+${reports.length - 8} more`);
+				parts.push(TEXT.reportsNote.replace("{list}", names.join(", ")));
+			}
+			return parts.join(" ");
+		} catch {
+			return "";
+		} finally {
+			clearTimeout(timer);
+		}
+	};
+
+	pi.on("before_agent_start", async (event) => {
 		if (!sessionId) return;
+		const sid = sessionId;
+		const hierarchy = await hierarchyNote(sid);
+		const same = sid === sessionId; // the hierarchy belongs to the session that started this turn
 		// Pending steers already belong to this run; do not grant them a second budget.
 		deliveryBytes = [...inflight.values()].reduce((sum, bytes) => sum + bytes, 0);
 		void syncName();
-		const note = fill(nativeMessagingActive() ? TEXT.nativeInstruction : TEXT.instruction, { cli: MESH, session: sessionId });
+		const note = fill(nativeMessagingActive() ? TEXT.nativeInstruction : TEXT.instruction, { cli: MESH, session: sessionId }) + (hierarchy && same ? "\n\n" + hierarchy : "");
 		const sp = event.systemPrompt;
 		const result: any = {};
 		if (event.systemPromptOptions?.sections) event.systemPromptOptions.sections[TYPE] = note;
@@ -872,6 +905,17 @@ export default function agentMesh(pi) {
 		const m = await request({ op: "send", to: to.id, text, expects_reply: ask, no_wait: ask || undefined });
 		notify(c, `Queued for ${to.name} (#${m.id.slice(0, 8)}). Queued is not read${how.startsWith("Ask") ? "; the reply shows up here" : ""}.`);
 	};
+
+	pi.registerCommand("lead", {
+		description: "agent-mesh: record who this session reports to (/lead <name>)",
+		handler: async (args: string, c: any) => {
+			const name = String(args ?? "").trim();
+			if (!name) return notify(c, "Usage: /lead <name> (a session name, id or unique prefix)");
+			if (!sessionId) return notify(c, "The mesh session is not ready yet.", "error");
+			execFile(MESH, ["-as", sessionId, "report-to", name], { timeout: 10_000 }, (err, stdout, stderr) =>
+				notify(c, safe(err ? String(stderr).trim() || err.message : String(stdout).trim()), err ? "error" : "info"));
+		},
+	});
 
 	pi.registerCommand("mesh", {
 		description: "agent-mesh: peers, compose, inbox, history, identity, quiet on|off, status",

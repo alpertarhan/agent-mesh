@@ -111,6 +111,7 @@ not nested):
 | `detached` | `observe` | hook report: the observation outlives the connection (expires after 2 hours or when the harness exits) and an omitted `model` keeps the previous one |
 | `task` | `task` | self-declared task; an empty object clears it |
 | `role` | `role` | self-declared role; an empty object clears it |
+| `lead` | `report_to` | the session id to report to; empty clears |
 
 ## Session binding
 
@@ -153,7 +154,7 @@ ones, so a reconnecting adapter just says `hello` again.
 ## Operations
 
 State-changing: `hello`, `send`, `ack`, `take`, `requeue`, `bye`, `shutdown`, `spawn`,
-`observe` (ephemeral), and `task`/`role`/`seen` (durable).
+`observe` (ephemeral), and `task`/`role`/`report_to`/`seen` (durable).
 The rest only read (or, for `wait`, register a watcher).
 
 ### `protocol`
@@ -223,6 +224,18 @@ Requires a bound session and `role >= 1`. Sets the caller's self-declared
 The broker persists it and rolls a failed write back. It changes no routing,
 mailbox, task, wake or skill state. New session IDs start with no role. Errors:
 `bad_request`, `not_registered`, `persistence_failed`. No response body.
+
+### `report_to`
+
+Requires a bound session. Sets the caller's `SessionInfo.reports_to` to the full id in
+`lead` (one clean line, at most 256 bytes); an empty `lead` clears it. The target must be a
+registered session other than the caller, and following `reports_to` from it must not
+lead back to the caller. Setting the current value succeeds without writing. The broker
+persists the change and rolls a failed write back. It is a display label: it changes no
+routing, mailbox, task or wake state. When a session is removed, labels that point at it
+are cleared. Errors: `bad_request` (self, or a malformed `to`), `not_registered` (the
+caller or the target), `report_cycle`, `persistence_failed`. No response body. Clients
+resolve names and prefixes with `resolve` first.
 
 ### `send`
 
@@ -491,6 +504,7 @@ identities and are never rewritten.
 | `presence` | output only | ephemeral observation including freshness and last-request metrics |
 | `task` | output only | explicitly published, persisted work summary/scope/blocker |
 | `role` | output only | explicitly published, persisted recurring responsibility (`{name, description}`) |
+| `reports_to` | output only | session id this session reports to (`report_to`); a display label, cleared when that session is removed |
 
 ### Message
 
@@ -551,6 +565,7 @@ conversation), `preview` (the first 200 code points of the text on one line) and
 | `name_taken` | a live session or pending spawn already uses that name |
 | `too_large` | the encoded message exceeds 1 MiB − 4 KiB |
 | `persistence_failed` | a send/task update could not be saved; no message was published and task changes are rolled back; retry after storage recovers |
+| `report_cycle` | `report_to` would make a session report, directly or through others, to itself |
 | `key_conflict` | the sender already used this `request_key` for a different request; inspect the original message instead of blindly using a new key |
 
 ## Limits and lifetimes clients observe
@@ -605,7 +620,7 @@ remote host. The gate speaks this same protocol with three
 restrictions; `protocol` still returns 2.
 
 - **Op subset.** `protocol`, `hello`, `list`, `resolve`, `send`, `inbox`, `ack`,
-  `take`, `history`, `show`, `track`, `seen`, `wait`, `bye`, `observe` and `task` are forwarded; `role` is not.
+  `take`, `history`, `show`, `track`, `seen`, `wait`, `bye`, `observe` and `task` are forwarded; `role` and `report_to` are not.
   Metadata mutations act only on the bound namespaced identity; scope paths are
   remote declarations, never local file reads. `shutdown`, `spawn`,
   `requeue` and unknown ops are refused. Daemon frames pass through unchanged.

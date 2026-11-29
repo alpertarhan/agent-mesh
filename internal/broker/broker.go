@@ -294,6 +294,7 @@ func (b *Broker) Bye(id string) {
 	s.presenceOwner = nil
 	if len(s.mailbox) == 0 {
 		delete(b.sessions, id)
+		b.clearLeadLocked(id)
 	} else {
 		s.info.PID = 0
 	}
@@ -329,6 +330,7 @@ func (b *Broker) Sweep() []string {
 		}
 	}
 	if len(gone) > 0 {
+		b.clearLeadLocked(gone...)
 		b.save()
 	}
 	return gone

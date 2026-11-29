@@ -240,6 +240,65 @@ func (b *Broker) SetRole(id string, value *RoleInfo) error {
 	return nil
 }
 
+// SetReportsTo records which session id reports to. Like a role it is a display
+// label: it routes no mail and grants nothing. An empty to clears it.
+func (b *Broker) SetReportsTo(id, to string) error {
+	if len(to) > 256 || CleanLine(to, 0) != to {
+		return errf(CodeBadRequest, "report_to needs one clean line of at most 256 bytes")
+	}
+	if to == id {
+		return errf(CodeBadRequest, "a session cannot report to itself")
+	}
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	s, ok := b.sessions[id]
+	if !ok {
+		return errf(CodeNotRegistered, "session %q has not said hello", id)
+	}
+	if to != "" {
+		if _, ok := b.sessions[to]; !ok {
+			return errf(CodeNotRegistered, "session %q is not registered", to)
+		}
+		// Walk up from the target; a repeat means a cycle that predates this call.
+		seen := map[string]bool{}
+		chain := []string{id, to}
+		for cur := to; cur != "" && !seen[cur]; {
+			seen[cur] = true
+			t, ok := b.sessions[cur]
+			if !ok {
+				break
+			}
+			if cur = t.info.ReportsTo; cur == id {
+				return errf(CodeReportCycle, "%s would report in a cycle: %s", id, strings.Join(append(chain, id), " -> "))
+			} else if cur != "" {
+				chain = append(chain, cur)
+			}
+		}
+	}
+	prev := s.info.ReportsTo
+	if prev == to {
+		return nil
+	}
+	s.info.ReportsTo = to
+	if err := b.store(); err != nil {
+		s.info.ReportsTo = prev
+		return err
+	}
+	return nil
+}
+
+// clearLeadLocked drops ReportsTo labels that point at removed sessions and
+// reports whether any changed. The caller holds b.mu and persists.
+func (b *Broker) clearLeadLocked(gone ...string) bool {
+	changed := false
+	for _, s := range b.sessions {
+		if s.info.ReportsTo != "" && slices.Contains(gone, s.info.ReportsTo) {
+			s.info.ReportsTo, changed = "", true
+		}
+	}
+	return changed
+}
+
 // SetTask persists self-declared metadata without messages or file reads. Linked
 // updates retain omitted request/state/scope fields; an empty task clears it.
 func (b *Broker) SetTask(id string, value *TaskInfo) error {

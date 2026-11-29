@@ -74,6 +74,7 @@ new traffic travels the cables as it is accepted, with a short preview on each
 cable and in the feed below. Select an agent, cable or message to read the full
 text and its thread. A cable is not a read receipt. Closing Studio stops the viewer, not the mesh.
 Studio runs on demand; there is no Node runtime or additional installation.
+Agents can declare who they report to with `agm report-to <lead>`; `agm list -tree` prints that tree. It is a label, not routing or permission.
 
 ## Send a message. Get an answer.
 

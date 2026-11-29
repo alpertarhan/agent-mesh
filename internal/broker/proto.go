@@ -15,15 +15,17 @@ import (
 const MaxFrame = 1 << 20
 
 type SessionInfo struct {
-	ID       string    `json:"id"`
-	Name     string    `json:"name,omitempty"`
-	Harness  string    `json:"harness,omitempty"`
-	Cwd      string    `json:"cwd,omitempty"`
-	PID      int       `json:"pid,omitempty"`
-	Pane     string    `json:"pane,omitempty"`   // herdr pane id, if the harness runs in one
-	Parent   string    `json:"parent,omitempty"` // session that spawned this one (agm spawn)
-	Depth    int       `json:"depth,omitempty"`  // spawn depth: 0 = started by the user
-	LastSeen time.Time `json:"last_seen"`
+	ID      string `json:"id"`
+	Name    string `json:"name,omitempty"`
+	Harness string `json:"harness,omitempty"`
+	Cwd     string `json:"cwd,omitempty"`
+	PID     int    `json:"pid,omitempty"`
+	Pane    string `json:"pane,omitempty"`   // herdr pane id, if the harness runs in one
+	Parent  string `json:"parent,omitempty"` // session that spawned this one (agm spawn)
+	Depth   int    `json:"depth,omitempty"`  // spawn depth: 0 = started by the user
+	// ReportsTo is the session this one reports to (agm report-to); a display label that routes no mail.
+	ReportsTo string    `json:"reports_to,omitempty"`
+	LastSeen  time.Time `json:"last_seen"`
 	// Output only (list).
 	Live      bool      `json:"live"`
 	Connected bool      `json:"connected,omitempty"`
@@ -87,12 +89,13 @@ const Protocol = 2
 
 type Request struct {
 	ID        int64        `json:"id"`
-	Op        string       `json:"op"` // protocol | hello | list | resolve | send | inbox | ack | take | history | show | wait | bye | shutdown | spawn | requeue | observe | task | role | studio_traffic | studio_watch | studio_show
+	Op        string       `json:"op"` // protocol | hello | list | resolve | send | inbox | ack | take | history | show | wait | bye | shutdown | spawn | requeue | observe | task | role | report_to | studio_traffic | studio_watch | studio_show
 	Session   *SessionInfo `json:"session,omitempty"`
 	Subscribe bool         `json:"subscribe,omitempty"`
 	Wait      bool         `json:"wait,omitempty"`     // exclusive subscriber: replaces the previous waiter
 	Messages  []*Message   `json:"messages,omitempty"` // requeue
 	IDs       []string     `json:"ids,omitempty"`
+	Lead      string       `json:"lead,omitempty"`     // report_to: the session this one reports to; empty clears
 	Limit     int          `json:"limit,omitempty"`    // history
 	With      string       `json:"with,omitempty"`     // history: only messages with this peer
 	Thread    string       `json:"thread,omitempty"`   // history: only the reply thread of this message
@@ -138,6 +141,7 @@ const (
 	CodeTooLarge      = "too_large"
 	CodePersistence   = "persistence_failed"
 	CodeKeyConflict   = "key_conflict"
+	CodeReportCycle   = "report_cycle"
 )
 
 func errf(code, format string, a ...any) *Error {

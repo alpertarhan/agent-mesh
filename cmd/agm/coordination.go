@@ -90,6 +90,49 @@ func roleCommand(as string, args []string) error {
 	return printlnOut("role updated")
 }
 
+func reportToCommand(as string, args []string) error {
+	const usage = "report-to [-json] <lead> | report-to -clear [-json]"
+	fs := flag.NewFlagSet("report-to", flag.ContinueOnError)
+	asJSON := jsonFlag(fs)
+	clear := fs.Bool("clear", false, "report to no one")
+	if err := parse(fs, args); err != nil {
+		return err
+	}
+	if *clear && fs.NArg() != 0 || !*clear && fs.NArg() != 1 {
+		return usageErr(usage)
+	}
+	rpcDeadline = time.Now().Add(10 * time.Second)
+	c, err := session(as, broker.SessionInfo{})
+	if err != nil {
+		return err
+	}
+	defer c.nc.Close()
+	if err := c.needProtocol("report-to"); err != nil {
+		return err
+	}
+	// The lead resolves exactly as a send recipient does: id, name or unique prefix.
+	var lead broker.SessionInfo
+	if !*clear {
+		if err := c.call(broker.Request{Op: "resolve", SendReq: broker.SendReq{To: fs.Arg(0)}}, &lead); err != nil {
+			return err
+		}
+	}
+	if err := c.call(broker.Request{Op: "report_to", Lead: lead.ID}, nil); err != nil {
+		return err
+	}
+	var self broker.SessionInfo
+	if err := c.call(broker.Request{Op: "resolve", SendReq: broker.SendReq{To: c.id}}, &self); err != nil {
+		return err
+	}
+	if *asJSON {
+		return encodeOut(map[string]any{"session": c.id, "reports_to": lead.ID, "cleared": *clear})
+	}
+	if *clear {
+		return printlnOut(peer(self.Name) + " reports to no one")
+	}
+	return printlnOut(peer(self.Name) + " reports to " + peer(lead.Name))
+}
+
 func taskCommand(as string, args []string) error {
 	if len(args) == 0 || (args[0] != "set" && args[0] != "clear") {
 		return usageErr("task set [-json] [-request MSG] [-state STATE] [-scope PATH]... [-waiting-for TEXT] <summary...> | task clear [-json]")

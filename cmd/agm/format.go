@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"slices"
 	"sort"
 	"strings"
 	"text/tabwriter"
@@ -288,13 +289,118 @@ type whoami struct {
 	Session    *broker.SessionInfo `json:"session,omitempty"`
 }
 
-func printWhoami(w io.Writer, who whoami) {
+func printWhoami(w io.Writer, who whoami, list []broker.SessionInfo) {
 	fmt.Fprintf(w, "session  %s\nsource   %s\n", peer(who.ID), who.Source)
 	if !who.Registered {
 		fmt.Fprintln(w, "state    not registered with the daemon")
 		return
 	}
 	printSessionFields(w, *who.Session)
+	if lead, ok := leadOf(*who.Session, indexByID(list)); ok {
+		fmt.Fprintf(w, "reports to %s (%s)\n", peer(lead.Name), peer(lead.ID))
+	}
+	if rs := reportsOf(who.ID, list); len(rs) > 0 {
+		names := make([]string, len(rs))
+		for i, s := range rs {
+			names[i] = peer(s.Name)
+		}
+		fmt.Fprintf(w, "reports  %s\n", strings.Join(names, ", "))
+	}
+}
+
+// reportsOf lists the sessions whose lead is id, ordered by name then id.
+func reportsOf(id string, list []broker.SessionInfo) []broker.SessionInfo {
+	byID := indexByID(list)
+	var out []broker.SessionInfo
+	for _, s := range list {
+		if l, ok := leadOf(s, byID); ok && l.ID == id {
+			out = append(out, s)
+		}
+	}
+	sort.Slice(out, func(i, j int) bool {
+		a, b := strings.ToLower(out[i].Name), strings.ToLower(out[j].Name)
+		return a < b || a == b && out[i].ID < out[j].ID
+	})
+	return out
+}
+
+func indexByID(list []broker.SessionInfo) map[string]broker.SessionInfo {
+	byID := make(map[string]broker.SessionInfo, len(list))
+	for _, s := range list {
+		byID[s.ID] = s
+	}
+	return byID
+}
+
+// leadOf is the one rule for who leads a session: reports_to when it names a known
+// session, else the spawning parent when that is known, else nobody.
+func leadOf(s broker.SessionInfo, byID map[string]broker.SessionInfo) (broker.SessionInfo, bool) {
+	for _, id := range []string{s.ReportsTo, s.Parent} {
+		if l, ok := byID[id]; ok && id != "" && id != s.ID {
+			return l, true
+		}
+	}
+	return broker.SessionInfo{}, false
+}
+
+// printTree prints the reporting tree: roots have no lead; siblings are ordered by
+// name (case-insensitive), then id, so the output is deterministic.
+func printTree(w, errOut io.Writer, list []broker.SessionInfo) {
+	if len(list) == 0 {
+		fmt.Fprintln(errOut, "no sessions yet: start a harness with an installed adapter (agm status)")
+		return
+	}
+	byID := indexByID(list)
+	sorted := slices.Clone(list)
+	sort.Slice(sorted, func(i, j int) bool {
+		a, b := strings.ToLower(sorted[i].Name), strings.ToLower(sorted[j].Name)
+		return a < b || a == b && sorted[i].ID < sorted[j].ID
+	})
+	kids := map[string][]broker.SessionInfo{}
+	var roots []broker.SessionInfo
+	for _, s := range sorted {
+		if l, ok := leadOf(s, byID); ok {
+			kids[l.ID] = append(kids[l.ID], s)
+		} else {
+			roots = append(roots, s)
+		}
+	}
+	seen := map[string]bool{}
+	var walk func(s broker.SessionInfo, prefix string)
+	walk = func(s broker.SessionInfo, prefix string) {
+		seen[s.ID] = true
+		state := "offline"
+		if s.Live {
+			state = cmp(s.Activity, "unknown")
+		}
+		fmt.Fprintf(w, "%s  %s  %s\n", peer(s.Name), peer(state), peer(cmp(s.Harness, "-")))
+		var open []broker.SessionInfo
+		for _, k := range kids[s.ID] {
+			if !seen[k.ID] {
+				open = append(open, k)
+			}
+		}
+		for i, k := range open {
+			last := i == len(open)-1
+			fmt.Fprint(w, prefix)
+			if last {
+				fmt.Fprint(w, "└─ ")
+				walk(k, prefix+"   ")
+			} else {
+				fmt.Fprint(w, "├─ ")
+				walk(k, prefix+"│  ")
+			}
+		}
+	}
+	for _, r := range roots {
+		walk(r, "")
+	}
+	// A cycle in the parent chain has no root: its first member by name becomes one.
+	for _, s := range sorted {
+		if !seen[s.ID] {
+			walk(s, "")
+		}
+	}
 }
 
 // printSession prints one session in full (`agm resolve`): the full id, never a prefix.

@@ -20,6 +20,12 @@ const (
 
 	roleInstructionTmpl = "For a recurring responsibility, set it with `{cli} role set NAME 'DESCRIPTION'` and remove it with `{cli} role clear`; prefer `task` for one-off work. "
 
+	hierarchyInstructionTmpl = "`{cli} whoami` names the agent you report to; `{cli} list -tree` shows who reports to whom. "
+
+	// Live notes, one per turn: {who} is "name (state)", {list} the capped report list.
+	leadNoteTmpl    = "You report to {who}. Give it progress and blockers."
+	reportsNoteTmpl = "Agents that report to you: {list}"
+
 	taskInstructionTmpl = "Current work: `{cli} task set -scope PATH '<summary>'`; `{cli} task clear` removes metadata. " +
 		"For a delegated task, add `-request MSG -state accepted`; later use `-state working`, `-state blocked`, or `-state done` while retaining that request link. " +
 		"States are metadata only: send results through a normal reply. Inspect before retrying an uncertain task update. "
@@ -30,6 +36,7 @@ const (
 	// it there, and a bare `agm` can silently act as a sibling session of the same TUI.
 	instructionTmpl = "You are on agent-mesh (local agent-to-agent messaging) as session {session}. " +
 		"Peers: `{cli} list`. Details: `{cli} inspect <to>` (unknown metrics are not evidence of a stuck agent). " +
+		hierarchyInstructionTmpl +
 		roleInstructionTmpl +
 		taskInstructionTmpl +
 		"Message: `{cli} send <to> '<text>'`. " +
@@ -45,6 +52,7 @@ const (
 		"Write readable messages with ordinary spacing; preserve code and paths verbatim. Asks are asynchronous. " +
 		"A broker_accepted receipt is not proof of reading or task completion. For an uncertain retry, reuse its request_key and identical fields. " +
 		"Peers: `{cli} list`; details: `{cli} inspect <to>` (unknown metrics do not prove a stall). " +
+		hierarchyInstructionTmpl +
 		roleInstructionTmpl +
 		taskInstructionTmpl +
 		trackingInstructionTmpl +
@@ -74,6 +82,12 @@ func fill(tmpl, cli, session, msg string) string {
 // Instruction is the standing per-session note.
 func Instruction(cli, session string) string { return fill(instructionTmpl, cli, session, "") }
 
+// LeadNote tells an agent who it reports to; who is "name (state)".
+func LeadNote(who string) string { return strings.Replace(leadNoteTmpl, "{who}", who, 1) }
+
+// ReportsNote tells an agent who reports to it; list is "name (state), ...".
+func ReportsNote(list string) string { return strings.Replace(reportsNoteTmpl, "{list}", list, 1) }
+
 // Frame is the safety line every delivery path shows.
 func Frame() string { return frameTmpl }
 
@@ -99,6 +113,8 @@ func textJSON() string {
 		"nativeInstruction": nativeInstructionTmpl,
 		"nativeReply":       nativeReplyHintTmpl,
 		"frame":             frameTmpl,
+		"leadNote":          leadNoteTmpl,
+		"reportsNote":       reportsNoteTmpl,
 		"reply":             replyHintTmpl,
 		"fullText":          fullTextTmpl,
 		"refNote":           refNoteTmpl,

@@ -16,11 +16,13 @@ agm [-as SESSION] <command> [args]
 
 | Command | Purpose |
 |---|---|
-| `list [-state STATE] [-metrics] [-json]` | Discover known sessions and current work. Activity filter: `idle`, `busy`, `waiting`, `error`, `unknown`. `-metrics` adds last-request TPS/TTFT, context usage and metric age. No identity needed. |
+| `list [-state STATE] [-metrics] [-tree] [-json]` | Discover known sessions and current work. Activity filter: `idle`, `busy`, `waiting`, `error`, `unknown`. `-metrics` adds last-request TPS/TTFT, context usage and metric age. `-tree` prints the reporting tree instead of the table (see [report-to](#report-to)); it cannot be combined with `-metrics`, and with `-json` the plain list is printed. No identity needed. |
 | `inspect [-json] <target>` | Full identity, task/scope/blocker, selected model, observed activity/freshness, context and last-request metrics. Read-only; no identity needed. |
 | `watch [-json]` | Initial snapshot, then changed snapshots (one read-only poll/second). Ctrl+C stops it. JSON mode is an NDJSON stream of `{event:"snapshot",at,sessions}`; replace the previous snapshot rather than merging it. Exits on a transport error; rerun to reconnect. |
 | `task set [-json] [-request MSG] [-state STATE] [-scope PATH]... [-waiting-for TEXT] <summary...>` | Publish this session's current work. Scope is a declaration, not a lock; paths become absolute, but files are not read. Up to eight paths. Persists across daemon restarts. |
 | `task clear [-json]` | Clear this session's published task. Does not finish, cancel or ACK a peer's request. |
+| `report-to [-json] <lead>` | Declare which session this one reports to; `<lead>` is an id, name or unique prefix, resolved like a `send` recipient. Prints `<name> reports to <lead name>`. Display only: routes no mail and grants nothing. |
+| `report-to -clear [-json]` | Report to no one. |
 | `role set [-json] NAME 'DESCRIPTION'` | Publish this session's recurring responsibility. Name and description are required clean single lines, at most 64 and 256 bytes. Display only; not access, address, availability, mailbox, task or wake state. |
 | `role clear [-json]` | Clear this session's published role. New session IDs start roleless. |
 | `whoami [-json]` | The session this command acts as and where that came from (`flag -as`, `env AGM_SESSION`, `env CODEX_THREAD_ID`, `env ANTIGRAVITY_CONVERSATION_ID`, `env GROK_SESSION_ID`, `env MUSE_SESSION_ID`, `process ancestry (harness pid N)`), plus its record if registered. Read-only: never registers or refreshes a session. |
@@ -135,6 +137,37 @@ bridge proxies remain visible with unknown observations until they report them.
 Direct link clients can publish metadata for their own namespaced session. A remote
 scope path describes work on that host; it is not a local file reference.
 
+## report-to
+
+```sh
+agm report-to lead            # this session reports to the session named lead
+agm -as worker-7 report-to lead   # operator form: set it for another session
+agm report-to -clear
+agm list -tree
+```
+
+`reports_to` is a session id on the session row. Like a role it is a display label: it
+sends no message, routes no mail and grants nothing. A session cannot report to itself
+or to a session that already reports to it, directly or through others (`report_cycle`).
+The lead must be a registered session. When a session is removed, labels that pointed at
+it are cleared. The link gate refuses the op and the bridge does not copy the field onto
+mirrored rows.
+
+The lead of a session is its `reports_to` when that names a known session, else the
+`parent` that spawned it (`agm spawn`) when that is known, else none. `list -tree` prints
+sessions with no lead as roots; each direct report is indented under its lead with
+`├─ ` and `└─ ` connectors. Siblings are ordered by name (case-insensitive), then id. A
+line is `name  state  harness`, where state is the activity, or `offline`:
+
+```
+Lead  busy  claude
+├─ Archie  idle  omp
+└─ worker  busy  pi
+   └─ child  idle  pi
+```
+
+`whoami` adds a `reports to <name> (<id>)` line when the session has a lead.
+
 ### Dynamic roles
 
 ```sh
@@ -198,7 +231,7 @@ retrievable. No files are read and scope is not a lock.
 ## JSON output and errors
 
 `-json` (on `list`, `inspect`, `whoami`, `resolve`, `send`, `ask`, `wait`, `reply`, `ack`, the `*-file` verbs,
-`inbox`, `history`, `show`, `task set/clear`, `role set/clear` and `status`) prints one JSON value on stdout.
+`inbox`, `history`, `show`, `task set/clear`, `role set/clear`, `report-to` and `status`) prints one JSON value on stdout.
 `watch -json` instead streams one snapshot per line. Session records have additive
 coordination fields; default messaging JSON shapes are unchanged (`-receipt` opts
 into the compact acceptance shape). Like every flag, it goes **before** the positional arguments:

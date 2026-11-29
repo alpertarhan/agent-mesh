@@ -310,6 +310,8 @@ func dispatch(b *Broker, c *conn, self *string, req *Request) (any, error) {
 		return nil, b.SetTask(*self, req.Task)
 	case "role":
 		return nil, b.SetRole(*self, req.Role)
+	case "report_to":
+		return nil, b.SetReportsTo(*self, req.Lead)
 	case "send":
 		return b.Send(*self, req.SendReq, c)
 	case "inbox":

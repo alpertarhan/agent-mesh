@@ -34,6 +34,7 @@ type SessionView struct {
 	Name        string           `json:"name,omitempty"`
 	Harness     string           `json:"harness,omitempty"`
 	Parent      string           `json:"parent,omitempty"`
+	ReportsTo   string           `json:"reports_to,omitempty"`
 	Depth       int              `json:"depth,omitempty"`
 	Live        bool             `json:"live"`
 	Connected   bool             `json:"connected,omitempty"`
@@ -55,7 +56,7 @@ const maxActiveTools = 8
 func ViewSessions(in []broker.SessionInfo) []SessionView {
 	out := make([]SessionView, 0, len(in))
 	for _, s := range in {
-		v := SessionView{ID: s.ID, Name: s.Name, Harness: s.Harness, Parent: s.Parent, Depth: s.Depth,
+		v := SessionView{ID: s.ID, Name: s.Name, Harness: s.Harness, Parent: s.Parent, ReportsTo: s.ReportsTo, Depth: s.Depth,
 			Live: s.Live, Connected: s.Connected, Queued: s.Queued, Activity: s.Activity,
 			Presence: s.Presence, Task: s.Task, Role: s.Role}
 		if p := s.Presence; p != nil {

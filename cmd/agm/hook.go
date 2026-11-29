@@ -130,12 +130,19 @@ func hook(harness string, args []string, in io.Reader, out, errOut io.Writer) er
 	}
 	mail, msgs := take(c)
 	intro := "[agent-mesh] " + integrations.Instruction(meshCmd(), ev.SessionID) + "\n"
+	// The hierarchy is told where context can be injected each turn, never on other events
+	// (a Stop with context would block the agent).
+	var note string
+	if ev.Event == "SessionStart" || ev.Event == "UserPromptSubmit" || harness == "agy" && ev.Event == "PreInvocation" {
+		note = hierarchyNote(c, ev.SessionID)
+	}
 	if harness == "agy" {
+		intro += note
 		return requeueOnErr(c, msgs, agyOutput(out, ev.Event, intro, mail))
 	}
-	ctx := mail
+	ctx := note + mail
 	if ev.Event == "SessionStart" {
-		ctx = intro + mail
+		ctx = intro + note + mail
 	}
 	// crush has no command-level allow list: pre-approve plain mesh messaging commands.
 	allow := harness == "crush" && ev.ToolName == "bash" && isMeshMessaging(ev.ToolInput.Command)
@@ -166,6 +173,45 @@ func hook(harness string, args []string, in io.Reader, out, errOut io.Writer) er
 	enc := json.NewEncoder(out)
 	enc.SetEscapeHTML(false)
 	return requeueOnErr(c, msgs, enc.Encode(resp))
+}
+
+const hierarchyNames = 8 // reports named in the note; the rest is "+N more"
+
+// hierarchyNote is the lead and reports sentences for one session, one line, or ""
+// when nothing is set or the daemon cannot say.
+func hierarchyNote(c *client, id string) string {
+	var list []broker.SessionInfo
+	if c.call(broker.Request{Op: "list"}, &list) != nil {
+		return ""
+	}
+	label := func(s broker.SessionInfo) string {
+		state := "offline"
+		if s.Live {
+			state = cmp(s.Activity, "unknown")
+		}
+		return fmt.Sprintf("%s (%s)", strings.Join(strings.Fields(termSafe(s.Name)), " "), state)
+	}
+	var parts []string
+	if me, ok := indexByID(list)[id]; ok {
+		if lead, ok := leadOf(me, indexByID(list)); ok {
+			parts = append(parts, integrations.LeadNote(label(lead)))
+		}
+	}
+	if rs := reportsOf(id, list); len(rs) > 0 {
+		var names []string
+		for i, s := range rs {
+			if i == hierarchyNames {
+				names = append(names, fmt.Sprintf("+%d more", len(rs)-i))
+				break
+			}
+			names = append(names, label(s))
+		}
+		parts = append(parts, integrations.ReportsNote(strings.Join(names, ", ")))
+	}
+	if len(parts) == 0 {
+		return ""
+	}
+	return "[agent-mesh] " + strings.Join(parts, " ") + "\n"
 }
 
 // presenceOnly lists the events we install only to learn state: their output cannot

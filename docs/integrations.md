@@ -175,6 +175,11 @@ trust dialog. Start the harness there once yourself, accept the prompt, then spa
   identity (paste the session id or `agm -as <id>` into the editor on request; the
   paste inserts rather than replacing your draft), quiet toggle, status.
   `/mesh quiet on|off` and `/mesh status` work without a UI.
+- `/lead <name>` records who this session reports to: it runs `agm -as <session> report-to <name>`
+  and shows the CLI's line (`torro-designer reports to torro-techlead`) or its error.
+  Each turn the system note also says who the session reports to and, with at most
+  eight names (`+N more`), who reports to it, from one `list` request with a one-second
+  limit; nothing is added when nothing is set or the daemon does not answer.
 - Quiet mode (opt-in: `/mesh quiet on`, or `AGM_QUIET=1` at start; off by default,
   per pi/omp process, kept across session switches): plain messages do not start or
   steer a turn. They stay unacked in the daemon (so they survive restarts) and join the
@@ -228,6 +233,7 @@ trust dialog. Start the harness there once yourself, accept the prompt, then spa
 - Hooks register the session (the recorded PID is the nearest non-shell ancestor of the
   hook) and use an atomic `take`, so concurrent hooks never deliver the same mail twice.
   Mail taken by a hook is put back if the hook cannot write its output.
+- Agents are told their lead and their reports (`agm report-to`) at `SessionStart` and on each `UserPromptSubmit`; presence-only events carry nothing.
 - `SessionStart` injects the mesh intro and pending mail. `UserPromptSubmit` and
   `PostToolUse` inject pending mail as `additionalContext`. `Stop` with mail returns
   `decision: block` so the agent reads it instead of going idle. `SessionEnd` sends

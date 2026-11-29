@@ -26,13 +26,18 @@ const usage = `usage: agm [-as SESSION] <command> [args]
                                   -auto: exit after two idle minutes; the next
                                   client starts it again
   hello [-name N] [-harness H]    register/rename this session
-  list [-state STATE] [-metrics] [-json]   discover sessions and current work
+  list [-state STATE] [-metrics] [-tree] [-json]   discover sessions and current work
+                                  -tree: the reporting tree (lead, else spawner) instead of the table
   inspect [-json] <target>         identity, presence, task and last-request metrics
   watch [-json]                   changed snapshots every second (Ctrl+C to stop)
   task set [-request MSG] [-state STATE] [-scope PATH]... [-waiting-for TEXT] <summary...>
   task clear                      publish/clear this session's current task
   role set [-json] NAME DESCRIPTION | role clear [-json]
                                   publish/clear this session's ongoing responsibility
+  report-to [-json] <lead> | report-to -clear [-json]
+                                  declare who this session reports to (id, name or prefix);
+                                  a display label: routes no mail, grants nothing
+                                  (agm -as SESSION report-to ... sets it for another session)
   whoami [-json]                  the session this command acts as, and why
   resolve [-json] <target>        the session a message to <target> would reach
   send [-ref PATH]... <to> <text...>   fire-and-forget message (prints its id)
@@ -146,6 +151,8 @@ func run(as, cmd string, args []string) error {
 		return roleCommand(as, args)
 	case "task":
 		return taskCommand(as, args)
+	case "report-to":
+		return reportToCommand(as, args)
 
 	case "watch":
 		return watchCommand(args)
@@ -174,11 +181,15 @@ func run(as, cmd string, args []string) error {
 		asJSON := jsonFlag(fs)
 		activity := fs.String("state", "", "activity: idle, busy, waiting, error, unknown")
 		metrics := fs.Bool("metrics", false, "show last-request TPS, TTFT, context usage and metric age")
+		tree := fs.Bool("tree", false, "print the reporting tree (reports_to, else the spawning parent) instead of the table")
 		if err := parse(fs, args); err != nil {
 			return err
 		}
 		if fs.NArg() != 0 {
 			return usageErr("%s takes no arguments, got %q (flags go before arguments)", cmd, fs.Args())
+		}
+		if *tree && *metrics {
+			return usageErr("list -tree cannot be combined with -metrics")
 		}
 		if *activity != "" && !broker.ValidActivity(*activity) {
 			return usageErr("invalid -state %q: idle, busy, waiting, error, unknown", *activity)
@@ -203,6 +214,9 @@ func run(as, cmd string, args []string) error {
 		}
 		if *asJSON {
 			return encodeOut(list)
+		}
+		if *tree {
+			return writeOut(func(w io.Writer) error { printTree(w, os.Stderr, list); return nil })
 		}
 		return writeOut(func(w io.Writer) error { printList(w, os.Stderr, list, *metrics); return nil })
 
@@ -237,7 +251,7 @@ func run(as, cmd string, args []string) error {
 		if *asJSON {
 			return encodeOut(who)
 		}
-		return writeOut(func(w io.Writer) error { printWhoami(w, who); return nil })
+		return writeOut(func(w io.Writer) error { printWhoami(w, who, list); return nil })
 
 	case "resolve", "inspect":
 		asJSON := jsonFlag(fs)
