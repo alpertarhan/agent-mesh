@@ -52,9 +52,7 @@ export function Feed({ rows, total, names, selected, fresh, height, empty, pair,
 					</button>
 				)}
 				<span className="feed-note">Newest first. Select a message to read it in full. A dash means no seen mark yet.</span>
-				<a className="credit" href="https://reactflow.dev" target="_blank" rel="noreferrer">
-					React Flow
-				</a>
+
 				<button
 					type="button"
 					className="feed-toggle"

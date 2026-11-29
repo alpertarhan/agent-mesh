@@ -1,7 +1,6 @@
 import { useEffect, useState, type ReactNode } from "react";
 import { Arrow, IconClose } from "./icons";
-import { waited } from "./board/CableEdge";
-import { leadOf, toMs, type Cable } from "./layout";
+import { leadOf, toMs, waited } from "./layout";
 import {
 	clock,
 	kind,
@@ -28,7 +27,6 @@ type Row = {
 type Props = {
 	selection: Exclude<Selection, null>;
 	snapshot: Snapshot;
-	links: Cable[];
 	names: (id: string) => string;
 	load: (id: string) => Promise<Message | null>;
 	onPick: (id: string) => void;
@@ -80,7 +78,7 @@ function List({ title, rows, names, current, onPick }: { title: string; rows: Ro
 	);
 }
 
-export function Inspector({ selection, snapshot, links, names, load, onPick, onConversation, onClose }: Props) {
+export function Inspector({ selection, snapshot, names, load, onPick, onConversation, onClose }: Props) {
 	const traffic = snapshot.traffic;
 	const pick = (id: string) => () => onPick(id);
 	const [full, setFull] = useState<Message | null | undefined>(undefined);
@@ -104,11 +102,9 @@ export function Inspector({ selection, snapshot, links, names, load, onPick, onC
 	}, [id, load]);
 
 	let body: ReactNode;
-	let label = "Details";
 	if (selection.type === "message") {
 		const row = traffic.find((t) => t.id === id);
 		const m = full ?? row;
-		label = "Message";
 		const related = thread(traffic, selection.id);
 		body = !m ? (
 			<p className="insp-empty">This message is no longer retained. The daemon keeps the newest 200.</p>
@@ -142,10 +138,9 @@ export function Inspector({ selection, snapshot, links, names, load, onPick, onC
 		);
 	} else if (selection.type === "agent") {
 		const s = snapshot.sessions.find((x) => x.id === selection.id);
-		label = "Agent";
 		const context = s?.presence?.context;
 		const known = new Set(snapshot.sessions.map((x) => x.id));
-		const reports = s ? snapshot.sessions.filter((x) => x.id !== s.id && leadOf({ id: x.id, parent: x.parent, reportsTo: x.reports_to }, known) === s.id) : [];
+		const reports = s ? snapshot.sessions.filter((x) => x.id !== s.id && leadOf(x, known) === s.id) : [];
 		// A lead still in the snapshot can be picked; one that is gone says so.
 		const who = (id: string) =>
 			known.has(id) ? (
@@ -181,33 +176,11 @@ export function Inspector({ selection, snapshot, links, names, load, onPick, onC
 				<List title={`Messages involving ${s.name || s.id}`} rows={traffic.filter((t) => t.from === s.id || t.to === s.id).slice(0, 12)} names={names} onPick={onPick} />
 			</>
 		);
-	} else {
-		const c = links.find((l) => l.key === selection.key);
-		label = "Cable";
-		body = !c ? (
-			<p className="insp-empty">No message runs along this cable any more.</p>
-		) : (
-			<>
-				<h2 className="insp-pair">{names(c.a)}</h2>
-				<p className="insp-route">
-					<Arrow /> {names(c.b)}
-				</p>
-				<dl className="facts">
-					<dt>Asks</dt><dd>{c.asks}</dd>
-					<dt>Replies</dt><dd>{c.replies}</dd>
-					<dt>Sends</dt><dd>{c.sends}</dd>
-					<dt>Last</dt><dd>{clock(String(c.recent[0]?.at ?? ""))}</dd>
-				</dl>
-				<Cli lines={[`agm history -with ${c.a}`]} />
-				<List title="Messages along this cable" rows={c.recent} names={names} onPick={onPick} />
-			</>
-		);
 	}
 	const key = JSON.stringify(selection);
 	return (
 		<aside className="inspector" aria-label="Details">
 			<div className="insp-head">
-				<span className="insp-kind">{label}</span>
 				<button type="button" className="icon-btn" aria-label="Close details" onClick={() => onClose()}>
 					<IconClose />
 				</button>

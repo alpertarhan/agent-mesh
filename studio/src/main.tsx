@@ -1,38 +1,36 @@
-import { ReactFlowProvider } from "@xyflow/react";
 import { createRoot } from "react-dom/client";
-import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ComponentProps, type ReactNode } from "react";
-import { MeshBoard } from "./board/MeshBoard";
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import { Board } from "./board/Board";
+import { Key } from "./board/Key";
 import { Feed } from "./Feed";
-import { Badge } from "./board/Badges";
 import { IconPause, IconPower } from "./icons";
 import { Listbox } from "./Listbox";
 import { Inspector } from "./Inspector";
-import { cables, type Cable } from "./layout";
-import { delivery, harnessOf, kind, needsYou, unanswered, type Kind, type Selection, type Snapshot, type Traffic } from "./model";
+import { toMs, waited } from "./layout";
+import { delivery, harnessOf, kind, needsYou, secondLine, stateOf, unanswered, type Kind, type Selection, type Snapshot, type Traffic } from "./model";
 import { useStudio } from "./useStudio";
 import "./style.css";
 
 const NO_TRAFFIC: Traffic[] = [];
-const NO_LINKS: Cable[] = [];
 const KINDS = ["all", "ask", "reply", "send"] as const;
 const NEWEST = (a: Traffic, b: Traffic) => Date.parse(b.at) - Date.parse(a.at) || (a.id < b.id ? 1 : -1);
 
 function Mark() {
 	return (
-		<svg className="mark" viewBox="0 0 24 24" width="26" height="26" aria-hidden="true">
-			<path d="M6.5 6.5 10 10M17.5 6.5 14 10M6.5 17.5 10 14M17.5 17.5 14 14" fill="none" stroke="#6f8ea1" strokeWidth="1.8" strokeLinecap="round" />
-			<rect x="9" y="9" width="6" height="6" rx="1.6" fill="#d6dddf" />
-			<rect x="2.5" y="2.5" width="4.5" height="4.5" rx="1.2" fill="#d6dddf" />
-			<rect x="17" y="2.5" width="4.5" height="4.5" rx="1.2" fill="#d6dddf" />
-			<rect x="2.5" y="17" width="4.5" height="4.5" rx="1.2" fill="#d6dddf" />
-			<rect x="17" y="17" width="4.5" height="4.5" rx="1.2" fill="#d6dddf" />
-			<circle cx="8.1" cy="8.1" r="1.7" fill="#ffb020" />
-			<circle cx="15.9" cy="15.9" r="1.7" fill="#4fdcec" />
+		<svg className="mark" viewBox="0 0 24 24" width="22" height="22" aria-hidden="true">
+			<path d="M6.5 6.5 10 10M17.5 6.5 14 10M6.5 17.5 10 14M17.5 17.5 14 14" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" />
+			<rect x="9" y="9" width="6" height="6" rx="1.6" fill="currentColor" />
+			<rect x="2.5" y="2.5" width="4.5" height="4.5" rx="1.2" fill="currentColor" />
+			<rect x="17" y="2.5" width="4.5" height="4.5" rx="1.2" fill="currentColor" />
+			<rect x="2.5" y="17" width="4.5" height="4.5" rx="1.2" fill="currentColor" />
+			<rect x="17" y="17" width="4.5" height="4.5" rx="1.2" fill="currentColor" />
+			<circle cx="8.1" cy="8.1" r="1.7" fill="var(--amber)" />
+			<circle cx="15.9" cy="15.9" r="1.7" fill="var(--red)" />
 		</svg>
 	);
 }
 
-/** Rows that reached the screen since the last change stay lit for a moment. */
+/** Rows that reached the screen since the last change stay marked for a moment. */
 function useFresh(rows: string[] | undefined) {
 	const [fresh, setFresh] = useState<Set<string>>(() => new Set());
 	const known = useRef<Set<string> | null>(null);
@@ -50,12 +48,23 @@ function useFresh(rows: string[] | undefined) {
 	return fresh;
 }
 
-function Board(props: ComponentProps<typeof MeshBoard>) {
-	return (
-		<ReactFlowProvider>
-			<MeshBoard {...props} />
-		</ReactFlowProvider>
-	);
+/** What waits at the pass: an agent that waits for someone, or one with asks nobody answered. */
+function passItems(snapshot: Snapshot | null) {
+	const asks = unanswered(snapshot?.traffic ?? NO_TRAFFIC);
+	const now = Date.now();
+	return (snapshot?.sessions ?? []).flatMap((s) => {
+		const mine = asks.filter((t) => t.to === s.id);
+		const waiting = needsYou(s) ? secondLine(s) : null;
+		if (!waiting && !mine.length) return [];
+		const reason = s.presence?.waiting_for?.trim();
+		const why = waiting
+			? stateOf(s) === "waiting" && reason
+				? `is waiting for ${reason}`
+				: waiting.text
+			: `${mine.length} ask${mine.length === 1 ? "" : "s"} unanswered`;
+		const since = waiting && s.state_since ? toMs(s.state_since) : mine.length ? Math.min(...mine.map((t) => toMs(t.at))) : 0;
+		return [{ id: s.id, name: s.name || s.id, why, age: since ? waited(now - since) : "" }];
+	});
 }
 
 function App() {
@@ -66,9 +75,16 @@ function App() {
 	const [harness, setHarness] = useState("");
 	const [selection, select] = useState<Selection>(null);
 	const [tape, setTape] = useState<"collapsed" | "normal" | "tall">("normal");
-	/** the feed shows only the messages between these two agents */
+	/** the tape shows only the messages between these two agents */
 	const [pair, setPair] = useState<[string, string] | null>(null);
 	const [needOnly, setNeedOnly] = useState(false);
+	// Ages on the labels and at the pass move with the clock, five seconds at a time.
+	const [, tick] = useState(0);
+	useEffect(() => {
+		if (status !== "live" || studio.held) return;
+		const id = window.setInterval(() => tick((x) => x + 1), 5000);
+		return () => window.clearInterval(id);
+	}, [status, studio.held]);
 	useEffect(() => {
 		// A narrow screen starts with the tape folded to its header.
 		const narrow = matchMedia("(max-width: 900px)");
@@ -78,17 +94,9 @@ function App() {
 		return () => narrow.removeEventListener("change", follow);
 	}, []);
 	const waiting = error.startsWith("Open the private");
-	const inflow = useMemo(() => live?.traffic ?? null, [live]);
-	const links = useMemo(
-		() => (snapshot ? cables(snapshot.traffic, new Set(snapshot.sessions.map((s) => s.id))) : NO_LINKS),
-		[snapshot],
-	);
 	const ids = useMemo(() => snapshot?.traffic.map((t) => t.id), [snapshot]);
 	const fresh = useFresh(ids);
-	const names = useCallback(
-		(id: string) => snapshot?.sessions.find((s) => s.id === id)?.name || id,
-		[snapshot],
-	);
+	const names = useCallback((id: string) => snapshot?.sessions.find((s) => s.id === id)?.name || id, [snapshot]);
 	const harnesses = useMemo(() => {
 		const n = new Map<string, number>();
 		for (const s of snapshot?.sessions ?? []) n.set(harnessOf(s), (n.get(harnessOf(s)) ?? 0) + 1);
@@ -114,14 +122,14 @@ function App() {
 				),
 		[snapshot, filter, q, names, pair, shown, harnessById],
 	);
-		const unseen = useMemo(() => {
+	const unseen = useMemo(() => {
 		if (!live || !snapshot) return 0;
-		const shown = new Set(snapshot.traffic.map((t) => t.id));
-		return live.traffic.filter((t) => !shown.has(t.id)).length;
+		const onScreen = new Set(snapshot.traffic.map((t) => t.id));
+		return live.traffic.filter((t) => !onScreen.has(t.id)).length;
 	}, [live, snapshot]);
 	const awaiting = useMemo(() => unanswered(snapshot?.traffic ?? NO_TRAFFIC).length, [snapshot]);
 	// The agents that need someone: an unanswered ask waits at them, their task is blocked, or they report that they
-	// are waiting (for the user). A housing that is linked but reports nothing shows neither, so it counts for its asks only.
+	// are waiting (for the user). A label that is linked but reports nothing shows neither, so it counts for its asks only.
 	const need = useMemo(() => {
 		const known = new Set((snapshot?.sessions ?? []).map((s) => s.id));
 		const out = new Set<string>();
@@ -129,7 +137,8 @@ function App() {
 		for (const s of snapshot?.sessions ?? []) if (needsYou(s)) out.add(s.id);
 		return out;
 	}, [snapshot]);
-	// The feed row under the pointer or the keyboard: its message lights its cable and both housings on the board.
+	const pass = useMemo(() => passItems(snapshot), [snapshot]);
+	// The tape row under the pointer or the keyboard: it lights both labels and its own ticket.
 	const [pointedId, point] = useState<string | null>(null);
 	const pointed = useMemo(() => snapshot?.traffic.find((t) => t.id === pointedId) ?? null, [snapshot, pointedId]);
 	const needing = needOnly && need.size > 0;
@@ -138,7 +147,12 @@ function App() {
 		window.addEventListener("keydown", off);
 		return () => window.removeEventListener("keydown", off);
 	}, []);
-		// Escape returns focus to the selected feed row, else to what had it before the inspector opened.
+	// A label chosen from the search box or the pass comes into view.
+	const selectedId = selection?.type === "agent" ? selection.id : null;
+	useLayoutEffect(() => {
+		if (selectedId) document.querySelector<HTMLElement>(`.slot[data-id="${CSS.escape(selectedId)}"] .tag`)?.scrollIntoView({ block: "nearest", inline: "nearest" });
+	}, [selectedId]);
+	// Escape returns focus to the selected tape row, else to what had it before the tray opened.
 	const opener = useRef<Element | null>(null);
 	const open = !!selection;
 	useLayoutEffect(() => {
@@ -169,13 +183,13 @@ function App() {
 		: status === "live"
 			? studio.held
 				? `Frozen · ${unseen} new since`
-				: `Live · ${plural(sessions.length, "agent")} · ${plural(total, "message")}`
+				: `Live · ${plural(sessions.length, "agent")}`
 			: status === "offline"
 				? "Mesh offline"
 				: status === "reconnecting"
 					? "Reconnecting…"
 					: "Connecting…";
-		let note: ReactNode = null;
+	let note: ReactNode = null;
 	let hint = "";
 	if (waiting)
 		note = (
@@ -205,9 +219,8 @@ function App() {
 				<p>Agents appear here when they register with the daemon.</p>
 			</div>
 		);
-	else if (!snapshot.traffic_supported)
-		hint = "This daemon version has no message feed. Restart agm daemon from the current build to see traffic.";
-	else if (!links.length) hint = "Cables appear with the first message.";
+	else if (!snapshot.traffic_supported) hint = "This daemon version has no message feed. Restart agm daemon from the current build to see traffic.";
+	else if (!total) hint = "Tickets ride the rails with the first message.";
 	const empty =
 		status === "offline"
 			? "No mesh is running on this socket. Start one with: agm daemon"
@@ -218,8 +231,8 @@ function App() {
 						? "No messages yet. The first one lands here the moment the broker accepts it."
 						: "Messages need a daemon from the current build."
 					: "No message matches.";
-
 	const tools = status === "live" && sessions.length > 0;
+
 	return (
 		<div className="app" data-tape={tape}>
 			<a
@@ -232,30 +245,7 @@ function App() {
 			>
 				Skip to messages
 			</a>
-			<main className="stage">
-				<div className="board-wrap">
-					{!waiting && (
-						<Board
-							snapshot={snapshot}
-							inflow={inflow}
-							links={links}
-							flowing={status === "live" && !studio.held}
-							selection={selection}
-							query={q}
-							filter={filter}
-							harness={shown}
-							need={need}
-							needOnly={needing}
-							pointed={pointed}
-							tape={tape}
-							onSelect={select}
-						/>
-					)}
-					{note}
-					{hint && <p className="hint">{hint}</p>}
-				</div>
-			</main>
-			<header className="rail">
+			<header className="bar">
 				<span className="brand">
 					<Mark />
 					<b>agent-mesh</b>
@@ -263,13 +253,13 @@ function App() {
 				</span>
 				<input
 					type="search"
-					className="search"
+					className="c search"
 					placeholder="Find an agent or a message"
 					aria-label="Find an agent or a message"
 					value={query}
 					onChange={(e) => setQuery(e.target.value)}
 					onKeyDown={(e) => {
-						// Enter picks the best match by name: the housing is selected and the board brings it into view.
+						// Enter picks the best match by name: its label is selected and brought into view.
 						if (e.key !== "Enter" || !q) return;
 						const hit = sessions
 							.filter((s) => (s.name ?? s.id).toLowerCase().includes(q) || s.id.toLowerCase().includes(q))
@@ -290,7 +280,7 @@ function App() {
 							onClick={() => setFilter(k)}
 						>
 							{k === "all" ? "All" : k === "ask" ? "Asks" : k === "reply" ? "Replies" : "Sends"}
-							{k === "ask" && awaiting > 0 && <span className="ask-count">{awaiting}</span>}
+							{k === "ask" && awaiting > 0 && <i className="ask-count">{awaiting}</i>}
 						</button>
 					))}
 				</div>
@@ -298,19 +288,7 @@ function App() {
 					label="Filter by harness"
 					value={shown}
 					onChange={setHarness}
-					options={[
-						{ value: "", label: <span>All harnesses</span> },
-						...harnesses.map(([h, n]) => ({
-							value: h,
-							count: n,
-							label: (
-								<>
-									<Badge harness={h === "unknown" ? undefined : h} />
-									<span>{h}</span>
-								</>
-							),
-						})),
-					]}
+					options={[{ value: "", label: <span>All harnesses</span> }, ...harnesses.map(([h, n]) => ({ value: h, count: n, label: <span>{h}</span> }))]}
 				/>
 				<span className="status" data-status={status} data-held={studio.held || undefined} role="status">
 					<i />
@@ -318,7 +296,7 @@ function App() {
 				</span>
 				<button
 					type="button"
-					className="need"
+					className="c need"
 					data-n={need.size || undefined}
 					aria-pressed={needing}
 					disabled={!need.size}
@@ -326,15 +304,16 @@ function App() {
 					onClick={() => setNeedOnly((v) => !v)}
 				>
 					<i />
-					{need.size} need you
+					{need.size} need{need.size === 1 ? "s" : ""} you
 				</button>
+				<Key />
 				{tools && (
-					<button type="button" className="btn" aria-pressed={studio.held} onClick={studio.held ? studio.resume : studio.hold}>
+					<button type="button" className="c" aria-pressed={studio.held} onClick={studio.held ? studio.resume : studio.hold}>
 						<IconPause />
 						Freeze
 					</button>
 				)}
-				<button type="button" className="btn" onClick={() => void studio.close()}>
+				<button type="button" className="c" onClick={() => void studio.close()}>
 					<IconPower />
 					Close Studio
 				</button>
@@ -344,11 +323,49 @@ function App() {
 					{error}
 				</p>
 			)}
+			{!waiting && snapshot && status === "live" && (
+				<section className="pass" data-wait={pass.length > 0 || undefined} aria-label="The pass">
+					<h2>The pass</h2>
+					{pass.length ? (
+						<ul>
+							{pass.map((p) => (
+								<li key={p.id}>
+									<button type="button" onClick={() => select({ type: "agent", id: p.id })} title="Open this agent">
+										<b>{p.name}</b> {p.why}
+										{p.age ? <> · {p.age}</> : null}
+									</button>
+								</li>
+							))}
+						</ul>
+					) : (
+						<p className="clear">Nothing waits for you.</p>
+					)}
+				</section>
+			)}
+			<main className="stage">
+				{!waiting && (
+					<Board
+						sessions={sessions}
+						// Offline drops the tickets: nothing is in the air when nobody is attached.
+						live={live && status !== "offline" ? live.traffic : null}
+						rows={live?.traffic ?? []}
+						flowing={status === "live" && !studio.held}
+						selection={selection}
+						harness={shown}
+						need={need}
+						needOnly={needing}
+						pointed={pointed}
+						names={names}
+						onSelect={select}
+					/>
+				)}
+				{note}
+				{hint && <p className="hint">{hint}</p>}
+			</main>
 			{selection && (
 				<Inspector
 					selection={selection}
 					snapshot={snapshot ?? { sessions: [], traffic: [], traffic_supported: false }}
-					links={links}
 					names={names}
 					load={studio.message}
 					onPick={(id) => select({ type: "message", id })}

@@ -131,5 +131,4 @@ export function unanswered(rows: Traffic[]): Traffic[] {
 export type Selection =
 	| { type: "agent"; id: string }
 	| { type: "message"; id: string }
-	| { type: "cable"; key: string }
 	| null;

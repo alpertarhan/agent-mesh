@@ -4,9 +4,9 @@
 web
 
 ## Job
-Watch a mesh of 8-20 coding agents exchange messages, live, without asking each agent. Studio is one screen: a board of
-named agent housings joined by cables, with a message feed below and an inspector for the selection. It observes; it
-never impersonates, sends, binds, starts or wakes anything.
+Watch a mesh of 8-20 coding agents exchange messages, live, without asking each agent. Studio is one screen: agents as
+labels hung on rails, messages as tickets that ride the rail from the sender to the receiver, the retained messages as a
+tape below, and a tray for the selection. It observes; it never impersonates, sends, binds, starts or wakes anything.
 
 ## Confirmed by the user
 - The first look is the live flow: ask, reply and send as it happens on the board.
@@ -14,17 +14,19 @@ never impersonates, sends, binds, starts or wakes anything.
 - Sized for 8-20 agents.
 - Interface in English.
 - System fonts only, no external assets.
-- Visual direction: see DESIGN.md (pinned in chat, derived from `docs/assets/header.png`).
+- Visual direction: see DESIGN.md.
 - Asked after the first live look (2026-11-27): wiring that does not read as interleaved, layout presets, more life in
   messaging and smooth transitions, and a board that agrees with the agm commands.
 - Asked after the first critique (2026-11-28): an attention layer, a board that fills its width, readable cables, quieter row states, and focus returning to the row.
+- Asked on 2026-11-30: a clearer and more animated board, something more definite than the React Flow canvas (3D was one
+  idea, not a requirement), fast and light on resources. The answer is the rails and tickets of DESIGN.md.
 
 ## Behaviour that is product truth
 - **Live, not polled.** The browser holds an event stream from the Studio host; the host watches the broker. There is no
   browser polling or refresh interval.
-- **A message reaches the feed when its pulse docks.** The board animates a pulse from sender to receiver (about 1.4 s); the
-  feed row, queue counts and totals update when it arrives. The first snapshot is history and spawns no pulses.
-- **Freeze and resume.** Freeze view holds the display; Resume shows how many messages arrived meanwhile. Freezing does not stop delivery.
+- **A message reaches the tape when its ticket lands.** The board rides a ticket from the sender to the receiver (about
+  1.4s); the tape row, queue counts and totals update when it lands. The first snapshot is history and rides nothing.
+- **Freeze and resume.** Freeze holds the display, tickets included; Resume shows how many messages arrived meanwhile. Freezing does not stop delivery.
 - **Full text on demand.** Only the selected message's full text is fetched; it never includes attachment paths (attachments show as a count).
 - **Older daemon.** The board works with sessions only and shows a hint that traffic needs a daemon from the current build.
 - **Offline.** If no daemon is running Studio says so and never starts one; it returns when the mesh does.
@@ -36,4 +38,5 @@ messages), not an audit or transcript. No external fonts, telemetry or backgroun
 agents. The board can be used by keyboard and without animation (`prefers-reduced-motion`).
 
 ## Stack
-Same Go distribution, separate local process; embedded Vite/React/TypeScript frontend with React Flow for viewport and node/edge interaction.
+Same Go distribution, separate local process; embedded Vite/React/TypeScript frontend with no graph or canvas library: the
+rails and tickets are plain DOM and CSS.
