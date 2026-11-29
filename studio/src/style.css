@@ -788,6 +788,10 @@ input {
 	font-weight: 400;
 	color: #9fb5bf;
 }
+/* Without a task the tool has the second line to itself. */
+.screen p.tools {
+	color: #9fb5bf;
+}
 /* No queue, no number: the display takes the room. */
 .agent[data-quiet] .screen {
 	right: 8px;

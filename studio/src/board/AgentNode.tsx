@@ -21,6 +21,8 @@ export function AgentNode({ id, data }: NodeProps<AgentType>) {
 	const age = Number.isNaN(since) ? null : <time>{waited(since)}</time>;
 	const second = level === "observed" ? secondLine(s) : null;
 	const tools = s.active_tools ?? [];
+	const tool = tools.length ? tools[0] + (tools.length > 1 ? ` +${tools.length - 1}` : "") : "";
+	const toolsTitle = `Tools in use: ${tools.join(", ")}`;
 	// Waiting and a blocked task need someone; a housing that reports nothing cannot say so.
 	const need = needsYou(s);
 	return (
@@ -72,16 +74,21 @@ export function AgentNode({ id, data }: NodeProps<AgentType>) {
 							<i className="led" title={`${state} (agm list)`} />
 							<span>{state === "unknown" ? "" : state}</span>
 							{age}
-							{tools.length ? (
-								<span className="tool" title={`Tools in use: ${tools.join(", ")}`}>
-									· {tools[0]}
-									{tools.length > 1 ? ` +${tools.length - 1}` : ""}
+							{/* Under a task the hero is the tool's only room, and it yields first. */}
+							{second && tool ? (
+								<span className="tool" title={toolsTitle}>
+									· {tool}
 								</span>
 							) : null}
 						</p>
 						{second ? (
 							<p className="task" data-amber={second.amber || undefined} title={second.title}>
 								<span>{second.text}</span>
+							</p>
+						) : tool ? (
+							// The whole second line: a queued count cannot cut the name.
+							<p className="tools" title={toolsTitle}>
+								<span>{tool}</span>
 							</p>
 						) : null}
 						{used !== null ? (

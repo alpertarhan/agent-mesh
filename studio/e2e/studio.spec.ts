@@ -63,6 +63,8 @@ test("watch a live mesh, read a thread in full and exit only Studio", async ({ p
 		// Self-declared lead, no spawn: the mark and the count treat it like a spawned child.
 		await rest.qa("report_to", { lead: "lead" });
 		await dev("observe", { presence: { state: "busy", active_tools: ["bash", "read", "edit"] } });
+		await dev("task", { task: { summary: "fix the build" } });
+		await rest.ui("observe", { presence: { state: "busy", active_tools: ["edit", "grep"] } });
 		await lead("send", { to: "dev", text: "not for the observer" });
 		// Longer than a preview: the tail may only appear once the message is selected.
 		const ask = await dev("send", {
@@ -87,11 +89,16 @@ test("watch a live mesh, read a thread in full and exit only Studio", async ({ p
 		await expect(lead$.locator(".reports > span[aria-hidden]")).toHaveText("3");
 		await expect(lead$.locator(".reports")).toHaveAttribute("title", "3 agents report to Release lead");
 		await expect(page.locator(".agent .under")).toHaveText(Array(3).fill("under Release lead"));
-		// The first tool in use sits in the hero line after the age; the title lists all of them.
+		// Under a task the first tool in use shares the hero line after the age; without one it has
+		// the second line to itself, so a queued count cannot cut its name. The title lists all of them.
 		const compiler$ = page.locator(".agent").filter({ has: page.getByRole("heading", { name: "Compiler", exact: true }) });
 		await expect(compiler$.locator(".hero time + .tool")).toHaveText("· bash +2");
 		await expect(compiler$.locator(".hero .tool")).toHaveAttribute("title", "Tools in use: bash, read, edit");
-		await expect(page.locator(".screen p.tools")).toHaveCount(0);
+		await expect(compiler$.locator(".screen p.task")).toHaveText("fix the build");
+		const ui$ = page.locator(".agent").filter({ has: page.getByRole("heading", { name: "Studio UI", exact: true }) });
+		await expect(ui$.locator(".screen p.tools")).toHaveText("edit +1");
+		await expect(ui$.locator(".screen p.tools")).toHaveAttribute("title", "Tools in use: edit, grep");
+		await expect(ui$.locator(".hero .tool")).toHaveCount(0);
 		await expect(page.locator(".tag")).toHaveCount(2);
 		expect(await page.locator("body").innerText()).not.toContain(
 			"TAIL-MARKER",
