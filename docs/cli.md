@@ -16,7 +16,7 @@ agm [-as SESSION] <command> [args]
 
 | Command | Purpose |
 |---|---|
-| `list [-state STATE] [-metrics] [-tree] [-json]` | Discover known sessions and current work. Activity filter: `idle`, `busy`, `waiting`, `error`, `unknown`. `-metrics` adds last-request TPS/TTFT, context usage and metric age. `-tree` prints the reporting tree instead of the table (see [report-to](#report-to)); it cannot be combined with `-metrics`, and with `-json` the plain list is printed. No identity needed. |
+| `list [-state STATE] [-role NAME] [-harness H] [-metrics] [-tree] [-json]` | Discover known sessions and current work. Activity filter: `idle`, `busy`, `waiting`, `error`, `unknown`. `-role` and `-harness` keep the sessions whose role name, or harness, matches either way round in case. A filter nothing matches prints `no sessions match the filter` (`-json`: `[]`). `-metrics` adds last-request TPS/TTFT, context usage and metric age. `-tree` prints the reporting tree instead of the table (see [report-to](#report-to)); it cannot be combined with `-metrics`, and with `-json` the plain list is printed. No identity needed. |
 | `inspect [-json] <target>` | Full identity, task/scope/blocker, selected model, observed activity/freshness, context and last-request metrics. Read-only; no identity needed. |
 | `watch [-json]` | Initial snapshot, then changed snapshots (one read-only poll/second). Ctrl+C stops it. JSON mode is an NDJSON stream of `{event:"snapshot",at,sessions}`; replace the previous snapshot rather than merging it. Exits on a transport error; rerun to reconnect. |
 | `task set [-json] [-request MSG] [-state STATE] [-scope PATH]... [-waiting-for TEXT] <summary...>` | Publish this session's current work. Scope is a declaration, not a lock; paths become absolute, but files are not read. Up to eight paths. Persists across daemon restarts. |
@@ -31,6 +31,7 @@ agm [-as SESSION] <command> [args]
 | `send [-json] [-receipt] [-key TOKEN] [-ref PATH]... <to> [text...]` | Queue a message for `<to>` and print its message id (`-json`: the queued message). |
 | `ask [-json] [-no-wait] [-receipt] [-key TOKEN] [-timeout 120s] [-ref PATH]... <to> [text...]` | By default, wait for a reply and print its text (`-json`: the complete reply, references included). With `-no-wait`, return immediately with the question id (`-json`: the queued question). Without `-json`, reply attachments and interactive waiting progress go to stderr. Successful JSON mode writes nothing to stderr. |
 | `wait [-json] [-timeout 120s] -reply-to <question-id>` | The reply to a question you sent (usually with `ask -no-wait`): printed at once if it already arrived, even if an adapter already acked it, else when it arrives. Output like `ask`. Acks and removes nothing. |
+| `wait [-json] [-timeout 120s] -until idle\|busy\|waiting\|unknown\|offline\|done <target>` | Block until `<target>` shows that state, or until its linked task is `done`. Read-only: registers nothing. Prints `<name> <state>` (`-json`: the session). See [Waiting for a session](#waiting-for-a-session). |
 | `reply [-json] [-receipt] [-key TOKEN] [-ref PATH]... <msg-id> [text...]` | Answer a message. The target is the original sender. Prints the new message id (`-json`: the message). |
 | `send-file`, `ask-file`, `reply-file` `[-json] [-receipt] [-key TOKEN] [-ref PATH]... <to\|msg-id> <path\|->` | Same as `send`/`ask`/`reply`, with the text read from a file, or from stdin with `-`; `ask-file` also takes `-timeout D` and `-no-wait`. Separate verbs so harness allow lists never pre-approve file reads. |
 | `inbox [-ack] [-json]` | Show your queued messages in full. `-ack` removes the messages it just showed. |
@@ -278,6 +279,13 @@ prints:
 {"id":"alice-1","source":"flag -as","registered":false}
 ```
 
+`send` and `ask` say at once, on stderr, when nothing will wake the recipient: its harness takes in mail only
+at its next prompt or tool call (Droid, Muse, crush and agy outside herdr) or only when the agent runs
+`agm inbox` (Grok Build). The line names the session and when it reads, for example
+`note: bob (grok) takes in mail only when it runs \`agm inbox\`; nothing wakes it when idle`. It is the
+harness's documented behaviour, not a receipt. Such an `ask` may wait until its whole `-timeout`, so
+there prefer `-no-wait` and let the reply arrive as mail.
+
 `whoami` and `resolve` start the daemon if needed, like other commands, but change no session.
 
 ## Did my message arrive?
@@ -505,6 +513,22 @@ returns the reply.
 - `wait` only accepts questions you sent (`unknown_message` otherwise, or when the
   question id is too old). On timeout it fails with `timeout` and changes nothing; run it
   again. Several `wait`s for the same question all get the reply.
+
+### Waiting for a session
+
+```sh
+agm wait -until idle reviewer        # returns at once if it is idle now
+agm wait -until done reviewer        # until the task it took with `task set -request` is marked done
+agm wait -json -timeout 10m -until offline worker-7
+```
+
+`-until` takes `idle`, `busy`, `waiting`, `unknown`, `offline` or `done`, and one target, resolved like a
+`send` recipient. It looks once a second, as `watch` does, and registers nothing. It prints `<name> <state>`,
+or `<name> done · <summary>` (`-json`: the session). Ctrl+C stops it; a timeout fails with `timeout`, so run
+it again to keep waiting. A target that leaves the mesh fails with `unknown_target`.
+
+The state is what the target's harness reported, and `done` is the target's own claim. Neither proves the work
+is right or finished: read the reply. `offline` means the daemon cannot reach the session now; its mail stays queued.
 
 ## Limits
 

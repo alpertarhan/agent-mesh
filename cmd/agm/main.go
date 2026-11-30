@@ -26,7 +26,8 @@ const usage = `usage: agm [-as SESSION] <command> [args]
                                   -auto: exit after two idle minutes; the next
                                   client starts it again
   hello [-name N] [-harness H]    register/rename this session
-  list [-state STATE] [-metrics] [-tree] [-json]   discover sessions and current work
+  list [-state STATE] [-role NAME] [-harness H] [-metrics] [-tree] [-json]
+                                  discover sessions and current work
                                   -tree: the reporting tree (lead, else spawner) instead of the table
   inspect [-json] <target>         identity, presence, task and last-request metrics
   watch [-json]                   changed snapshots every second (Ctrl+C to stop)
@@ -47,6 +48,9 @@ const usage = `usage: agm [-as SESSION] <command> [args]
                                   -no-wait prints the question id instead
   wait [-timeout 120s] -reply-to <question-id>
                                   the reply to your question (now, or when it arrives)
+  wait [-timeout 120s] -until idle|busy|waiting|unknown|offline|done <target>
+                                  block until that session reports the state, or its task is done;
+                                  what its harness reported, not proof the work is finished
   reply [-ref PATH]... <msg-id> <text...>  answer a message
   send-file|ask-file|reply-file [-timeout D] [-ref PATH]... <to|msg-id> <path|->
                                   same, text read from a file or stdin (-)
@@ -183,6 +187,8 @@ func run(as, cmd string, args []string) error {
 		activity := fs.String("state", "", "activity: idle, busy, waiting, error, unknown")
 		metrics := fs.Bool("metrics", false, "show last-request TPS, TTFT, context usage and metric age")
 		tree := fs.Bool("tree", false, "print the reporting tree (reports_to, else the spawning parent) instead of the table")
+		role := fs.String("role", "", "only sessions whose role name is this (case-insensitive)")
+		byHarness := fs.String("harness", "", "only sessions of this harness (case-insensitive)")
 		if err := parse(fs, args); err != nil {
 			return err
 		}
@@ -212,6 +218,17 @@ func run(as, cmd string, args []string) error {
 		}
 		if *activity != "" {
 			list = slices.DeleteFunc(list, func(s broker.SessionInfo) bool { return cmp(s.Activity, "unknown") != *activity })
+		}
+		if *role != "" || *byHarness != "" {
+			list = slices.DeleteFunc(list, func(s broker.SessionInfo) bool {
+				return (*role != "" && (s.Role == nil || !strings.EqualFold(s.Role.Name, *role))) || (*byHarness != "" && !strings.EqualFold(s.Harness, *byHarness))
+			})
+		}
+		if len(list) == 0 && (*activity != "" || *role != "" || *byHarness != "") {
+			return writeOut(func(w io.Writer) error {
+				_, err := fmt.Fprintln(w, "no sessions match the filter")
+				return err
+			})
 		}
 		if *asJSON {
 			return encodeOut(list)
@@ -393,6 +410,9 @@ func run(as, cmd string, args []string) error {
 			}
 		}
 		var m broker.Message
+		if verb != "reply" {
+			noteMail(c, fs.Arg(0))
+		}
 		if err := c.call(broker.Request{Op: "send", SendReq: req}, &m); err != nil {
 			return err
 		}
@@ -422,10 +442,17 @@ func run(as, cmd string, args []string) error {
 
 	case "wait":
 		qid := fs.String("reply-to", "", "id of a question you sent (ask -no-wait)")
+		until := fs.String("until", "", "block until TARGET reports this state: idle, busy, waiting, unknown, offline, or done (its linked task)")
 		timeout := fs.Duration("timeout", 120*time.Second, "how long to wait")
 		asJSON := jsonFlag(fs)
 		if err := parse(fs, args); err != nil {
 			return err
+		}
+		if *until != "" {
+			if *qid != "" || fs.NArg() != 1 {
+				return usageErr("wait [-json] [-timeout 120s] -until idle|busy|waiting|unknown|offline|done <target>")
+			}
+			return waitUntil(*until, fs.Arg(0), *timeout, *asJSON)
 		}
 		if *qid == "" || fs.NArg() != 0 {
 			return usageErr("wait [-json] [-timeout 120s] -reply-to <question-id>")

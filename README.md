@@ -120,7 +120,8 @@ Its compact receipt reports broker acceptance, not reading or task completion.
 Use `agm track MESSAGE_ID` to distinguish queued mail, observed delivery, an explicit
 `agm seen MESSAGE_ID` from the recipient, and a reply. No command infers reading
 from an empty inbox. `agm inspect TARGET` shows how that harness normally receives
-mail alongside its reported work; a delivery hint is not a receipt.
+mail alongside its reported work; a delivery hint is not a receipt. After `send` or `ask`, one line on
+stderr says so when nothing will wake the recipient.
 
 For retry-safe CLI sends, opt into `-key TOKEN -receipt`. Repeat the identical request
 with the same key after an uncertain outcome; the broker retains its last 4096
@@ -131,6 +132,7 @@ accepted keyed sends across restarts. Defaults remain unchanged. See
 
 ```sh
 agm list -state busy -metrics
+agm list -role reviewer -harness claude   # who does that work, in that harness
 agm inspect -json reviewer
 agm task set -scope ./src 'Reviewing the auth changes'
 agm watch -json
@@ -166,6 +168,8 @@ agm resolve -json reviewer
 question_id=$(agm ask -no-wait reviewer 'Review the diff and report blockers.')
 # Do other work, then fetch the reply (or wait for it):
 agm wait -json -timeout 5m -reply-to "$question_id"
+# Or hold a message until a session is idle (what its harness reported, not proof it is free):
+agm wait -until idle reviewer
 agm history -json -with reviewer -thread "$question_id"
 # After processing a queued message, use its full id:
 agm ack -json MESSAGE_ID
