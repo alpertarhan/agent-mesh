@@ -70,6 +70,8 @@ function validateMessageParameters(params: any) {
 // cannot be loaded, the renderer returns undefined and the host's default rendering
 // of the same message is used.
 let tui: any;
+// The TUI is optional: a host without it renders the message itself.
+// ast-grep-ignore
 import("@earendil-works/pi-tui").then((m) => (tui = m)).catch(() => {});
 
 // clip cuts by code points (never splits a surrogate pair).
@@ -475,6 +477,8 @@ export default function agentMesh(pi) {
 						void startObserving(s, id);
 						ack([...lateAcks]);
 						lateAcks.clear();
+						// A list that does not come leaves the session where it is.
+						// ast-grep-ignore
 						sessionRequest({ op: "list" })
 							.then((list) => {
 								if (sock !== s || sessionId !== id) return;
@@ -789,8 +793,8 @@ export default function agentMesh(pi) {
 		let timer: any;
 		try {
 			const req = sessionRequest({ op: "list" });
-			req.catch(() => {});
-			const list = await Promise.race([req, new Promise((r) => { timer = setTimeout(r, 1000); })]);
+			// Lost or slow: "" below, and a rejection never goes unhandled.
+			const list = await Promise.race([req.catch(() => ""), new Promise((r) => { timer = setTimeout(r, 1000); })]);
 			if (!Array.isArray(list)) return "";
 			const byId = new Map(list.map((s: any) => [s.id, s]));
 			const leadOf = (s: any) => [s.reports_to, s.parent].map((l) => byId.get(l)).find((l: any) => l && l.id !== s.id);
