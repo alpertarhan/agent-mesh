@@ -54,8 +54,8 @@ func TestIsMeshMessaging(t *testing.T) {
 		`agm task clear`:                         true,
 		`agm task set "$(cat /secret)"`:          false,
 		`agm task clear; rm /secret`:             false,
-		`agm report-to lead`:                       false, // -of switches the acting session
-		`agm report-to -of other lead`:            false,
+		`agm report-to lead`:                     false, // -of switches the acting session
+		`agm report-to -of other lead`:           false,
 		`agm status -json`:                       false,
 		`agm ask-file bob -`:                     false,
 		`agm -as x reply-file abc r.md`:          false,
