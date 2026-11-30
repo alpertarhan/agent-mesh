@@ -36,7 +36,9 @@ The protocol version is 2 (see [Versioning](#versioning)).
   `<socket dir>/spool.json` plus the append-only journal `<socket dir>/spool.log` in
   front of it: each accepted change is appended as one small record, and at startup
   the daemon replays the records newer than the snapshot's `journal_seq` (a torn
-  last line is ignored), then compacts them into the snapshot. The journal is also
+  last line is ignored), then compacts them into the snapshot. A snapshot without
+  `journal_seq` was written by an older daemon and is newer than every record: the
+  journal behind it is discarded (one log line) instead of replayed. The journal is also
   compacted once it passes the larger of 1 MiB and twice the snapshot size, or
   10000 records. An older daemon on the same directory reads only the snapshot and
   loses what is still only in the journal. State files, restarts and the daemon's

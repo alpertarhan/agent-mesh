@@ -648,7 +648,10 @@ is specified in [protocol.md](protocol.md).
 - **Persistence.** Mailbox changes are saved synchronously on send, ack and take: each change is
   appended as a small record to `spool.log` instead of rewriting `spool.json`. Repeated
   identity binds can defer a freshness-only checkpoint for up to 30 seconds. Queued messages and unexpired
-  asks survive `agm restart`, crashes and upgrades. The journal is compacted into `spool.json`
+  asks survive `agm restart`, crashes and upgrades. If an older daemon ran on the directory in
+  between, its snapshot has no `journal_seq`: the next start of this daemon discards `spool.log`
+  (one log line says so) and continues from that snapshot, rather than replaying the stale
+  records on top of it. The journal is compacted into `spool.json`
   (which then carries the `journal_seq` it includes, and the journal is truncated) once it passes
   the larger of 1 MiB and twice the snapshot size, or 10000 records, and once at startup after a
   replay that had records. An older daemon started on the same directory reads only `spool.json`,

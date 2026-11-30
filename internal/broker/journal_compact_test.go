@@ -14,8 +14,8 @@ func journalFiles(t *testing.T, spool string) (snapBytes, logBytes int64, seq in
 	if data, err := os.ReadFile(spool); err == nil {
 		snapBytes = int64(len(data))
 		var s snapshot
-		if err := json.Unmarshal(data, &s); err == nil {
-			seq = s.JournalSeq
+		if err := json.Unmarshal(data, &s); err == nil && s.JournalSeq != nil {
+			seq = *s.JournalSeq
 		}
 	}
 	if st, err := os.Stat(filepath.Join(filepath.Dir(spool), "spool.log")); err == nil {

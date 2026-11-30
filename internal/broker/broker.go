@@ -1108,7 +1108,9 @@ func newID() string {
 // --- spool ---
 
 type snapshot struct {
-	JournalSeq int64                       `json:"journal_seq,omitempty"`
+	// A pointer, written at every compaction even when zero: a snapshot without
+	// the key comes from an older daemon that knows no journal (see load).
+	JournalSeq *int64                      `json:"journal_seq,omitempty"`
 	Evidence   map[string]DeliveryEvidence `json:"delivery_evidence,omitempty"`
 	Sessions   []SessionInfo               `json:"sessions"`
 	Mailboxes  map[string][]*Message       `json:"mailboxes"`
@@ -1183,7 +1185,8 @@ func (b *Broker) store() error {
 	if b.spool == "" {
 		return nil
 	}
-	snap := snapshot{JournalSeq: b.disk.seq, Evidence: b.evidence, Mailboxes: map[string][]*Message{}, Asks: b.asks, Seen: b.seen, SeenRing: b.seenRing, History: b.history}
+	seq := b.disk.seq
+	snap := snapshot{JournalSeq: &seq, Evidence: b.evidence, Mailboxes: map[string][]*Message{}, Asks: b.asks, Seen: b.seen, SeenRing: b.seenRing, History: b.history}
 	for _, key := range b.sendKeyRing {
 		snap.SendKeys = append(snap.SendKeys, b.sendKeys[key])
 	}
@@ -1252,8 +1255,24 @@ func (b *Broker) load() error {
 			b.addAsk(id, a)
 		}
 	}
-	applied, err := b.replayJournalLocked(snap.JournalSeq)
-	if err == nil && applied > 0 {
+	seq := int64(0)
+	discarded := false
+	if snap.JournalSeq != nil {
+		seq = *snap.JournalSeq
+	} else if data != nil {
+		// The snapshot exists but has no journal_seq: an older daemon rewrote
+		// it, so it is newer than every journal record. Discard the journal
+		// rather than replay stale records on top of it.
+		if _, err := os.Stat(b.journalPath()); err == nil {
+			if err := os.Truncate(b.journalPath(), 0); err != nil {
+				return err
+			}
+			log.Printf("mesh: discarded %s: an older daemon rewrote the snapshot without journal_seq; continuing from the snapshot", b.journalPath())
+			discarded = true
+		}
+	}
+	applied, err := b.replayJournalLocked(seq)
+	if err == nil && (applied > 0 || discarded) {
 		// Fold a replayed journal into the snapshot once, so the next start is cheap.
 		if cerr := b.compactLocked(); cerr != nil {
 			log.Printf("mesh: spool compaction at startup: %v", cerr)
