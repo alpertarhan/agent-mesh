@@ -608,6 +608,7 @@ func TestEmptyInboxAndHistoryPrintAnEmptyJSONList(t *testing.T) {
 }
 
 func TestDaemonStartErrorNamesTheLog(t *testing.T) {
+	slowTiming(t)
 	sock := filepath.Join(t.TempDir(), "m.sock")
 	t.Setenv("AGM_SOCKET", sock)
 	oldExe := executable

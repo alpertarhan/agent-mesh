@@ -608,6 +608,7 @@ func TestBridgeRestartNoDuplicate(t *testing.T) {
 // T7: transient errors retry in order; permanent errors bounce (an ask's
 // bounce is a reply); an unmapped reply_to goes out with the unlinked note.
 func TestBridgeErrors(t *testing.T) {
+	slowTiming(t)
 	// A stricter far daemon: alice's six sends fit her local budget, but the
 	// laptop/alice proxy's sends on the far side exceed its burst, rate_limit
 	// and are retried in order (the realistic case: a replay burst after a
@@ -732,6 +733,7 @@ func TestBridgeStopTearsDown(t *testing.T) {
 // M12: mailbox_full on the target is retried in place, in order, and lands
 // once the mailbox drains (the far side caps mailboxes at 2).
 func TestBridgeMailboxFullRetried(t *testing.T) {
+	slowTiming(t)
 	near := broker.DefaultLimits()
 	far := broker.DefaultLimits()
 	far.MailboxCap = 2
@@ -903,6 +905,15 @@ func waitFor(t *testing.T, d time.Duration, cond func() bool, what string) {
 	t.Fatalf("timed out: %s", what)
 }
 
+// slowTiming keeps t out of go test -short, the fast local loop: t waits on
+// real time for 2 s or more. make check runs without -short, so CI runs it.
+func slowTiming(t *testing.T) {
+	t.Helper()
+	if testing.Short() {
+		t.Skip("skipped under -short: waits 2 s or more of real time; run go test without -short to include it")
+	}
+}
+
 // A reply to a departed session's last message makes the far daemon recreate
 // the session's proxy row as an offline mailbox, after the bridge stopped
 // tracking it. The bridge byed that row itself, so when the session comes
@@ -1027,6 +1038,7 @@ func (f *dropForward) drop() {
 // got back. The bridge retries the send; the far daemon must answer the retry
 // with the message it already has instead of delivering a second copy.
 func TestBridgeTunnelDropNoDuplicate(t *testing.T) {
+	slowTiming(t)
 	dir := t.TempDir()
 	if err := os.Chmod(dir, 0o700); err != nil { // the daemon refuses a reachable socket dir
 		t.Fatal(err)

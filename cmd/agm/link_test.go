@@ -790,6 +790,7 @@ func TestLinkGateFrameBoundary(t *testing.T) {
 // the shell), linkHome returns in about timeout + WaitDelay, not the child's
 // lifetime, and not never.
 func TestLinkPreStepTimeout(t *testing.T) {
+	slowTiming(t)
 	dir := t.TempDir()
 	logPath := fakeSSH(t, dir)
 	_ = logPath
@@ -1083,6 +1084,7 @@ func TestLinkVersionLogClean(t *testing.T) {
 // and the next session carries both forwards. The fake ssh stays alive (a
 // long-lived -R), which is what the old code could never recover from.
 func TestLinkGateOnlyRecoversWhenAgmReturns(t *testing.T) {
+	slowTiming(t)
 	dir, err := os.MkdirTemp("/tmp", "agm-gr")
 	if err != nil {
 		t.Fatal(err)
@@ -1193,6 +1195,7 @@ func remotePreStepSSH(t *testing.T, dir, home string) string {
 // must not remove the socket that forward listens on, or every remote client
 // after the first poll gets ENOENT.
 func TestLinkGateOnlyPollKeepsSocket(t *testing.T) {
+	slowTiming(t)
 	dir := t.TempDir()
 	home := filepath.Join(dir, "h")
 	if err := os.MkdirAll(home, 0o755); err != nil {
