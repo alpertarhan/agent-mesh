@@ -112,7 +112,7 @@ var Targets = []Target{
 		}},
 		&listEdit{File: ".gemini/antigravity-cli/settings.json", Path: []string{"permissions", "allow"},
 			Value: func(bin string) string {
-				return "command(regex:^(agm|" + regexp.QuoteMeta(bin) + ") (list|send|ask|reply|inbox|history|show|whoami|resolve|wait|ack|inspect|watch|task)( [^];&|<>$`\\\\\\n\\r()*?{}[]*)?$)"
+				return "command(regex:^(agm|" + regexp.QuoteMeta(bin) + ") (list|send|ask|reply|inbox|history|show|whoami|resolve|wait|ack|inspect|watch|task)( ([-A-Za-z0-9_./:=,+@%^!]+|'[^']*'|\"[^\"$`\\\\]*\")( ([-A-Za-z0-9_./:=,+@%^!]+|'[^']*'|\"[^\"$`\\\\]*\")*)?)?$)"
 			},
 			Ours: func(v string) bool {
 				return strings.HasPrefix(v, "command(regex:^") && strings.Contains(v, "agm") && strings.Contains(v, "(list|send|ask|reply|inbox")
