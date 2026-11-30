@@ -190,9 +190,13 @@ func (b *Broker) Hello(info SessionInfo, sink Sink, subscribe, exclusive bool) e
 	if info.Name != "" {
 		s.info.Name = info.Name
 	}
-	if rec, ok := b.spawns[strings.ToLower(s.info.Name)]; ok && s.info.Name != "" && s.info.Parent == "" && s.info.Depth == 0 {
-		s.info.Parent, s.info.Depth = rec.Parent, rec.Depth
-		delete(b.spawns, strings.ToLower(s.info.Name))
+	if rec, ok := b.spawns[strings.ToLower(s.info.Name)]; ok {
+		if b.now().Sub(rec.At) > spawnPendingTTL {
+			delete(b.spawns, strings.ToLower(s.info.Name)) // stale: a late hello is not the reserved spawn
+		} else if s.info.Name != "" && s.info.Parent == "" && s.info.Depth == 0 {
+			s.info.Parent, s.info.Depth = rec.Parent, rec.Depth
+			delete(b.spawns, strings.ToLower(s.info.Name))
+		}
 	}
 	if s.info.Name == "" {
 		s.info.Name = genName(s.info.ID, func(n string) bool {

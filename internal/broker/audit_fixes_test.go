@@ -4,6 +4,7 @@ import (
 	"os"
 	"path/filepath"
 	"testing"
+	"time"
 )
 
 // Finding 1: a requeue whose spool write fails must not leave the mail only in
@@ -64,5 +65,28 @@ func TestClosedConnPushReportsGone(t *testing.T) {
 	}
 	if len(c.out) != 0 {
 		t.Fatalf("closed connection queued %d pushes", len(c.out))
+	}
+}
+
+// Finding 5: a spawn reservation lives for spawnPendingTTL; a hello that arrives
+// after it must register as a plain session, not as the reserved spawn.
+func TestHelloIgnoresExpiredSpawnReservation(t *testing.T) {
+	b := newBroker(t, nil)
+	now := time.Now()
+	b.now = func() time.Time { return now }
+	hello(t, b, "parent", "parent")
+	if _, _, err := b.Spawn("parent", "late-worker"); err != nil {
+		t.Fatal(err)
+	}
+	now = now.Add(spawnPendingTTL + time.Second)
+	if err := b.Hello(SessionInfo{ID: "worker", Name: "late-worker"}, nil, false, false); err != nil {
+		t.Fatal(err)
+	}
+	got, err := b.Resolve("worker")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got.Parent != "" || got.Depth != 0 {
+		t.Fatalf("expired reservation linked the session: parent=%q depth=%d", got.Parent, got.Depth)
 	}
 }
