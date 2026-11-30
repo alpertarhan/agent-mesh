@@ -573,3 +573,41 @@ func TestViewSessionsCopiesPresenceAndDropsPaths(t *testing.T) {
 		}
 	}
 }
+
+func TestLaunchLinkExpiryIsSaid(t *testing.T) {
+	var buf syncBuffer
+	s := NewServer("unused.sock", testSecret, nil)
+	s.launchTimeout = 50 * time.Millisecond
+	s.stderr = &buf
+	ln, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	done := make(chan error, 1)
+	go func() { done <- s.Serve(ln) }()
+	select {
+	case <-done:
+	case <-time.After(5 * time.Second):
+		t.Fatal("Studio did not close after the launch link expired")
+	}
+	if got := buf.String(); !strings.Contains(got, "expired") || strings.Count(got, "\n") != 1 {
+		t.Fatalf("want one stderr line about the expired link, got %q", got)
+	}
+}
+
+type syncBuffer struct {
+	mu sync.Mutex
+	b  strings.Builder
+}
+
+func (s *syncBuffer) Write(p []byte) (int, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.b.Write(p)
+}
+
+func (s *syncBuffer) String() string {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.b.String()
+}
