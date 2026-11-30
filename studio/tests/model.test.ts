@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { HEAT_MS, claim, heatOf, isQuiet, needsYou, pruneFresh, recent, secondLine, workOf, type Session, type Traffic } from "../src/model.ts";
+import { HEAT_MS, claim, heatOf, isQuiet, needsYou, pruneFresh, readStringSet, recent, secondLine, shq, workOf, type Session, type Traffic } from "../src/model.ts";
 
 const live = (over: Partial<Session>): Session => ({ id: "a", live: true, queued: 0, presence: {}, activity: "busy", ...over });
 
@@ -56,6 +56,16 @@ test("mail of the last twenty seconds counts per receiver, oldest first, and set
 		["b", [T0 - HEAT_MS + 1]],
 	]);
 	assert.deepEqual([0, 2, 5, 9].map(heatOf), [null, "glad", "buzzing", "fire"]);
+});
+
+test("shq single-quotes a shell id and escapes embedded single quotes", () => {
+	assert.equal(shq("a'b$c"), "'a'\\''b$c'");
+});
+
+test("readStringSet takes only strings from an array and drops corrupt storage state", () => {
+	assert.deepEqual(readStringSet('["a",1,null,"b"]'), new Set(["a", "b"]));
+	assert.deepEqual(readStringSet("{bad"), new Set());
+	assert.deepEqual(readStringSet("[1]"), new Set());
 });
 
 test("pruneFresh keeps only ids in the retained window", () => {

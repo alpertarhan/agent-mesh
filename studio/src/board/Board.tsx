@@ -1,7 +1,7 @@
-import { useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type KeyboardEvent } from "react";
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type KeyboardEvent } from "react";
 import { createPortal } from "react-dom";
 import { CAPTION_W, CATCH_MS, GROUP_GAP, TAG_MIN, leads, nextChange, notes as liveNotes, place, sections, shelves, trees, type Box, type Frame, type Note, type Plan, type Section, type View } from "../layout";
-import { HEAT, HEAT_MS, claim, delivery, harnessOf, heatOf, needsYou, recent, stateOf, workOf, type Heat, type Selection, type Session, type Traffic } from "../model";
+import { HEAT, HEAT_MS, claim, delivery, harnessOf, heatOf, needsYou, readStringSet, recent, stateOf, workOf, type Heat, type Selection, type Session, type Traffic } from "../model";
 import { kitOf } from "./Buddy";
 import { Figure, type Act } from "./Figure";
 import { Peek } from "./Peek";
@@ -21,7 +21,7 @@ const PLANK_MID = 59;
 const RANK: Record<string, number> = { busy: 1, idle: 2, unknown: 3, offline: 4 };
 /** Crews stay folded from one visit to the next. */
 const FOLDED = "studio.folded";
-const readSet = (key: string) => new Set(JSON.parse(localStorage.getItem(key) ?? "[]") as string[]);
+const readSet = (key: string) => readStringSet(localStorage.getItem(key));
 /** Where a plane's nose is in its own box, so a path is the plane's centre line. */
 const PLANE = [9, 6];
 /** One sender throws one plane at a time: the planes of a burst leave its hand this far apart. */
@@ -155,6 +155,8 @@ export function Board({ sessions, live, rows, flowing, selection, harness, need,
 			if (seen.current.get(t.id) === "flying" && t.state === "catching" && !dozing.has(t.to)) (bump ??= {})[t.to] = { at: Date.now(), kind: t.kind };
 			seen.current.set(t.id, t.state);
 		}
+		const keep = new Set(notes.map((t) => t.id));
+		for (const id of seen.current.keys()) if (!keep.has(id)) seen.current.delete(id);
 		if (bump) setHits((h) => ({ ...h, ...bump }));
 	}, [notes, dozing]);
 
@@ -218,7 +220,7 @@ export function Board({ sessions, live, rows, flowing, selection, harness, need,
 			out.set(slot.dataset.id!, { x: crew.offsetLeft + slot.offsetLeft, w: slot.offsetWidth, head: top + STAND - svg.height.baseVal.value, foot: top + STAND, under: top + PLATE_BOTTOM, shelf: crew.offsetTop });
 		}
 		setBoxes(out);
-	}, [shape]); // eslint-disable-line react-hooks/exhaustive-deps -- width is part of shape
+	}, [shape]);
 
 	// A figure that changes place walks there from where it stood. Its place is kept after every render; at the first
 	// layout of all the figures are where they are born, and nobody walks in.
@@ -324,6 +326,7 @@ export function Board({ sessions, live, rows, flowing, selection, harness, need,
 	// A lead carries its pennant on any shelf it stands on.
 	const chiefs = useMemo(() => new Set(lead.values()), [lead]);
 	const selectedId = selection?.type === "agent" ? selection.id : null;
+	const onSelectFigure = useCallback((id: string) => onSelect({ type: "agent", id }), [onSelect]);
 	const dim = (s: Session) =>
 		(needOnly && need.size > 0 && !need.has(s.id)) || (!!harness && harnessOf(s) !== harness) || (!!pointed && pointed.from !== s.id && pointed.to !== s.id);
 	const plans = useMemo(() => place(notes, boxes, width, asked.current, dozing), [notes, boxes, width, dozing]);
@@ -343,6 +346,8 @@ export function Board({ sessions, live, rows, flowing, selection, harness, need,
 		}
 		// The newest sixty ways are enough to remember.
 		while (asked.current.size > 60) asked.current.delete(asked.current.keys().next().value!);
+		const keep = new Set(notes.map((t) => t.id));
+		for (const id of drawn.current) if (!keep.has(id)) drawn.current.delete(id);
 		if (add.length || rallies.some((r) => now - r.at > 3000)) setRallies((old) => [...old, ...add].filter((r) => now - r.at < 3000).slice(-6));
 	}, [notes, plans, now, rallies]);
 
@@ -432,7 +437,7 @@ export function Board({ sessions, live, rows, flowing, selection, harness, need,
 											look={looks.get(s.id)}
 											onFocus={setStop}
 											onPeek={onPeek}
-											onSelect={(id) => onSelect({ type: "agent", id })}
+											onSelect={onSelectFigure}
 										/>
 									))}
 									{g.members.length > 1 || g.fold ? (

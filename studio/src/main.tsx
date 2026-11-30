@@ -7,7 +7,7 @@ import { IconClose, IconPause, IconPower, IconSearch } from "./icons";
 import { Listbox } from "./Listbox";
 import { Inspector } from "./Inspector";
 import { toMs, waited, type View } from "./layout";
-import { delivery, harnessOf, kind, needsYou, pruneFresh, secondLine, stateOf, thread, unanswered, type Kind, type Selection, type Snapshot, type Traffic } from "./model";
+import { delivery, harnessOf, kind, needsYou, pruneFresh, readStringSet, secondLine, stateOf, thread, unanswered, type Kind, type Selection, type Snapshot, type Traffic } from "./model";
 import { useStudio } from "./useStudio";
 import "./style.css";
 
@@ -35,6 +35,7 @@ function Mark() {
 function useFresh(rows: string[] | undefined) {
 	const [fresh, setFresh] = useState<Set<string>>(() => new Set());
 	const known = useRef<Set<string> | null>(null);
+	const timers = useRef<Set<number>>(new Set());
 	useEffect(() => {
 		if (!rows) return; // before the first snapshot: the first rows are history, not news
 		if (!known.current) known.current = new Set(rows);
@@ -44,9 +45,11 @@ function useFresh(rows: string[] | undefined) {
 			if (!add.length) return;
 			for (const id of add) known.current!.add(id);
 			setFresh((s) => new Set([...s, ...add]));
-			setTimeout(() => setFresh((s) => new Set([...s].filter((id) => !add.includes(id)))), 3000);
+			const id = window.setTimeout(() => { timers.current.delete(id); setFresh((s) => new Set([...s].filter((row) => !add.includes(row)))); }, 3000);
+			timers.current.add(id);
 		}
 	}, [rows]);
+	useEffect(() => () => { for (const id of timers.current) window.clearTimeout(id); timers.current.clear(); }, []);
 	return fresh;
 }
 
@@ -134,7 +137,7 @@ function App() {
 	const [needOnly, setNeedOnly] = useState(false);
 	// How the shelves are arranged, and who stands pinned at the front, stay as they were left.
 	const [view, setView] = useState<View>(() => (VIEWS as View[]).find((v) => v === localStorage.getItem("studio.view")) ?? "team");
-	const [pinned, setPinned] = useState<Set<string>>(() => new Set(JSON.parse(localStorage.getItem("studio.pinned") ?? "[]") as string[]));
+	const [pinned, setPinned] = useState<Set<string>>(() => readStringSet(localStorage.getItem("studio.pinned")));
 	const pin = useCallback((id: string, on: boolean) => {
 		setPinned((old) => {
 			const next = new Set(old);
@@ -146,7 +149,7 @@ function App() {
 	}, []);
 	useEffect(() => localStorage.setItem("studio.view", view), [view]);
 	// Ages on the nameplates and at the pass move with the clock, five seconds at a time.
-	const [, tick] = useState(0);
+	const [ageTick, tick] = useState(0);
 	useEffect(() => {
 		if (status !== "live" || studio.held) return;
 		const id = window.setInterval(() => tick((x) => x + 1), 5000);
@@ -205,7 +208,7 @@ function App() {
 		return out;
 	}, [snapshot]);
 	const [away, dismissAway] = useAway(snapshot, need);
-	const pass = useMemo(() => passItems(snapshot), [snapshot]);
+	const pass = useMemo(() => passItems(snapshot), [snapshot, ageTick]);
 	// The pass is one line. The chips past its end keep their place in the DOM, out of sight, so that they can be
 	// counted again when the window changes; the rest sits behind a count until asked for.
 	const passList = useRef<HTMLUListElement>(null);

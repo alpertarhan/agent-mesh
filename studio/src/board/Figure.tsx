@@ -1,4 +1,4 @@
-import { useEffect, useLayoutEffect, useRef, useState, type CSSProperties } from "react";
+import { memo, useEffect, useLayoutEffect, useRef, useState, type CSSProperties } from "react";
 import { airOf, toMs, waited, type Note } from "../layout";
 import { harnessOf, isQuiet, levelOf, secondLine, stateOf, type Heat, type Session } from "../model";
 import { Buddy, kitOf, type Mood } from "./Buddy";
@@ -43,7 +43,7 @@ type Props = {
 };
 
 /** One agent on the shelf: a figure that shows how it is doing, and its nameplate on the shelf front. */
-export function Figure({ s, under, lead, dim, selected, pointed, tabStop, hit, act, mail = 0, heat: hot, born, look, onFocus, onSelect, onPeek }: Props) {
+export const Figure = memo(function Figure({ s, under, lead, dim, selected, pointed, tabStop, hit, act, mail = 0, heat: hot, born, look, onFocus, onSelect, onPeek }: Props) {
 	const stand = useRef<HTMLSpanElement>(null);
 	const playing = useRef<Animation[]>([]);
 	const gesture = useRef("");
@@ -285,4 +285,4 @@ export function Figure({ s, under, lead, dim, selected, pointed, tabStop, hit, a
 			</button>
 		</li>
 	);
-}
+});

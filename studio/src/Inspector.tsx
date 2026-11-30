@@ -5,6 +5,7 @@ import {
 	clock,
 	kind,
 	levelOf,
+	shq,
 	stateOf,
 	thread,
 	workOf,
@@ -154,7 +155,7 @@ export function Inspector({ selection, snapshot, names, pinned, onPin, follow, o
 						)}
 					</dl>
 				)}
-				{row && <Cli lines={[`agm show ${row.id}`, `agm track ${row.id}`, ...(row.expects_reply && !row.reply_to ? [`agm reply ${row.id} '<answer>'`, `agm wait -reply-to ${row.id}`] : [])]} />}
+				{row && <Cli lines={[`agm show ${shq(row.id)}`, `agm track ${shq(row.id)}`, ...(row.expects_reply && !row.reply_to ? [`agm reply ${shq(row.id)} '<answer>'`, `agm wait -reply-to ${shq(row.id)}`] : [])]} />}
 				<button type="button" className="act" onClick={() => onConversation(m.from, m.to)}>
 					Show conversation
 				</button>
@@ -210,7 +211,7 @@ export function Inspector({ selection, snapshot, names, pinned, onPin, follow, o
 					{s.presence?.model && (<><dt>Model</dt><dd>{s.presence.model}</dd></>)}
 					{context?.window ? (<><dt>Context</dt><dd>{Math.round((context.tokens / context.window) * 100)}% of {context.window.toLocaleString()}</dd></>) : null}
 				</dl>
-				<Cli lines={[`agm inspect ${s.id}`, `agm send ${s.id} '<message>'`]} />
+				<Cli lines={[`agm inspect ${shq(s.id)}`, `agm send ${shq(s.id)} '<message>'`]} />
 				<button type="button" className="act second" aria-pressed={pinned.has(s.id)} onClick={() => onPin(s.id, !pinned.has(s.id))}>
 					{pinned.has(s.id) ? "Unpin from the front shelf" : "Pin to the front shelf"}
 				</button>

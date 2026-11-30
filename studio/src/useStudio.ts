@@ -116,7 +116,13 @@ export function useStudio() {
 							.map((line) => line.slice(5).trim())
 							.join("");
 						if (!data) continue;
-						const event = JSON.parse(data) as Event;
+						let event: Event;
+						try {
+							event = JSON.parse(data) as Event;
+						} catch {
+							continue;
+						}
+						if (event.daemon && (!Array.isArray(event.sessions) || (event.traffic != null && !Array.isArray(event.traffic)))) continue;
 						primed = true;
 						backoff = 1000;
 						history = false;

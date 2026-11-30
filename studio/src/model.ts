@@ -83,6 +83,20 @@ export function secondLine(s: Session): { text: string; amber: boolean; title: s
 export const needsYou = (s: Session) => levelOf(s) === "observed" && (stateOf(s) === "waiting" || s.task?.state === "blocked");
 export const harnessOf = (s: Session) => s.harness || "unknown";
 
+/** Broker ids are free-form claims; quote them before pasting into a shell. */
+export const shq = (s: string) => "'" + s.replace(/'/g, "'\\''") + "'";
+
+/** A browser-stored id set is hostile input: impossible state resets to empty. */
+export function readStringSet(raw: string | null | undefined): Set<string> {
+	if (!raw) return new Set();
+	try {
+		const value = JSON.parse(raw);
+		return Array.isArray(value) ? new Set(value.filter((v): v is string => typeof v === "string")) : new Set();
+	} catch {
+		return new Set();
+	}
+}
+
 /** Keep only retained message ids so long sessions do not grow the set forever. */
 export function pruneFresh(known: Set<string>, rows: string[]): void {
 	const retained = new Set(rows);
