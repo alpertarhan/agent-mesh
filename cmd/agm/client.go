@@ -36,8 +36,12 @@ type client struct {
 }
 
 // rpcDeadline, if set (by `wait -timeout`), bounds all I/O on connections dialed
-// afterwards. Connecting and starting the daemon are not covered.
+// afterwards. Connecting and starting the daemon are not covered. A command that sets
+// none gets idleDeadline, so a daemon that stops answering cannot hang it or a hook.
 var rpcDeadline time.Time
+
+// idleDeadline is the I/O deadline of a connection whose command sets none.
+var idleDeadline = 30 * time.Second
 
 // dial connects to the daemon, starting it if the socket is not answering.
 func dial() (*client, error) {
@@ -45,11 +49,13 @@ func dial() (*client, error) {
 	if err != nil {
 		return nil, coded(codeUnavailable, err)
 	}
-	if !rpcDeadline.IsZero() { // every RPC on this connection, identity lookup and hello included
-		if err := nc.SetDeadline(rpcDeadline); err != nil {
-			nc.Close()
-			return nil, coded(codeUnavailable, err)
-		}
+	deadline := rpcDeadline // every RPC on this connection, identity lookup and hello included
+	if deadline.IsZero() {
+		deadline = time.Now().Add(idleDeadline)
+	}
+	if err := nc.SetDeadline(deadline); err != nil {
+		nc.Close()
+		return nil, coded(codeUnavailable, err)
 	}
 	sc := bufio.NewScanner(nc)
 	sc.Buffer(make([]byte, 64<<10), broker.MaxFrame)

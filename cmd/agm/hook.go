@@ -295,6 +295,7 @@ func wait(id string, info broker.SessionInfo, errOut io.Writer) error {
 	if c.call(broker.Request{Op: "hello", Session: &info, Wait: true}, nil) != nil {
 		return nil
 	}
+	_ = c.nc.SetDeadline(time.Time{}) // it listens for as long as the harness runs
 	// This connection only listens; takes go over a fresh connection. Closed channel =
 	// replaced by a newer waiter, or daemon gone.
 	mail := make(chan struct{}, 1)
