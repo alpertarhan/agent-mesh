@@ -1,24 +1,68 @@
-import type { CSSProperties } from "react";
+import { useId, type CSSProperties } from "react";
 
 /** How a figure stands: busy at its laptop, idle, waiting for the user, gone, or saying nothing. */
 export type Mood = "busy" | "idle" | "waiting" | "offline" | "unknown";
-type Head = "round" | "square" | "circle" | "hex" | "wide" | "notch" | "visor" | "star" | "antenna" | "twin" | "stalks";
-type Mark = "crab" | "knot" | "spark" | "pi" | "pidots" | "frame" | "heart" | "ring" | "m" | "pinwheel" | "prompt";
-/** What a harness looks like on the shelf. The colour names the harness; every head and every mark is drawn here. */
-export type Kit = { c: string; face: "ink" | "paper"; head: Head; claws?: boolean; mark: Mark };
-const KITS: Record<string, Kit> = {
-	claude: { c: "#d97757", face: "ink", head: "stalks", claws: true, mark: "crab" },
-	codex: { c: "#17191d", face: "paper", head: "square", mark: "knot" },
-	agy: { c: "#6b8ff2", face: "ink", head: "antenna", mark: "spark" },
-	pi: { c: "#2aa8a0", face: "ink", head: "circle", mark: "pi" },
-	omp: { c: "#5b6ee1", face: "ink", head: "hex", mark: "pidots" },
-	opencode: { c: "#8fbf4d", face: "ink", head: "wide", mark: "frame" },
-	crush: { c: "#e0567f", face: "ink", head: "notch", mark: "heart" },
-	grok: { c: "#23262b", face: "paper", head: "visor", mark: "ring" },
-	muse: { c: "#9a6bb5", face: "ink", head: "star", mark: "m" },
-	droid: { c: "#6e8aa8", face: "ink", head: "twin", mark: "pinwheel" },
+type Head = "round" | "square" | "circle" | "stalks" | "pixel" | "screen" | "heart" | "dome" | "arch";
+type Mark = "prompt" | "burst" | "knot" | "pixpi" | "frame" | "bolt" | "x" | "infinity" | "pinwheel" | "arch";
+
+/**
+ * What a harness looks like on the shelf, in the colours of its own brand. Every head and every mark is drawn here
+ * as a small original figure that recalls the harness; no logo file is shipped.
+ */
+type Kit = {
+	/** the body, and the plank a crew takes from its lead */
+	c: string;
+	/** feet, arms and antennae */
+	deep: string;
+	/** the head when it is not the colour of the body */
+	cap?: string;
+	/** the disc on the chest that the mark sits on */
+	belly: string;
+	/** the mark on the chest */
+	ink: string;
+	/** the eyes and the mouth */
+	eye: string;
+	/** a twinkle in each eye */
+	glint: string;
+	head: Head;
+	mark: Mark;
+	/** the three blocks of a pixel pi; "shade" is the figure's own gradient */
+	logo?: [string, string, string];
+	/** the stops of the figure's gradient, from the foot up */
+	shade?: string[];
+	/** the head and the body take the gradient */
+	shaded?: boolean;
+	/** near black: at night it keeps a thin lit edge */
+	dark?: boolean;
+	/** a pincer instead of a mitt */
+	claws?: boolean;
+	/** a line around every part, for a figure as pale as the ground */
+	edge?: string;
 };
-const OTHER: Kit = { c: "#8593aa", face: "ink", head: "round", mark: "prompt" };
+
+const KITS: Record<string, Kit> = {
+	// Claude Code: Crunchy orange, a book-cloth ivory chest, the sunburst, and the crab's claws.
+	claude: { c: "#d97757", deep: tone("#d97757", -0.2), belly: "#f0eee6", ink: "#d97757", eye: "#1f1e1d", glint: "#ffffff", head: "stalks", mark: "burst", claws: true },
+	// Codex: near black, the knot in white on the developer blue of its icon.
+	codex: { c: "#17191d", deep: "#30353d", belly: "#0080f7", ink: "#ffffff", eye: "#ffffff", glint: "#17191d", head: "square", mark: "knot", dark: true },
+	// pi: its pixel pi, block by block: a coral head on a blue body with yellow limbs.
+	pi: { c: "#4d9abf", deep: "#f1be58", cap: "#f09082", belly: "#ffffff", ink: "#4d9abf", eye: "#17314b", glint: "#ffffff", head: "pixel", mark: "pixpi", logo: ["#f09082", "#4d9abf", "#f1be58"] },
+	// oh-my-pi: the same pixel pi in a magenta to periwinkle gradient, on a dark plum.
+	omp: { c: "#b86be0", deep: "#3a1d48", belly: "#1c1024", ink: "#ffffff", eye: "#ffffff", glint: "#1c1024", head: "pixel", mark: "pixpi", logo: ["shade", "shade", "shade"], shade: ["#8a8cf0", "#c063e2", "#e06be0"], shaded: true },
+	// OpenCode: black, a screen for a face in a white bezel, and its framed window on the chest.
+	opencode: { c: "#131010", deep: "#2d2929", belly: "#ffffff", ink: "#131010", eye: "#ffffff", glint: "#131010", head: "screen", mark: "frame", dark: true },
+	// Crush: a violet body with mint limbs under the pink pixel heart of its mascot, a lightning bolt on the chest.
+	crush: { c: "#6b50ff", deep: "#00f8c6", cap: "#ff5afa", belly: "#1d1440", ink: "#00f8c6", eye: "#2a1b33", glint: "#ffffff", head: "heart", mark: "bolt" },
+	// Grok Build: black and white, a white X on the chest.
+	grok: { c: "#0b0b0b", deep: "#2c3037", belly: "#0b0b0b", ink: "#ffffff", eye: "#ffffff", glint: "#0b0b0b", head: "round", mark: "x", dark: true },
+	// Muse Code: Meta blue, the loop of its maker in white on a slate chest.
+	muse: { c: "#0866ff", deep: tone("#0866ff", -0.22), belly: "#1c2b33", ink: "#ffffff", eye: "#ffffff", glint: "#0866ff", head: "circle", mark: "infinity" },
+	// Droid: black, a helmet for a head, the seven-petal mark of its maker in off-white.
+	droid: { c: "#0a0a0a", deep: "#2b2b2b", belly: "#0a0a0a", ink: "#fafafa", eye: "#ffffff", glint: "#0a0a0a", head: "dome", mark: "pinwheel", dark: true },
+	// Antigravity: white, under an arch in the four colours of its maker, the same arch on the chest.
+	agy: { c: "#ffffff", deep: "#b4c3ec", belly: "#ffffff", ink: "shade", eye: "#17314b", glint: "#ffffff", head: "arch", mark: "arch", shade: ["#3186ff", "#00b95c", "#fbbc04", "#fc413d"], edge: "#c3d0e3" },
+};
+const OTHER: Kit = { c: "#8593aa", deep: tone("#8593aa", -0.22), belly: "#ffffff", ink: "#8593aa", eye: "#17314b", glint: "#ffffff", head: "round", mark: "prompt" };
 export const kitOf = (harness: string): Kit => KITS[harness] ?? OTHER;
 
 /** The same colour a step darker (n below 0) or lighter, for feet, arms and antennae. */
@@ -30,66 +74,72 @@ function tone(hex: string, n: number) {
 const INK = "#17314b",
 	PAPER = "#ffffff";
 
+/** The rays of the sunburst: none the same length. */
+const BURST = [5.4, 4.3, 5.1, 4, 5.6, 4.5, 5.2, 4.1, 5.5, 4.4, 5, 4.6];
+/** The pixel heart, row by row: x, y and width of each block, three pixels tall. */
+const HEART: [number, number, number][] = [
+	[12, 5, 9],
+	[27, 5, 9],
+	[9, 8, 30],
+	[12, 17, 24],
+	[15, 20, 18],
+	[18, 23, 12],
+	[21, 26, 6],
+];
+
 /** The mark on the chest, drawn in a 12 by 12 box. */
-function Chest({ kind, colour }: { kind: Mark; colour: string }) {
-	const solid = { fill: colour, className: "mark" };
-	const line = { fill: "none", stroke: colour, strokeWidth: 1.6, strokeLinecap: "round" as const, strokeLinejoin: "round" as const, className: "mark" };
+function Chest({ kind, ink, logo }: { kind: Mark; ink: string; logo: [string, string, string] }) {
+	const solid = { fill: ink, className: "mark" };
+	const line = { fill: "none", stroke: ink, strokeWidth: 1.5, strokeLinecap: "round" as const, strokeLinejoin: "round" as const, className: "mark" };
 	switch (kind) {
-		case "crab":
+		case "burst":
 			return (
-				<g {...solid}>
-					<path d="M3.1 2.9A1.9 1.9 0 1 1 1 1.2zM8.9 2.9A1.9 1.9 0 1 0 11 1.2z" />
-					<ellipse cx="6" cy="7.2" rx="5" ry="3.7" />
-					<circle cx="4.3" cy="6.6" r=".9" fill={PAPER} />
-					<circle cx="7.7" cy="6.6" r=".9" fill={PAPER} />
+				<g {...line} strokeWidth={1.4}>
+					{BURST.map((r, i) => {
+						const a = ((i * 30 + 7) * Math.PI) / 180;
+						return <path key={i} d={"M" + (6 + 1.3 * Math.cos(a)).toFixed(2) + " " + (6 + 1.3 * Math.sin(a)).toFixed(2) + "l" + (r * Math.cos(a)).toFixed(2) + " " + (r * Math.sin(a)).toFixed(2)} />;
+					})}
 				</g>
 			);
 		case "knot":
 			return (
-				<g {...solid}>
+				<g {...line} strokeWidth={1.1}>
 					{[0, 60, 120].map((a) => (
-						<ellipse key={a} cx="6" cy="6" rx="5.3" ry="2" transform={"rotate(" + a + " 6 6)"} />
+						<ellipse key={a} cx="6" cy="6" rx="4.7" ry="1.5" transform={"rotate(" + a + " 6 6)"} />
 					))}
 				</g>
 			);
-		case "spark":
-			return <path {...solid} d="M6 .5l1.5 4L11.5 6 7.5 7.5 6 11.5 4.5 7.5.5 6l4-1.5z" />;
-		case "pi":
-			return <path {...solid} d="M1.2 2.6h9.6v1.7H8.5v6.6H6.8V4.3H5.2v6.6H3.5V4.3H1.2z" />;
-		case "pidots":
+		case "pixpi":
 			return (
-				<g {...solid}>
-					<path d="M1.4 2.4h9.2v1.6H7.2v5.2H5.6V4H3.4v7.4H1.8V4h-.4z" />
-					<circle cx="7" cy="8.6" r=".9" />
-					<circle cx="9.2" cy="10" r="1.3" />
+				<g>
+					<rect className="mark" x="1.8" y="1.6" width="8.4" height="2.9" fill={logo[0]} />
+					<rect className="mark" x="1.8" y="4.5" width="2.9" height="6.1" fill={logo[1]} />
+					<rect className="mark" x="7.3" y="7.7" width="2.9" height="2.9" fill={logo[2]} />
 				</g>
 			);
 		case "frame":
-			return <path {...solid} fillRule="evenodd" d="M1.6 1.6h6.8v2.6h2v6.6H1.6zM3.9 3.9v4.6h4.2V3.9z" />;
-		case "heart":
-			return <path {...solid} d="M6 11C2.6 8.2 1.5 6.5 1.5 5.1 1.5 3.8 2.5 3 3.7 3 4.6 3 5.4 3.6 6 4.4 6.6 3.6 7.4 3 8.3 3 9.5 3 10.5 3.8 10.5 5.1 10.5 6.5 9.4 8.2 6 11z" />;
-		case "ring":
+			return <path {...solid} fillRule="evenodd" d="M3.2 1.2h5.6a2 2 0 0 1 2 2v5.6a2 2 0 0 1-2 2H3.2a2 2 0 0 1-2-2V3.2a2 2 0 0 1 2-2zm.7 2.4v4.8h4.2V3.6z" />;
+		case "bolt":
+			return <path {...solid} d="M7 .6 2.6 6.9h3L5.2 11.4 9.9 4.9H6.6z" />;
+		case "x":
 			return (
-				<g {...line}>
-					<path d="M10.9 5.9A4.6 4.6 0 1 1 6.1 1.4" />
-					<path d="M6 6l5.2-5.2" />
+				<g {...solid}>
+					<path d="M1.4 1h3.1L11 11H7.9z" />
+					<path d="M10.6 1H7.5L1 11h3.1z" />
 				</g>
 			);
-		case "m":
-			return (
-				<g {...line}>
-					<path d="M1.8 10.4L3.4 2.8 5.9 7.6 8.4 2.8 9.7 10.4" />
-					<path d="M10.2 1l.5 1.3 1.3.5-1.3.5-.5 1.3-.5-1.3-1.3-.5 1.3-.5z" fill={colour} stroke="none" />
-				</g>
-			);
+		case "infinity":
+			return <path {...line} strokeWidth={1.5} d="M6 6C4.9 4 4.1 3.1 3 3.1A2.9 2.9 0 0 0 3 8.9C4.1 8.9 4.9 8 6 6s1.9-2.9 3-2.9a2.9 2.9 0 0 1 0 5.8C7.9 8.9 7.1 8 6 6z" />;
 		case "pinwheel":
 			return (
 				<g {...solid}>
-					{[0, 90, 180, 270].map((a) => (
-						<path key={a} d="M6 6V1.5C4 1.3 2.3 2.2 1.5 4Q3.9 4 6 6z" transform={"rotate(" + a + " 6 6)"} />
+					{[0, 1, 2, 3, 4, 5, 6].map((i) => (
+						<path key={i} d="M6 6C5.7 3.5 6.7 1.3 8.5.9 8.8 3.2 7.8 5.4 6 6z" transform={"rotate(" + ((i * 360) / 7).toFixed(2) + " 6 6)"} />
 					))}
 				</g>
 			);
+		case "arch":
+			return <path className="mark" fill="none" stroke={ink} strokeWidth={2.2} strokeLinecap="round" d="M1.8 10.6V8.6a4.2 4.2 0 0 1 8.4 0v2" />;
 		default:
 			return (
 				<g {...solid}>
@@ -109,131 +159,179 @@ type Props = {
 	blink: number;
 };
 
-/** One agent as a small figure: feet on the shelf, a face that says how it is doing, the harness on its chest. */
+/** One agent as a small figure in its harness's colours: feet on the shelf, a face that says how it is doing. */
 export function Buddy({ harness, mood, lead = false, blink }: Props) {
 	const k = kitOf(harness);
-	const paper = k.face === "paper";
+	// A figure makes its own gradient: ids are unique in a page, and a shelf holds many figures.
+	const uid = useId().replace(/[^a-zA-Z0-9]/g, "");
+	const stops = k.shade ?? [];
+	const shade = stops.length ? "url(#s" + uid + ")" : k.c;
+	const coat = k.shaded ? shade : k.c;
+	const skin = k.shaded ? shade : (k.cap ?? k.c);
+	const ink = k.ink === "shade" ? shade : k.ink;
+	const logo: [string, string, string] = k.logo ? (k.logo.map((f) => (f === "shade" ? shade : f)) as [string, string, string]) : [ink, ink, ink];
 	const here = mood !== "offline";
-	const eye = !here ? "var(--ink-3)" : paper ? PAPER : INK;
-	const glint = paper ? k.c : PAPER;
-	const deep = tone(k.c, -0.22);
+	const eye = !here ? "var(--ink-3)" : k.eye;
+	const deep = k.deep;
+	const rim = k.edge ? { stroke: k.edge, strokeWidth: 1 } : {};
 	const stroke = { stroke: eye, strokeWidth: 1.3, strokeLinecap: "round" as const, fill: "none" };
-	const wire = { stroke: deep, strokeWidth: 1.6, strokeLinecap: "round" as const };
+	const wire = { stroke: k.dark ? k.ink : deep, strokeWidth: 1.6, strokeLinecap: "round" as const };
+	const px = k.head === "pixel";
 	// A hand is a mitt, or the pincer of a harness that has claws; the pincer opens away from the arm.
 	const hand = (x: number, y: number, up = false) => (
 		<g>
-			<circle className="hand" cx={x} cy={y} r={k.claws ? 3.4 : 2.7} fill={k.c} />
+			{px ? <rect className="hand" x={x - 2.6} y={y - 2.6} width="5.2" height="5.2" rx=".6" fill={deep} /> : <circle className="hand" cx={x} cy={y} r={k.claws ? 3.4 : 2.7} fill={k.c} />}
 			{k.claws && here ? <path d={"M" + x + " " + (up ? y - 3.7 : y + 3.7) + "V" + (up ? y + 0.2 : y - 0.2)} stroke="var(--ground)" strokeWidth="1.6" strokeLinecap="round" /> : null}
 		</g>
 	);
-	const armDown = (x: number) => <rect className="arm" x={x} y="27.5" width="5.5" height="11" rx="2.75" fill={deep} />;
+	const armDown = (x: number) => <rect className="arm" x={x} y="27.5" width="5.5" height="11" rx={px ? 0.8 : 2.75} fill={deep} {...rim} />;
 	const hands = !here
 		? null
 		: mood === "busy"
 			? (
-					<>
-						{hand(19.4, 36)}
-						{hand(28.6, 36)}
-					</>
-				)
+				<>
+					{hand(19.4, 36)}
+					{hand(28.6, 36)}
+				</>
+			)
 			: mood === "waiting"
 				? (
-						<>
-							{hand(9.25, 39.5)}
-							{hand(36.6, 14.2, true)}
-						</>
-					)
+					<>
+						{hand(9.25, 39.5)}
+						{hand(36.6, 14.2, true)}
+					</>
+				)
 				: (
-						<>
-							{hand(9.25, 39.5)}
-							{hand(38.75, 39.5)}
-						</>
-					);
+					<>
+						{hand(9.25, 39.5)}
+						{hand(38.75, 39.5)}
+					</>
+				);
 	const head =
 		k.head === "square" ? (
-			<rect className="head" x="9" y="5" width="30" height="23" rx="5" fill={k.c} />
+			<rect className="head" x="9" y="5" width="30" height="23" rx="5" fill={skin} {...rim} />
 		) : k.head === "circle" ? (
-			<circle className="head" cx="24" cy="16.5" r="13.5" fill={k.c} />
-		) : k.head === "hex" ? (
-			<polygon className="head" points="9,16.5 16.5,4.5 31.5,4.5 39,16.5 31.5,28.5 16.5,28.5" fill={k.c} />
-		) : k.head === "wide" ? (
-			<rect className="head" x="6" y="7" width="36" height="21" rx="10.5" fill={k.c} />
-		) : k.head === "notch" ? (
-			<path className="head" d="M9 14a9 9 0 0 1 9-9h2.2a3.8 3.8 0 0 0 7.6 0H30a9 9 0 0 1 9 9v4.5a9 9 0 0 1-9 9H18a9 9 0 0 1-9-9z" fill={k.c} />
+			<circle className="head" cx="24" cy="16.5" r="13.5" fill={skin} {...rim} />
+		) : k.head === "pixel" ? (
+			<path className="head" d="M12 5h24v3h3v17h-3v3H12v-3H9V8h3z" fill={skin} />
+		) : k.head === "screen" ? (
+			<>
+				<rect className="head" x="8" y="5" width="32" height="23" rx="4.5" fill={PAPER} />
+				<rect className="body" x="11" y="8" width="26" height="17" rx="2.2" fill={k.c} />
+				<rect className="mark" x="13" y="9.6" width="8" height="2.6" rx="1.3" fill="#5a5858" />
+			</>
+		) : k.head === "heart" ? (
+			<>
+				{HEART.map(([x, y, w]) => (
+					<rect key={x + "-" + y} className="head" x={x} y={y} width={w} height={y === 8 ? 9 : 3} fill={skin} />
+				))}
+			</>
+		) : k.head === "dome" ? (
+			<path className="head" d="M9.5 28.5V17a14.5 14.5 0 0 1 29 0v11.5z" fill={skin} />
+		) : k.head === "arch" ? (
+			<>
+				{/* The arch stands behind the head, as a halo does. */}
+				<path className="mark" d="M11.5 19V12a12.5 12.5 0 0 1 25 0v7" fill="none" stroke={shade} strokeWidth="3.4" strokeLinecap="round" />
+				<circle className="head" cx="24" cy="18" r="12.5" fill={skin} {...rim} />
+			</>
 		) : (
-			<rect className="head" x="9" y="5" width="30" height="23" rx="9" fill={k.c} />
+			<rect className="head" x="9" y="5" width="30" height="23" rx="9" fill={skin} {...rim} />
 		);
 	const crown =
 		k.head === "stalks"
 			? (
-					<>
-						<circle className="head" cx="16.5" cy="5.4" r="2.7" fill={k.c} />
-						<circle className="head" cx="31.5" cy="5.4" r="2.7" fill={k.c} />
-					</>
-				)
-			: k.head === "antenna"
+				<>
+					<circle className="head" cx="16.5" cy="5.4" r="2.7" fill={skin} />
+					<circle className="head" cx="31.5" cy="5.4" r="2.7" fill={skin} />
+				</>
+			)
+			: k.head === "dome"
 				? (
-						<>
-							<line x1="24" y1="6" x2="24" y2="1.8" {...wire} />
-							<circle className="head" cx="24" cy="2" r="1.9" fill={deep} />
-						</>
-					)
-				: k.head === "twin"
-					? (
-							<>
-								<line x1="17" y1="6" x2="14.8" y2="2" {...wire} />
-								<line x1="31" y1="6" x2="33.2" y2="2" {...wire} />
-								<circle className="head" cx="14.5" cy="2.1" r="1.8" fill={deep} />
-								<circle className="head" cx="33.5" cy="2.1" r="1.8" fill={deep} />
-							</>
-						)
-					: k.head === "star"
-						? <path className="head" d="M24 .4l1.5 3.2 3.2 1.5-3.2 1.5L24 9.8l-1.5-3.2-3.2-1.5 3.2-1.5z" fill={here ? PAPER : "none"} />
-						: null;
+				<>
+					<line x1="17.5" y1="5" x2="15" y2="1.6" {...wire} />
+					<line x1="30.5" y1="5" x2="33" y2="1.6" {...wire} />
+					<circle className="head" cx="14.6" cy="1.5" r="1.7" fill={k.ink} />
+					<circle className="head" cx="33.4" cy="1.5" r="1.7" fill={k.ink} />
+				</>
+			)
+				: null;
 	const eyeX = [19, 29],
 		eyeY = 16.3,
 		wide = mood === "waiting" ? 2.7 : 2.5,
 		tall = mood === "waiting" ? 3.7 : mood === "busy" ? 2.1 : 3.1;
-	const mouth = !here ? "M22 22.4h4" : mood === "idle" ? "M20.6 21.6q3.4 2.7 6.8 0" : mood === "busy" ? "M20.8 22.3q1.6-1.5 3.2 0t3.2 0" : "M21.6 22.2h4.8";
-	const face =
-		k.head === "visor" ? (
-			<>
-				<rect className="chest" x="12" y="12" width="24" height="8" rx="4" fill={PAPER} />
-				{here ? <path d="M15.6 18l7-6" stroke={k.c} strokeWidth="1.8" strokeLinecap="round" /> : null}
-			</>
-		) : (
-			<>
-				<g className="eyes">
-					{here ? (
-						<>
-							{eyeX.map((x) => (
-								<g key={x}>
-									<ellipse cx={x} cy={eyeY} rx={wide} ry={tall} fill={eye} />
-									<circle cx={x + 0.9} cy={eyeY - 1} r="0.85" fill={glint} />
-								</g>
-							))}
-						</>
-					) : (
-						<>
-							<path {...stroke} d="M16.6 16.4q2.4 2.3 4.8 0" />
-							<path {...stroke} d="M26.6 16.4q2.4 2.3 4.8 0" />
-						</>
-					)}
-				</g>
-				{mood === "busy" ? (
+	const mouth =
+		!here
+			? k.head === "heart"
+				? "M22.6 20.8h2.8"
+				: "M22 22.4h4"
+			: k.head === "heart"
+				? mood === "idle"
+					? "M21.4 20.4q2.6 1.7 5.2 0"
+					: mood === "busy"
+						? "M21 20.6q1.5-1.3 3 0t3 0"
+						: "M22.4 20.6h3.2"
+				: mood === "idle"
+					? "M20.6 21.6q3.4 2.7 6.8 0"
+					: mood === "busy"
+						? "M20.8 22.3q1.6-1.5 3.2 0t3.2 0"
+						: "M21.6 22.2h4.8";
+	const face = (
+		<>
+			<g className="eyes">
+				{!here ? (
 					<>
-						<path {...stroke} d="M16.3 11.4l4.6 1.1" />
-						<path {...stroke} d="M31.7 11.4l-4.6 1.1" />
+						<path {...stroke} d="M16.6 16.4q2.4 2.3 4.8 0" />
+						<path {...stroke} d="M26.6 16.4q2.4 2.3 4.8 0" />
 					</>
-				) : mood === "waiting" ? (
+				) : k.head === "heart" ? (
 					<>
-						<path {...stroke} d="M16.6 10.6q2.3-2 4.6-.5" />
-						<path {...stroke} d="M31.4 10.6q-2.3-2-4.6-.5" />
+						<rect x="18.1" y="12.2" width="1.8" height="4.2" fill={eye} />
+						<rect x="28.1" y="12.2" width="1.8" height="4.2" fill={eye} />
 					</>
-				) : null}
-				{mood === "waiting" && here ? <ellipse cx="24" cy="22.7" rx="2.1" ry="2.6" fill={eye} /> : <path {...stroke} d={mouth} />}
-			</>
-		);
+				) : px ? (
+					<>
+						{eyeX.map((x) => (
+							<g key={x}>
+								<rect x={x - 1.7} y={eyeY - tall} width="3.4" height={tall * 2} fill={eye} />
+								<rect x={x + 0.2} y={eyeY - tall + 0.5} width="1.1" height="1.1" fill={k.glint} />
+							</g>
+						))}
+					</>
+				) : (
+					<>
+						{eyeX.map((x) => (
+							<g key={x}>
+								<ellipse cx={x} cy={eyeY} rx={wide} ry={tall} fill={eye} />
+								<circle cx={x + 0.9} cy={eyeY - 1} r="0.85" fill={k.glint} />
+							</g>
+						))}
+					</>
+				)}
+			</g>
+			{here && mood === "busy" ? (
+				<>
+					<path {...stroke} d="M16.3 11.4l4.6 1.1" />
+					<path {...stroke} d="M31.7 11.4l-4.6 1.1" />
+				</>
+			) : here && mood === "waiting" ? (
+				<>
+					<path {...stroke} d="M16.6 10.6q2.3-2 4.6-.5" />
+					<path {...stroke} d="M31.4 10.6q-2.3-2-4.6-.5" />
+				</>
+			) : null}
+			{k.head === "heart" && here ? (
+				<>
+					<rect className="mark" x="13.4" y="16.2" width="3" height="1.6" fill="#e24bcf" />
+					<rect className="mark" x="31.6" y="16.2" width="3" height="1.6" fill="#e24bcf" />
+				</>
+			) : null}
+			{here && mood === "waiting" ? (
+				<ellipse cx="24" cy="22.2" rx={k.head === "heart" ? 1.8 : 2.1} ry={k.head === "heart" ? 2 : 2.6} fill={eye} />
+			) : (
+				<path {...stroke} d={mouth} />
+			)}
+		</>
+	);
 	return (
 		<svg
 			className="buddy"
@@ -241,29 +339,42 @@ export function Buddy({ harness, mood, lead = false, blink }: Props) {
 			width={lead ? 54 : 48}
 			height={lead ? 56 : 50}
 			data-mood={mood}
-			data-dark={paper || undefined}
+			data-dark={k.dark || undefined}
 			aria-hidden="true"
 			style={{ "--blink": blink + "s" } as CSSProperties}
 		>
+			{stops.length > 0 ? (
+				<defs>
+					<linearGradient id={"s" + uid} x1="0" y1="1" x2="0" y2="0">
+						{stops.map((stop, i) => (
+							<stop key={stop + i} offset={stops.length > 1 ? i / (stops.length - 1) : 0} stopColor={stop} />
+						))}
+					</linearGradient>
+				</defs>
+			) : null}
 			<ellipse className="cast" cx="24" cy="48" rx={lead ? 17 : 14.5} ry="2.2" />
 			<g className="torso">
-				<rect className="foot" x="15" y="42.5" width="7" height="5.5" rx="2.6" fill={deep} />
-				<rect className="foot" x="26" y="42.5" width="7" height="5.5" rx="2.6" fill={deep} />
+				<rect className="foot" x="15" y="42.5" width="7" height="5.5" rx={px ? 0.6 : 2.6} fill={deep} {...rim} />
+				<rect className="foot" x="26" y="42.5" width="7" height="5.5" rx={px ? 0.6 : 2.6} fill={deep} {...rim} />
 				{mood === "busy" && here ? (
 					<>
-						<rect className="arm" x="8.2" y="28.5" width="5.5" height="10" rx="2.75" fill={deep} transform="rotate(-30 10.95 28.5)" />
-						<rect className="arm" x="34.3" y="28.5" width="5.5" height="10" rx="2.75" fill={deep} transform="rotate(30 37.05 28.5)" />
+						<rect className="arm" x="8.2" y="28.5" width="5.5" height="10" rx={px ? 0.8 : 2.75} fill={deep} transform="rotate(-30 10.95 28.5)" {...rim} />
+						<rect className="arm" x="34.3" y="28.5" width="5.5" height="10" rx={px ? 0.8 : 2.75} fill={deep} transform="rotate(30 37.05 28.5)" {...rim} />
 					</>
 				) : (
 					<>
 						{armDown(6.5)}
-						{mood === "waiting" && here ? <rect className="arm" x="37.4" y="15.5" width="5.5" height="12.5" rx="2.75" fill={deep} transform="rotate(-24 40.15 27.5)" /> : armDown(36)}
+						{mood === "waiting" && here ? <rect className="arm" x="37.4" y="15.5" width="5.5" height="12.5" rx={px ? 0.8 : 2.75} fill={deep} transform="rotate(-24 40.15 27.5)" {...rim} /> : armDown(36)}
 					</>
 				)}
-				<rect className="body" x="11" y="23" width="26" height="21" rx="9.5" fill={k.c} />
-				<circle className="chest" cx="24" cy="33" r="5.6" fill={PAPER} />
+				{px ? (
+					<path className="body" d="M14 23h20v3h3v15h-3v3H14v-3h-3V26h3z" fill={coat} />
+				) : (
+					<rect className="body" x="11" y="23" width="26" height="21" rx="9.5" fill={coat} {...rim} />
+				)}
+				<circle className="chest" cx="24" cy="33" r="5.6" fill={k.belly} />
 				<g transform="translate(18 27)">
-					<Chest kind={k.mark} colour={here ? k.c : "none"} />
+					<Chest kind={k.mark} ink={here ? ink : "none"} logo={logo} />
 				</g>
 				{mood === "busy" && here ? (
 					<>
@@ -274,7 +385,7 @@ export function Buddy({ harness, mood, lead = false, blink }: Props) {
 				{hands}
 				{lead ? (
 					<>
-						<line x1="7.6" y1="39" x2="7.6" y2="8" stroke={INK} strokeWidth="1.4" strokeLinecap="round" />
+						<line x1="7.6" y1="39" x2="7.6" y2="8" stroke={k.dark ? PAPER : INK} strokeWidth="1.4" strokeLinecap="round" />
 						<path className="flag" d="M8.3 8.2L21.5 11.2 8.3 14.2z" />
 					</>
 				) : null}

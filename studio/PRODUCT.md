@@ -24,6 +24,8 @@ messages as a tape below, and a tray for the selection. It observes; it never im
   of alpertarhan.dev and a Geist-like typeface, still light on resources.
 - Asked on 2026-11-30, after the rails at 45 agents: an immersive picture of harnesses and agents that stays readable at
   that size and agrees with agm. The answer is the crew shelf of DESIGN.md; plain DOM and SVG, no canvas library.
+- Asked on 2026-11-30, after the shelf: figures that resemble each harness's brand. Each is drawn in the brand's colours
+  with a head and a chest mark that recall it; no logo file is shipped.
 
 ## Behaviour that is product truth
 - **Live, not polled.** The browser holds an event stream from the Studio host; the host watches the broker. There is no

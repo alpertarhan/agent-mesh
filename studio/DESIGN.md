@@ -45,15 +45,26 @@ tape, and each scrolls inside itself. Below 900px the page scrolls again.
   a phone. Closed by Escape and by its close button; Escape hands focus back to the tape row, else to what opened it.
 ## Figure
 
-Each agent is a small figure, 48 by 50px, standing on the plank; a lead is 54 by 56px and carries a pennant. Its colour
-and the mark on its chest name its harness: Claude Code orange with claws and a crab, Codex near black with a square
-head and a knot, pi teal with a round head, OpenCode green and wide, Crush pink with a heart, Grok dark behind a visor,
-Muse purple with a star, Droid blue-grey and twin-headed, Antigravity blue with an antenna; any other harness is
-grey-blue with a prompt mark.
+Each agent is a small figure, 48 by 50px, standing on the plank; a lead is 54 by 56px and carries a pennant. It is drawn
+in the colours of its harness's brand, with a head and a chest mark that recall it. Each is an original drawing made
+here; no logo file is shipped.
+
+- **Claude Code**: Crunchy orange, two eye stalks and claws, the sunburst on a book-cloth ivory chest.
+- **Codex**: near black, a square head, the knot in white on the blue of its icon.
+- **pi**: its pixel pi, block by block: a coral head on a blue body with yellow limbs; the same three blocks on the
+  chest.
+- **oh-my-pi**: the pixel figure in a magenta to periwinkle gradient, on dark plum.
+- **OpenCode**: black, a screen for a face in a white bezel with a grey bar, its framed window on the chest.
+- **Crush**: a violet body with mint limbs under a pink pixel heart with a face; a mint lightning bolt on the chest.
+- **Grok Build**: black and white, a white X on the chest.
+- **Muse Code**: Meta blue, an infinity loop in white on a slate chest.
+- **Droid**: black, a helmet for a head with two antennae, a seven-petal pinwheel in off-white.
+- **Antigravity**: white with a thin edge, under an arch in blue, green, yellow and red; the same arch on the chest.
+- **Any other harness**: grey-blue with a prompt mark.
 
 How it stands is how it is. **Busy**: at a laptop, arms forward, three thoughts rising. **Idle**: arms down, blinking.
-**Waiting**: one arm raised. **No signal**: standing as idle, though it has said nothing. **Offline**: an outline only,
-with z's above it, and its name stays.
+**Waiting**: one arm raised. **No signal**: standing as idle, though it has said nothing. **Offline**: an outline of
+itself only, in grey, with z's above it, and its name stays. A figure near black keeps a thin lit edge at night.
 
 The nameplate hangs over the front of the plank. Reading down:
 
