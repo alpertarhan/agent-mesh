@@ -140,7 +140,14 @@ func restart() error {
 // the daemon's own resolution, so it follows the same rules as a send target.
 func (c *client) requireID(id string) error {
 	var caps struct{ Protocol int }
-	if err := c.call(broker.Request{Op: "protocol"}, &caps); err != nil || caps.Protocol < 2 {
+	if err := c.call(broker.Request{Op: "protocol"}, &caps); err != nil {
+		var be *broker.Error
+		if !errors.As(err, &be) || be.Code != broker.CodeBadRequest && be.Code != broker.CodeNotRegistered {
+			return err // a timeout or a lost connection is not an answer
+		}
+		caps.Protocol = 1 // a daemon from before the protocol op
+	}
+	if caps.Protocol < 2 {
 		return nil // no resolve before protocol 2; the verb's own check reports an old daemon
 	}
 	var who broker.SessionInfo
