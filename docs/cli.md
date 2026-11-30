@@ -81,7 +81,8 @@ the HTTP port or share the private launch link.
 Agents stand as figures on shelves, a team together, arranged by **Team**, **State** or
 **Harness**; the three sit top right. A message is a paper plane, thrown by its sender and
 caught by its receiver, and hangs as a note under the receiver with its word on the tape.
-Notes to one figure lie in a pile, the newest on top. A figure that mail keeps coming to
+Notes to one figure lie in a pile, the newest on top. An ask is lobbed high and waits with an
+amber ring until its reply comes back along the way it went. A figure that mail keeps coming to
 glows in its own colour and jumps; one that waits for the user steps out of the line under
 an amber mark. With reduced motion on, a note starts where it lands and nothing moves.
 

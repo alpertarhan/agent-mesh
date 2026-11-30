@@ -1,5 +1,5 @@
-import { useEffect, useLayoutEffect, useRef, type CSSProperties } from "react";
-import { toMs, waited } from "../layout";
+import { useEffect, useLayoutEffect, useRef, useState, type CSSProperties } from "react";
+import { airOf, toMs, waited, type Note } from "../layout";
 import { harnessOf, isQuiet, levelOf, secondLine, stateOf, type Heat, type Session } from "../model";
 import { Buddy, kitOf, type Mood } from "./Buddy";
 
@@ -7,7 +7,13 @@ const MOODS: Mood[] = ["busy", "idle", "waiting", "offline", "unknown"];
 const calm = () => matchMedia("(prefers-reduced-motion: reduce)").matches;
 
 /** What a figure does with its hands for a note in the air: throw it toward a figure on one side, reach for one, or catch it and bring it down. */
-export type Act = { kind: "throw" | "reach" | "catch"; key: string; side: 1 | -1 };
+export type Act = {
+	kind: "throw" | "reach" | "catch";
+	key: string;
+	side: 1 | -1;
+	/** the kind of note it is for: each is wound up, thrown and taken differently */
+	note?: Note["kind"];
+};
 
 type Props = {
 	s: Session;
@@ -20,8 +26,8 @@ type Props = {
 	pointed: boolean;
 	/** the one figure Tab lands on; the others are reached with the arrow keys */
 	tabStop: boolean;
-	/** when a note last landed at this figure, in ms: it hops */
-	hit?: number;
+	/** the last note that landed at this figure: it hops, and shows what it makes of a question or of the answer */
+	hit?: { at: number; kind: Note["kind"] };
 	act?: Act;
 	/** how much mail reached it in the last twenty seconds */
 	mail?: number;
@@ -37,7 +43,7 @@ type Props = {
 };
 
 /** One agent on the shelf: a figure that shows how it is doing, and its nameplate on the shelf front. */
-export function Figure({ s, under, lead, dim, selected, pointed, tabStop, hit = 0, act, mail = 0, heat: hot, born, look, onFocus, onSelect, onPeek }: Props) {
+export function Figure({ s, under, lead, dim, selected, pointed, tabStop, hit, act, mail = 0, heat: hot, born, look, onFocus, onSelect, onPeek }: Props) {
 	const stand = useRef<HTMLSpanElement>(null);
 	const playing = useRef<Animation[]>([]);
 	const gesture = useRef("");
@@ -126,20 +132,23 @@ export function Figure({ s, under, lead, dim, selected, pointed, tabStop, hit = 
 		const glance = (stops: [number, number, number][], ms: number, fill: FillMode = "none") =>
 			play(gaze, stops.map(([t, x, y]) => ({ transform: "translate(" + (x * side).toFixed(2) + "px, " + y + "px)", offset: t / ms })), ms, fill);
 		if (act.kind === "throw") {
-			// Wind up behind the head, let go, and let the arm come round to where it hangs.
+			// Wind up behind the head, let go as the plane leaves, and let the arm come round to where it hangs. An ask is
+			// wound up slowly, with a hold before it; a reply is a flick.
+			const w = airOf(act.note ?? "send", true)[0];
 			swing([
 				[0, base, "ease-out"],
-				[230, 150, "ease-in"],
-				[370, 215, "ease-out"],
-				[470, 209, "ease-in-out"],
-				[780, 360 + base],
-			], 780);
+				[w * 0.62, 150, "ease-in"],
+				[w * 0.8, 150, "ease-in-out"],
+				[w, 215, "ease-out"],
+				[w + 100, 209, "ease-in-out"],
+				[w + 520, 360 + base],
+			], w + 520);
 			glance([
 				[0, 0, 0],
-				[230, 1.5, -1.1],
-				[470, 1.5, -1.1],
-				[780, 0, 0],
-			], 780);
+				[w * 0.62, 1.5, -1.1],
+				[w + 100, 1.5, -1.1],
+				[w + 520, 0, 0],
+			], w + 520);
 		} else if (act.kind === "reach") {
 			// The hand goes up toward the plane that is coming, and waits there.
 			swing([
@@ -150,8 +159,16 @@ export function Figure({ s, under, lead, dim, selected, pointed, tabStop, hit = 
 				[0, 0, 0],
 				[240, 1.5, -1.4],
 			], 240, "forwards");
+		} else if (act.note === "ask") {
+			// A question: the hand closes on the plane, brings it up beside the face to read, and only then rests.
+			swing([[0, 215, "ease-in-out"], [70, 215, "ease-in-out", 1.3], [110, 215, undefined, 1], [300, 128, "ease-in-out"], [820, 126, "ease-in-out"], [1060, 360 + base]], 1060);
+			glance([[0, 1.5, -1.4], [110, 1.5, -1.4], [300, 1.2, 0.6], [820, 1.2, 0.6], [1060, 0, 0]], 1060);
+		} else if (act.note === "reply") {
+			// The answer: the hand closes on it and punches the air.
+			swing([[0, 215, "ease-in-out"], [70, 215, "ease-in-out", 1.3], [110, 215, undefined, 1], [210, 150, "ease-out"], [340, 168, "ease-in-out"], [680, 360 + base]], 680);
+			glance([[0, 1.5, -1.4], [110, 1.5, -1.4], [210, 1.2, -2], [680, 0, 0]], 680);
 		} else {
-			// The hand closes on the plane, brings it down in front, and rests.
+			// A plain note: the hand closes on the plane, brings it down in front, and rests.
 			swing([
 				[0, 215, "ease-in-out"],
 				[70, 215, "ease-in-out", 1.3],
@@ -180,6 +197,14 @@ export function Figure({ s, under, lead, dim, selected, pointed, tabStop, hit = 
 			{ duration: 680, easing: "ease-out" },
 		);
 	}, [hit, heat]);
+	// What it makes of the note that just landed: a question to answer, or the answer it waited for. It shows for a moment.
+	const [say, setSay] = useState<{ kind: Note["kind"]; key: number } | null>(null);
+	useEffect(() => {
+		if (!hit || hit.kind === "send" || calm()) return;
+		setSay({ kind: hit.kind, key: hit.at });
+		const id = window.setTimeout(() => setSay(null), 2600);
+		return () => window.clearTimeout(id);
+	}, [hit]);
 	// A figure new to the shelf drops onto it.
 	const landed = useRef(false);
 	useEffect(() => {
@@ -225,6 +250,11 @@ export function Figure({ s, under, lead, dim, selected, pointed, tabStop, hit = 
 						</span>
 					) : null}
 				</span>
+				{say ? (
+					<span className="say" data-kind={say.kind} key={say.key} aria-hidden="true">
+						{say.kind === "ask" ? "?" : "✓"}
+					</span>
+				) : null}
 				<span className="plate" aria-hidden="true">
 					<b className="name">{name}</b>
 					{line ? (

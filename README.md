@@ -72,7 +72,9 @@ archives are also available from
 Run `agm studio` to open a read-only, live board of sessions and their messages:
 each message is a paper plane thrown from its sender's hand, caught by its receiver and
 hung as a note under it, with a short preview on the note and in the tape below. Notes to one
-agent lie in a pile; an agent that mail keeps coming to glows in its own colour and jumps for joy. Teams stand together, on a shelf in the
+agent lie in a pile; an agent that mail keeps coming to glows in its own colour and jumps for joy.
+An ask is lobbed over and waits for its answer with an amber ring; the reply comes back the way it
+went. Teams stand together, on a shelf in the
 colour of their lead, arranged by team, state or harness. Point at a figure for what
 its agent is doing. Select an agent, note or message to read the full text and its
 thread; the tray names the `agm` commands that do the same in a terminal, ready to

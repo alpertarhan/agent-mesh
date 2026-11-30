@@ -804,6 +804,30 @@ over the empty margin of the last figure's stand, and shows when the crew is poi
 	line-height: 1;
 	animation: ping 1.4s ease-in-out infinite;
 }
+/* What a figure makes of the note that just landed: a question to answer, in amber, or the answer it waited for, in
+   blue. It pops up beside the head, hangs a moment and rises away. */
+.say {
+	position: absolute;
+	top: -7px;
+	left: calc(50% - 28px);
+	display: grid;
+	place-items: center;
+	width: 17px;
+	height: 17px;
+	border-radius: 50%;
+	background: var(--amber);
+	box-shadow: 0 0 0 2px var(--ground);
+	color: var(--ink);
+	font-size: 12px;
+	font-weight: 800;
+	line-height: 1;
+	pointer-events: none;
+	animation: say 2.6s var(--ease) both;
+}
+.say[data-kind="reply"] {
+	background: var(--blue);
+	color: #fff;
+}
 /* The ring on the shelf under the figure that is chosen. */
 .figure[aria-pressed="true"] .stand::after {
 	content: "";
@@ -1237,7 +1261,10 @@ the figure's own 48px box. The halo reaches past the box. */
 	stroke-dasharray: 2 6;
 	stroke-linecap: round;
 	opacity: 0;
-	animation: rally 2.6s ease-out forwards;
+	/* The dots run along it, the way the reply went. */
+	animation:
+		rally 2.6s ease-out forwards,
+		flow 0.5s linear infinite;
 }
 /* A note that has landed. The button sits where the note hangs, so that is where it is clicked and focused. */
 .note {
@@ -1275,6 +1302,26 @@ the figure's own 48px box. The halo reaches past the box. */
 		0 9px 14px -9px rgb(23 49 75 / 50%);
 	transform-origin: 50% 0;
 	animation: unfold 380ms var(--ease) both;
+}
+/* An ask waits for its answer: a ring of amber keeps leaving its edge until the reply comes. */
+.note:not([data-answered]) .paper[data-kind="ask"] {
+	animation:
+		unfold 380ms var(--ease) both,
+		ring 2s ease-out 460ms infinite;
+}
+@keyframes ring {
+	from {
+		box-shadow:
+			0 0 0 0 rgb(from var(--amber) r g b / 60%),
+			0 1px 2px rgb(23 49 75 / 12%),
+			0 9px 14px -9px rgb(23 49 75 / 50%);
+	}
+	to {
+		box-shadow:
+			0 0 0 9px rgb(from var(--amber) r g b / 0%),
+			0 1px 2px rgb(23 49 75 / 12%),
+			0 9px 14px -9px rgb(23 49 75 / 50%);
+	}
 }
 /* The writing comes with the paper: the sender first, then what it says. */
 .paper .who {
@@ -2050,6 +2097,11 @@ the figure's own 48px box. The halo reaches past the box. */
 	}
 }
 
+@keyframes flow {
+	to {
+		stroke-dashoffset: -8;
+	}
+}
 @keyframes blink {
 	0%,
 	93%,
@@ -2107,6 +2159,27 @@ the figure's own 48px box. The halo reaches past the box. */
 	}
 	50% {
 		transform: translateY(-3px);
+	}
+}
+@keyframes say {
+	0% {
+		opacity: 0;
+		transform: scale(0.3) translateY(5px);
+	}
+	12% {
+		opacity: 1;
+		transform: scale(1.2);
+	}
+	20% {
+		transform: scale(1);
+	}
+	80% {
+		opacity: 1;
+		transform: translateY(0);
+	}
+	100% {
+		opacity: 0;
+		transform: translateY(-7px);
 	}
 }
 @keyframes tray {
@@ -2243,7 +2316,8 @@ the figure's own 48px box. The halo reaches past the box. */
 	.paper .who,
 	.paper .prev,
 	.puff,
-	.rally {
+	.rally,
+	.note:not([data-answered]) .paper[data-kind="ask"] {
 		animation: none;
 	}
 }

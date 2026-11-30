@@ -136,41 +136,68 @@ export function shelves<T extends LayoutSession>(sections: Section<T>[], width: 
 
 /** A message in the air: it flies from the figure that sent it, lands as a note at the figure it is for, and leaves. */
 export type NoteState = "winding" | "flying" | "catching" | "hanging" | "leaving";
-export type Note = { id: string; from: string; to: string; kind: Kind; preview?: string; state: NoteState; age: number };
+/** A note in play. wind and air are how long it was wound up for and how long it flies; replyTo is the ask it answers. */
+export type Note = {
+	id: string;
+	from: string;
+	to: string;
+	kind: Kind;
+	preview?: string;
+	state: NoteState;
+	age: number;
+	replyTo?: string;
+	wind: number;
+	air: number;
+};
 
-/** A note is wound up for, flies for, is carried for, hangs for a while, then fades. */
-export const WIND_MS = 220;
-export const FLY_MS = 1150;
+/** A note is carried to where it hangs, hangs for a while, then fades. */
+/** How each kind of message is thrown, in ms: wound up for, then in the air for. */
+export const AIR = {
+	/** a plain note */
+	send: [220, 1150],
+	/** a slow wind-up with a hold, and a high lob that floats down */
+	ask: [420, 1500],
+	/** a flick, low and straight */
+	reply: [120, 900],
+} as const satisfies Record<Kind, readonly [number, number]>;
+
 export const CATCH_MS = 260;
 export const HANG_MS = 20000;
 export const LEAVE_MS = 400;
 const STATES: NoteState[] = ["winding", "flying", "catching", "hanging", "leaving"];
 
 /** When each state of a note begins, in ms from its row's time. With no flight there is no wind-up and no catch either. */
-const begins = (fly: number) => {
-	const wind = fly ? WIND_MS : 0,
-		carry = fly ? CATCH_MS : 0,
-		rest = wind + fly + carry;
-	return [0, wind, wind + fly, rest, rest + HANG_MS, rest + HANG_MS + LEAVE_MS];
-};
-/** How long until a note of this age changes state; nothing once it has left. */
-export const nextChange = (age: number, fly: number): number => begins(fly).find((t) => t > age) ?? Infinity;
+const begins = ([wind, air]: readonly [number, number]) => {
+	const carry = air ? CATCH_MS : 0,
 
-/** The notes for traffic that arrived live, oldest first whatever order the snapshot lists them in. fly is 0 under reduced motion: the note starts where it lands. */
-export function notes(live: LayoutTraffic[], now: number, fly: number): Note[] {
+		rest = wind + air + carry;
+	return [0, wind, wind + air, rest, rest + HANG_MS, rest + HANG_MS + LEAVE_MS];
+};
+/** How a note of this kind is thrown; nothing at all without motion. */
+export const airOf = (kind: Kind, move: boolean): readonly [number, number] => (move ? AIR[kind] : [0, 0]);
+/** How long until a note of this age changes state; nothing once it has left. */
+export const nextChange = (age: number, kind: Kind, move: boolean): number => begins(airOf(kind, move)).find((t) => t > age) ?? Infinity;
+
+/** The notes for traffic that arrived live, oldest first whatever order the snapshot lists them in. Without motion a note starts where it lands. */
+export function notes(live: LayoutTraffic[], now: number, move: boolean): Note[] {
 	const out: Note[] = [];
-	const at = begins(fly);
+
 	for (const m of live) {
+		const kind = kindOf(m),
+			at = begins(airOf(kind, move));
 		const age = now - Date.parse(m.at);
 		if (age < 0 || age >= at[5]!) continue;
 		out.push({
 			id: m.id,
 			from: m.from,
 			to: m.to,
-			kind: kindOf(m),
+			kind,
 			preview: m.preview,
+			replyTo: m.reply_to,
 			state: STATES[at.slice(1).findIndex((t) => age < t)],
 			age,
+			wind: at[1]!,
+			air: at[2]! - at[1]!,
 		});
 	}
 	return out.sort((x, y) => y.age - x.age);
@@ -194,9 +221,10 @@ const PILE = 3,
 /**
  * Where every note sits: centred under its receiver and kept inside the board, so that each figure stands over
  * its own mail, as wide as its place. Notes are placed newest first, and one that would lie under a newer note
- * at a neighbour is put away: what hangs never overlaps a neighbour's, so the newest can be read whole.
+ * at a neighbour is put away: what hangs never overlaps a neighbour's, so the newest can be read whole. A reply flies back
+ * along the way its ask went: asked holds the paths of the asks that flew.
  */
-export function place(notes: Note[], boxes: Map<string, Box>, width: number): Map<string, Plan> {
+export function place(notes: Note[], boxes: Map<string, Box>, width: number, asked: Map<string, Frame[]> = new Map()): Map<string, Plan> {
 	const kept: [number, number, string][] = [],
 		pile = new Map<string, number>(),
 		out = new Map<string, Plan>();
@@ -218,18 +246,28 @@ export function place(notes: Note[], boxes: Map<string, Box>, width: number): Ma
 		}
 		pile.set(t.to, n + 1);
 		kept.push([x, w, t.to]);
-		out.set(t.id, { w, end, frames: a && t.state === "flying" ? flight(hand(a, side), till) : null, carry });
+		// In flight. A reply goes back the way its ask came, when the ask flew from where its sender stands now.
+		const from: [number, number] | undefined = a ? hand(a, side) : undefined,
+			again = from && t.replyTo ? asked.get(t.replyTo) : undefined;
+		out.set(t.id, { w, end, frames: !from || t.state !== "flying" ? null : ((again && back(again, from)) ?? flight(from, till, t.kind)), carry });
 	}
 	return out;
 }
 /**
- * A plane's path: it leaves the sender's hand fast, arcs over the shelf and settles into the receiver's, slowing as it
- * comes down. It rocks a little, as paper does, and its nose drops into the hand. Sixteen points, each with the
- * plane's heading.
+ * A plane's path by the kind of message: it leaves the sender's hand, arcs over the shelf and settles into the
+ * receiver's. A send goes fast and slows as it comes down, rocking a little as paper does. An ask is lobbed high
+ * and floats, rocking more; a reply is flicked low and straight. All drop their nose into the hand. Seventeen
+ * points, each with the plane's heading.
  */
-export function flight(p0: [number, number], p2: [number, number]): Frame[] {
+export function flight(p0: [number, number], p2: [number, number], kind: Kind): Frame[] {
+	const lob = kind === "ask" ? 1.7 : kind === "reply" ? 0.45 : 1,
+		sway = kind === "ask" ? 9 : kind === "reply" ? 1.5 : 5,
+		ease =
+			kind === "ask"
+				? (t: number) => (1 - Math.cos(Math.PI * t)) / 2
+				: (t: number) => 1 - Math.pow(1 - t, kind === "reply" ? 2.2 : 1.8);
 	// It never rises above the board, and the higher the hands already are, the less it needs to.
-	const rise = Math.max(8, Math.min(34 + Math.abs(p2[0] - p0[0]) * 0.09, 64, p0[1] - 8));
+	const rise = Math.max(8, Math.min((34 + Math.abs(p2[0] - p0[0]) * 0.09) * lob, 64 * lob, p0[1] - 8));
 	const p1: [number, number] = [(p0[0] + p2[0]) / 2, Math.min(p0[1], p2[1]) - rise * 2];
 	const at = (t: number): [number, number] => [
 		(1 - t) ** 2 * p0[0] + 2 * (1 - t) * t * p1[0] + t ** 2 * p2[0],
@@ -239,12 +277,30 @@ export function flight(p0: [number, number], p2: [number, number]): Frame[] {
 	const n = 16;
 	for (let i = 0; i <= n; i++) {
 		const t = i / n,
-			e = 1 - Math.pow(1 - t, 1.8);
+			e = ease(t);
 		const [x, y] = at(e),
 			[x2, y2] = at(Math.min(1, e + 0.02));
-		const rock = 5 * Math.sin(t * Math.PI * 4.4) * (1 - t),
+		const rock = sway * Math.sin(t * Math.PI * (kind === "ask" ? 3 : 4.4)) * (1 - t),
 			dive = (t > 0.85 ? ((t - 0.85) / 0.15) * 34 : 0) * (x2 >= x ? 1 : -1);
 		frames.push({ at: t, x, y, r: (Math.atan2(y2 - y, x2 - x) * 180) / Math.PI + rock + dive });
 	}
 	return frames;
+}
+
+/**
+ * The way back for a reply: the path of its ask, walked from where that ended to where it began, leaving quickly
+ * however the ask arrived. Nothing when the ask did not end where the one who answers now holds out a hand.
+ */
+export function back(ask: Frame[], from: [number, number]): Frame[] | null {
+	const last = ask[ask.length - 1]!;
+	if (Math.hypot(last.x - from[0], last.y - from[1]) > 24) return null;
+	const pts = ask.map((f) => [f.x, f.y] as const).reverse(),
+		along = [0];
+	for (let i = 1; i < pts.length; i++) along.push(along[i - 1]! + Math.hypot(pts[i]![0] - pts[i - 1]![0], pts[i]![1] - pts[i - 1]![1]));
+	const total = along[along.length - 1]!;
+	return pts.map(([x, y], i) => {
+		const q = pts[Math.min(i + 1, pts.length - 1)]!,
+			[px, py] = pts[Math.max(i - 1, 0)]!;
+		return { at: 1 - Math.pow(1 - along[i]! / total, 1 / 2.2), x, y, r: (Math.atan2(q[1] - py, q[0] - px) * 180) / Math.PI };
+	});
 }

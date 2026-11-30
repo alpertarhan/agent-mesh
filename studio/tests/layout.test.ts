@@ -3,9 +3,11 @@ import assert from "node:assert/strict";
 import {
 	HANG_MS,
 	LEAVE_MS,
-	FLY_MS,
+	AIR,
+	back,
+	flight,
 	CATCH_MS,
-	WIND_MS,
+
 	kindOf,
 	leadOf,
 	leads,
@@ -22,6 +24,7 @@ import {
 	type LayoutSession,
 	type Section,
 	type Box,
+	type Frame,
 	type LayoutTraffic,
 	type Note,
 } from "../src/layout.ts";
@@ -100,7 +103,8 @@ test("a folded crew takes the place of its one figure and the count beside it", 
 	assert.deepEqual(shelves([folded, { members: [s("x")] }], 1392).map((r) => r.map((x) => x.members.map((m) => m.id))), [[["a"], ["x"]]]);
 });
 test("a note winds up, flies, is carried, hangs and leaves by the age of its row; reduced motion starts it where it lands", () => {
-	const R = WIND_MS + FLY_MS + CATCH_MS,
+	const [WIND_MS, FLY_MS] = AIR.send,
+		R = WIND_MS + FLY_MS + CATCH_MS,
 		live = [
 			msg("new", WIND_MS - 20),
 			msg("air", WIND_MS + 5),
@@ -110,22 +114,23 @@ test("a note winds up, flies, is carried, hangs and leaves by the age of its row
 			msg("gone", R + HANG_MS + LEAVE_MS),
 			msg("ask", R - 15, { expects_reply: true }),
 		];
-	const all = notes(live, T0, FLY_MS);
+	const all = notes(live, T0, true);
 	// Oldest first, so the oldest keeps its place and the newest lands on top.
 	const shape = all.map((t) => [t.id, t.state, t.kind]);
 	assert.deepEqual(shape, [
 		["old", "leaving", "send"],
 		["hung", "hanging", "send"],
 		["hand", "catching", "send"],
-		["ask", "catching", "ask"],
+		// Still in the air at an age when a send is caught: an ask is lobbed slowly and floats longer.
+		["ask", "flying", "ask"],
 		["air", "flying", "send"],
 		["new", "winding", "send"],
 	]);
-	assert.deepEqual(notes([...live].reverse(), T0, FLY_MS).map((t) => t.id), all.map((t) => t.id));
-	assert.deepEqual(notes([msg("new", 0)], T0, 0).map((t) => t.state), ["hanging"]);
+	assert.deepEqual(notes([...live].reverse(), T0, true).map((t) => t.id), all.map((t) => t.id));
+	assert.deepEqual(notes([msg("new", 0)], T0, false).map((t) => [t.state, t.wind, t.air]), [["hanging", 0, 0]]);
 	// When the next change of state is due, for the clock to wake on it.
-	assert.deepEqual([0, WIND_MS, R, R + HANG_MS, R + HANG_MS + LEAVE_MS].map((age) => nextChange(age, FLY_MS)), [WIND_MS, WIND_MS + FLY_MS, R + HANG_MS, R + HANG_MS + LEAVE_MS, Infinity]);
-	assert.equal(nextChange(0, 0), HANG_MS);
+	assert.deepEqual([0, WIND_MS, R, R + HANG_MS, R + HANG_MS + LEAVE_MS].map((age) => nextChange(age, "send", true)), [WIND_MS, WIND_MS + FLY_MS, R + HANG_MS, R + HANG_MS + LEAVE_MS, Infinity]);
+	assert.equal(nextChange(0, "send", false), HANG_MS);
 	assert.equal(kindOf({ reply_to: "x" }), "reply");
 	assert.equal(kindOf({ expects_reply: true }), "ask");
 	assert.equal(toMs("2026-11-30T10:00:00Z"), T0);
@@ -133,10 +138,31 @@ test("a note winds up, flies, is carried, hangs and leaves by the age of its row
 	assert.deepEqual([waited(48_200), waited(245_000), waited(5_100_000)], ["48s", "4m", "1h 25m"]);
 });
 
+test("an ask is lobbed slowly; a reply is a flick that comes back along the way its ask went", () => {
+	const lob = notes([msg("q", 1, { expects_reply: true })], T0, true)[0]!,
+		flick = notes([msg("a", 1, { reply_to: "q" })], T0, true)[0]!;
+	assert.deepEqual([lob.wind, lob.air, flick.wind, flick.air, flick.replyTo], [420, 1500, 120, 900, "q"]);
+	assert.deepEqual([nextChange(300, "send", true), nextChange(300, "reply", true)], [220 + 1150, 120 + 900]);
+	// Highest and most unsteady is the ask, lowest and steadiest the reply.
+	const p0: [number, number] = [100, 300],
+		p2: [number, number] = [500, 300];
+	const top = (f: Frame[]) => Math.min(...f.map((p) => p.y)),
+		swing = (f: Frame[]) => Math.max(...f.map((p) => p.r)) - Math.min(...f.map((p) => p.r));
+	const ask = flight(p0, p2, "ask"),
+		send = flight(p0, p2, "send"),
+		reply = flight(p0, p2, "reply");
+	assert.ok(top(ask) < top(send) && top(send) < top(reply), [top(ask), top(send), top(reply)].join(" "));
+	assert.ok(swing(ask) > swing(send) && swing(send) > swing(reply), [swing(ask), swing(send), swing(reply)].join(" "));
+	// The way back starts where the ask ended and ends where it began, unless the one who answers is elsewhere now.
+	const again = back(ask, [p2[0], p2[1]])!;
+	assert.deepEqual([again[0]!.x, again.at(-1)!.x, again[0]!.at, again.at(-1)!.at], [p2[0], p0[0], 0, 1]);
+	assert.equal(back(ask, [p2[0] + 40, p2[1]]), null);
+});
+
 test("notes pile up under their figure, newest on top; one under a neighbour's newer note is put away where it hangs", () => {
 	const box = (x: number): Box => ({ x, w: 100, head: 50, foot: 110, under: 110, shelf: 0 }),
 		boxes = new Map([["a", box(40)], ["b", box(160)], ["far", box(900)]]),
-		at = (id: string, to: string, age: number, state: Note["state"] = "hanging"): Note => ({ id, from: "far", to, kind: "send", state, age });
+		at = (id: string, to: string, age: number, state: Note["state"] = "hanging", extra: Partial<Note> = {}): Note => ({ id, from: "far", to, kind: "send", state, age, wind: 0, air: 0, ...extra });
 	// Listed oldest first; the newest sits highest and two older ones show an edge below it.
 	const p = place([at("1", "a", 900), at("2", "a", 800), at("3", "a", 700), at("4", "a", 600)], boxes, 1000);
 	assert.deepEqual(["4", "3", "2", "1"].map((id) => p.get(id)!.end[1]), [116, 122, 128, 128]);
