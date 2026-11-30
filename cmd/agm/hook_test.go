@@ -618,3 +618,15 @@ func TestDaemonStartErrorNamesTheLog(t *testing.T) {
 		t.Fatalf("want the error to end with the daemon.log path, got %v", err)
 	}
 }
+
+func TestMeshCmdQuotesAnInstallPathWithASpace(t *testing.T) {
+	old := executable
+	t.Cleanup(func() { executable = old })
+	t.Setenv("PATH", t.TempDir()) // no agm on PATH: the path itself is used
+	for exe, want := range map[string]string{"/opt/agm tools/agm": "'/opt/agm tools/agm'", "/opt/bin/agm": "/opt/bin/agm"} {
+		executable = func() (string, error) { return exe, nil }
+		if got := meshCmd(); got != want {
+			t.Errorf("meshCmd for %q = %q, want %q", exe, got, want)
+		}
+	}
+}

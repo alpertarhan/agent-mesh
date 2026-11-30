@@ -363,7 +363,7 @@ func herdrPane() string {
 // it is the `agm` on PATH. The PATH entry (brew/AUR symlink, curl or npm install
 // location) survives upgrades; the resolved versioned path (e.g. brew's Cellar) does not.
 func binPath() (string, bool) {
-	exe, err := os.Executable()
+	exe, err := executable()
 	if err != nil {
 		return "agm", true
 	}
@@ -381,10 +381,11 @@ func sameFile(a, b string) bool {
 	return err1 == nil && err2 == nil && os.SameFile(x, y)
 }
 
-// meshCmd is how agents should invoke us: "agm" if that is this binary, else its path.
+// meshCmd is how agents should invoke us: "agm" if that is this binary, else its path,
+// quoted for a shell. Callers use it as it is.
 func meshCmd() string {
 	if p, onPath := binPath(); !onPath {
-		return p
+		return shellQuote(p)
 	}
 	return "agm"
 }

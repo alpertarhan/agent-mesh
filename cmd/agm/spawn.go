@@ -163,7 +163,7 @@ func herdrJSON(v any, args ...string) error {
 func spawnPromptText(name, parentID, task string) string {
 	prompt := fmt.Sprintf("[agent-mesh] You are %q, an agent spawned by %s via agent-mesh.", name, cmp(parentID, "the user"))
 	if parentID != "" {
-		prompt += fmt.Sprintf(" Do the task below, then deliver the result with your shell tool: %s send -- %s \"<result>\". Send a result even if blocked; a chat answer does not reach the parent.", shellQuote(meshCmd()), shellQuote(parentID))
+		prompt += fmt.Sprintf(" Do the task below, then deliver the result with your shell tool: %s send -- %s \"<result>\". Send a result even if blocked; a chat answer does not reach the parent.", meshCmd(), shellQuote(parentID))
 	}
 	return prompt + " Task: " + oneLine(task)
 }
