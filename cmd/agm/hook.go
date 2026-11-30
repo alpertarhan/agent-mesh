@@ -2,6 +2,7 @@ package main
 
 import (
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"os"
@@ -67,7 +68,9 @@ func hook(harness string, args []string, in io.Reader, out, errOut io.Writer) er
 		return nil
 	}
 	var ev hookEvent
-	if err := json.NewDecoder(in).Decode(&ev); err != nil && (harness != "grok" || err != io.EOF) { // Grok also passes its values in the environment
+	var typeErr *json.UnmarshalTypeError
+	// A mistyped field (an MCP tool's non-string command) leaves the rest of the event decoded.
+	if err := json.NewDecoder(in).Decode(&ev); err != nil && !errors.As(err, &typeErr) && (harness != "grok" || err != io.EOF) { // Grok also passes its values in the environment
 		return nil
 	}
 	if harness == "agy" {

@@ -570,3 +570,29 @@ func TestMuseHook(t *testing.T) {
 		t.Fatalf("SessionEnd: out %q, session %+v", out, byID("m-1"))
 	}
 }
+
+func TestHookKeepsEventWhenToolCommandIsNotAString(t *testing.T) {
+	testBroker(t)
+	fire := func(event string) string {
+		t.Helper()
+		var buf bytes.Buffer
+		in := `{"session_id":"vx-C","hook_event_name":"` + event + `","tool_name":"mcp__x__run","tool_input":{"command":["ls","-l"]}}`
+		if err := hook("claude", nil, strings.NewReader(in), &buf, io.Discard); err != nil {
+			t.Fatal(err)
+		}
+		return buf.String()
+	}
+	var reg bytes.Buffer
+	if err := hook("claude", nil, strings.NewReader(`{"session_id":"vx-C","hook_event_name":"SessionStart"}`), &reg, io.Discard); err != nil {
+		t.Fatal(err)
+	}
+	if _, stderr, code := agm(t, "alice", "send", "vx-C", "status?"); code != 0 {
+		t.Fatalf("send: %s", stderr)
+	}
+	if out := fire("PostToolUse"); !strings.Contains(out, "status?") {
+		t.Fatalf("mail was dropped with the event: %q", out)
+	}
+	if isMeshMessaging("", "vx-C") {
+		t.Fatal("an empty command must not be pre-approved")
+	}
+}
