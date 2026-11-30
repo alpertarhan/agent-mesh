@@ -145,10 +145,11 @@ type Broker struct {
 
 	// Journal state (see journal.go): the summary of what is on disk, and the
 	// size of spool.log since the last compaction.
-	disk         diskSummary
-	journalSize  int64
-	journalCount int
-	snapSize     int64
+	disk           diskSummary
+	journalSize    int64
+	journalCount   int
+	snapSize       int64
+	compactRetryAt int // journalCount at which a failed compaction is retried
 
 	// Daemon lifecycle: see Activity, Idle and DrainIfIdle.
 	draining bool

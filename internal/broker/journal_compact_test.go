@@ -233,3 +233,37 @@ func TestJournalEquivalenceRandomOps(t *testing.T) {
 	}
 	reload(1200)
 }
+
+// A compaction that keeps failing is retried every 1000 records, not on every
+// commit: otherwise each commit pays a full snapshot marshal and write attempt.
+func TestJournalCompactionBacksOffAfterFailure(t *testing.T) {
+	b, spool := journalBroker(t)
+	journalOps(t, b)
+	if err := os.Mkdir(spool+".tmp", 0o700); err != nil {
+		t.Fatal(err)
+	}
+	b.mu.Lock()
+	b.journalCount = 10001
+	b.mu.Unlock()
+	if err := b.SetTask("b", &TaskInfo{Summary: "over threshold, compaction fails"}); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Remove(spool + ".tmp"); err != nil {
+		t.Fatal(err)
+	}
+	if err := b.SetTask("b", &TaskInfo{Summary: "still backing off"}); err != nil {
+		t.Fatal(err)
+	}
+	if _, logBytes, _ := journalFiles(t, spool); logBytes == 0 {
+		t.Fatal("compaction retried on the very next commit after a failure")
+	}
+	b.mu.Lock()
+	b.journalCount += 1000
+	b.mu.Unlock()
+	if err := b.SetTask("b", &TaskInfo{Summary: "retry point reached"}); err != nil {
+		t.Fatal(err)
+	}
+	if _, logBytes, _ := journalFiles(t, spool); logBytes != 0 {
+		t.Fatal("compaction did not run again after 1000 more records")
+	}
+}

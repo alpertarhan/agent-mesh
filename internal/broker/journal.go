@@ -320,11 +320,18 @@ func (b *Broker) compactLocked() error {
 }
 
 func (b *Broker) maybeCompactLocked() {
-	if b.journalSize > max(1<<20, 2*b.snapSize) || b.journalCount > 10000 {
-		if err := b.compactLocked(); err != nil {
-			log.Printf("mesh: spool compaction: %v", err)
-		}
+	if b.journalSize <= max(1<<20, 2*b.snapSize) && b.journalCount <= 10000 {
+		return
 	}
+	if b.journalCount < b.compactRetryAt {
+		return // a failed compaction is retried after 1000 more records, or at the next startup
+	}
+	if err := b.compactLocked(); err != nil {
+		log.Printf("mesh: spool compaction: %v", err)
+		b.compactRetryAt = b.journalCount + 1000
+		return
+	}
+	b.compactRetryAt = 0
 }
 
 // replayJournalLocked applies the records newer than seq (the snapshot's
