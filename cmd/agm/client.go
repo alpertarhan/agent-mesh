@@ -2,6 +2,7 @@ package main
 
 import (
 	"bufio"
+	"bytes"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -285,17 +286,23 @@ func (c *client) selfID() (string, int, error) {
 	if err := c.call(broker.Request{Op: "list"}, &list); err != nil {
 		return "", 0, err
 	}
-	for _, p := range ancestors() {
-		pid := p.pid
+	var id string
+	pidOf := 0
+	eachAncestor(func(p proc) bool {
 		var best *broker.SessionInfo
 		for i := range list {
-			if s := &list[i]; s.PID == pid && (best == nil || s.LastSeen.After(best.LastSeen)) {
+			if s := &list[i]; s.PID == p.pid && (best == nil || s.LastSeen.After(best.LastSeen)) {
 				best = s
 			}
 		}
-		if best != nil {
-			return best.ID, pid, nil
+		if best == nil {
+			return false
 		}
+		id, pidOf = best.ID, p.pid
+		return true
+	})
+	if id != "" {
+		return id, pidOf, nil
 	}
 	return "", 0, coded(codeNoIdentity, errors.New("no session id: pass -as, set AGM_SESSION, or run inside a registered harness"))
 }
@@ -305,38 +312,73 @@ type proc struct {
 	comm string
 }
 
-// ancestors returns parent, grandparent, ... (up to 8), via ps for macOS/Linux portability.
-func ancestors() []proc {
-	var out []proc
+// eachAncestor visits the parent, then the grandparent, and so on up to 8 levels,
+// until visit returns true. It stops at the first match: a level costs a process
+// start wherever there is no /proc, which is more than the rest of the command.
+func eachAncestor(visit func(proc) bool) {
 	pid := os.Getppid()
 	for range 8 {
 		if pid <= 1 {
-			break
+			return
 		}
-		b, err := exec.Command("ps", "-o", "ppid=,comm=", "-p", strconv.Itoa(pid)).Output()
-		f := strings.Fields(string(b))
-		if err != nil || len(f) < 2 {
-			break
+		p, ppid, ok := parentOf(pid)
+		if !ok || visit(p) {
+			return
 		}
-		out = append(out, proc{pid, filepath.Base(strings.Join(f[1:], " "))})
-		if pid, err = strconv.Atoi(f[0]); err != nil {
-			break
+		pid = ppid
+	}
+}
+
+// parentOf names the process pid as ps does and gives its parent. /proc is read
+// first: on Linux ps reports the same name from there, without a process start.
+func parentOf(pid int) (p proc, ppid int, ok bool) {
+	if data, err := os.ReadFile("/proc/" + strconv.Itoa(pid) + "/stat"); err == nil {
+		if comm, parent, ok := parseStat(data); ok {
+			return proc{pid, comm}, parent, true
 		}
 	}
-	return out
+	b, err := exec.Command("ps", "-o", "ppid=,comm=", "-p", strconv.Itoa(pid)).Output()
+	f := strings.Fields(string(b))
+	if err != nil || len(f) < 2 {
+		return proc{}, 0, false
+	}
+	ppid, err = strconv.Atoi(f[0])
+	if err != nil {
+		return proc{}, 0, false
+	}
+	return proc{pid, filepath.Base(strings.Join(f[1:], " "))}, ppid, true
+}
+
+// parseStat reads "pid (comm) state ppid ...": comm may hold spaces and parentheses.
+func parseStat(data []byte) (comm string, ppid int, ok bool) {
+	open, shut := bytes.IndexByte(data, '('), bytes.LastIndexByte(data, ')')
+	if open < 0 || shut < open {
+		return "", 0, false
+	}
+	f := strings.Fields(string(data[shut+1:])) // state ppid ...
+	if len(f) < 2 {
+		return "", 0, false
+	}
+	ppid, err := strconv.Atoi(f[1])
+	if err != nil {
+		return "", 0, false
+	}
+	return filepath.Base(string(data[open+1 : shut])), ppid, true
 }
 
 // harnessPID is the nearest non-shell ancestor: hooks run as `sh -c ...` under Claude
 // Code and Codex, but directly under crush.
 func harnessPID() int {
-	for _, p := range ancestors() {
+	pid := 0
+	eachAncestor(func(p proc) bool {
 		switch strings.TrimPrefix(p.comm, "-") {
 		case "sh", "bash", "zsh", "dash", "fish", "env":
-			continue
+			return false
 		}
-		return p.pid
-	}
-	return 0
+		pid = p.pid
+		return true
+	})
+	return pid
 }
 
 func (c *client) call(req broker.Request, out any) error {
