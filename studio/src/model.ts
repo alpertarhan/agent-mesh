@@ -83,6 +83,12 @@ export function secondLine(s: Session): { text: string; amber: boolean; title: s
 export const needsYou = (s: Session) => levelOf(s) === "observed" && (stateOf(s) === "waiting" || s.task?.state === "blocked");
 export const harnessOf = (s: Session) => s.harness || "unknown";
 
+/** Keep only retained message ids so long sessions do not grow the set forever. */
+export function pruneFresh(known: Set<string>, rows: string[]): void {
+	const retained = new Set(rows);
+	for (const id of known) if (!retained.has(id)) known.delete(id);
+}
+
 /** An agent idle with a task on its plate for this long gets a clock: it may be finished without saying so. */
 const QUIET_MS = 20 * 60_000;
 export const isQuiet = (s: Session, now = Date.now()) =>

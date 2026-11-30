@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { HEAT_MS, claim, heatOf, isQuiet, needsYou, recent, secondLine, workOf, type Session, type Traffic } from "../src/model.ts";
+import { HEAT_MS, claim, heatOf, isQuiet, needsYou, pruneFresh, recent, secondLine, workOf, type Session, type Traffic } from "../src/model.ts";
 
 const live = (over: Partial<Session>): Session => ({ id: "a", live: true, queued: 0, presence: {}, activity: "busy", ...over });
 
@@ -56,6 +56,12 @@ test("mail of the last twenty seconds counts per receiver, oldest first, and set
 		["b", [T0 - HEAT_MS + 1]],
 	]);
 	assert.deepEqual([0, 2, 5, 9].map(heatOf), [null, "glad", "buzzing", "fire"]);
+});
+
+test("pruneFresh keeps only ids in the retained window", () => {
+	const known = new Set(["old", "kept", "gone"]);
+	pruneFresh(known, ["kept", "new"]);
+	assert.deepEqual(new Set(known), new Set(["kept"]));
 });
 
 test("work linked to an ask is its taker's claim: found by the request id, named by the state it reports", () => {

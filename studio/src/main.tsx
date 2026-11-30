@@ -7,7 +7,7 @@ import { IconClose, IconPause, IconPower, IconSearch } from "./icons";
 import { Listbox } from "./Listbox";
 import { Inspector } from "./Inspector";
 import { toMs, waited, type View } from "./layout";
-import { delivery, harnessOf, kind, needsYou, secondLine, stateOf, thread, unanswered, type Kind, type Selection, type Snapshot, type Traffic } from "./model";
+import { delivery, harnessOf, kind, needsYou, pruneFresh, secondLine, stateOf, thread, unanswered, type Kind, type Selection, type Snapshot, type Traffic } from "./model";
 import { useStudio } from "./useStudio";
 import "./style.css";
 
@@ -39,6 +39,7 @@ function useFresh(rows: string[] | undefined) {
 		if (!rows) return; // before the first snapshot: the first rows are history, not news
 		if (!known.current) known.current = new Set(rows);
 		else {
+			pruneFresh(known.current, rows);
 			const add = rows.filter((id) => !known.current!.has(id));
 			if (!add.length) return;
 			for (const id of add) known.current!.add(id);
