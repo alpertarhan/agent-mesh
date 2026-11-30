@@ -234,11 +234,7 @@ func (b *Broker) SetRole(id string, value *RoleInfo) error {
 		return nil
 	}
 	s.info.Role = role
-	if err := b.store(); err != nil {
-		s.info.Role = prev
-		return err
-	}
-	return nil
+	return b.commit(func() { s.info.Role = prev })
 }
 
 // SetReportsTo records which session id reports to. Like a role it is a display
@@ -305,11 +301,7 @@ func (b *Broker) SetReportsTo(id, to string) error {
 		return nil
 	}
 	s.info.ReportsTo = to
-	if err := b.store(); err != nil {
-		s.info.ReportsTo = prev
-		return err
-	}
-	return nil
+	return b.commit(func() { s.info.ReportsTo = prev })
 }
 
 // clearLeadLocked drops ReportsTo labels that point at removed sessions and
@@ -389,11 +381,7 @@ func (b *Broker) SetTask(id string, value *TaskInfo) error {
 	}
 	prev := s.info.Task
 	s.info.Task = task
-	if err := b.store(); err != nil {
-		s.info.Task = prev
-		return err
-	}
-	return nil
+	return b.commit(func() { s.info.Task = prev })
 }
 
 // sessionInfo is a detached read snapshot. Caller holds b.mu.

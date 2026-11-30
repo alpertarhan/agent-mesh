@@ -680,11 +680,7 @@ func (b *Broker) Requeue(id string, msgs []*Message) error {
 	}
 	prev := s.mailbox
 	s.mailbox = append(append([]*Message(nil), accepted...), s.mailbox...)
-	if err := b.store(); err != nil {
-		s.mailbox = prev
-		return err
-	}
-	return nil
+	return b.commit(func() { s.mailbox = prev })
 }
 
 // Pending lists sessions with queued mail and no subscriber (candidates for the Waker).
@@ -833,12 +829,10 @@ func (b *Broker) dropMailbox(s *session, stage string, drop func(*Message) bool)
 		}
 	}
 	s.mailbox = kept
-	if err := b.store(); err != nil {
+	return b.commit(func() {
 		s.mailbox = prev
 		b.evidence = previousEvidence
-		return err
-	}
-	return nil
+	})
 }
 
 // Handoff is one delivery of queued mail outside the socket protocol, such as the Codex
@@ -1110,9 +1104,23 @@ func (b *Broker) persistSend(m *Message, ask *pendingAsk, answered string, key *
 	return staged.store()
 }
 
-// save retains best-effort checkpoints for mutations that must not fail their caller
-// (hello, bye, sweep, requeue). Message acceptance (persistSend) and mailbox removal
-// (dropMailbox) use store instead and never swallow a failed write.
+// commit is the strict persistence behaviour: it saves and, when the save fails,
+// runs restore so the caller's state is exactly as it was, then returns the error.
+// persistSend does not use it: it stages a private copy and exposes the message
+// only after its write. Callers hold b.mu, as they do for store.
+func (b *Broker) commit(restore func()) error {
+	if err := b.store(); err != nil {
+		if restore != nil {
+			restore()
+		}
+		return err
+	}
+	return nil
+}
+
+// save is the best-effort persistence behaviour: it logs a failed checkpoint for
+// mutations that must not fail their caller (hello, bye, sweep, tell, ask expiry)
+// and reports whether the state reached disk.
 func (b *Broker) save() bool {
 	if err := b.store(); err != nil {
 		log.Printf("mesh: spool save: %v", err)
@@ -1296,7 +1304,7 @@ func (b *Broker) DrainIfIdle(now time.Time, grace time.Duration, work WakeWork) 
 	if !b.idleLocked(now, grace, work) {
 		return false, nil
 	}
-	if err := b.store(); err != nil {
+	if err := b.commit(nil); err != nil {
 		return false, err
 	}
 	b.draining = true

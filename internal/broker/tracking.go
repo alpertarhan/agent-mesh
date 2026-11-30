@@ -45,12 +45,13 @@ func (b *Broker) Track(self, id string, markSeen bool) (MessageStatus, error) {
 		now := b.now()
 		r.SeenAt = &now
 		b.evidence[id] = r.DeliveryEvidence
-		if err := b.store(); err != nil {
+		if err := b.commit(func() {
 			if existed {
 				b.evidence[id] = prev
 			} else {
 				delete(b.evidence, id)
 			}
+		}); err != nil {
 			return MessageStatus{}, err
 		}
 	}
