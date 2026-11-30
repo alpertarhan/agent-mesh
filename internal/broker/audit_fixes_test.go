@@ -111,3 +111,22 @@ func TestReplyToExpiredAskGoesToMailbox(t *testing.T) {
 		t.Fatalf("expired ask reply queued %d, want 1 (mailbox fallback)", len(in))
 	}
 }
+
+// Finding 8: once a session has been told about the mesh, that fact is durable:
+// a daemon restart must not make the next hello report the session as new again.
+func TestToldSurvivesRestart(t *testing.T) {
+	spool := filepath.Join(t.TempDir(), "spool.json")
+	b, err := New(DefaultLimits(), spool)
+	if err != nil {
+		t.Fatal(err)
+	}
+	hello(t, b, "agent", "agent")
+	b.Tell("agent")
+	restored, err := New(DefaultLimits(), spool)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if restored.Untold("agent") {
+		t.Fatal("told flag was not saved with the hello checkpoint")
+	}
+}

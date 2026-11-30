@@ -263,8 +263,9 @@ func (b *Broker) Untold(id string) bool {
 func (b *Broker) Tell(id string) {
 	b.mu.Lock()
 	defer b.mu.Unlock()
-	if s := b.sessions[id]; s != nil {
+	if s := b.sessions[id]; s != nil && !s.info.Told {
 		s.info.Told = true
+		b.save() // with the hello checkpoint, so a restart does not report the session as new again
 	}
 }
 
