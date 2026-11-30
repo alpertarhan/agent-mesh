@@ -14,9 +14,12 @@ import (
 	"sync"
 	"sync/atomic"
 	"syscall"
+	"time"
 )
 
-const outQueue = 256 // per-connection write buffer; overflow disconnects the slow client
+const outQueue = 256                  // per-connection write buffer; overflow disconnects the slow client
+const outBytes = 8 << 20              // and at most this many queued bytes, whatever the frame sizes
+const writeTimeout = 30 * time.Second // a write that stalls this long closes the connection
 
 // lockedListener owns its lock files: an unreachable os.File is closed by Go's GC.
 type lockedListener struct {
@@ -141,10 +144,12 @@ func Serve(ctx context.Context, ln net.Listener, b *Broker) error {
 }
 
 type conn struct {
-	nc   net.Conn
-	out  chan []byte
-	done chan struct{}
-	once sync.Once
+	nc      net.Conn
+	out     chan []byte
+	done    chan struct{}
+	once    sync.Once
+	queued  atomic.Int64  // bytes sitting in out, written or not yet
+	timeout time.Duration // write deadline; zero means writeTimeout
 }
 
 func (c *conn) Push(m *Message) bool { return c.write(Event{Event: "message", Message: m}) }
@@ -170,14 +175,48 @@ func (c *conn) enqueue(data []byte) bool {
 		return false
 	default:
 	}
+	if c.queued.Add(int64(len(data))) > outBytes {
+		c.queued.Add(-int64(len(data)))
+		c.Close()
+		return false
+	}
 	select {
 	case <-c.done:
+		c.queued.Add(-int64(len(data)))
 		return false
 	case c.out <- data:
 		return true
 	default:
+		c.queued.Add(-int64(len(data)))
 		c.Close()
 		return false
+	}
+}
+
+// writeLoop drains the output queue to the socket. A write stalled past the
+// deadline closes the connection: a reader that stopped reading pins neither
+// the queue nor this goroutine.
+func (c *conn) writeLoop(ctx context.Context) {
+	defer c.nc.Close() // unblocks the reader
+	timeout := c.timeout
+	if timeout <= 0 {
+		timeout = writeTimeout
+	}
+	for {
+		select {
+		case <-ctx.Done():
+			return
+		case <-c.done:
+			return
+		case data := <-c.out:
+			_ = c.nc.SetWriteDeadline(time.Now().Add(timeout))
+			_, err := c.nc.Write(data)
+			c.queued.Add(-int64(len(data)))
+			if err != nil {
+				c.Close()
+				return
+			}
+		}
 	}
 }
 
@@ -195,22 +234,7 @@ func handle(ctx context.Context, nc net.Conn, b *Broker) {
 	stopClose := context.AfterFunc(ctx, c.Close)
 	defer stopClose()
 	defer nc.Close()
-	go func() {
-		defer nc.Close() // unblocks the reader
-		for {
-			select {
-			case <-ctx.Done():
-				return
-			case <-c.done:
-				return
-			case data := <-c.out:
-				if _, err := nc.Write(data); err != nil {
-					c.Close()
-					return
-				}
-			}
-		}
-	}()
+	go c.writeLoop(ctx)
 
 	var self string
 	defer func() {

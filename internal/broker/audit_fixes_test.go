@@ -1,7 +1,9 @@
 package broker
 
 import (
+	"context"
 	"fmt"
+	"net"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -378,5 +380,47 @@ func TestSendMarshalsOnceForFramedSinks(t *testing.T) {
 	}
 	if string(f1.frames[0]) != string(f2.frames[0]) || !strings.Contains(string(f1.frames[0]), "fanout") {
 		t.Fatalf("frames differ or lack the message: %q vs %q", f1.frames[0], f2.frames[0])
+	}
+}
+
+// Wave 3, task 4: the per-connection output queue is bounded in bytes as well
+// as frames, so a reader that stops reading cannot pin unbounded memory.
+func TestConnQueueBoundedByBytes(t *testing.T) {
+	c := &conn{out: make(chan []byte, outQueue), done: make(chan struct{})}
+	frame := make([]byte, 1<<20)
+	for i := 0; i < 8; i++ {
+		if !c.PushBytes(frame) {
+			t.Fatalf("frame %d of 1 MiB refused under the 8 MiB queue bound", i)
+		}
+	}
+	if c.PushBytes(frame) {
+		t.Fatal("ninth 1 MiB frame accepted past the 8 MiB queue bound")
+	}
+	select {
+	case <-c.done:
+	default:
+		t.Fatal("over-bound queue did not close the connection")
+	}
+}
+
+// A writer whose reader stops reading is closed by the write deadline.
+func TestConnWriteDeadlineClosesStalledWriter(t *testing.T) {
+	client, server := net.Pipe()
+	defer client.Close()
+	c := &conn{nc: server, out: make(chan []byte, 4), done: make(chan struct{}), timeout: 50 * time.Millisecond}
+	finished := make(chan struct{})
+	go func() { c.writeLoop(context.Background()); close(finished) }()
+	if !c.PushBytes([]byte("stuck frame\n")) {
+		t.Fatal("frame refused")
+	}
+	select {
+	case <-finished:
+	case <-time.After(2 * time.Second):
+		t.Fatal("stalled writer was not closed by the deadline")
+	}
+	select {
+	case <-c.done:
+	default:
+		t.Fatal("stalled writer did not close the connection")
 	}
 }
