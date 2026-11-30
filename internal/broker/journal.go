@@ -375,6 +375,7 @@ func (b *Broker) replayJournalLocked(seq int64) (int, error) {
 		}
 	}
 	b.trimHistory()
+	b.rebuildTrafficLocked()
 	b.disk = b.summarizeLocked(maxSeq)
 	return applied, nil
 }

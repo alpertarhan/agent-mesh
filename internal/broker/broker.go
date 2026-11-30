@@ -130,6 +130,7 @@ type Broker struct {
 	// history: capped copies of routed messages, oldest first (see history.go).
 	history      []*Message
 	historyBytes int
+	trafficCache []TrafficEntry // one entry per history message, built at archive time
 	evidence     map[string]DeliveryEvidence
 	// watchers: question id → connections of `wait` (value: the session that asked).
 	// In memory only; a matching reply is pushed to them in addition to normal delivery.
@@ -1242,6 +1243,7 @@ func (b *Broker) load() error {
 		}
 	}
 	b.trimHistory()
+	b.rebuildTrafficLocked()
 	for _, key := range snap.SendKeys {
 		b.rememberSendKey(key)
 	}

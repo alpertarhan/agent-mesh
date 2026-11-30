@@ -74,6 +74,7 @@ func Preview(s string, runes int) string {
 // archive stores m (already bounded by checkSize). Caller holds b.mu.
 func (b *Broker) archive(m *Message) {
 	b.history = append(b.history, m)
+	b.trafficCache = append(b.trafficCache, trafficEntryOf(m))
 	b.historyBytes += msgSize(m)
 	b.trimHistory()
 }
@@ -87,6 +88,11 @@ func (b *Broker) trimHistory() {
 		n++
 	}
 	b.history = b.history[n:]
+	if len(b.trafficCache) >= n {
+		b.trafficCache = b.trafficCache[n:]
+	} else {
+		b.trafficCache = nil // rebuilt after a wholesale load or replay
+	}
 }
 
 // HistoryFilter narrows History. Both fields are optional and combine.
