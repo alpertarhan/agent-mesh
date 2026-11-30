@@ -1199,8 +1199,19 @@ func (b *Broker) store() error {
 	}
 	data, err := json.Marshal(snap)
 	if err == nil {
+		// Sync before the rename: compaction truncates the journal right after,
+		// and on power loss the rename must not become visible before the bytes.
 		tmp := b.spool + ".tmp"
-		if err = os.WriteFile(tmp, data, 0o600); err == nil {
+		var f *os.File
+		if f, err = os.OpenFile(tmp, os.O_CREATE|os.O_TRUNC|os.O_WRONLY, 0o600); err == nil {
+			if _, err = f.Write(data); err == nil {
+				err = f.Sync()
+			}
+			if cerr := f.Close(); err == nil {
+				err = cerr
+			}
+		}
+		if err == nil {
 			err = os.Rename(tmp, b.spool)
 		}
 	}
