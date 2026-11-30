@@ -182,6 +182,32 @@ func TestAgySymlinkedSecondEditPreflightsFirst(t *testing.T) {
 	}
 }
 
+// TestAgyMalformedSecondEditPrevalidatesInstall: a bad later shared config
+// fails the whole install before any earlier edit is written.
+func TestAgyMalformedSecondEditPrevalidatesInstall(t *testing.T) {
+	home := t.TempDir()
+	tg, _ := Find("agy")
+	first := filepath.Join(home, ".gemini/config/hooks.json")
+	second := filepath.Join(home, ".gemini/antigravity-cli/settings.json")
+	for _, p := range []string{first, second} {
+		if err := os.MkdirAll(filepath.Dir(p), 0o755); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := os.WriteFile(first, []byte("{}"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(second, []byte("{bad}"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := tg.Install(home, "/opt/agm"); err == nil {
+		t.Fatal("install with malformed second config succeeded")
+	}
+	if data, err := os.ReadFile(first); err != nil || string(data) != "{}" {
+		t.Fatalf("first edit applied before malformed refusal: %q %v", data, err)
+	}
+}
+
 // TestFactoryLifecycle: install/status/uninstall on a disposable HOME keeps
 // user keys (including hooksDisabled) and foreign hooks in hooks.json intact,
 // and a foreign ManagedDir.. sees only our entries.

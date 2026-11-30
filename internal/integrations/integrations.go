@@ -244,8 +244,27 @@ func (t *Target) preflightEdits(home, bin string, add bool) error {
 	return nil
 }
 
+func (t *Target) validateEdits(home, bin string, add bool) error {
+	for _, e := range t.Edits {
+		prev, err := os.ReadFile(filepath.Join(home, e.file()))
+		if errors.Is(err, os.ErrNotExist) {
+			prev, err = nil, nil
+		}
+		if err != nil {
+			return err
+		}
+		if _, _, err := e.edit(prev, bin, add); err != nil {
+			return fmt.Errorf("%s: %w", e.file(), err)
+		}
+	}
+	return nil
+}
+
 func (t *Target) Install(home, bin string) error {
 	if err := t.preflightEdits(home, bin, true); err != nil {
+		return err
+	}
+	if err := t.validateEdits(home, bin, true); err != nil {
 		return err
 	}
 	if t.Path != "" {
@@ -270,6 +289,9 @@ func (t *Target) Install(home, bin string) error {
 
 func (t *Target) Uninstall(home string) error {
 	if err := t.preflightEdits(home, "", false); err != nil {
+		return err
+	}
+	if err := t.validateEdits(home, "", false); err != nil {
 		return err
 	}
 	if t.Path != "" {
