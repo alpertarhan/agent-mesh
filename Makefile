@@ -1,4 +1,4 @@
-.PHONY: all build test fmt fmt-check vet lint check clean
+.PHONY: all build test test-short fmt fmt-check vet lint check clean
 
 all: check build
 
@@ -7,6 +7,9 @@ build:
 
 test:
 	go test -race -timeout 30m ./...
+
+test-short:
+	go test -short -timeout 10m ./...
 
 fmt:
 	gofmt -w .

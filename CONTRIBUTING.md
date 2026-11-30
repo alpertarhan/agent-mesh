@@ -16,6 +16,7 @@ small fix, open an issue first so the change can be discussed before you write i
 ```bash
 make build    # ./agm
 make test     # go test -race ./...
+make test-short  # go test -short ./...: the fast local loop, about a minute; tests that wait on real time are skipped
 make fmt      # gofmt -w .
 make vet      # go vet ./...
 make lint     # golangci-lint with .golangci.yml (errcheck, govet, gosec, staticcheck, unused); a separate binary
@@ -105,7 +106,9 @@ Harness integrations live in `internal/integrations`, with hook handling in
   time real round-trip windows on purpose), so `make check` and CI pass
   `-timeout 30m`. A plain `go test ./cmd/agm/` panics at Go's default 10-minute
   cap: pass `-timeout 25m` (or more, as the package grows) when running it
-  yourself.
+  yourself. While iterating, `make test-short` skips the tests that wait on
+  real time (they call `slowTiming`) and takes about a minute; the adapter
+  checks are most of it.
 - Add or update tests for behavior changes.
 - Document shipped behavior in the relevant guide. Use `README.md` for getting
   started, `docs/cli.md` for commands, `docs/integrations.md` for host behavior and
