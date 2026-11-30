@@ -106,7 +106,7 @@ export const RIDE_MS = 1400;
 export const HANG_MS = 20000;
 export const LEAVE_MS = 400;
 
-/** The tickets for traffic that arrived live, by its age now. ride is 0 under reduced motion: the ticket starts where it lands. */
+/** The tickets for traffic that arrived live, oldest first whatever order the snapshot lists them in. ride is 0 under reduced motion: the ticket starts where it lands. */
 export function tickets(live: LayoutTraffic[], now: number, ride: number): Ticket[] {
 	const out: Ticket[] = [];
 	for (const m of live) {
@@ -122,5 +122,5 @@ export function tickets(live: LayoutTraffic[], now: number, ride: number): Ticke
 			age,
 		});
 	}
-	return out;
+	return out.sort((x, y) => y.age - x.age);
 }

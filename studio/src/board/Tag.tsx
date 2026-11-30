@@ -1,3 +1,4 @@
+import { useEffect, useRef } from "react";
 import { toMs, waited } from "../layout";
 import { harnessOf, levelOf, secondLine, stateOf, type Session } from "../model";
 
@@ -12,11 +13,14 @@ type Props = {
 	dim: boolean;
 	selected: boolean;
 	pointed: boolean;
+	/** when a ticket last landed on this label, in ms: it dips on its ring */
+	hit?: number;
 	onSelect: (id: string) => void;
 };
 
-/** One label on the rail: an agent, its state as a stamp, and what it is doing. */
-export function Tag({ s, under, big, dim, selected, pointed, onSelect }: Props) {
+/** One label on the rod: an agent, its state as a stamp, and what it is doing. */
+export function Tag({ s, under, big, dim, selected, pointed, hit = 0, onSelect }: Props) {
+	const face = useRef<HTMLSpanElement>(null);
 	const name = s.name || s.id;
 	const level = levelOf(s);
 	// Only a label that hears from its agent shows the state it reported; one that is merely reachable shows no word.
@@ -42,6 +46,15 @@ export function Tag({ s, under, big, dim, selected, pointed, onSelect }: Props) 
 	]
 		.filter(Boolean)
 		.join(", ");
+	// A ticket landing makes the label dip on its ring, as a hung label does.
+	useEffect(() => {
+		if (!hit) return;
+		face.current?.animate(
+			[{ transform: "translateY(0)" }, { transform: "translateY(3px)", offset: 0.3 }, { transform: "translateY(-1px)", offset: 0.65 }, { transform: "translateY(0)" }],
+			{ duration: 640, easing: "ease-out" },
+		);
+	}, [hit]);
+	const live = state !== "offline" && state !== "unknown" && !Number.isNaN(since) && since >= 0;
 	return (
 		<li className="slot" data-id={s.id}>
 			<button
@@ -55,24 +68,26 @@ export function Tag({ s, under, big, dim, selected, pointed, onSelect }: Props) 
 				title={about}
 				onClick={() => onSelect(s.id)}
 			>
-				<span className="face">
+				<i className="ring" aria-hidden="true" />
+				<span className="face" ref={face}>
 					<b className={big ? "name big" : "name"}>{name}</b>
 					<span className="stamps">
 						<span className="stamp" data-word={word}>
 							{word}
 						</span>
-						{state !== "offline" && state !== "unknown" && !Number.isNaN(since) ? <time className="age">{waited(since)}</time> : null}
+						{live ? <time className="age">{waited(since)}</time> : null}
 					</span>
 					{second ? <span className={second.amber ? "line amber" : "line"}>{second.text}</span> : null}
-					{meta ? <span className="meta">{meta}</span> : null}
 					{under ? <span className="under">under {under}</span> : null}
-					{used !== null ? <i className="gauge" data-high={used >= 0.8 || undefined} style={{ width: `${Math.round(used * 100)}%` }} /> : null}
+					{meta ? <span className="meta">{meta}</span> : null}
 				</span>
+				<i className="clip" aria-hidden="true" />
 				{s.queued ? (
 					<span className="queue" aria-label={`${s.queued} in the inbox`}>
 						<span aria-hidden="true">{s.queued > 99 ? "99+" : s.queued}</span>
 					</span>
 				) : null}
+				{used !== null ? <i className="gauge" data-high={used >= 0.8 || undefined} style={{ width: `${Math.round(used * 100)}%` }} /> : null}
 			</button>
 		</li>
 	);

@@ -142,7 +142,7 @@ test("watch a live mesh, read a thread in full and exit only Studio", async ({ p
 		await tag("Release lead").focus();
 		await page.keyboard.press("Enter");
 		await expect(inspector.getByRole("heading", { name: "Release lead", exact: true })).toBeVisible();
-		await expect(inspector.locator("dt", { hasText: "Reports" }).locator("+ dd")).toHaveText("Compiler (busy), Test lab (unknown), Reviewer (unknown)");
+		await expect(inspector.locator("dt", { hasText: "Reports" }).locator("+ dd")).toHaveText("Compiler (busy), Test lab (no signal), Reviewer (no signal)");
 		await expect(tag("Release lead")).toHaveAttribute("aria-pressed", "true");
 		await page.keyboard.press("Escape");
 		await expect(inspector).toBeHidden();
@@ -152,7 +152,7 @@ test("watch a live mesh, read a thread in full and exit only Studio", async ({ p
 		const ticket = page.locator(".ticket");
 		await expect(ticket).toHaveCount(1);
 		await expect(ticket).toHaveAttribute("data-state", "hanging", { timeout: 6000 });
-		await expect(ticket.locator(".who")).toHaveText(/^Release lead\s+Docs\s+send$/);
+		await expect(ticket.locator(".who")).toHaveText(/^Release lead\s+Docs$/);
 		await expect(ticket.locator(".prev")).toHaveText("live one");
 		await expect(ticket.locator(".word")).toHaveText("Sent");
 		await expect(page.locator(".row")).toHaveCount(4);
@@ -192,6 +192,14 @@ test("watch a live mesh, read a thread in full and exit only Studio", async ({ p
 		await lead("send", { to: "bridge", text: "calm one" });
 		await expect(ticket.filter({ hasText: "calm one" })).toHaveAttribute("data-state", "hanging");
 		await expect(page.locator(".row")).toHaveCount(6);
+		// An ask nobody has answered is outlined in amber, says so, and comes to the pass beside the waiting agent.
+		await rest.bridge("send", { to: "docs", text: "open ask", expects_reply: true, no_wait: true });
+		await expect(page.locator('.slip[data-word="Awaiting reply"]')).toHaveCount(1);
+		await expect(page.locator(".pass")).toContainText("Docs has 1 ask unanswered");
+		await expect(page.getByRole("button", { name: "2 need you" })).toBeEnabled();
+		await page.waitForTimeout(1800);
+		await page.screenshot({ path: info.outputPath("live-ask.png") });
+		await expect(page.locator(".row")).toHaveCount(7);
 		// A narrow window stacks the labels two to a rail and loses none of them.
 		await page.setViewportSize({ width: 390, height: 844 });
 		await expect

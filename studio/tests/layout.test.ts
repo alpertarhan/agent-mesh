@@ -67,13 +67,17 @@ test("rails fill from the left and never split a group unless it is alone too wi
 });
 
 test("a ticket rides, hangs and leaves by the age of its row; reduced motion starts it where it lands", () => {
-	const all = tickets([msg("new", 200), msg("hung", RIDE_MS + 5), msg("old", RIDE_MS + HANG_MS + 10), msg("gone", RIDE_MS + HANG_MS + LEAVE_MS), msg("ask", RIDE_MS - 1, { expects_reply: true })], T0, RIDE_MS);
-	assert.deepEqual(all.map((t) => [t.id, t.state, t.kind]), [
-		["new", "riding", "send"],
-		["hung", "hanging", "send"],
+	const live = [msg("new", 200), msg("hung", RIDE_MS + 5), msg("old", RIDE_MS + HANG_MS + 10), msg("gone", RIDE_MS + HANG_MS + LEAVE_MS), msg("ask", RIDE_MS - 1, { expects_reply: true })];
+	const all = tickets(live, T0, RIDE_MS);
+	// Oldest first, so the oldest keeps its place and the newest lands on top.
+	const shape = all.map((t) => [t.id, t.state, t.kind]);
+	assert.deepEqual(shape, [
 		["old", "leaving", "send"],
+		["hung", "hanging", "send"],
 		["ask", "riding", "ask"],
+		["new", "riding", "send"],
 	]);
+	assert.deepEqual(tickets([...live].reverse(), T0, RIDE_MS).map((t) => t.id), all.map((t) => t.id));
 	assert.deepEqual(tickets([msg("new", 0)], T0, 0).map((t) => t.state), ["hanging"]);
 	assert.equal(kindOf({ reply_to: "x" }), "reply");
 	assert.equal(kindOf({ expects_reply: true }), "ask");

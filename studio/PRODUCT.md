@@ -13,13 +13,15 @@ tape below, and a tray for the selection. It observes; it never impersonates, se
 - A short preview (200 code points) on the board and in the feed; the full text only for the selected message.
 - Sized for 8-20 agents.
 - Interface in English.
-- System fonts only, no external assets.
+- No external assets at runtime. Geist and Geist Mono ship inside the binary (OFL 1.1); other scripts use the system font.
 - Visual direction: see DESIGN.md.
 - Asked after the first live look (2026-11-27): wiring that does not read as interleaved, layout presets, more life in
   messaging and smooth transitions, and a board that agrees with the agm commands.
 - Asked after the first critique (2026-11-28): an attention layer, a board that fills its width, readable cables, quieter row states, and focus returning to the row.
 - Asked on 2026-11-30: a clearer and more animated board, something more definite than the React Flow canvas (3D was one
   idea, not a requirement), fast and light on resources. The answer is the rails and tickets of DESIGN.md.
+- Asked on 2026-11-30, after the first rails: a less prototype-like board, more life in the ride of a message, the colours
+  of alpertarhan.dev and a Geist-like typeface, still light on resources.
 
 ## Behaviour that is product truth
 - **Live, not polled.** The browser holds an event stream from the Studio host; the host watches the broker. There is no
@@ -34,7 +36,7 @@ tape below, and a tray for the selection. It observes; it never impersonates, se
 ## Trust and constraints
 Never infer delivery from movement, activity or parentage. Delivery is what the broker confirmed: a reply, or a seen mark.
 Absent host evidence is unknown. A traffic snapshot is bounded local metadata (the daemon retains the newest 200
-messages), not an audit or transcript. No external fonts, telemetry or background recorder. Closing Studio must not kill
+messages), not an audit or transcript. No fonts or other assets fetched at runtime, no telemetry, no background recorder. Closing Studio must not kill
 agents. The board can be used by keyboard and without animation (`prefers-reduced-motion`).
 
 ## Stack

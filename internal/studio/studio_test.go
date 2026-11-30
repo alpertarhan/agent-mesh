@@ -5,6 +5,8 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"io"
+	"io/fs"
 	"net"
 	"net/http"
 	"os"
@@ -75,6 +77,27 @@ func TestSnapshotRequiresBearerAndReturnsBrokerRows(t *testing.T) {
 	}
 	if len(got.Sessions) != 1 || got.Sessions[0].ID != "alice" || !got.TrafficSupported {
 		t.Fatalf("snapshot %+v", got)
+	}
+}
+
+// The fonts the page loads travel inside the binary: served as a font, or a browser refuses them under nosniff.
+func TestAssetsServeFontsAsFonts(t *testing.T) {
+	s, _ := testServer(t, nil)
+	names, err := fs.Glob(distRoot, "assets/*.woff2")
+	if err != nil || len(names) == 0 {
+		t.Fatalf("fonts in the bundle: %v %v", names, err)
+	}
+	r := request(t, s, http.MethodGet, "/"+names[0], nil)
+	_, _ = io.Copy(io.Discard, r.Body)
+	r.Body.Close()
+	if r.StatusCode != http.StatusOK || r.Header.Get("Content-Type") != "font/woff2" {
+		t.Fatalf("%s: status %d, type %q", names[0], r.StatusCode, r.Header.Get("Content-Type"))
+	}
+	r = request(t, s, http.MethodGet, "/licenses/geist-OFL.txt", nil)
+	_, _ = io.Copy(io.Discard, r.Body)
+	r.Body.Close()
+	if r.StatusCode != http.StatusOK || r.Header.Get("Content-Type") != "text/plain; charset=utf-8" {
+		t.Fatalf("font licence: status %d, type %q", r.StatusCode, r.Header.Get("Content-Type"))
 	}
 }
 

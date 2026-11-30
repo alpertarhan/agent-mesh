@@ -385,6 +385,11 @@ func contentType(name string) string {
 		return "image/png"
 	case ".ico":
 		return "image/x-icon"
+	case ".woff2":
+		// A browser refuses a font served as anything else while nosniff is set.
+		return "font/woff2"
+	case ".txt", ".md":
+		return "text/plain; charset=utf-8"
 	default:
 		return "application/octet-stream"
 	}

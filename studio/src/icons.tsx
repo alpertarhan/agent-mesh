@@ -30,6 +30,12 @@ export const IconPower = () => (
 		<path d="M8 2.5v5.5M4.2 4.6a5 5 0 1 0 7.6 0" />
 	</svg>
 );
+export const IconSearch = () => (
+	<svg {...base}>
+		<circle cx="7" cy="7" r="4.25" />
+		<path d="M10.2 10.2 13.5 13.5" />
+	</svg>
+);
 export const IconChevron = ({ down }: { down: boolean }) => (
 	<svg {...base} style={{ transform: down ? "rotate(180deg)" : undefined }}>
 		<path d="M3.5 10 8 5.5 12.5 10" />

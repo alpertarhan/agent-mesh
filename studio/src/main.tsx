@@ -3,7 +3,7 @@ import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, typ
 import { Board } from "./board/Board";
 import { Key } from "./board/Key";
 import { Feed } from "./Feed";
-import { IconPause, IconPower } from "./icons";
+import { IconPause, IconPower, IconSearch } from "./icons";
 import { Listbox } from "./Listbox";
 import { Inspector } from "./Inspector";
 import { toMs, waited } from "./layout";
@@ -61,7 +61,7 @@ function passItems(snapshot: Snapshot | null) {
 			? stateOf(s) === "waiting" && reason
 				? `is waiting for ${reason}`
 				: waiting.text
-			: `${mine.length} ask${mine.length === 1 ? "" : "s"} unanswered`;
+			: `has ${mine.length} ask${mine.length === 1 ? "" : "s"} unanswered`;
 		const since = waiting && s.state_since ? toMs(s.state_since) : mine.length ? Math.min(...mine.map((t) => toMs(t.at))) : 0;
 		return [{ id: s.id, name: s.name || s.id, why, age: since ? waited(now - since) : "" }];
 	});
@@ -251,25 +251,28 @@ function App() {
 					<b>agent-mesh</b>
 					<span>Studio</span>
 				</span>
-				<input
-					type="search"
-					className="c search"
-					placeholder="Find an agent or a message"
-					aria-label="Find an agent or a message"
-					value={query}
-					onChange={(e) => setQuery(e.target.value)}
-					onKeyDown={(e) => {
-						// Enter picks the best match by name: its label is selected and brought into view.
-						if (e.key !== "Enter" || !q) return;
-						const hit = sessions
-							.filter((s) => (s.name ?? s.id).toLowerCase().includes(q) || s.id.toLowerCase().includes(q))
-							.sort((a, b) => {
-								const rank = (s: (typeof sessions)[number]) => ((s.name ?? s.id).toLowerCase() === q ? 0 : (s.name ?? s.id).toLowerCase().startsWith(q) ? 1 : 2);
-								return rank(a) - rank(b) || (a.name ?? a.id).localeCompare(b.name ?? b.id);
-							})[0];
-						if (hit) select({ type: "agent", id: hit.id });
-					}}
-				/>
+				<label className="c search">
+					<IconSearch />
+					<input
+						type="search"
+						placeholder="Find an agent or a message"
+						aria-label="Find an agent or a message"
+						value={query}
+						onChange={(e) => setQuery(e.target.value)}
+						onKeyDown={(e) => {
+							// Enter picks the best match by name: its label is selected and brought into view.
+							if (e.key !== "Enter" || !q) return;
+							const hit = sessions
+								.filter((s) => (s.name ?? s.id).toLowerCase().includes(q) || s.id.toLowerCase().includes(q))
+								.sort((a, b) => {
+									const rank = (s: (typeof sessions)[number]) => ((s.name ?? s.id).toLowerCase() === q ? 0 : (s.name ?? s.id).toLowerCase().startsWith(q) ? 1 : 2);
+									return rank(a) - rank(b) || (a.name ?? a.id).localeCompare(b.name ?? b.id);
+								})[0];
+							if (hit) select({ type: "agent", id: hit.id });
+						}}
+					/>
+				</label>
+				<i className="sep" aria-hidden="true" />
 				<div className="keys" role="group" aria-label="Message kind">
 					{KINDS.map((k) => (
 						<button
@@ -290,6 +293,7 @@ function App() {
 					onChange={setHarness}
 					options={[{ value: "", label: <span>All harnesses</span> }, ...harnesses.map(([h, n]) => ({ value: h, count: n, label: <span>{h}</span> }))]}
 				/>
+				<i className="sep" aria-hidden="true" />
 				<span className="status" data-status={status} data-held={studio.held || undefined} role="status">
 					<i />
 					<span>{statusText}</span>
@@ -332,7 +336,7 @@ function App() {
 								<li key={p.id}>
 									<button type="button" onClick={() => select({ type: "agent", id: p.id })} title="Open this agent">
 										<b>{p.name}</b> {p.why}
-										{p.age ? <> · {p.age}</> : null}
+										{p.age ? <> · <span className="age">{p.age}</span></> : null}
 									</button>
 								</li>
 							))}

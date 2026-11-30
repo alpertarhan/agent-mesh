@@ -157,7 +157,7 @@ export function Inspector({ selection, snapshot, names, load, onPick, onConversa
 				<dl className="facts">
 					<dt>State</dt>
 					<dd>
-						{stateOf(s)}
+						{stateOf(s) === "unknown" ? "no signal" : stateOf(s)}
 						{levelOf(s) === "observed" && s.state_since ? <> · <time>{waited(Date.now() - toMs(s.state_since))}</time></> : null}
 					</dd>
 					{s.task?.state === "blocked" && (<><dt>Blocked</dt><dd>{s.task.waiting_for || s.task.summary || "no reason given"}</dd></>)}
@@ -168,7 +168,7 @@ export function Inspector({ selection, snapshot, names, load, onPick, onConversa
 					{s.task?.summary && (<><dt>Task</dt><dd>{s.task.summary}</dd></>)}
 					{s.reports_to && (<><dt>Reports to</dt><dd>{who(s.reports_to)}</dd></>)}
 					{s.parent && (<><dt>Spawned by</dt><dd>{who(s.parent)}</dd></>)}
-					{reports.length ? (<><dt>Reports</dt><dd>{reports.map((r, i) => (<span key={r.id}>{i ? ", " : ""}{who(r.id)} <span className="dim">({stateOf(r)})</span></span>))}</dd></>) : null}
+					{reports.length ? (<><dt>Reports</dt><dd>{reports.map((r, i) => (<span key={r.id}>{i ? ", " : ""}{who(r.id)} <span className="dim">({stateOf(r) === "unknown" ? "no signal" : stateOf(r)})</span></span>))}</dd></>) : null}
 					{s.presence?.model && (<><dt>Model</dt><dd>{s.presence.model}</dd></>)}
 					{context?.window ? (<><dt>Context</dt><dd>{Math.round((context.tokens / context.window) * 100)}% of {context.window.toLocaleString()}</dd></>) : null}
 				</dl>
