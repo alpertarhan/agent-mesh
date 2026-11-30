@@ -1479,7 +1479,8 @@ func (b *Bridge) applyMirrors(i int, own []broker.SessionInfo, farOK bool, farLi
 				// the resume case (P31) and pass: .map is correlation, .rows
 				// is ownership.
 				row := findRow(farList, b.pfx[i]+id)
-				foreign = row != nil && !b.rows.has(i, id)
+				_, departed := b.departed[i][id] // a late reply recreates a row we byed, offline: still ours
+				foreign = row != nil && !b.rows.has(i, id) && (row.Live || !departed)
 			}
 			switch {
 			case reaping:
@@ -1708,6 +1709,7 @@ func (b *Bridge) gateClaim(home int, id string) bool {
 		return false // tracked, even with no proxy (a restart gap)
 	}
 	b.gateRows[key] = 1
+	delete(b.departed[home], id) // the row is the gate session's from now on, not a revivable one of ours
 	return true
 }
 

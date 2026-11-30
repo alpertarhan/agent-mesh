@@ -900,3 +900,61 @@ func waitFor(t *testing.T, d time.Duration, cond func() bool, what string) {
 	}
 	t.Fatalf("timed out: %s", what)
 }
+
+// A reply to a departed session's last message makes the far daemon recreate
+// the session's proxy row as an offline mailbox, after the bridge stopped
+// tracking it. The bridge byed that row itself, so when the session comes
+// back with the same id, the row is still its own: the reply and new mail
+// must reach the session.
+func TestBridgeReturnAfterLateReply(t *testing.T) {
+	r := newBridgeRig(t, broker.DefaultLimits())
+	x := dialSession(t, r.socks[0], "x", "x", "pi", true)
+	y := dialSession(t, r.socks[1], "y", "y", "pi", true)
+	mirrored(t, r.socks[0], "srv/y")
+	mirrored(t, r.socks[1], "laptop/x")
+	x.send(broker.SendReq{To: "srv/y", Text: "q1"})
+	q1 := y.waitMsg(func(m *broker.Message) bool { return m.Text == "q1" }, "q1 at y")
+	_ = x.call("bye", broker.Request{}, nil) // bye closes x's own subscription before it answers
+	waitFor(t, 10*time.Second, func() bool {
+		gone := findSession(listOn(t, r.socks[1]), func(s broker.SessionInfo) bool { return s.ID == "laptop/x" }) == nil
+		return gone && !r.b.rows.has(0, "x")
+	}, "laptop/x byed and no longer tracked")
+	y.send(broker.SendReq{ReplyTo: q1.ID, Text: "a1"}) // recreates laptop/x on the far daemon
+	x2 := dialSession(t, r.socks[0], "x", "x", "pi", true)
+	x2.waitMsg(func(m *broker.Message) bool { return m.Text == "a1" }, "the late reply at the returned x")
+	y.send(broker.SendReq{To: "laptop/x", Text: "m2"})
+	x2.waitMsg(func(m *broker.Message) bool { return m.Text == "m2" }, "new mail at the returned x")
+}
+
+// The same revival does not cover a row a gate session took after the bye:
+// that row and its mail belong to the gate session, so a returning session
+// must not be mirrored over it.
+func TestBridgeReturnSkipsGateClaimedRow(t *testing.T) {
+	r := newBridgeRig(t, broker.DefaultLimits())
+	z := dialSession(t, r.socks[1], "z", "z", "pi", true)
+	w := dialSession(t, r.socks[0], "w", "w", "pi", true)
+	mirrored(t, r.socks[0], "srv/z")
+	mirrored(t, r.socks[1], "laptop/w")
+	_ = z.call("bye", broker.Request{}, nil)
+	waitFor(t, 10*time.Second, func() bool {
+		gone := findSession(listOn(t, r.socks[0]), func(s broker.SessionInfo) bool { return s.ID == "srv/z" }) == nil
+		return gone && !r.b.rows.has(1, "z")
+	}, "srv/z byed and no longer tracked")
+	if _, _, rerr := checkLinkRequest("srv", helloReq("srv/z", "srv/z", "pi"), r.b, ""); rerr != nil {
+		t.Fatalf("gate hello for the free id: %v", rerr)
+	}
+	g := dialSession(t, r.socks[0], "srv/z", "srv/z", "pi", false)
+	w.send(broker.SendReq{To: "srv/z", Text: "for the gate session"})
+	g.conn.close()
+	r.b.gateRelease(1, "z")
+	z2 := dialSession(t, r.socks[1], "z", "z", "pi", true)
+	time.Sleep(500 * time.Millisecond) // ten ticks of the rig
+	for _, m := range z2.msgsFrom("") {
+		if m.Text == "for the gate session" {
+			t.Fatal("the bridge drained the gate session's row into the returning session")
+		}
+	}
+	if !r.logs.has("row for srv/z exists") {
+		t.Errorf("missing the untracked-row skip; got %v", r.logs.all())
+	}
+}
