@@ -608,15 +608,22 @@ func (b *Broker) Spawn(parent, name string) (string, int, error) {
 }
 
 // Requeue puts msgs back at the front of session id's mailbox after a failed delivery.
-func (b *Broker) Requeue(id string, msgs []*Message) {
+// The prepend is saved before success is reported: on a failed save the mailbox is
+// exactly as it was, so taken mail is never only in memory when a restart hits.
+func (b *Broker) Requeue(id string, msgs []*Message) error {
 	b.mu.Lock()
 	defer b.mu.Unlock()
 	s, ok := b.sessions[id]
 	if !ok || len(msgs) == 0 {
-		return
+		return nil
 	}
+	prev := s.mailbox
 	s.mailbox = append(append([]*Message(nil), msgs...), s.mailbox...)
-	b.save()
+	if err := b.store(); err != nil {
+		s.mailbox = prev
+		return err
+	}
+	return nil
 }
 
 // Pending lists sessions with queued mail and no subscriber (candidates for the Waker).

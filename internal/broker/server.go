@@ -345,8 +345,7 @@ func dispatch(b *Broker, c *conn, self *string, req *Request) (any, error) {
 		}
 		return b.Show(*self, req.IDs[0])
 	case "requeue": // hook could not hand taken mail to its harness; own mailbox only
-		b.Requeue(*self, req.Messages)
-		return nil, nil
+		return nil, b.Requeue(*self, req.Messages)
 	case "bye":
 		log.Printf("bye %s", *self)
 		b.Bye(*self)
