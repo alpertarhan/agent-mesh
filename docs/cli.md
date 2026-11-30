@@ -543,6 +543,8 @@ Defaults compiled into the daemon (`broker.DefaultLimits`). None of them can be 
 | Limit | Value | Error |
 |---|---|---|
 | Queued messages per session | 256 (answers to a pending ask are still accepted) | `mailbox_full` |
+| Queued mail bytes per session | 8 MiB of text plus inline attachment content (a `ref` counts none; answers to a pending ask are still accepted) | `mailbox_full` |
+| Queued mail bytes, all sessions | 64 MiB together (same exception) | `mailbox_full` |
 | Send rate per sender | 20/min, burst 10 | `rate_limited` |
 | Reply chain depth | 8 hops | `hop_limit` |
 | Ask lifetime | 120 s | reply falls back to the mailbox |

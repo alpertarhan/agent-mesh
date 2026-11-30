@@ -298,8 +298,9 @@ receivers as inline attachments. Malformed refs fail with `bad_request`.
 Checks and errors, as a client must handle them: `bad_request` (blank text, sending to
 yourself, bad refs, `no_wait` without `expects_reply`), `unknown_message` (unknown
 `reply_to`), `unknown_target`/`ambiguous_target` (unresolvable `to`; several matches
-list `id (harness, cwd)`, live sessions preferred), `mailbox_full` (256 queued for
-the target; a reply to a question the target is still waiting on is still accepted),
+list `id (harness, cwd)`, live sessions preferred), `mailbox_full` (256 queued or
+8 MiB of text plus inline attachment content for the target, or 64 MiB across all
+mailboxes; a reply to a question the target is still waiting on is still accepted),
 `rate_limited` (20 messages/min per sender, burst 10), `too_many_asks` (4 questions
 pending, `no_wait` ones included), `would_deadlock` (a blocking ask that closes a wait
 cycle; `no_wait` asks never do), `too_large` (encoded message event over 1 MiB − 4 KiB
@@ -562,7 +563,7 @@ conversation), `preview` (the first 200 code points of the text on one line) and
 | `unknown_target` | no session matches `to`; the message lists live sessions |
 | `ambiguous_target` | several sessions match; the message lists `id (harness, cwd)`, so use an id |
 | `unknown_message` | `reply_to`/`wait`/`show`/`thread` id that is unknown, too old, or not yours |
-| `mailbox_full` | the recipient has 256 messages queued (replies to its pending asks excepted) |
+| `mailbox_full` | the recipient has 256 messages or 8 MiB queued, or all mailboxes together hold 64 MiB (replies to its pending asks excepted) |
 | `rate_limited` | the sender exceeded 20 messages/min (burst 10) |
 | `hop_limit` | the reply chain exceeded 8 hops |
 | `too_many_asks` | the sender already has 4 pending questions (with or without `no_wait`) |
@@ -582,7 +583,7 @@ The daemon's compiled-in defaults, unchanged from the [CLI tables](cli.md#limits
 |---|---|---|
 | Frame | 1 MiB per NDJSON line, newline included | connection closed (no response) |
 | Message | 1 MiB − 4 KiB encoded (push event, escaping included) | `too_large` |
-| Mailbox | 256 queued per session | `mailbox_full` |
+| Mailbox | 256 queued or 8 MiB per session; 64 MiB across all sessions | `mailbox_full` |
 | Send rate | 20/min per sender, burst 10 | `rate_limited` |
 | Reply chain | 8 hops | `hop_limit` |
 | Pending asks | 4 per sender, 120 s each | `too_many_asks`; late replies go to the mailbox |

@@ -293,3 +293,61 @@ func TestReportsToClearCannotCloseLeadCycle(t *testing.T) {
 		t.Fatalf("harmless clear: %v", err)
 	}
 }
+
+// Wave 2A: a mailbox is bounded in bytes per session, and all mailboxes
+// together, counting text plus inline attachment content (a ref counts none).
+func TestSendMailboxBytesPerSession(t *testing.T) {
+	b := newBroker(t, func(l *Limits) { l.MailboxBytes = 10 })
+	hello(t, b, "alice", "alice")
+	hello(t, b, "bob", "bob")
+	if _, err := b.Send("alice", SendReq{To: "bob", Text: "123456"}, nil); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := b.Send("alice", SendReq{To: "bob", Text: "123456"}, nil); code(err) != CodeMailboxFull {
+		t.Fatalf("second 6-byte message into a 10-byte mailbox: err = %v, want mailbox_full", err)
+	}
+	// Inline attachment content counts; a ref carries no content and does not.
+	b2 := newBroker(t, func(l *Limits) { l.MailboxBytes = 10 })
+	hello(t, b2, "alice", "alice")
+	hello(t, b2, "bob", "bob")
+	if _, err := b2.Send("alice", SendReq{To: "bob", Text: "1234567890", Attachments: []Attachment{{Type: "ref", Name: "f", Path: "/tmp/f"}}}, nil); err != nil {
+		t.Fatalf("10 bytes of text plus a ref: %v", err)
+	}
+	b3 := newBroker(t, func(l *Limits) { l.MailboxBytes = 10 })
+	hello(t, b3, "alice", "alice")
+	hello(t, b3, "bob", "bob")
+	if _, err := b3.Send("alice", SendReq{To: "bob", Text: "ab", Attachments: []Attachment{{Type: "snippet", Name: "s", Content: "123456789"}}}, nil); code(err) != CodeMailboxFull {
+		t.Fatalf("2 bytes of text plus 9 of attachment into a 10-byte mailbox: err = %v, want mailbox_full", err)
+	}
+}
+
+func TestSendMailboxBytesTotal(t *testing.T) {
+	b := newBroker(t, func(l *Limits) { l.MailboxBytes = 1 << 20; l.MailBytesTotal = 10 })
+	hello(t, b, "alice", "alice")
+	hello(t, b, "bob", "bob")
+	hello(t, b, "carol", "carol")
+	if _, err := b.Send("alice", SendReq{To: "bob", Text: "123456"}, nil); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := b.Send("alice", SendReq{To: "carol", Text: "123456"}, nil); code(err) != CodeMailboxFull {
+		t.Fatalf("second mailbox past the 10-byte total: err = %v, want mailbox_full", err)
+	}
+}
+
+func TestSendMailboxBytesExceptWaitingAsker(t *testing.T) {
+	b := newBroker(t, func(l *Limits) { l.MailboxBytes = 10 })
+	asker := hello(t, b, "asker", "asker")
+	hello(t, b, "worker", "worker")
+	q, err := b.Send("asker", SendReq{To: "worker", Text: "q?", ExpectsReply: true}, asker)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, text := range []string{"123456", "1234"} { // fill the asker's mailbox to the cap
+		if _, err := b.Send("worker", SendReq{To: "asker", Text: text}, nil); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if _, err := b.Send("worker", SendReq{ReplyTo: q.ID, Text: "answer!"}, nil); err != nil {
+		t.Fatalf("reply to a waiting asker past the byte cap: %v", err)
+	}
+}

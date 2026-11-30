@@ -19,12 +19,16 @@ import (
 )
 
 type Limits struct {
-	MailboxCap   int
-	SendPerMin   float64
-	SendBurst    float64
-	MaxHops      int
-	AskTimeout   time.Duration
-	AsksInFlight int
+	MailboxCap int
+	// Mailbox byte bounds: one session's queued mail, and every mailbox together.
+	// A message counts its text plus inline attachment content; a ref counts none.
+	MailboxBytes   int
+	MailBytesTotal int
+	SendPerMin     float64
+	SendBurst      float64
+	MaxHops        int
+	AskTimeout     time.Duration
+	AsksInFlight   int
 	// GC of sessions with no subscriber and no live PID: removed after IdleTTL with an
 	// empty mailbox (immediately if their PID is known dead), after MailTTL otherwise.
 	IdleTTL time.Duration
@@ -36,7 +40,7 @@ type Limits struct {
 }
 
 func DefaultLimits() Limits {
-	return Limits{MailboxCap: 256, SendPerMin: 20, SendBurst: 10, MaxHops: 8, AskTimeout: 120 * time.Second, AsksInFlight: 4,
+	return Limits{MailboxCap: 256, MailboxBytes: 8 << 20, MailBytesTotal: 64 << 20, SendPerMin: 20, SendBurst: 10, MaxHops: 8, AskTimeout: 120 * time.Second, AsksInFlight: 4,
 		IdleTTL: 10 * time.Minute, MailTTL: 24 * time.Hour, SpawnMax: 8, SpawnDepth: 2}
 }
 
@@ -444,8 +448,21 @@ func (b *Broker) Send(from string, r SendReq, sink Sink) (*Message, error) {
 		ask = nil
 	}
 	answersAsk := ask != nil && ask.From == dst.info.ID && ask.To == src.info.ID
-	if !answersAsk && len(dst.mailbox) >= b.lim.MailboxCap {
-		return nil, errf(CodeMailboxFull, "mailbox of %q is full (%d)", dst.info.ID, b.lim.MailboxCap)
+	if !answersAsk {
+		if len(dst.mailbox) >= b.lim.MailboxCap {
+			return nil, errf(CodeMailboxFull, "mailbox of %q is full (%d)", dst.info.ID, b.lim.MailboxCap)
+		}
+		size := messageBytes(r.Text, r.Attachments)
+		if used := mailboxBytes(dst); used+size > b.lim.MailboxBytes {
+			return nil, errf(CodeMailboxFull, "mailbox of %q would hold %d bytes (%d queued + %d new), limit %d", dst.info.ID, used+size, used, size, b.lim.MailboxBytes)
+		}
+		total := 0
+		for _, s := range b.sessions {
+			total += mailboxBytes(s)
+		}
+		if total+size > b.lim.MailBytesTotal {
+			return nil, errf(CodeMailboxFull, "mailboxes together would hold %d bytes (%d queued + %d new), limit %d", total+size, total, size, b.lim.MailBytesTotal)
+		}
 	}
 	if r.NoWait && !r.ExpectsReply {
 		return nil, errf(CodeBadRequest, "no_wait needs expects_reply")
@@ -983,6 +1000,26 @@ func (b *Broker) waitsOn(from, target string) bool {
 		}
 	}
 	return false
+}
+
+// messageBytes is what one message costs a mailbox: its text plus the bytes of
+// its inline attachments. A ref carries no content; the receiver reads the file.
+func messageBytes(text string, atts []Attachment) int {
+	n := len(text)
+	for _, a := range atts {
+		if a.Type != "ref" {
+			n += len(a.Content)
+		}
+	}
+	return n
+}
+
+func mailboxBytes(s *session) int {
+	n := 0
+	for _, m := range s.mailbox {
+		n += messageBytes(m.Text, m.Attachments)
+	}
+	return n
 }
 
 func (b *Broker) take(s *session) bool {
