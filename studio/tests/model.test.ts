@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { needsYou, secondLine, type Session } from "../src/model.ts";
+import { isQuiet, needsYou, secondLine, type Session } from "../src/model.ts";
 
 const live = (over: Partial<Session>): Session => ({ id: "a", live: true, queued: 0, presence: {}, activity: "busy", ...over });
 
@@ -32,4 +32,17 @@ test("a waiting housing needs the user; one that does not report cannot say so",
 	assert.equal(needsYou(live({ activity: "busy" })), false);
 	assert.equal(needsYou(live({ activity: "waiting", presence: undefined })), false);
 	assert.equal(needsYou(live({ activity: "waiting", stale: true })), false);
+});
+
+test("an agent idle with a task for twenty minutes gets the clock; one that is busy, waiting, stale, taskless or fresh does not", () => {
+	const now = Date.parse("2026-11-30T12:00:00Z");
+	const idle = (minutes: number, over: Partial<Session> = {}) =>
+		live({ activity: "idle", task: { summary: "Write the notes" }, state_since: new Date(now - minutes * 60_000).toISOString(), ...over });
+	assert.equal(isQuiet(idle(20), now), true);
+	assert.equal(isQuiet(idle(19), now), false);
+	assert.equal(isQuiet(idle(40, { activity: "busy" }), now), false);
+	assert.equal(isQuiet(idle(40, { activity: "waiting" }), now), false);
+	assert.equal(isQuiet(idle(40, { task: undefined }), now), false);
+	assert.equal(isQuiet(idle(40, { stale: true }), now), false);
+	assert.equal(isQuiet(live({ activity: "idle", task: { summary: "Write the notes" } }), now), false);
 });

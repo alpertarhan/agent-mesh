@@ -1,8 +1,10 @@
 import { useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type KeyboardEvent } from "react";
+import { createPortal } from "react-dom";
 import { CAPTION_W, FLY_MS, GROUP_GAP, HANG_MS, LEAVE_MS, TAG_MIN, leads, notes as liveNotes, sections, shelves, sizeOf, type Note, type Section, type View } from "../layout";
 import { delivery, harnessOf, needsYou, stateOf, type Selection, type Session, type Traffic } from "../model";
 import { kitOf } from "./Buddy";
 import { Figure } from "./Figure";
+import { Peek } from "./Peek";
 
 const NONE: Traffic[] = [];
 const calm = () => matchMedia("(prefers-reduced-motion: reduce)").matches;
@@ -58,6 +60,34 @@ export function Board({ sessions, live, rows, flowing, selection, harness, need,
 	const history = useRef<Set<string> | null>(null);
 	if (!history.current && live) history.current = new Set(live.map((t) => t.id));
 	const fly = calm() ? 0 : FLY_MS;
+	const byId = useMemo(() => new Map(sessions.map((s) => [s.id, s])), [sessions]);
+	
+		// Pointing at a figure raises a card with what its agent is doing; it leaves with the pointer, and stands aside
+		// for the tray. It goes by the figure's place on screen, so it follows a figure that is walking.
+		const [peek, setPeek] = useState<string | null>(null);
+		const peekSoon = useRef<number | undefined>(undefined);
+		const onPeek = (id: string | null) => {
+			window.clearTimeout(peekSoon.current);
+			peekSoon.current = id === null ? undefined : window.setTimeout(() => setPeek(id), 160);
+			if (id === null) setPeek(null);
+		};
+		useEffect(() => () => window.clearTimeout(peekSoon.current), []);
+		const peeked = peek && !selection ? byId.get(peek) : undefined;
+		const placePeek = (el: HTMLElement | null) => {
+			if (!el || !peek) return;
+			const slot = root.current?.querySelector<HTMLElement>(`.slot[data-id="${CSS.escape(peek)}"]`);
+			if (!slot) return;
+			const r = slot.getBoundingClientRect(),
+				plate = (slot.querySelector(".plate") ?? slot).getBoundingClientRect(),
+				w = el.offsetWidth,
+				h = el.offsetHeight;
+			const left = Math.max(8, Math.min(r.left + r.width / 2 - w / 2, window.innerWidth - w - 8));
+			const below = plate.bottom + 8,
+				above = r.top - h - 8;
+			const top = below + h <= window.innerHeight - 8 || above < 72 ? Math.min(below, window.innerHeight - h - 8) : above;
+			el.style.left = left + "px";
+			el.style.top = top + "px";
+		};
 
 	const fresh = useMemo(() => {
 		const h = history.current;
@@ -131,7 +161,6 @@ export function Board({ sessions, live, rows, flowing, selection, harness, need,
 		return out.map((g) => (g.members.length > 1 && folded.has(keyOf(g)) ? { ...g, members: [g.members.find((m) => m.id === g.lead) ?? g.members[0]], fold: g.members.length - 1 } : g));
 	}, [sessions, view, pinned, folded]);
 	const crews = useMemo(() => shelves(groups, width), [groups, width]);
-	const byId = useMemo(() => new Map(sessions.map((s) => [s.id, s])), [sessions]);
 	// Where each figure sits, for the notes: layout offsets, read after the figures are placed, so that a figure
 	// walking to a new place is found where it will stand, not where it is on screen.
 	const shape = width + ":" + crews.map((shelf) => shelf.map((g) => g.members.map((m) => m.id).join(",")).join("|")).join("/");
@@ -168,6 +197,8 @@ export function Board({ sessions, live, rows, flowing, selection, harness, need,
 			if (!was || calm() || (was[0] === at[0] && was[1] === at[1])) continue;
 			walks.current.set(id, slot.animate([{ transform: `translate(${was[0] - at[0]}px, ${was[1] - at[1]}px)` }, { transform: "none" }], { duration: 460, easing: "cubic-bezier(0.16, 1, 0.3, 1)" }));
 		}
+		// A figure that left takes its walk with it.
+		for (const id of walks.current.keys()) if (!now.has(id)) walks.current.delete(id);
 		places.current = now;
 		born.current = true;
 	}); // eslint-disable-line react-hooks/exhaustive-deps -- any render may move a figure
@@ -250,6 +281,7 @@ export function Board({ sessions, live, rows, flowing, selection, harness, need,
 											tabStop={s.id === tabStop}
 											hit={hits[s.id]}
 											onFocus={setStop}
+											onPeek={onPeek}
 											onSelect={(id) => onSelect({ type: "agent", id })}
 										/>
 									))}
@@ -272,6 +304,7 @@ export function Board({ sessions, live, rows, flowing, selection, harness, need,
 					</div>
 				);
 			})}
+			{peeked && createPortal(<Peek s={peeked} rows={rows} names={names} place={placePeek} />, document.body)}
 			<div className="notes">
 				{/* Oldest first in the DOM. What would lie under a newer note has no place and is not rendered. */}
 				{notes.map((t) => {

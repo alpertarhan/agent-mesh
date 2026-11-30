@@ -30,19 +30,37 @@ tape, and each scrolls inside itself. Below 900px the page scrolls again.
   the window.
 - **The pass** (44px, a 4px amber top edge when something waits): one line, one chip per agent that needs someone, its
   reason and age: "Studio UI is waiting for a prompt · 1s", "Docs has 2 asks unanswered · 4m". What does not fit
-  sits behind a count ("+18 more") that opens the rest; a chip selects that agent.
+  sits behind a count ("+18 more") that opens the rest; a chip selects that agent. At the line's right end the
+  arrangement keys: Team, State, Harness. By state the crews are Waiting (whose plank is amber), Busy, Idle, No signal
+  and Offline; by harness the fullest crews come first, then alphabetically. On a phone the keys take a line of their own.
+- **Away strip** (40px, under the bar, only when there is something to tell): back at a tab that was hidden for two
+  minutes or more, "Away 47m · 2 messages arrived · 1 agent came to need you", a chip for each agent that came to
+  need someone, Newest message, and a dismiss key. Quick switches stay silent.
 - **Shelves**: figures fill each shelf from the left, 92px at the narrowest, 4px between figures, 28px between crews.
   Every agent that has reports leads a crew with the agents that report to it and lead nobody; an agent that has
   reports of its own leads its own crew and says whom it is under; agents with no lead and no reports close the line
   together. A crew splits only when it is alone wider than the shelf, and its lead stands only on the first piece.
+  A crew named by a caption instead of a lead keeps 64px for it at its left end, a tab on the plank's front edge; a
+  caption takes the place of part of a figure when the crew is cut. Pinned agents stand in a crew named Pinned at the
+  front, whatever the arrangement. A crew of two or more folds behind its lead (else its first agent) and shows "+3" at
+  the plank's right end; the key shows when the crew is pointed at or keyboarded into, always on a touch screen. The
+  arrangement, the pins and the folds are the reader's own, kept in the browser. Every figure on a shelf is as wide as
+  the others, 180px at most, so a small crew alone on a shelf leaves the rest of it empty.
   One shelf is 160px: 8px of room, a figure 50px tall (56px for a lead), a plank 7px thick, a nameplate 43px, and
   50px below it where a note hangs.
-- **Tape** (till roll): header 48px (title, count, the note, the height key); rows of 44px. Three heights: collapsed,
+- **Tape** (till roll): header 48px (title, count, the note, the height key); rows of 44px. A thread followed from
+  the tray takes the note's place in the header: Following, the pair, the count, the newest row (click opens it) and
+  Stop following; a new message in the thread lights the line again. An ask nobody has answered for ten minutes or more
+  is taped on amber. Three heights: collapsed,
   the heading alone; normal, which fills what the room leaves, from the heading and one row up to five; tall, 46% of
   the window. Spare room is shared equally between the room and the tape; short of room, the room keeps its shelves
   and the tape its heading and one row, then each scrolls inside itself.
 - **Tray**: 424px wide, 24px from the right and bottom edges, at most 72% of the window high; a sheet across the foot on
   a phone. Closed by Escape and by its close button; Escape hands focus back to the tape row, else to what opened it.
+  Under the facts, the commands that do the same in a terminal, each with a Copy key: for an agent `agm inspect` and
+  `agm send <id> '<message>'`; for a message `agm show`, `agm track`, and for an unanswered ask `agm reply` and
+  `agm wait -reply-to`. Studio copies the text and sends nothing itself. Beside them the quiet keys: Pin to the front
+  shelf, Follow this thread, Show conversation.
 ## Figure
 
 Each agent is a small figure, 48 by 50px, standing on the plank; a lead is 54 by 56px and carries a pennant. It is drawn
@@ -70,11 +88,19 @@ The nameplate hangs over the front of the plank. Reading down:
 
 1. **Name**, 12px at 600, two lines at most, broken at its hyphens; 650 on a lead.
 2. **The line**: the task it declared, or amber with what it waits for, or why it is blocked, and for how long.
-3. **Gauge**: context in use, a 2px hairline at the foot, blue, amber from 80%.
+3. **Gauge**: context in use, a 2px hairline at the foot, blue, amber and pulsing from 80%.
 4. **Queue**: mail waiting in its inbox, a blue bead at the top right, 99 at most.
+5. **Clock**: idle with a task on its plate for twenty minutes or more, a small clock at the top left: it may be
+   finished without saying so.
 
-The title of a figure says all of it in words: name, id, state, harness, model, whom it is under, tools in use, context,
-and the agm command that tells the same.
+The figure's label says all of it in words for a screen reader: name, id, state, harness, model, whom it is under, tools
+in use, context, the agm command that tells the same, and the clock's reason.
+
+**The card** (272px wide) rises 160ms after the pointer comes to a figure and leaves with it; it stands aside while
+the tray is open and never holds the pointer. Name; the state and for how long; id, harness, model, inbox, context and
+tools on one line; the task; the newest three tape rows the agent is in, each with its time, from or to whom, and the
+preview; "Enter opens the tray". It stands under the nameplate, centred on the figure and kept inside the window, or
+over the figure when the window ends below. It goes by the figure's place on screen, so it follows a walking figure.
 
 What waits for the user steps out of the line: a tenth larger, 4px up, with a drop shadow and an amber "!" at its head.
 Hover: the figure rises 3px; the pointer target does not move. A pointed tape row rims its two nameplates in blue.
@@ -146,7 +172,12 @@ The room is alive at rest, in CSS on transforms only: a figure blinks every 6.4s
 (the id decides when); a busy figure bobs 0.7px every 1.7s and its three thoughts rise in turn; the amber mark of
 what waits bounces 3px every 1.4s.
 
-Under `prefers-reduced-motion` a note starts where it lands, nobody blinks, bobs or bounces, and no transition runs.
+A figure that changes place walks there from where it stood, 0.46s, by its place before and after, so a re-arranged
+shelf glides instead of jumping. A gauge near full pulses every 1.6s. The card and the away strip fade up in 160ms; a
+followed thread's line lights for 1.2s at each new message.
+
+Under `prefers-reduced-motion` a note starts where it lands, nobody walks, blinks, bobs, bounces or pulses, and no
+transition runs.
 ## States
 
 Empty and waiting states say what is known and what to do: "Mesh offline. … run agm daemon, and the board returns.",
@@ -157,6 +188,7 @@ that traffic needs a daemon from the current build. Errors sit in a red-tinted l
 
 Every figure, note at rest, tape row, pass chip and control is a button, and a note's button sits where the note is
 seen. Tab lands on one figure; the arrow keys walk its shelf and step between shelves, Home and End go to the first
-and the last; Enter opens the tray. Arrow keys walk the tape rows; Escape closes the tray, the needs-you filter and the Key, each in turn. Focus is
+and the last; Enter opens the tray. A crew's fold key is a button at the plank's right end. Arrow keys walk the tape
+rows; Escape closes the tray, the needs-you filter and the Key, each in turn. Focus is
 a 2px blue ring 2px out. Text selection, the caret, scrollbars and accents take the palette. Nothing on screen moves its
 own pointer target.

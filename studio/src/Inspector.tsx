@@ -31,6 +31,9 @@ type Props = {
 	/** the agents pinned to the crew at the front of the first shelf */
 	pinned: Set<string>;
 	onPin: (id: string, on: boolean) => void;
+	/** the message whose thread is followed, if any */
+	follow: string | null;
+	onFollow: (id: string | null) => void;
 	load: (id: string) => Promise<Message | null>;
 	onPick: (id: string) => void;
 	/** Filter the feed to the messages between two agents, in both directions. */
@@ -38,20 +41,31 @@ type Props = {
 	onClose: (byKey?: boolean) => void;
 };
 
-/** The read-only commands that show the same thing in a terminal: one full-width row each, never split. */
+/** The commands that do the same from a terminal: one full-width row each, never split, each with its copy key. */
 function Cli({ lines }: { lines: string[] }) {
+	const [copied, setCopied] = useState<string | null>(null);
+	const copy = (l: string) => () => {
+		void navigator.clipboard.writeText(l).then(() => {
+			setCopied(l);
+			setTimeout(() => setCopied((c) => (c === l ? null : c)), 1500);
+		});
+	};
 	return (
 		<div className="cli">
 			<span>CLI</span>
 			{lines.map((l) => (
-				<code key={l} tabIndex={0}>
-					{l}
-				</code>
+				<div className="cli-line" key={l}>
+					<code tabIndex={0}>{l}</code>
+					{navigator.clipboard && (
+						<button type="button" className="copy" aria-label={`Copy: ${l}`} onClick={copy(l)}>
+							{copied === l ? "Copied" : "Copy"}
+						</button>
+					)}
+				</div>
 			))}
 		</div>
 	);
 }
-
 function List({ title, rows, names, current, onPick }: { title: string; rows: Row[]; names: Props["names"]; current?: string; onPick: Props["onPick"] }) {
 	return (
 		<section className="insp-section">
@@ -81,7 +95,7 @@ function List({ title, rows, names, current, onPick }: { title: string; rows: Ro
 	);
 }
 
-export function Inspector({ selection, snapshot, names, pinned, onPin, load, onPick, onConversation, onClose }: Props) {
+export function Inspector({ selection, snapshot, names, pinned, onPin, follow, onFollow, load, onPick, onConversation, onClose }: Props) {
 	const traffic = snapshot.traffic;
 	const pick = (id: string) => () => onPick(id);
 	const [full, setFull] = useState<Message | null | undefined>(undefined);
@@ -109,6 +123,8 @@ export function Inspector({ selection, snapshot, names, pinned, onPin, load, onP
 		const row = traffic.find((t) => t.id === id);
 		const m = full ?? row;
 		const related = thread(traffic, selection.id);
+		// Any message of a followed thread offers the way out of following it.
+		const following = !!follow && !!traffic.some((t) => t.id === selection.id) && thread(traffic, follow).has(selection.id);
 		body = !m ? (
 			<p className="insp-empty">This message is no longer retained. The daemon keeps the newest 200.</p>
 		) : (
@@ -130,10 +146,20 @@ export function Inspector({ selection, snapshot, names, pinned, onPin, load, onP
 						{row.expects_reply && !row.reply_to && <><dt>Reply</dt><dd>{traffic.some((t) => t.reply_to === row.id) ? "Received" : "Awaited"}</dd></>}
 					</dl>
 				)}
-				{row && <Cli lines={[`agm show ${row.id}`, `agm track ${row.id}`, ...(row.expects_reply && !row.reply_to ? [`agm wait -reply-to ${row.id}`] : [])]} />}
+				{row && <Cli lines={[`agm show ${row.id}`, `agm track ${row.id}`, ...(row.expects_reply && !row.reply_to ? [`agm reply ${row.id} '<answer>'`, `agm wait -reply-to ${row.id}`] : [])]} />}
 				<button type="button" className="act" onClick={() => onConversation(m.from, m.to)}>
 					Show conversation
 				</button>
+				{row && (
+					<button
+						type="button"
+						className="act second"
+						aria-pressed={following}
+						onClick={() => onFollow(following ? null : row.id)}
+					>
+						{following ? "Stop following this thread" : "Follow this thread"}
+					</button>
+				)}
 				<List
 					title={`${related.size} retained message${related.size === 1 ? "" : "s"} in this thread`}
 					rows={traffic.filter((t) => related.has(t.id)).sort((a, b) => Date.parse(a.at) - Date.parse(b.at))} names={names} current={selection.id} onPick={onPick} />
@@ -175,8 +201,8 @@ export function Inspector({ selection, snapshot, names, pinned, onPin, load, onP
 					{s.presence?.model && (<><dt>Model</dt><dd>{s.presence.model}</dd></>)}
 					{context?.window ? (<><dt>Context</dt><dd>{Math.round((context.tokens / context.window) * 100)}% of {context.window.toLocaleString()}</dd></>) : null}
 				</dl>
-				<Cli lines={[`agm inspect ${s.id}`]} />
-				<button type="button" className="act" aria-pressed={pinned.has(s.id)} onClick={() => onPin(s.id, !pinned.has(s.id))}>
+				<Cli lines={[`agm inspect ${s.id}`, `agm send ${s.id} '<message>'`]} />
+				<button type="button" className="act second" aria-pressed={pinned.has(s.id)} onClick={() => onPin(s.id, !pinned.has(s.id))}>
 					{pinned.has(s.id) ? "Unpin from the front shelf" : "Pin to the front shelf"}
 				</button>
 				<List title={`Messages involving ${s.name || s.id}`} rows={traffic.filter((t) => t.from === s.id || t.to === s.id).slice(0, 12)} names={names} onPick={onPick} />

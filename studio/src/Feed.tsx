@@ -1,6 +1,10 @@
 import { useRef, useState, type KeyboardEvent } from "react";
 import { Arrow, IconChevron, IconClose } from "./icons";
+import { waited } from "./layout";
 import { clock, kind, type Traffic } from "./model";
+
+/** An ask nobody answers for this long is taped in amber. */
+const LATE_MS = 10 * 60_000;
 
 type Props = {
 	/** newest first, already filtered */
@@ -21,9 +25,12 @@ type Props = {
 	onHeight: () => void;
 	onPick: (id: string) => void;
 	state: (m: Traffic) => string;
+	/** the thread followed from the tray, kept in sight in the header */
+	followed: { from: string; to: string; count: number; latest: Traffic } | null;
+	onStopFollow: () => void;
 };
 
-export function Feed({ rows, total, names, selected, fresh, height, empty, pair, onClearPair, onPoint, onHeight, onPick, state }: Props) {
+export function Feed({ rows, total, names, selected, fresh, height, empty, pair, onClearPair, followed, onStopFollow, onPoint, onHeight, onPick, state }: Props) {
 	const open = height !== "collapsed";
 	const next = height === "collapsed" ? "normal" : height === "normal" ? "tall" : "collapsed";
 	// One Tab stop for the list: the row the arrow keys are on, else the selected row, else the first.
@@ -51,7 +58,27 @@ export function Feed({ rows, total, names, selected, fresh, height, empty, pair,
 						<IconClose />
 					</button>
 				)}
-				<span className="feed-note">Newest first. Select a message to read it in full. A dash means no seen mark yet.</span>
+				{followed ? (
+					// Keyed by the count: a new word in the thread lights the line again, and a screen reader hears it.
+					<span className="feed-follow" role="status" aria-label="Followed thread" key={followed.count}>
+						<b>Following</b>
+						<span className="feed-follow-pair">
+							<span className="feed-follow-name">{names(followed.from)}</span> <Arrow />{" "}
+							<span className="feed-follow-name">{names(followed.to)}</span>
+						</span>
+						<span className="follow-count">
+							{followed.count} message{followed.count === 1 ? "" : "s"}
+						</span>
+						<button type="button" className="follow-latest" title="Open the newest message" onClick={() => onPick(followed.latest.id)}>
+							<time dateTime={followed.latest.at}>{clock(followed.latest.at)}</time> {names(followed.latest.from)}: {followed.latest.preview || "No text"}
+						</button>
+						<button type="button" className="c" aria-pressed="true" onClick={onStopFollow}>
+							Stop following
+						</button>
+					</span>
+				) : (
+					<span className="feed-note">Newest first. Select a message to read it in full. A dash means no seen mark yet.</span>
+				)}
 
 				<button
 					type="button"
@@ -77,11 +104,14 @@ export function Feed({ rows, total, names, selected, fresh, height, empty, pair,
 							{rows.map((m) => {
 								const k = kind(m);
 								const wait = state(m) === "awaiting reply";
+								const late = wait && Date.now() - Date.parse(m.at) >= LATE_MS;
 								return (
 									<li key={m.id}>
 										<button
 											type="button"
 											className={`row ${k}${fresh.has(m.id) ? " fresh" : ""}`}
+											data-late={late || undefined}
+											title={late ? "Unanswered for " + waited(Date.now() - Date.parse(m.at)) : undefined}
 											aria-pressed={selected === m.id}
 											tabIndex={m.id === stop ? 0 : -1}
 											onFocus={() => (setCursor(m.id), onPoint(m.id))}

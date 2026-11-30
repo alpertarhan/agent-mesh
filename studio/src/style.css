@@ -521,11 +521,11 @@ svg {
 	font-weight: 600;
 	color: var(--ink-2);
 }
-	/* Past the end of the line a chip stands out of sight, but keeps its width to be counted again. */
-	.pass ul {
-		position: relative;
-	flex: 1 1 0;
+/* Past the end of the line a chip stands out of sight, but keeps its width to be counted again. */
+.pass ul {
+	position: relative;
 	display: flex;
+	flex: 1 1 0;
 	flex-wrap: nowrap;
 	gap: 6px;
 	min-width: 0;
@@ -537,7 +537,12 @@ svg {
 	flex-wrap: wrap;
 	overflow: visible;
 }
+/* A chip alone wider than the line gives way with an ellipsis, so the count behind it stays in sight. */
 .pass li {
+	flex: 0 1 auto;
+	min-width: 0;
+}
+.pass li:has(.more) {
 	flex: none;
 }
 .pass li[data-over] {
@@ -548,11 +553,13 @@ svg {
 	pointer-events: none;
 }
 .pass button {
-	display: inline-flex;
-	align-items: center;
-	gap: 5px;
+	display: inline-block;
+	max-width: 100%;
 	height: 28px;
 	padding: 0 12px;
+	overflow: hidden;
+	line-height: 26px;
+	text-overflow: ellipsis;
 	white-space: nowrap;
 	background: var(--amber-soft);
 	border: 1px solid var(--amber);
@@ -848,6 +855,137 @@ over the empty margin of the last figure's stand, and shows when the crew is poi
 }
 .gauge[data-high]::after {
 	background: var(--amber);
+	animation: pulse 1.6s ease-in-out infinite;
+}
+/* A phone has no room beside the pass: the arrangement keys take a line of their own there. */
+@media (max-width: 900px) {
+	.pass {
+		flex-wrap: wrap;
+	}
+	.pass ul {
+		flex: 1 1 100%;
+	}
+	.views {
+		margin-left: auto;
+	}
+	.away {
+		padding: 4px 8px 4px 12px;
+	}
+}
+/* Back at a tab that was hidden for a while: what arrived, and who came to need someone. */
+.away {
+	flex: none;
+	display: flex;
+	flex-wrap: wrap;
+	align-items: center;
+	gap: 6px 10px;
+	min-height: 40px;
+	padding: 4px 16px 4px 24px;
+	background: var(--fresh);
+	border-bottom: 1px solid var(--edge);
+	font-size: 12.5px;
+}
+.away-text {
+	flex: 1 1 160px;
+	min-width: 0;
+	margin: 0;
+}
+.away b {
+	font-weight: 650;
+}
+.away .icon-btn {
+	margin-left: auto;
+}
+/* The card over a figure that is pointed at: what its agent is doing, and its latest messages. */
+.peek {
+	position: fixed;
+	z-index: 45;
+	width: 272px;
+	max-width: calc(100vw - 16px);
+	padding: 10px 12px 8px;
+	background: var(--sheet);
+	border: 1px solid var(--edge);
+	border-radius: var(--r-m);
+	box-shadow: var(--lift-2);
+	font-size: 12px;
+	line-height: 1.45;
+	color: var(--ink-2);
+	/* It only tells: it never holds the pointer. */
+	pointer-events: none;
+	animation: peek 160ms var(--ease);
+}
+.peek header {
+	display: flex;
+	align-items: baseline;
+	justify-content: space-between;
+	gap: 8px;
+}
+.peek-name {
+	overflow: hidden;
+	font-size: 13.5px;
+	font-weight: 650;
+	color: var(--ink);
+	text-overflow: ellipsis;
+	white-space: nowrap;
+}
+.peek-state {
+	flex: none;
+	font-weight: 600;
+}
+.peek-state[data-state="waiting"] {
+	color: var(--amber-ink);
+}
+.peek p {
+	margin: 2px 0 0;
+}
+.peek-task {
+	color: var(--ink);
+	font-weight: 500;
+}
+.peek-list {
+	margin: 6px 0 0;
+	padding: 0;
+	border-top: 1px solid var(--rule);
+	list-style: none;
+}
+.peek-list li {
+	display: grid;
+	grid-template-columns: 34px minmax(0, 1fr);
+	gap: 0 8px;
+	padding: 4px 0;
+}
+.peek-list time {
+	font: 500 12px var(--mono);
+}
+.peek-way,
+.peek-preview {
+	overflow: hidden;
+	text-overflow: ellipsis;
+	white-space: nowrap;
+}
+.peek-way {
+	font-weight: 600;
+}
+.peek-preview {
+	grid-column: 2;
+	color: var(--ink);
+}
+.peek-hint {
+	margin-top: 6px !important;
+	font-size: 11px !important;
+}
+/* A clock on the plate's left: idle with a task for a long while. */
+.quiet {
+	position: absolute;
+	top: -9px;
+	left: 0;
+	display: grid;
+	place-items: center;
+	width: 18px;
+	height: 18px;
+	border-radius: 50%;
+	background: var(--ground);
+	color: var(--ink-2);
 }
 /* A bead on the plank at the figure's right foot: mail waiting in its inbox. The name keeps its whole width. */
 .queue {
@@ -1118,9 +1256,10 @@ over the empty margin of the last figure's stand, and shows when the crew is poi
 }
 .feed-head {
 	display: flex;
+	flex-wrap: wrap;
 	align-items: center;
-	gap: 12px;
-	height: 48px;
+	gap: 4px 12px;
+	min-height: 48px;
 	padding: 0 12px 0 44px;
 	background: var(--sheet);
 	border: 1px solid var(--edge);
@@ -1159,6 +1298,72 @@ over the empty margin of the last figure's stand, and shows when the crew is poi
 	font-size: 13px;
 	font-weight: 500;
 	color: var(--ink-2);
+}
+/* A followed thread stays in sight in the tape's header: who is talking, how much has been said, and the newest word. */
+.feed-follow {
+	display: flex;
+	/* On a phone the line folds: who is talking, then how much and the way out, then the newest word. */
+	flex: 1 1 320px;
+	flex-wrap: wrap;
+	align-items: center;
+	gap: 4px 8px;
+	min-width: 0;
+	font-size: 12.5px;
+	color: var(--ink-2);
+}
+.feed-follow b {
+	flex: none;
+	font-weight: 600;
+}
+.feed-follow-pair {
+	display: inline-flex;
+	flex: 0 1 auto;
+	align-items: center;
+	gap: 4px;
+	min-width: 0;
+	font-weight: 600;
+	color: var(--ink);
+	white-space: nowrap;
+}
+.feed-follow-name {
+	min-width: 0;
+	overflow: hidden;
+	text-overflow: ellipsis;
+}
+.follow-count,
+.follow-latest time {
+	flex: none;
+	color: var(--ink-2);
+}
+.follow-count {
+	white-space: nowrap;
+	animation: flash 1.2s var(--ease);
+}
+.follow-latest {
+	flex: 1 1 160px;
+	min-width: 0;
+	padding: 3px 8px;
+	overflow: hidden;
+	border: 0;
+	border-radius: var(--r-s);
+	background: none;
+	color: var(--ink);
+	font: 500 12.5px var(--sans);
+	text-align: left;
+	text-overflow: ellipsis;
+	white-space: nowrap;
+	cursor: pointer;
+	animation: flash 1.2s var(--ease);
+	transition: background var(--move) var(--ease);
+}
+.follow-latest:hover {
+	background: var(--ground-2);
+}
+.follow-latest time {
+	font: 500 12.5px var(--mono);
+}
+.feed-follow .c {
+	flex: none;
 }
 .feed-toggle {
 	display: grid;
@@ -1223,6 +1428,10 @@ over the empty margin of the last figure's stand, and shows when the crew is poi
 .row:hover,
 .mini-row:hover {
 	background-color: var(--ground-2);
+}
+/* An ask left unanswered for long, before the marks of a fresh or a selected row. */
+.row[data-late] {
+	background-color: var(--amber-soft);
 }
 .row.fresh {
 	background-color: var(--fresh);
@@ -1420,6 +1629,32 @@ over the empty margin of the last figure's stand, and shows when the crew is poi
 	letter-spacing: 0.02em;
 	color: var(--ink-2);
 }
+.cli-line {
+	display: flex;
+	gap: 6px;
+	min-width: 0;
+}
+.cli-line code {
+	flex: 1 1 auto;
+	min-width: 0;
+}
+.copy {
+	flex: none;
+	padding: 0 8px;
+	border: 1px solid var(--rule);
+	border-radius: var(--r-s);
+	background: var(--sheet);
+	color: var(--ink-2);
+	font: 600 11px/1 var(--sans);
+	cursor: pointer;
+	transition:
+		background var(--move) var(--ease),
+		color var(--move) var(--ease);
+}
+.copy:hover {
+	background: var(--ground-2);
+	color: var(--ink);
+}
 .cli code {
 	display: block;
 	padding: 7px 10px;
@@ -1445,6 +1680,24 @@ over the empty margin of the last figure's stand, and shows when the crew is poi
 }
 .act:hover {
 	background: var(--blue-deep);
+}
+/* The next step, not the first: a quiet key beside the main one. */
+.act.second {
+	background: var(--sheet);
+	box-shadow: inset 0 0 0 1px var(--rule);
+	color: var(--ink);
+}
+.act.second:hover {
+	background: var(--ground-2);
+}
+.act.second[aria-pressed="true"] {
+	background: var(--blue-soft);
+	box-shadow: inset 0 0 0 1px var(--blue);
+	color: var(--blue-deep);
+}
+.cli-line code {
+	white-space: pre-wrap;
+	overflow-wrap: anywhere;
 }
 .insp-section h3 {
 	margin: 12px 0 4px;
@@ -1589,6 +1842,22 @@ over the empty margin of the last figure's stand, and shows when the crew is poi
 	}
 }
 
+@keyframes flash {
+	from {
+		background: var(--blue-soft);
+	}
+}
+@keyframes peek {
+	from {
+		opacity: 0;
+		transform: translateY(4px);
+	}
+}
+@keyframes pulse {
+	50% {
+		opacity: 0.45;
+	}
+}
 @keyframes ping {
 	0%,
 	100% {
@@ -1716,7 +1985,11 @@ over the empty margin of the last figure's stand, and shows when the crew is poi
 	.buddy .torso,
 	.buddy .dots circle,
 	.ping,
-	.paper {
+	.paper,
+	.peek,
+	.follow-count,
+	.follow-latest,
+	.gauge::after {
 		animation: none;
 	}
 }

@@ -8,10 +8,14 @@ const KEY: [string, string][] = [
 	["No signal", "Reachable, but reporting nothing (agm list: connected)."],
 	["Offline", "Nothing is attached to it: only its outline and its name are left."],
 	["Pennant", "A lead. The agents on the same plank report to it, and the plank takes its colour (agm report-to, or the agent that spawned them)."],
+	["Caption on a plank", "A crew named by its state or its harness (Team, State and Harness at the pass), or the agents pinned to the front shelf from their tray."],
+	["– and +3 on a plank", "A crew folds behind one figure; the number says how many stand behind it."],
+	["Small clock", "Idle with a task on its plate for twenty minutes or more: it may be finished without saying so (agm inspect)."],
 	["Blue number", "Messages waiting in its inbox (agm inbox)."],
-	["Hairline under the name", "How full its context window is (agm observe). Amber near the top."],
+	["Hairline under the name", "How full its context window is (agm observe). Amber and pulsing near the top."],
 	["Ask, Reply, Send", "The three kinds of message. A paper plane flies from the sender and lands as a note at the receiver's feet."],
 	["Sent, Seen, Awaiting reply, Replied", "What the broker confirmed about a message: the word on its note, the last column on the tape. A dash means no seen mark yet (agm track)."],
+	["Amber tape row", "An ask nobody has answered for ten minutes or more (agm needsyou)."],
 ];
 
 /** A native disclosure in the top bar: closed until asked for, keyboard and screen-reader ready as it is. */
@@ -39,7 +43,7 @@ export function Key() {
 			<summary className="c" aria-label="What the board means">
 				Key
 			</summary>
-<dl className="key-body">
+			<dl className="key-body">
 				{KEY.map(([word, meaning]) => (
 					<div key={word}>
 						<dt>{word}</dt>

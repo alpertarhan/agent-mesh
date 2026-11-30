@@ -3,11 +3,11 @@ import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, typ
 import { Board } from "./board/Board";
 import { Key } from "./board/Key";
 import { Feed } from "./Feed";
-import { IconPause, IconPower, IconSearch } from "./icons";
+import { IconClose, IconPause, IconPower, IconSearch } from "./icons";
 import { Listbox } from "./Listbox";
 import { Inspector } from "./Inspector";
 import { toMs, waited, type View } from "./layout";
-import { delivery, harnessOf, kind, needsYou, secondLine, stateOf, unanswered, type Kind, type Selection, type Snapshot, type Traffic } from "./model";
+import { clock, delivery, harnessOf, kind, needsYou, secondLine, stateOf, thread, unanswered, type Kind, type Selection, type Snapshot, type Traffic } from "./model";
 import { useStudio } from "./useStudio";
 import "./style.css";
 
@@ -68,6 +68,45 @@ function passItems(snapshot: Snapshot | null) {
 	});
 }
 
+/** A tab hidden for this long reports what arrived meanwhile when it is seen again. */
+const AWAY_MIN_MS = 2 * 60_000;
+type Away = { mins: number; messages: Traffic[]; started: string[] };
+
+/** What happened while the tab was hidden: the rows that reached the tape, and the agents that came to need someone. */
+function useAway(snapshot: Snapshot | null, need: Set<string>) {
+	const [away, setAway] = useState<Away | null>(null);
+	// The latest snapshot and pass, for the listeners that outlive a render.
+	const latest = useRef({ snapshot, need });
+	latest.current = { snapshot, need };
+	const hidden = useRef<{ since: number; messages: Traffic[]; seen: Set<string>; before: Set<string> } | null>(null);
+	useEffect(() => {
+		const onToggle = () => {
+			const h = hidden.current;
+			if (document.hidden) {
+				// What is on hand now is history, not news.
+				if (!h)
+					hidden.current = { since: Date.now(), messages: [], seen: new Set(latest.current.snapshot?.traffic.map((t) => t.id)), before: new Set(latest.current.need) };
+				return;
+			}
+			hidden.current = null;
+			if (!h) return;
+			const mins = Math.floor((Date.now() - h.since) / 60_000);
+			const started = [...latest.current.need].filter((id) => !h.before.has(id));
+			if (mins * 60_000 >= AWAY_MIN_MS && (h.messages.length || started.length)) setAway({ mins, messages: [...h.messages].sort(NEWEST), started });
+		};
+		document.addEventListener("visibilitychange", onToggle);
+		return () => document.removeEventListener("visibilitychange", onToggle);
+	}, []);
+	// Rows that reach the tape while the tab is hidden.
+	useEffect(() => {
+		const h = hidden.current;
+		if (!h || !document.hidden) return;
+		for (const t of latest.current.snapshot?.traffic ?? []) if (!h.seen.has(t.id) && (h.seen.add(t.id), true)) h.messages.push(t);
+	}, [snapshot]);
+	return [away, () => setAway(null)] as const;
+}
+
+
 function App() {
 	const studio = useStudio();
 	const { snapshot, live, status, error } = studio;
@@ -78,6 +117,20 @@ function App() {
 	const [tape, setTape] = useState<"collapsed" | "normal" | "tall">("normal");
 	/** the tape shows only the messages between these two agents */
 	const [pair, setPair] = useState<[string, string] | null>(null);
+	
+		// A followed thread stays in sight in the tape's header: who is talking, how much has been said, and the newest word.
+		const [follow, setFollow] = useState<string | null>(null);
+		const followed = useMemo(() => {
+			if (!follow || !snapshot) return null;
+			const rows = snapshot.traffic.filter((t) => thread(snapshot.traffic, follow).has(t.id)).sort((a, b) => Date.parse(a.at) - Date.parse(b.at));
+			const anchor = snapshot.traffic.find((t) => t.id === follow) ?? rows[0];
+			return anchor && rows.length ? { rows, anchor } : null;
+		}, [follow, snapshot]);
+		// A thread outlives its anchor on the tape: the newest reply to it takes its place, until nothing is left.
+		useEffect(() => {
+			if (!follow || !snapshot || snapshot.traffic.some((t) => t.id === follow)) return;
+			setFollow(snapshot.traffic.find((t) => t.reply_to === follow)?.id ?? null);
+		}, [follow, snapshot]);
 	const [needOnly, setNeedOnly] = useState(false);
 	// How the shelves are arranged, and who stands pinned at the front, stay as they were left.
 	const [view, setView] = useState<View>(() => (VIEWS as View[]).find((v) => v === localStorage.getItem("studio.view")) ?? "team");
@@ -151,6 +204,7 @@ function App() {
 		for (const s of snapshot?.sessions ?? []) if (needsYou(s)) out.add(s.id);
 		return out;
 	}, [snapshot]);
+	const [away, dismissAway] = useAway(snapshot, need);
 	const pass = useMemo(() => passItems(snapshot), [snapshot]);
 	// The pass is one line. The chips past its end keep their place in the DOM, out of sight, so that they can be
 	// counted again when the window changes; the rest sits behind a count until asked for.
@@ -165,7 +219,8 @@ function App() {
 		let used = 0,
 			n = 0;
 		for (const chip of ul.querySelectorAll<HTMLButtonElement>("li > button:not(.more)")) {
-			used += chip.offsetWidth + 6;
+			// A chip squeezed on the line still tells its whole width by its content.
+			used += Math.max(chip.offsetWidth, chip.scrollWidth + 2) + 6;
 			if (used > room) break;
 			n++;
 		}
@@ -360,6 +415,29 @@ function App() {
 					Close Studio
 				</button>
 			</header>
+			{away && !waiting && (
+				<section className="away" aria-label="While you were away">
+					<p className="away-text">
+						<b>Away {away.mins}m</b>{" "}
+							{away.messages.length ? `${away.messages.length} message${away.messages.length === 1 ? "" : "s"} arrived` : ""}
+							{away.started.length ? `${away.messages.length ? " · " : ""}${away.started.length} agent${away.started.length === 1 ? "" : "s"} came to need you` : ""}
+					</p>
+					{away.started.slice(0, 3).map((id) => (
+						<button key={id} type="button" className="c" onClick={() => select({ type: "agent", id })}>
+							{names(id)}
+						</button>
+					))}
+					{away.messages.length ? (
+						<button type="button" className="c" onClick={() => select({ type: "message", id: away.messages[0]!.id })}>
+							Newest message
+						</button>
+					) : null}
+					<button type="button" className="icon-btn" aria-label="Dismiss" onClick={dismissAway}>
+						<IconClose />
+					</button>
+				</section>
+			)}
+
 			{error && !waiting && (
 				<p className="notice" role="alert">
 					{error}
@@ -415,8 +493,8 @@ function App() {
 						harness={shown}
 						need={need}
 						needOnly={needing}
-							view={view}
-							pinned={pinned}
+						view={view}
+						pinned={pinned}
 						pointed={pointed}
 						names={names}
 						onSelect={select}
@@ -432,13 +510,15 @@ function App() {
 					names={names}
 					pinned={pinned}
 					onPin={pin}
+					follow={follow}
+					onFollow={setFollow}
 					load={studio.message}
 					onPick={(id) => select({ type: "message", id })}
 					onConversation={(a, b) => setPair([a, b])}
 					onClose={closeDetails}
 				/>
 			)}
-			<Feed
+						<Feed
 				rows={rows}
 				total={total}
 				names={names}
@@ -448,6 +528,8 @@ function App() {
 				empty={empty}
 				pair={pair ? `${names(pair[0])} and ${names(pair[1])}` : null}
 				onClearPair={() => setPair(null)}
+				followed={followed ? { from: followed.anchor.from, to: followed.anchor.to, count: followed.rows.length, latest: followed.rows[followed.rows.length - 1]! } : null}
+				onStopFollow={() => setFollow(null)}
 				onPoint={point}
 				onHeight={() => setTape((t) => (t === "collapsed" ? "normal" : t === "normal" ? "tall" : "collapsed"))}
 				onPick={(id) => select({ type: "message", id })}

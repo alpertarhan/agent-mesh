@@ -117,13 +117,21 @@ test("watch a live mesh, read a thread in full and exit only Studio", async ({ p
 		await expect(page.locator(".crew")).toHaveCount(2);
 		await expect(page.locator(".crew:not([data-solo]) .slot")).toHaveCount(4);
 		await expect(page.locator(".figure[data-lead] .name")).toHaveText("Release lead");
-		await expect(page.locator(".figure[title*='under Release lead']")).toHaveCount(3);
-		// The nameplate carries the task; the title says the harness, the state and every tool in use.
+		await expect(page.locator(".figure[aria-label*='under Release lead']")).toHaveCount(3);
+		// The nameplate carries the task; the figure's label says the harness, the state and every tool in use.
 		await expect(figure("Compiler")).toHaveAttribute("data-state", "busy");
+		// Pointing at a figure raises a card with what its agent is doing and its latest messages; it leaves with the pointer.
+		await figure("Compiler").hover();
+		const card = page.getByRole("note", { name: "About Compiler" });
+		await expect(card).toBeVisible();
+		await expect(card).toContainText("tools: bash, read, edit");
+		await expect(card.locator(".peek-list li")).toHaveCount(3);
+		await page.mouse.move(2, 2);
+		await expect(card).toBeHidden();
 		await expect(figure("Compiler").locator(".line")).toHaveText("fix the build");
-		await expect(figure("Compiler")).toHaveAttribute("title", /^Compiler, dev, busy, codex, .*tools in use: bash, read, edit/);
+		await expect(figure("Compiler")).toHaveAttribute("aria-label", /^Compiler, dev, busy, codex, .*tools in use: bash, read, edit/);
 		await expect(figure("Compiler").locator("svg")).toHaveAttribute("data-mood", "busy");
-		await expect(figure("Studio UI")).toHaveAttribute("title", /droid, .*tools in use: edit, grep/);
+		await expect(figure("Studio UI")).toHaveAttribute("aria-label", /droid, .*tools in use: edit, grep/);
 		await expect(figure("Studio UI").locator(".line")).toHaveCount(0);
 		// A harness that reported nothing, like the lead here, shows no state in particular.
 		await expect(figure("Release lead")).toHaveAttribute("data-state", "unknown");
@@ -193,6 +201,11 @@ test("watch a live mesh, read a thread in full and exit only Studio", async ({ p
 		await figure("Compiler").click();
 		await expect(inspector.getByRole("heading", { name: "Compiler", exact: true })).toBeVisible();
 		await expect(inspector).toContainText("codex");
+		// The tray names the terminal commands; the copy key puts one on the clipboard. Studio itself sends nothing.
+		await page.context().grantPermissions(["clipboard-read", "clipboard-write"]);
+		await inspector.getByRole("button", { name: "Copy: agm inspect dev" }).click();
+		await expect(inspector.getByRole("button", { name: "Copy: agm inspect dev" })).toHaveText("Copied");
+		expect(await page.evaluate(() => navigator.clipboard.readText())).toBe("agm inspect dev");
 		// The tray fades in; let it land before the capture.
 		await page.waitForTimeout(600);
 		await page.screenshot({ path: info.outputPath("live-tray.png") });
@@ -250,6 +263,48 @@ test("watch a live mesh, read a thread in full and exit only Studio", async ({ p
 		await page.waitForTimeout(1800);
 		await page.screenshot({ path: info.outputPath("live-ask.png") });
 		await expect(page.locator(".row")).toHaveCount(7);
+		// A thread can be followed: who is talking, how much has been said and the newest word stay above the tape.
+		await page.locator(".row.ask").last().click();
+		await inspector.getByRole("button", { name: "Follow this thread" }).click();
+		// It sits in the tape's own header, so the shelves keep their height.
+		const strip = page.getByRole("status", { name: "Followed thread" });
+		await expect(strip).toContainText("Compiler");
+		await expect(strip).toContainText("Reviewer");
+		await expect(strip).toContainText("2 messages");
+		await review("send", { reply_to: ask.id, text: "second reply" });
+		await expect(strip).toContainText("3 messages");
+		await expect(strip).toContainText("second reply");
+		await expect(page.locator(".row")).toHaveCount(8);
+		await page.keyboard.press("Escape");
+		await strip.locator(".follow-latest").click();
+		await expect(inspector).toContainText("second reply");
+		await inspector.getByRole("button", { name: "Stop following this thread" }).click();
+		await expect(strip).toBeHidden();
+		await page.keyboard.press("Escape");
+		// Away from the tab for a while: what reached the tape, and who came to need someone, is told on return.
+		const t0 = new Date();
+		await page.clock.setFixedTime(t0);
+		await page.evaluate(() => {
+			Object.defineProperty(document, "hidden", { configurable: true, get: () => true });
+			Object.defineProperty(document, "visibilityState", { configurable: true, get: () => "hidden" });
+			document.dispatchEvent(new Event("visibilitychange"));
+		});
+		await lead("send", { to: "docs", text: "while away" });
+		await expect(page.locator(".row")).toHaveCount(9);
+		await page.clock.setFixedTime(t0.getTime() + 3 * 60_000);
+		await page.evaluate(() => {
+			Object.defineProperty(document, "hidden", { configurable: true, get: () => false });
+			Object.defineProperty(document, "visibilityState", { configurable: true, get: () => "visible" });
+			document.dispatchEvent(new Event("visibilitychange"));
+		});
+		const told = page.getByRole("region", { name: "While you were away" });
+		await expect(told).toContainText("Away 3m");
+		await expect(told).toContainText("1 message arrived");
+		await told.getByRole("button", { name: "Newest message" }).click();
+		await expect(inspector).toContainText("while away");
+		await page.keyboard.press("Escape");
+		await told.getByRole("button", { name: "Dismiss" }).click();
+		await expect(told).toBeHidden();
 		// A narrow window stands three figures to a shelf and loses none of them.
 		await page.setViewportSize({ width: 390, height: 844 });
 		await expect

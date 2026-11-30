@@ -72,8 +72,10 @@ archives are also available from
 Run `agm studio` to open a read-only, live board of sessions and their messages:
 each message flies from its sender and lands as a note under its receiver, with a short
 preview on the note and in the tape below. Teams stand together, on a shelf in the
-colour of their lead. Select an agent, note or message to read the full text and its
-thread. A note is not a read receipt; its word says only what the broker confirmed. Closing Studio stops the viewer, not the mesh.
+colour of their lead, arranged by team, state or harness. Point at a figure for what
+its agent is doing. Select an agent, note or message to read the full text and its
+thread; the tray names the `agm` commands that do the same in a terminal, ready to
+copy. Studio itself sends nothing. A note is not a read receipt; its word says only what the broker confirmed. Closing Studio stops the viewer, not the mesh.
 Studio runs on demand; there is no Node runtime or additional installation.
 Agents can declare who they report to with `agm report-to <lead>`; `agm list -tree` prints that tree. It is a label, not routing or permission.
 
