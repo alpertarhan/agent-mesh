@@ -226,6 +226,14 @@ test("watch a live mesh, read a thread in full and exit only Studio", async ({ p
 		await expect(page.locator(".crew .caption")).toHaveText(["pi", "shell", "codex", "droid", "muse", "omp"]);
 		await arrange.getByRole("button", { name: "Team" }).click();
 		await expect(page.locator(".figure[data-lead] .name")).toHaveText("Release lead");
+		// By the whole tree: a lead, each that reports to it or that it spawned, in one crew; a line runs from the lead to each.
+		const tree = page.locator('.crew[aria-label="Release lead\'s tree"]');
+		await arrange.getByRole("button", { name: "Tree" }).click();
+		await expect(tree.locator(".name")).toHaveText(["Release lead", "Compiler", "Reviewer", "Test lab"]);
+		// The lines lie on the board above the shelves, not in a crew.
+		await expect(page.locator(".tie:not(.spawn)")).toHaveCount(1);
+		await expect(page.locator(".tie.spawn")).toHaveCount(2);
+		await arrange.getByRole("button", { name: "Team" }).click();
 		// A crew folds behind its lead and opens again.
 		const crew = page.locator(".crew").first();
 		await crew.hover();
@@ -256,8 +264,10 @@ test("watch a live mesh, read a thread in full and exit only Studio", async ({ p
 		// An ask nobody has answered is taped in amber, says so, and comes to the pass beside the waiting agent.
 		await rest.bridge("send", { to: "docs", text: "open ask", expects_reply: true, no_wait: true });
 		await expect(page.locator('.note .paper[data-word="Awaiting reply"]')).toHaveCount(1);
-		// It lands beside the note for Bridge, over it: the newer note takes the place and the older one gives way.
-		await expect(note).toHaveCount(1);
+		// It lands beside the note for Bridge, over it: the newer note takes the place and the older one gives way,
+		// and one put away is still there, only hidden.
+		await expect(page.locator(".note:not([data-gone])")).toHaveCount(1);
+		await expect(note.filter({ hasText: "calm one" })).toHaveAttribute("data-gone", "true");
 		await expect(page.locator(".pass")).toContainText("Docs has 1 ask unanswered");
 		await expect(page.getByRole("button", { name: "2 need you" })).toBeEnabled();
 		await page.waitForTimeout(1800);

@@ -76,7 +76,7 @@ agent lie in a pile; an agent that mail keeps coming to glows in its own colour 
 An ask is lobbed over and waits for its answer with an amber ring; the reply comes back the way it
 went. The one who takes it can say how the work stands with `agm task set -request`: the note's tape then reads
 Accepted, Working, Blocked or Done, no reply. Teams stand together, on a shelf in the
-colour of their lead, arranged by team, state or harness. An agent that `agm spawn` starts is set down from
+colour of their lead, arranged by team, by the whole tree of who leads or spawned whom, by state or by harness, with a line on the plank from a lead to each that hangs under it. An agent that `agm spawn` starts is set down from
 the hand of the agent that spawned it. One in a harness that nothing wakes sleeps when idle, and its mail drops
 into the inbox under its name instead of being caught. Point at a figure for what
 its agent is doing. Select an agent, note or message to read the full text and its

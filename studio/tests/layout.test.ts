@@ -12,6 +12,7 @@ import {
 	leadOf,
 	leads,
 	sections,
+	trees,
 	shelfWidth,
 	shelves,
 	perShelf,
@@ -187,4 +188,22 @@ test("notes pile up under their figure, newest on top; one under a neighbour's n
 		// Asleep, it ends where the note hangs, eight points under the nameplate, and nothing carries it.
 		const last = dropped.frames!.at(-1)!;
 			assert.deepEqual([dropped.slot, dropped.carry, last.at, last.x, last.y], [true, null, 1, 210, 124]);
+});
+
+test("the Tree arrangement keeps a family on one plank, depth first: a lead, each report, and under it its own", () => {
+	const list = [
+		s("cy", { name: "Cy", parent: "bob" }),
+		s("bob", { name: "Bob", parent: "lead" }),
+		s("amy", { name: "Amy", parent: "lead" }),
+		s("lead", { name: "Lead" }),
+		s("zoe", { name: "Zoe" }),
+		s("al", { name: "Al" }),
+		s("mia", { name: "Mia", reports_to: "amy" }),
+	];
+	assert.deepEqual(
+		trees(list).map((g) => [g.lead, g.members.map((m) => m.id)]),
+		[["lead", ["lead", "amy", "mia", "bob", "cy"]], [undefined, ["al", "zoe"]]],
+	);
+	// A lead that left the mesh: what hung under its report stands behind that report.
+	assert.deepEqual(trees([list[0]!, list[1]!]).map((g) => [g.lead, g.members.map((m) => m.id)]), [["bob", ["bob", "cy"]]]);
 });

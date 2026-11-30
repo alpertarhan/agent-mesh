@@ -13,7 +13,7 @@ import "./style.css";
 
 const NO_TRAFFIC: Traffic[] = [];
 const KINDS = ["all", "ask", "reply", "send"] as const;
-const VIEWS: View[] = ["team", "state", "harness"];
+const VIEWS: View[] = ["team", "tree", "state", "harness"];
 const NEWEST = (a: Traffic, b: Traffic) => Date.parse(b.at) - Date.parse(a.at) || (a.id < b.id ? 1 : -1);
 
 function Mark() {
@@ -475,7 +475,7 @@ function App() {
 					<div className="keys views" role="group" aria-label="Arrange the shelves by">
 						{VIEWS.map((v) => (
 							<button key={v} type="button" aria-pressed={view === v} onClick={() => setView(v)}>
-								{v === "team" ? "Team" : v === "state" ? "State" : "Harness"}
+								{v === "team" ? "Team" : v === "tree" ? "Tree" : v === "state" ? "State" : "Harness"}
 							</button>
 						))}
 					</div>

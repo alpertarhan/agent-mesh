@@ -48,8 +48,8 @@ export type Section<T extends LayoutSession = LayoutSession> = {
 	fold?: number;
 };
 
-/** What the shelves are arranged by: who reports to whom, the state each agent is in, or its harness. */
-export type View = "team" | "state" | "harness";
+/** What the shelves are arranged by: who reports to whom (each lead a crew, or the whole tree), the state each agent is in, or its harness. */
+export type View = "team" | "tree" | "state" | "harness";
 
 const byName = (a: LayoutSession, b: LayoutSession) => (a.name ?? a.id).localeCompare(b.name ?? b.id) || (a.id < b.id ? -1 : 1);
 
@@ -75,6 +75,36 @@ export function sections<T extends LayoutSession>(sessions: T[], groupBy?: (s: T
 	const out: Section<T>[] = heads.map((h) => ({ lead: h.id, members: [h, ...(reports.get(h.id) ?? []).filter((m) => !reports.has(m.id)).sort(byName)] }));
 	const rest: T[] = sessions.filter((s) => !reports.has(s.id) && !lead.has(s.id)).sort(byName);
 	if (rest.length) out.push({ members: rest });
+	return out;
+}
+
+/**
+ * The crews of the Tree arrangement: `agm list -tree` as a picture. Every agent that has reports and no lead of its own
+ * stands at the head of one crew with all that hang under it, depth first: each report followed by that report's own.
+ * An agent with neither lead nor reports closes the line with the others.
+ */
+export function trees<T extends LayoutSession>(sessions: T[]): Section<T>[] {
+	const lead = leads(sessions),
+		kids = new Map<string, T[]>();
+	for (const s of sessions) {
+		const l = lead.get(s.id);
+		if (l) kids.set(l, [...(kids.get(l) ?? []), s]);
+	}
+	const seen = new Set<string>();
+	const walk = (root: T): T[] => {
+		seen.add(root.id);
+		return [root, ...(kids.get(root.id) ?? []).sort(byName).flatMap((c) => (seen.has(c.id) ? [] : walk(c)))];
+	};
+	const out: Section<T>[] = [],
+		rest: T[] = [];
+	for (const s of sessions) {
+		if (lead.has(s.id) || seen.has(s.id)) continue;
+		const members = walk(s);
+		if (members.length > 1) out.push({ lead: s.id, members });
+		else rest.push(s);
+	}
+	out.sort((a, b) => byName(a.members[0]!, b.members[0]!));
+	if (rest.length) out.push({ members: rest.sort(byName) });
 	return out;
 }
 

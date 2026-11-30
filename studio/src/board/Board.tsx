@@ -1,6 +1,6 @@
 import { useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type KeyboardEvent } from "react";
 import { createPortal } from "react-dom";
-import { CAPTION_W, CATCH_MS, GROUP_GAP, TAG_MIN, flight, hand, leads, nextChange, notes as liveNotes, place, sections, shelves, type Box, type Frame, type Note, type Plan, type Section, type View } from "../layout";
+import { CAPTION_W, CATCH_MS, GROUP_GAP, TAG_MIN, flight, hand, leads, nextChange, notes as liveNotes, place, sections, shelves, trees, type Box, type Frame, type Note, type Plan, type Section, type View } from "../layout";
 import { HEAT, HEAT_MS, claim, delivery, harnessOf, heatOf, needsYou, recent, stateOf, workOf, type Heat, type Selection, type Session, type Traffic } from "../model";
 import { kitOf } from "./Buddy";
 import { Figure, type Act } from "./Figure";
@@ -15,6 +15,8 @@ const FIG_MAX = 180;
 /** The height of a figure's stand and the foot of its nameplate, as style.css sets them: where a note hangs from. */
 const STAND = 56;
 const PLATE_BOTTOM = 102;
+/** The middle of the plank's front face, where the line from a lead to its report runs. */
+const PLANK_MID = 59;
 /** The shelf of states, the waiting crew first; any other state counts as idle and is named as it is reported. */
 const RANK: Record<string, number> = { busy: 1, idle: 2, unknown: 3, offline: 4 };
 /** Crews stay folded from one visit to the next. */
@@ -194,7 +196,7 @@ export function Board({ sessions, live, rows, flowing, selection, harness, need,
 				: view === "harness"
 					? [...rest].sort((a, b) => (count.get(harnessOf(b)) ?? 0) - (count.get(harnessOf(a)) ?? 0) || harnessOf(a).localeCompare(harnessOf(b)))
 					: rest;
-		const out = sections(order, view === "team" ? undefined : view === "state" ? name : harnessOf);
+		const out = view === "tree" ? trees(order) : sections(order, view === "team" ? undefined : view === "state" ? name : harnessOf);
 		const front = sessions.filter((s) => pinned.has(s.id)).sort(byName);
 		if (front.length) out.unshift({ caption: "Pinned", members: front });
 		// A folded crew keeps its lead, else its first agent, and says how many stand behind it.
@@ -344,6 +346,16 @@ export function Board({ sessions, live, rows, flowing, selection, harness, need,
 		if (add.length || rallies.some((r) => now - r.at > 3000)) setRallies((old) => [...old, ...add].filter((r) => now - r.at < 3000).slice(-6));
 	}, [notes, plans, now, rallies]);
 
+	// Who leads whom, and who spawned whom: a line along the plank from one to the other when both stand on the same
+	// shelf. By state or harness an agent stands far from its lead, and the lines would only cross.
+	const ties = useMemo(() => {
+		const out: { from: string; to: string; spawn: boolean }[] = [];
+		for (const s of sessions) {
+			if (s.parent && s.parent !== s.id && s.parent !== s.reports_to && byId.has(s.parent)) out.push({ from: s.parent, to: s.id, spawn: true });
+			if (s.reports_to && s.reports_to !== s.id && byId.has(s.reports_to)) out.push({ from: s.reports_to, to: s.id, spawn: false });
+		}
+		return out;
+	}, [sessions, byId]);
 	// Tab lands on one figure; the arrow keys walk the shelf and step between shelves.
 	const [stop, setStop] = useState<string | null>(null);
 	const order = useMemo(() => crews.flatMap((shelf) => shelf.flatMap((g) => g.members.map((m) => m.id))), [crews]);
@@ -393,7 +405,7 @@ export function Board({ sessions, live, rows, flowing, selection, harness, need,
 									data-caption={g.caption || undefined}
 									data-folded={g.fold ? "" : undefined}
 									style={{ flex: "0 1 auto", width: (g.caption ? CAPTION_W : 0) + (g.fold ? TAG_MIN : 0) + Math.min((free * g.members.length) / units, g.members.length * FIG_MAX), ...(team ? { "--team": team } : {}) } as CSSProperties}
-									aria-label={g.lead ? names(g.lead) + (g.tail ? ", more of its reports" : " and its reports") : (g.caption ?? "Agents with no lead")}
+									aria-label={g.lead ? names(g.lead) + (view === "tree" ? "'s tree" : g.tail ? ", more of its reports" : " and its reports") : (g.caption ?? "Agents with no lead")}
 								>
 									{g.caption ? (
 										<li className="tab caption-tab">
@@ -462,6 +474,26 @@ export function Board({ sessions, live, rows, flowing, selection, harness, need,
 					const plan = plans.get(t.id);
 					return plan?.frames && t.state === "flying" ? <Plane key={t.id} time={t.age - t.wind} frames={plan.frames} kind={t.kind} air={t.air} /> : null;
 				})}
+				{view !== "state" && view !== "harness" && ties.length ? (
+				<svg className="ties">
+					{ties.map(({ from, to, spawn }, i) => {
+						const a = boxes.get(from),
+							b = boxes.get(to);
+						if (!a || !b || a.shelf !== b.shelf) return null;
+						const y = b.shelf + PLANK_MID,
+							x1 = a.x + a.w / 2,
+							x2 = b.x + b.w / 2;
+						return (
+							<g key={i}>
+								<line className="tie-bed" x1={x1} y1={y} x2={x2} y2={y} />
+								<line className={spawn ? "tie spawn" : "tie"} x1={x1} y1={y} x2={x2} y2={y} />
+								<circle className="tie-dot" cx={x1} cy={y} r={2.6} />
+								<circle className="tie-knot" cx={x1} cy={y} r={1.5} />
+							</g>
+						);
+					})}
+				</svg>
+				) : null}
 				{rallies.length ? (
 					<svg className="rallies">
 						{rallies.map((r) => (
