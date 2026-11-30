@@ -1405,6 +1405,35 @@ func (b *Bridge) setSide(i int, up bool) {
 // side; without them no new proxies are created (the flood fix) and none are
 // reconciled.
 func (b *Bridge) applyMirrors(i int, own []broker.SessionInfo, farOK bool, farList []broker.SessionInfo, farFetch int) {
+	mp := &mirrorPass{b: b, i: i, farOK: farOK, farList: farList, touched: map[string]bool{}}
+	mp.want = mp.candidates(own)
+	// Create missing proxies (only when the far side answered this tick).
+	if farOK {
+		mp.createMissing()
+	}
+	mp.reconcileHeld()
+	if farOK {
+		b.reapRows(i, mp.want, farList, farFetch)
+	}
+}
+
+// mirrorPass is what the steps of one applyMirrors pass share.
+type mirrorPass struct {
+	b       *Bridge
+	i       int                           // the side whose sessions are mirrored onto 1-i
+	farOK   bool                          // side 1-i answered this tick...
+	farList []broker.SessionInfo          // ...with this list, sorted by id
+	want    map[string]broker.SessionInfo // the sessions to mirror, by id
+	// Proxies this tick already created or re-opened: the far list was
+	// fetched before their row existed or changed, so reconciling them
+	// against it would re-open a fresh connection for nothing (and leak the
+	// one it replaces). The next tick reconciles them with a fresh list.
+	touched map[string]bool
+}
+
+// candidates picks the sessions of side i to mirror, by id.
+func (mp *mirrorPass) candidates(own []broker.SessionInfo) map[string]broker.SessionInfo {
+	b, i := mp.b, mp.i
 	// Mirror only ids without "/": gate sessions and the other side's proxies
 	// are excluded, so there is no proxy of a proxy and no loop.
 	var cands []broker.SessionInfo
@@ -1441,121 +1470,121 @@ func (b *Bridge) applyMirrors(i int, own []broker.SessionInfo, farOK bool, farLi
 	for _, s := range cands {
 		want[s.ID] = s
 	}
+	return want
+}
 
-	// subscribedOK decides whether a fresh connection may SUBSCRIBE for id:
-	// while the far row still holds mail, it must not - a subscribed hello
-	// replays the whole mailbox ahead of its own answer, and on a slow
-	// downlink that replay outlasts any request-side budget (P31/P31b/P33).
-	// Instead the proxy opens registered, the worker drains the row through
-	// frame-sized inbox batches, and the subscription follows once Queued
-	// reaches zero.
-	subscribedOK := func(id string) bool {
-		row := findRow(farList, b.pfx[i]+id)
-		return row == nil || row.Queued == 0
-	}
-	// Proxies this tick already created or re-opened: the far list was
-	// fetched before their row existed or changed, so reconciling them
-	// against it would re-open a fresh connection for nothing (and leak the
-	// one it replaces). The next tick reconciles them with a fresh list.
-	touched := map[string]bool{}
+// subscribedOK decides whether a fresh connection may SUBSCRIBE for id:
+// while the far row still holds mail, it must not - a subscribed hello
+// replays the whole mailbox ahead of its own answer, and on a slow
+// downlink that replay outlasts any request-side budget (P31/P31b/P33).
+// Instead the proxy opens registered, the worker drains the row through
+// frame-sized inbox batches, and the subscription follows once Queued
+// reaches zero.
+func (mp *mirrorPass) subscribedOK(id string) bool {
+	row := findRow(mp.farList, mp.b.pfx[mp.i]+id)
+	return row == nil || row.Queued == 0
+}
 
-	// Create missing proxies (only when the far side answered this tick).
-	if farOK {
-		for id, s := range want {
-			b.mu.Lock()
-			_, exists := b.proxies[i][id]
-			b.mu.Unlock()
-			if exists {
-				continue
-			}
-			if len(b.pfx[i]+id) > 256 {
-				b.logf("bridge: skipping %s: proxy id over 256 bytes", id)
-				continue
-			}
-			// One locked section decides: the reap skip, the gate claim and the
-			// row-set reservation, so a gate hello landing between any two of
-			// them cannot win both (first-claim-wins is atomic).
-			key := transientKey(i, id)
-			skip := ""
-			b.mu.Lock()
-			tr := b.transients[key]
-			// a transient's last release finishes the row like a reap: bounce, ack, bye
-			reaping := b.reaping[key] || (tr != nil && tr.closing != nil)
-			if reaping {
-				b.holdFloor[key] = b.listStarted[i] + 1 // this list could not create it
-			}
-			gated := b.gateRows[key] > 0
-			var foreign bool
-			if !gated {
-				// A row with the proxy's id that this bridge does not track is
-				// someone else's, live or offline: a gate session's, or another
-				// bridge's under a different map. Ownership is protected
-				// either way (user decision, 3c.2b): the bridge neither
-				// subscribes over it, nor drains or byes its mail - it skips
-				// the id entirely. Our own tracked rows (link-NAME.rows) are
-				// the resume case (P31) and pass: .map is correlation, .rows
-				// is ownership.
-				row := findRow(farList, b.pfx[i]+id)
-				_, departed := b.departed[i][id] // a late reply recreates a row we byed, offline: still ours
-				foreign = row != nil && !b.rows.has(i, id) && (row.Live || !departed)
-			}
-			switch {
-			case reaping:
-			case gated:
-				if !b.gateSkipLog[key] {
-					b.gateSkipLog[key] = true
-					skip = "gate"
-				}
-			case foreign:
-				if !b.gateSkipLog[key] {
-					b.gateSkipLog[key] = true
-					skip = "foreign"
-				}
-			default:
-				// Write-ahead, and the reservation itself: rows.add runs under
-				// the same b.mu the gate's claim checks. A failed hello keeps
-				// the id; the reaper drops or finishes it (G2).
-				b.rows.add(i, id)
-			}
-			b.mu.Unlock()
-			switch skip {
-			case "gate":
-				b.logf("bridge: %s is held by a gate session on this host; not mirroring it (NAME/ overlap)", b.pfx[i]+id)
-			case "foreign":
-				b.logf("bridge: a row for %s exists on %s that this bridge does not track; not mirroring over it (its mail is not ours to touch)", b.pfx[i]+id, b.sockets[1-i])
-			}
-			if reaping {
-				continue // its old row's reap is finishing; create next tick (N10)
-			}
-			if gated || foreign {
-				continue
-			}
-			p := &bproxy{
-				b:       b,
-				home:    i,
-				realID:  id,
-				info:    s,
-				done:    make(chan struct{}),
-				queue:   make(chan *broker.Message, bridgeQueueCap),
-				drainCh: make(chan struct{}, 1),
-			}
-			if err := p.openConn(s.Live && subscribedOK(id)); err != nil {
-				b.logf("bridge: proxy %s: %v", b.pfx[i]+id, err)
-				continue
-			}
-			b.mu.Lock()
-			b.proxies[i][id] = p
-			delete(b.holdFloor, transientKey(i, id))
-			b.mu.Unlock()
-			touched[id] = true
-			go p.relay()
+// createMissing creates a proxy for each wanted session that has none.
+func (mp *mirrorPass) createMissing() {
+	b, i := mp.b, mp.i
+	for id, s := range mp.want {
+		b.mu.Lock()
+		_, exists := b.proxies[i][id]
+		b.mu.Unlock()
+		if exists {
+			continue
 		}
+		if len(b.pfx[i]+id) > 256 {
+			b.logf("bridge: skipping %s: proxy id over 256 bytes", id)
+			continue
+		}
+		// One locked section decides: the reap skip, the gate claim and the
+		// row-set reservation, so a gate hello landing between any two of
+		// them cannot win both (first-claim-wins is atomic).
+		key := transientKey(i, id)
+		skip := ""
+		b.mu.Lock()
+		tr := b.transients[key]
+		// a transient's last release finishes the row like a reap: bounce, ack, bye
+		reaping := b.reaping[key] || (tr != nil && tr.closing != nil)
+		if reaping {
+			b.holdFloor[key] = b.listStarted[i] + 1 // this list could not create it
+		}
+		gated := b.gateRows[key] > 0
+		var foreign bool
+		if !gated {
+			// A row with the proxy's id that this bridge does not track is
+			// someone else's, live or offline: a gate session's, or another
+			// bridge's under a different map. Ownership is protected
+			// either way (user decision, 3c.2b): the bridge neither
+			// subscribes over it, nor drains or byes its mail - it skips
+			// the id entirely. Our own tracked rows (link-NAME.rows) are
+			// the resume case (P31) and pass: .map is correlation, .rows
+			// is ownership.
+			row := findRow(mp.farList, b.pfx[i]+id)
+			_, departed := b.departed[i][id] // a late reply recreates a row we byed, offline: still ours
+			foreign = row != nil && !b.rows.has(i, id) && (row.Live || !departed)
+		}
+		switch {
+		case reaping:
+		case gated:
+			if !b.gateSkipLog[key] {
+				b.gateSkipLog[key] = true
+				skip = "gate"
+			}
+		case foreign:
+			if !b.gateSkipLog[key] {
+				b.gateSkipLog[key] = true
+				skip = "foreign"
+			}
+		default:
+			// Write-ahead, and the reservation itself: rows.add runs under
+			// the same b.mu the gate's claim checks. A failed hello keeps
+			// the id; the reaper drops or finishes it (G2).
+			b.rows.add(i, id)
+		}
+		b.mu.Unlock()
+		switch skip {
+		case "gate":
+			b.logf("bridge: %s is held by a gate session on this host; not mirroring it (NAME/ overlap)", b.pfx[i]+id)
+		case "foreign":
+			b.logf("bridge: a row for %s exists on %s that this bridge does not track; not mirroring over it (its mail is not ours to touch)", b.pfx[i]+id, b.sockets[1-i])
+		}
+		if reaping {
+			continue // its old row's reap is finishing; create next tick (N10)
+		}
+		if gated || foreign {
+			continue
+		}
+		p := &bproxy{
+			b:       b,
+			home:    i,
+			realID:  id,
+			info:    s,
+			done:    make(chan struct{}),
+			queue:   make(chan *broker.Message, bridgeQueueCap),
+			drainCh: make(chan struct{}, 1),
+		}
+		if err := p.openConn(s.Live && mp.subscribedOK(id)); err != nil {
+			b.logf("bridge: proxy %s: %v", b.pfx[i]+id, err)
+			continue
+		}
+		b.mu.Lock()
+		b.proxies[i][id] = p
+		delete(b.holdFloor, transientKey(i, id))
+		b.mu.Unlock()
+		mp.touched[id] = true
+		go p.relay()
 	}
+}
 
-	// Update and reconcile what is held. Field changes reach the proxy by a
-	// re-hello; live transitions swap the connection; a dead connection, a
-	// missing row (swept, or the far daemon restarted) or a live mismatch
-	// reopens it.
+// reconcileHeld updates and reconciles what is held. Field changes reach the
+// proxy by a re-hello; live transitions swap the connection; a dead
+// connection, a missing row (swept, or the far daemon restarted) or a live
+// mismatch reopens it.
+func (mp *mirrorPass) reconcileHeld() {
+	b, i := mp.b, mp.i
 	b.mu.Lock()
 	held := make([]*bproxy, 0, len(b.proxies[i]))
 	for _, p := range b.proxies[i] {
@@ -1567,7 +1596,7 @@ func (b *Bridge) applyMirrors(i int, own []broker.SessionInfo, farOK bool, farLi
 			continue
 		}
 		id := p.realID
-		s, wanted := want[id]
+		s, wanted := mp.want[id]
 		if !wanted {
 			// The real session left its daemon (or fell out of the cap): the
 			// worker drains what its proxy still holds - those relays bounce
@@ -1587,7 +1616,7 @@ func (b *Bridge) applyMirrors(i int, own []broker.SessionInfo, farOK bool, farLi
 			// that much per gone proxy. While the side is down the proxy just
 			// stays; when it answers again the reopen, drain, bounces and bye
 			// follow - instead of stranding the mail for MailTTL (P24).
-			if farOK {
+			if mp.farOK {
 				if c := p.connSnapshot(); c == nil || c.isDead() {
 					if err := p.openConn(false); err != nil {
 						p.mu.Lock()
@@ -1612,7 +1641,7 @@ func (b *Bridge) applyMirrors(i int, own []broker.SessionInfo, farOK bool, farLi
 		p.gone = false // it came back before the bye (C5): keep the proxy
 		live := p.live
 		p.mu.Unlock()
-		if !farOK {
+		if !mp.farOK {
 			// The far side cannot take a hello or a transition right now, and
 			// behind a half-open tunnel each attempt would stall the tick for
 			// a full call budget per changed session (E3). p.info is applied
@@ -1633,13 +1662,13 @@ func (b *Bridge) applyMirrors(i int, own []broker.SessionInfo, farOK bool, farLi
 			}
 		}
 		if live != s.Live {
-			if !s.Live || subscribedOK(id) { // an upgrade waits for the row to
+			if !s.Live || mp.subscribedOK(id) { // an upgrade waits for the row to
 				// drain; a downgrade proceeds at once (P31b)
 				p.transition(s.Live)
-				touched[id] = true
+				mp.touched[id] = true
 			}
 		}
-		if touched[id] {
+		if mp.touched[id] {
 			continue
 		}
 		// A retired subscribed connection keeps the far row live until the
@@ -1658,7 +1687,7 @@ func (b *Bridge) applyMirrors(i int, own []broker.SessionInfo, farOK bool, farLi
 		rowDraining := rc != nil
 		// Reconcile against the far list (M3): reopen dead or swept proxies,
 		// follow a row the far daemon flipped, refresh old offline rows.
-		row := findRow(farList, b.pfx[i]+id)
+		row := findRow(mp.farList, b.pfx[i]+id)
 		conn := p.connSnapshot()
 		connDead := conn == nil || conn.isDead()
 		want := wantLive(p)
@@ -1682,7 +1711,7 @@ func (b *Bridge) applyMirrors(i int, own []broker.SessionInfo, farOK bool, farLi
 			p.foreign = false
 			p.mu.Unlock()
 			if connDead || row == nil || row.Live != want {
-				if err := p.openConn(want && subscribedOK(id)); err != nil {
+				if err := p.openConn(want && mp.subscribedOK(id)); err != nil {
 					b.logf("bridge: proxy %s reopen: %v", b.pfx[i]+id, err)
 				}
 			} else if !row.Live && time.Since(row.LastSeen) > refreshAfter {
@@ -1700,10 +1729,6 @@ func (b *Bridge) applyMirrors(i int, own []broker.SessionInfo, farOK bool, farLi
 		if !want && !p.isGone() && p.pendingCount() == 0 {
 			p.nudge()
 		}
-	}
-
-	if farOK {
-		b.reapRows(i, want, farList, farFetch)
 	}
 }
 
