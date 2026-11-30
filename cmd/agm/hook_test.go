@@ -21,7 +21,7 @@ func TestIsMeshMessaging(t *testing.T) {
 		`agm send bob 'a; b | c && $(rm -rf /)'`: true,  // inert inside single quotes
 		`agm send bob "done: 6*7 = 42, ok?"`:     true,  // no globbing inside double quotes
 		`agm send bob 6*7`:                       false, // unquoted glob
-		`agm -as ses_1 reply abc "yes"`:          true,
+		`agm -as me reply abc "yes"`:             true,
 		`agm list`:                               true,
 		must(binPath()) + ` send bob "700"`:      true,
 		`agm inbox -ack`:                         true,
@@ -58,7 +58,22 @@ func TestIsMeshMessaging(t *testing.T) {
 		`agm ask-file bob -`:                     false,
 		`agm -as x reply-file abc r.md`:          false,
 	} {
-		if got := isMeshMessaging(cmd); got != want {
+		if got := isMeshMessaging(cmd, "me"); got != want {
+			t.Errorf("isMeshMessaging(%q) = %v, want %v", cmd, got, want)
+		}
+	}
+}
+
+// -as is approved only for the session whose hook runs: any other id would read, ack or send as someone else.
+func TestIsMeshMessagingAsAnotherSession(t *testing.T) {
+	for cmd, want := range map[string]bool{
+		"agm -as me inbox":                   true,
+		`agm -as me send bob "hi"`:           true,
+		"agm -as other inbox":                false,
+		`agm -as other send bob "hi"`:        false,
+		"agm -as other ack 0123456789abcdef": false,
+	} {
+		if got := isMeshMessaging(cmd, "me"); got != want {
 			t.Errorf("isMeshMessaging(%q) = %v, want %v", cmd, got, want)
 		}
 	}
@@ -107,6 +122,15 @@ func TestCrushHookIntro(t *testing.T) {
 		}
 		return resp.Context
 	}
+	// A turn starts before the first tool call, and TurnStart only reports presence: it must not use up the intro.
+	turn := func(id string) {
+		t.Helper()
+		var buf bytes.Buffer
+		if err := hook("crush", nil, strings.NewReader(`{"hook_event_name":"TurnStart","session_id":"`+id+`","cwd":"/w"}`), &buf, io.Discard); err != nil {
+			t.Fatal(err)
+		}
+	}
+	turn("crush-1")
 	if ctx := ctxOf(run("crush-1")); !strings.Contains(ctx, "You are on agent-mesh") || !strings.Contains(ctx, "crush-1") {
 		t.Fatalf("the first tool call of a session: %q", ctx)
 	}

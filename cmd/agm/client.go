@@ -30,6 +30,7 @@ type client struct {
 	takeIDs          int               // atomic bounded hook delivery
 	deliveryTracking int
 	roleSupport      int
+	reportTo         int
 	taskLifecycle    int  // linked, explicitly declared task states
 	fresh            bool // session() created the session: nothing has told this agent about the mesh yet
 }
@@ -45,7 +46,10 @@ func dial() (*client, error) {
 		return nil, coded(codeUnavailable, err)
 	}
 	if !rpcDeadline.IsZero() { // every RPC on this connection, identity lookup and hello included
-		nc.SetDeadline(rpcDeadline)
+		if err := nc.SetDeadline(rpcDeadline); err != nil {
+			nc.Close()
+			return nil, coded(codeUnavailable, err)
+		}
 	}
 	sc := bufio.NewScanner(nc)
 	sc.Buffer(make([]byte, 64<<10), broker.MaxFrame)
@@ -99,9 +103,9 @@ func startDaemon(sock string) error {
 func restart() error {
 	sock := socketPath()
 	if nc, err := net.Dial("unix", sock); err == nil {
-		nc.Write([]byte(`{"id":1,"op":"shutdown"}` + "\n"))
-		nc.SetReadDeadline(time.Now().Add(3 * time.Second))
-		io.Copy(io.Discard, nc) // returns when the daemon closes the connection
+		_, _ = nc.Write([]byte(`{"id":1,"op":"shutdown"}` + "\n")) // best effort: the daemon may be gone already
+		_ = nc.SetReadDeadline(time.Now().Add(3 * time.Second))
+		_, _ = io.Copy(io.Discard, nc) // returns when the daemon closes the connection
 		nc.Close()
 		stopped := false
 		for i := 0; i < 40 && !stopped; i++ { // wait for the listener to go away
@@ -150,8 +154,15 @@ func (c *client) identify(as string) (string, string, error) {
 	return id, fmt.Sprintf("process ancestry (harness pid %d)", pid), nil
 }
 
-// session dials and says hello as the identified session.
+// session dials and says hello as the identified session: a command, or a hook on an event that can
+// carry context. It counts as having told the agent about the mesh.
 func session(id string, info broker.SessionInfo) (*client, error) {
+	return helloAs(id, info, false)
+}
+
+// helloAs is session for a hook on an event that cannot carry context when presenceOnly is set: the
+// daemon then keeps the session untold, and the first hello that can carry context still gets new.
+func helloAs(id string, info broker.SessionInfo, presenceOnly bool) (*client, error) {
 	c, err := dial()
 	if err != nil {
 		return nil, err
@@ -165,7 +176,7 @@ func session(id string, info broker.SessionInfo) (*client, error) {
 		ID  string `json:"id"`
 		New bool   `json:"new"` // absent from a daemon that predates it: then false
 	}
-	if err := c.call(broker.Request{Op: "hello", Session: &info}, &res); err != nil {
+	if err := c.call(broker.Request{Op: "hello", Session: &info, PresenceOnly: presenceOnly}, &res); err != nil {
 		c.nc.Close()
 		return nil, err
 	}
@@ -185,6 +196,7 @@ func (c *client) needProtocol(feature string) error {
 		TakeIDs                                   int `json:"take_ids"`
 		TaskLifecycle                             int `json:"task_lifecycle"`
 		DeliveryTracking                          int `json:"delivery_tracking"`
+		ReportTo                                  int `json:"report_to"`
 	}
 	err := c.call(broker.Request{Op: "protocol"}, &r)
 	var be *broker.Error
@@ -198,7 +210,7 @@ func (c *client) needProtocol(feature string) error {
 		return err
 	}
 	c.coordination, c.idempotency, c.takeIDs = r.Coordination, r.Idempotency, r.TakeIDs
-	c.taskLifecycle, c.roleSupport = r.TaskLifecycle, r.Role
+	c.taskLifecycle, c.roleSupport, c.reportTo = r.TaskLifecycle, r.Role, r.ReportTo
 	c.deliveryTracking = r.DeliveryTracking
 	if c.proto = r.Protocol; c.proto < broker.Protocol {
 		exe, _ := os.Executable()
@@ -326,7 +338,9 @@ func (c *client) waitReply(msgID string, timeout time.Duration) (*broker.Message
 
 // waitReplyUntil is waitReply with an absolute deadline (timeout is for the message).
 func (c *client) waitReplyUntil(msgID string, deadline time.Time, timeout time.Duration) (*broker.Message, error) {
-	c.nc.SetReadDeadline(deadline)
+	if err := c.nc.SetReadDeadline(deadline); err != nil {
+		return nil, coded(codeTransport, err)
+	}
 	for {
 		for _, m := range c.events {
 			if m.ReplyTo == msgID {

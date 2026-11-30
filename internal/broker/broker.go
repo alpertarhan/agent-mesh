@@ -177,7 +177,8 @@ func (b *Broker) Hello(info SessionInfo, sink Sink, subscribe, exclusive bool) e
 		return errf(CodeBadRequest, "session id must be one clean line of at most 256 bytes")
 	}
 	// Identity fields are peer-supplied and printed everywhere: one clean line each.
-	info.Name, info.Harness = CleanLine(info.Name, 64), CleanLine(info.Harness, 32)
+	// A harness is matched in lower case everywhere (mail mode, waking, Studio), so that is how it is kept.
+	info.Name, info.Harness = CleanLine(info.Name, 64), strings.ToLower(CleanLine(info.Harness, 32))
 	info.Cwd, info.Pane = CleanLine(info.Cwd, 0), CleanLine(info.Pane, 64)
 	b.mu.Lock()
 	defer b.mu.Unlock()
@@ -245,12 +246,22 @@ func (b *Broker) Hello(info SessionInfo, sink Sink, subscribe, exclusive bool) e
 	return nil
 }
 
-// Known reports whether the broker already holds a session with this id.
-func (b *Broker) Known(id string) bool {
+// Untold reports whether nothing has yet said agent-mesh to this agent in its own context: the
+// session is unknown, or known and not told.
+func (b *Broker) Untold(id string) bool {
 	b.mu.Lock()
 	defer b.mu.Unlock()
-	_, ok := b.sessions[id]
-	return ok
+	s := b.sessions[id]
+	return s == nil || !s.info.Told
+}
+
+// Tell marks that agent-mesh has been said to this agent in its own context (SessionInfo.Told).
+func (b *Broker) Tell(id string) {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	if s := b.sessions[id]; s != nil {
+		s.info.Told = true
+	}
 }
 
 func (b *Broker) ensure(id string) *session {

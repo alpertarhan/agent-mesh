@@ -103,12 +103,14 @@ func hook(harness string, args []string, in io.Reader, out, errOut io.Writer) er
 		return wait(ev.SessionID, info, errOut)
 	}
 	if ev.Event == "SessionEnd" {
-		if c, err := session(ev.SessionID, broker.SessionInfo{}); err == nil {
-			c.call(broker.Request{Op: "bye"}, nil)
+		if c, err := helloAs(ev.SessionID, broker.SessionInfo{}, true); err == nil { // it only says bye
+			_ = c.call(broker.Request{Op: "bye"}, nil)
 		}
 		return nil
 	}
-	c, err := session(ev.SessionID, info)
+	// A hook on an event that cannot carry context says hello for presence only: it does not count as
+	// having told the agent, so a crush turn that starts before the first tool call changes nothing.
+	c, err := helloAs(ev.SessionID, info, presenceOnly(harness, ev.Event))
 	if err != nil {
 		return nil
 	}
@@ -148,7 +150,7 @@ func hook(harness string, args []string, in io.Reader, out, errOut io.Writer) er
 		ctx = intro + note + mail
 	}
 	// crush has no command-level allow list: pre-approve plain mesh messaging commands.
-	allow := harness == "crush" && ev.ToolName == "bash" && isMeshMessaging(ev.ToolInput.Command)
+	allow := harness == "crush" && ev.ToolName == "bash" && isMeshMessaging(ev.ToolInput.Command, ev.SessionID)
 	if ctx == "" && !allow {
 		return nil
 	}
@@ -237,7 +239,7 @@ func presenceOnly(harness, event string) bool {
 // hooks have no ack channel.
 func requeueOnErr(c *client, msgs []*broker.Message, err error) error {
 	if err != nil && len(msgs) > 0 {
-		c.call(broker.Request{Op: "requeue", Messages: msgs}, nil)
+		_ = c.call(broker.Request{Op: "requeue", Messages: msgs}, nil)
 	}
 	return nil // never fail the harness
 }
@@ -330,7 +332,7 @@ func wait(id string, info broker.SessionInfo, errOut io.Writer) error {
 			ctx, msgs := take(t)
 			if ctx != "" { // empty: another hook took it first
 				_, err := fmt.Fprint(errOut, ctx)
-				requeueOnErr(t, msgs, err)
+				_ = requeueOnErr(t, msgs, err)
 				t.nc.Close()
 				return exitCode(2)
 			}
@@ -504,8 +506,9 @@ func formatMailMessage(m *broker.Message, budget int) string {
 
 // isMeshMessaging reports whether cmd is one messaging, discovery, or task-metadata command
 // invocation: no chaining, pipes, redirects, substitution, or other programs. Quoted
-// text may contain anything except substitution inside double quotes.
-func isMeshMessaging(cmd string) bool {
+// text may contain anything except substitution inside double quotes. -as is accepted only
+// when it names self, the session whose hook this is: any other id reads or sends as someone else.
+func isMeshMessaging(cmd, self string) bool {
 	var words []string
 	var cur strings.Builder
 	inWord := false
@@ -554,8 +557,11 @@ func isMeshMessaging(cmd string) bool {
 	}
 	args := words[1:]
 	if len(args) >= 2 && args[0] == "-as" {
+		if args[1] != self {
+			return false
+		}
 		args = args[2:]
 	}
 	// Not the *-file verbs: they read local files and need normal approval.
-	return len(args) > 0 && slices.Contains([]string{"list", "inspect", "watch", "task", "send", "ask", "reply", "inbox", "history", "show", "whoami", "resolve", "wait", "ack"}, args[0])
+	return len(args) > 0 && slices.Contains([]string{"list", "inspect", "watch", "task", "send", "ask", "reply", "inbox", "history", "show", "whoami", "resolve", "wait", "ack", "role", "report-to"}, args[0])
 }

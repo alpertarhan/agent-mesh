@@ -34,6 +34,9 @@ type SessionInfo struct {
 	Presence  *Presence `json:"presence,omitempty"`
 	Task      *TaskInfo `json:"task,omitempty"`
 	Role      *RoleInfo `json:"role,omitempty"`
+	// Told: agent-mesh has been said to this agent in its own context (a hook on an event that can carry
+	// it, or a command run as this session), so no hook need introduce it again.
+	Told bool `json:"told,omitempty"`
 }
 
 // RoleInfo is a self-declared, durable responsibility for one session. It is a
@@ -88,22 +91,23 @@ const BridgeSupport = 1
 const Protocol = 2
 
 type Request struct {
-	ID        int64        `json:"id"`
-	Op        string       `json:"op"` // protocol | hello | list | resolve | send | inbox | ack | take | history | show | wait | bye | shutdown | spawn | requeue | observe | task | role | report_to | studio_traffic | studio_watch | studio_show
-	Session   *SessionInfo `json:"session,omitempty"`
-	Subscribe bool         `json:"subscribe,omitempty"`
-	Wait      bool         `json:"wait,omitempty"`     // exclusive subscriber: replaces the previous waiter
-	Messages  []*Message   `json:"messages,omitempty"` // requeue
-	IDs       []string     `json:"ids,omitempty"`
-	Lead      string       `json:"lead,omitempty"`     // report_to: the session this one reports to; empty clears
-	Limit     int          `json:"limit,omitempty"`    // history
-	With      string       `json:"with,omitempty"`     // history: only messages with this peer
-	Thread    string       `json:"thread,omitempty"`   // history: only the reply thread of this message
-	Presence  *Presence    `json:"presence,omitempty"` // observe: full ephemeral observation
-	Progress  bool         `json:"progress,omitempty"` // observe: actual work progress, not a heartbeat
-	Detached  bool         `json:"detached,omitempty"` // observe: hook report; outlives the connection, empty model keeps the last
-	Task      *TaskInfo    `json:"task,omitempty"`     // task: self-declared work; empty object clears
-	Role      *RoleInfo    `json:"role,omitempty"`     // role: self-declared responsibility; empty object clears
+	ID           int64        `json:"id"`
+	Op           string       `json:"op"` // protocol | hello | list | resolve | send | inbox | ack | take | history | show | wait | bye | shutdown | spawn | requeue | observe | task | role | report_to | studio_traffic | studio_watch | studio_show
+	Session      *SessionInfo `json:"session,omitempty"`
+	Subscribe    bool         `json:"subscribe,omitempty"`
+	Wait         bool         `json:"wait,omitempty"`          // exclusive subscriber: replaces the previous waiter
+	PresenceOnly bool         `json:"presence_only,omitempty"` // hello: this caller only reports presence; it does not count as having told the agent about the mesh
+	Messages     []*Message   `json:"messages,omitempty"`      // requeue
+	IDs          []string     `json:"ids,omitempty"`
+	Lead         string       `json:"lead,omitempty"`     // report_to: the session this one reports to; empty clears
+	Limit        int          `json:"limit,omitempty"`    // history
+	With         string       `json:"with,omitempty"`     // history: only messages with this peer
+	Thread       string       `json:"thread,omitempty"`   // history: only the reply thread of this message
+	Presence     *Presence    `json:"presence,omitempty"` // observe: full ephemeral observation
+	Progress     bool         `json:"progress,omitempty"` // observe: actual work progress, not a heartbeat
+	Detached     bool         `json:"detached,omitempty"` // observe: hook report; outlives the connection, empty model keeps the last
+	Task         *TaskInfo    `json:"task,omitempty"`     // task: self-declared work; empty object clears
+	Role         *RoleInfo    `json:"role,omitempty"`     // role: self-declared responsibility; empty object clears
 	SendReq
 }
 

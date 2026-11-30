@@ -48,10 +48,12 @@ is installed and how to use it. `agm status` prints the same list as its `TOLD` 
 | `grok` | a block in `~/.grok/AGENTS.md`, which Grok loads into every session; plus the skill |
 | `droid` | the `SessionStart` hook |
 | `muse` | the `SessionStart` hook, as plain text |
+| `skill` | the skill itself, for harnesses that read `~/.agents/skills` |
+| `claude-skill` | the skill itself, for Claude Code |
 
-crush has no session-start event. Its `PreToolUse` hook asks the daemon whether the session is new
-(`new` in the `hello` answer, see [protocol.md](protocol.md#session-binding)) and adds the intro to
-the context of that first tool call only. Grok ignores what its hooks print, so `agm install grok`
+crush has no session-start event. Its `PreToolUse` hook asks the daemon whether anything has told the
+session about the mesh (`new` in the `hello` answer, see [protocol.md](protocol.md#session-binding)) and
+adds the intro to the context of the first tool call only. The `TurnStart` before it only reports presence.
 writes the block into `~/.grok/AGENTS.md` and creates that file when it does not exist.
 
 ## What `agm install` touches
@@ -118,16 +120,17 @@ different allowance:
 |---|---|---|
 | Claude Code | `Bash(<p> <verb> *)` for `list`, `send`, `ask`, `reply`, `inbox`, `history`, `show`, `whoami`, `resolve`, `wait`, `ack` (plus bare `list`/`inbox`/`history`/`whoami`), `<p>` = `agm` and `<bin>` | those verbs only. `install`, `uninstall`, `spawn`, `restart`, `daemon` and the `*-file` verbs go through Claude's normal permission policy |
 | Codex | `.codex/rules/agent-mesh.rules` `prefix_rule` | `agm`/`<bin>` followed by `list`, `send`, `ask`, `reply`, `inbox`, `history`, `show`, `whoami`, `resolve`, `wait` or `ack`; these run outside the Codex sandbox (the sandbox blocks the socket) |
-| crush | decided per call by `agm hook crush` (`"decision": "allow"`) | exactly one `agm [-as ID] list\|send\|ask\|reply\|inbox\|history\|show\|whoami\|resolve\|wait\|ack ...` command. Pipes, chaining, redirects, substitutions or globs outside quotes fall back to crush's normal permission prompt |
+| crush | decided per call by `agm hook crush` (`"decision": "allow"`) | exactly one `agm [-as ID] list\|send\|ask\|reply\|inbox\|history\|show\|whoami\|resolve\|wait\|ack\|task\|role\|report-to ...` command, where `-as ID` names the session whose hook runs (any other ID goes through crush's prompt). Pipes, chaining, redirects, substitutions or globs outside quotes fall back to crush's normal permission prompt |
 | Antigravity CLI | anchored regex in `permissions.allow` | a single `agm`/`<bin>` `list\|send\|ask\|reply\|inbox\|history\|show\|whoami\|resolve\|wait\|ack` command without shell metacharacters |
 | Grok Build | nothing: `agm` commands follow Grok's permission mode (`ask` by default) | allow rules live in `~/.grok/config.toml` (`[permission] rules`), which agent-mesh does not edit |
 | Muse Code | nothing: Muse's own approvals and sandbox apply to the `agm` commands the model runs | no allow list is edited; permission profiles are the user's choice |
 | pi, omp, opencode | nothing | the harness's own shell-tool policy applies |
 
 Claude Code, Codex, crush and Antigravity also include `inspect`, `watch` and
-`task` in their managed command allowances. The newer `track`, `seen` and `role`
-commands follow host permissions; using them may require explicit approval or
-socket access. Updating the adapter does not grant that access.
+`task` in their managed command allowances, and crush `role` and `report-to`. The
+newer `track` and `seen` commands follow host permissions, as `role` does outside
+crush; using them may require explicit approval or socket access. Updating the
+adapter does not grant that access.
 
 None of these pre-approve `status`, `send-file`, `ask-file` or `reply-file`; the last three read local files
 (content into a message), so they prompt like any other file-reading command. `-ref`
