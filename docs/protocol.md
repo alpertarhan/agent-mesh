@@ -38,7 +38,9 @@ The protocol version is 2 (see [Versioning](#versioning)).
   the daemon replays the records newer than the snapshot's `journal_seq` (a torn
   last line is ignored), then compacts them into the snapshot. A snapshot without
   `journal_seq` was written by an older daemon and is newer than every record: the
-  journal behind it is discarded (one log line) instead of replayed. The journal is also
+  journal behind it is discarded (one log line) instead of replayed. A journal line
+  that does not parse ends the replay: the file is truncated at that offset (one log
+  line) and startup continues with the records before it. The journal is also
   compacted once it passes the larger of 1 MiB and twice the snapshot size, or
   10000 records. An older daemon on the same directory reads only the snapshot and
   loses what is still only in the journal. State files, restarts and the daemon's

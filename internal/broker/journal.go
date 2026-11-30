@@ -351,6 +351,7 @@ func (b *Broker) replayJournalLocked(seq int64) (int, error) {
 	b.journalSize = int64(len(complete))
 	maxSeq := seq
 	applied := 0
+	var offset int64
 	for _, line := range bytes.Split(complete, []byte{'\n'}) {
 		if len(line) == 0 {
 			continue
@@ -358,8 +359,17 @@ func (b *Broker) replayJournalLocked(seq int64) (int, error) {
 		b.journalCount++
 		var r journalRecord
 		if err := json.Unmarshal(line, &r); err != nil {
-			return applied, err
+			// A line that does not parse ends the replay: records are absolute
+			// or appends, so the state so far is consistent. Truncate the bad
+			// line and everything after it instead of refusing to start.
+			log.Printf("mesh: journal replay stopped at offset %d: %v; truncating there", offset, err)
+			if terr := os.Truncate(path, offset); terr != nil {
+				return applied, terr
+			}
+			b.journalSize = offset
+			break
 		}
+		offset += int64(len(line)) + 1
 		if r.Seq <= seq {
 			continue
 		}
