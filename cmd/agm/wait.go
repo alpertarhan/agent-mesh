@@ -64,28 +64,41 @@ func waitUntil(state, target string, timeout time.Duration, asJSON bool) error {
 	tick := time.NewTicker(time.Second)
 	defer tick.Stop()
 	last := ""
+	seen := false // resolved once: from then on, losing the target is an error and not "not up yet"
 	for {
 		var info broker.SessionInfo
 		if err := c.call(broker.Request{Op: "resolve", SendReq: broker.SendReq{To: target}}, &info); err != nil {
+			if ctx.Err() != nil {
+				return nil // Ctrl+C closed the socket: a quiet stop, not a transport error
+			}
 			var ne net.Error
-			if last != "" && errors.As(err, &ne) && ne.Timeout() {
+			var be *broker.Error
+			switch {
+			case !seen && errors.As(err, &be) && be.Code == broker.CodeUnknownTarget:
+				// Not up yet: agm spawn returns before the new session says hello. Keep looking.
+			case last != "" && errors.As(err, &ne) && ne.Timeout():
 				return coded(codeTimeout, fmt.Errorf("%s is still %s after %s; run it again to keep waiting", peer(target), last, timeout))
-			}
-			return err
-		}
-		last = reached(info)
-		if untilMet(state, info) {
-			if asJSON {
-				return encodeOut(info)
-			}
-			return writeOut(func(w io.Writer) error {
-				if state == "done" {
-					_, err := fmt.Fprintf(w, "%s done · %s\n", peer(name(info)), peer(cmp(info.Task.Summary, "no summary")))
-					return err
-				}
-				_, err := fmt.Fprintf(w, "%s %s\n", peer(name(info)), last)
+			case !seen && errors.As(err, &ne) && ne.Timeout():
+				return coded(codeTimeout, fmt.Errorf("%s has not come up after %s; run it again to keep waiting", peer(target), timeout))
+			default:
 				return err
-			})
+			}
+		} else {
+			seen = true
+			last = reached(info)
+			if untilMet(state, info) {
+				if asJSON {
+					return encodeOut(info)
+				}
+				return writeOut(func(w io.Writer) error {
+					if state == "done" {
+						_, err := fmt.Fprintf(w, "%s done · %s\n", peer(name(info)), peer(cmp(info.Task.Summary, "no summary")))
+						return err
+					}
+					_, err := fmt.Fprintf(w, "%s %s\n", peer(name(info)), last)
+					return err
+				})
+			}
 		}
 		select {
 		case <-ctx.Done():
