@@ -29,10 +29,10 @@ type journalRecord struct {
 	Mail    []*Message         `json:"mail,omitempty"` // mailbox put; history append or reset
 	Ask     *pendingAsk        `json:"ask,omitempty"`
 	Ev      *DeliveryEvidence  `json:"ev,omitempty"`
-	Seen    []seenEntry        `json:"seen,omitempty"`     // seen append
-	SeenMap map[string]seenMsg `json:"seen_map,omitempty"` // seen reset
-	Ring    []string           `json:"ring,omitempty"`     // seen reset
-	Keys    []keyedSend        `json:"keys,omitempty"`     // send key append or reset
+	Seen    []seenEntry        `json:"seen,omitempty"` // seen append
+	SeenMap map[string]seenMsg `json:"seen_map"`       // seen reset: no omitempty, an empty reset must stay a map
+	Ring    []string           `json:"ring,omitempty"` // seen reset
+	Keys    []keyedSend        `json:"keys,omitempty"` // send key append or reset
 }
 
 type seenEntry struct {
@@ -475,6 +475,9 @@ func (b *Broker) applyJournalLocked(r journalRecord) {
 	case "seen":
 		if r.Op == "reset" {
 			b.seen = maps.Clone(r.SeenMap)
+			if b.seen == nil { // a reset written before the field was always present
+				b.seen = map[string]seenMsg{}
+			}
 			b.seenRing = slices.Clone(r.Ring)
 		} else {
 			for _, e := range r.Seen {
