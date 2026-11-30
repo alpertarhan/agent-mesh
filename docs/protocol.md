@@ -162,7 +162,7 @@ The rest only read (or, for `wait`, register a watcher).
 ### `protocol`
 
 The daemon's protocol version and capabilities. No request fields. Result:
-`{"protocol":2,"bridge":1,"coordination":1,"idempotency":1,"take_ids":1,"task_lifecycle":1,"role":1,"delivery_tracking":1,"studio_traffic":1,"studio_watch":1}`. Read-only and works before `hello`. Check it before
+`{"protocol":2,"bridge":1,"coordination":1,"idempotency":1,"take_ids":1,"task_lifecycle":1,"role":1,"report_to":1,"delivery_tracking":1,"studio_traffic":1,"studio_watch":1}`. Read-only and works before `hello`. Check it before
 relying on any field or op newer than protocol 1 (see [Versioning](#versioning)).
 `bridge` reports the daemon's bridge behaviors (rows with `/` in their id are kept
 until `MailTTL`, never `IdleTTL`, and are never woken locally); a daemon that does
@@ -173,7 +173,10 @@ result fields are ignorable: the number is the version, not the field count.
 ### `hello`
 
 Binds the connection and registers or refreshes the session. Request: `session`
-(`id` required), `subscribe`, `wait`. Result: `{"id":"<session id>"}`. Errors:
+(`id` required), `subscribe`, `wait`, `presence_only` (this hello only reports presence, as a hook does on an
+event that cannot carry context: it does not count as having told the agent about the mesh). Result:
+`{"id":"<session id>","new":true|false}` (`new` is true when nothing has told the agent about the mesh yet:
+the session is new, or every hello so far was `presence_only`). Errors:
 `bad_request` (no session, blank id, an id that is not one clean line of at most
 256 bytes, or the connection is already bound to another
 id). Effects: may replay the mailbox as events, and may close a previous exclusive
@@ -182,7 +185,7 @@ subscriber.
 ### `list`
 
 All sessions, sorted by id. Result: an array of [SessionInfo](#types) (with the
-output-only `live`, `queued`, `last_seen`). Read-only, works before `hello`.
+output-only `live`, `queued`, `last_seen`, `told`)
 
 ### `resolve`
 
@@ -229,10 +232,10 @@ mailbox, task, wake or skill state. New session IDs start with no role. Errors:
 
 ### `report_to`
 
-Requires a bound session. Sets the caller's `SessionInfo.reports_to` to the full id in
+Requires `report_to >= 1` and a bound session. Sets the caller's `SessionInfo.reports_to` to the full id in
 `lead` (one clean line, at most 256 bytes); an empty `lead` clears it. The target must be a
-registered session other than the caller, and following `reports_to` from it must not
-lead back to the caller. Setting the current value succeeds without writing. The broker
+registered session other than the caller, and following `reports_to` from it, else the spawning
+`parent`, must not lead back to the caller.
 persists the change and rolls a failed write back. It is a display label: it changes no
 routing, mailbox, task or wake state. When a session is removed, labels that point at it
 are cleared. Errors: `bad_request` (self, or a malformed `to`), `not_registered` (the
@@ -494,7 +497,7 @@ identities and are never rewritten.
 |---|---|---|
 | `id` | input (required) | session id; free-form, treated as an identity claim |
 | `name` | input/output | display name, one clean line, at most 64 runes; empty input keeps the stored or generated one |
-| `harness` | input/output | harness tag, one clean line, at most 32 runes (e.g. `pi`, `omp`, `opencode`, `claude`, `codex`, `crush`, `agy`, `grok`) |
+| `harness` | input/output | harness tag, one clean line, at most 32 runes, kept in lower case (e.g. `pi`, `omp`, `opencode`, `claude`, `codex`, `crush`, `agy`, `grok`) |
 | `cwd` | input/output | working directory, one clean line, uncapped; shown by `agm list` |
 | `pid` | input/output | owning harness process; non-zero input overwrites, `0` keeps |
 | `pane` | input/output | herdr pane, one clean line, at most 64 runes |
@@ -507,6 +510,7 @@ identities and are never rewritten.
 | `task` | output only | explicitly published, persisted work summary/scope/blocker |
 | `role` | output only | explicitly published, persisted recurring responsibility (`{name, description}`) |
 | `reports_to` | output only | session id this session reports to (`report_to`); a display label, cleared when that session is removed |
+| `told` | output only | agent-mesh has been said to this agent in its own context (a `hello` other than `presence_only`), so no hook need introduce it |
 
 ### Message
 
@@ -670,7 +674,7 @@ restarts in `link-NAME.map`. Two behaviors a client of the bridge will observe:
 
 ## Versioning
 
-- `{"op":"protocol"}` returns `{"protocol":2,"bridge":1,"coordination":1,"idempotency":1,"take_ids":1,"task_lifecycle":1,"role":1,"delivery_tracking":1,"studio_traffic":1,"studio_watch":1}`. Call it first, on every
+- `{"op":"protocol"}` returns `{"protocol":2,"bridge":1,"coordination":1,"idempotency":1,"take_ids":1,"task_lifecycle":1,"role":1,"report_to":1,"delivery_tracking":1,"studio_traffic":1,"studio_watch":1}`. Call it first, on every
   connection, before using anything newer than protocol 1.
 - **Older daemons silently ignore unknown request fields.** Sending a newer field to
   an old daemon looks successful while doing nothing (a `ref` would vanish, filters

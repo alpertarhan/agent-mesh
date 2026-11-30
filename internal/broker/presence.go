@@ -11,6 +11,7 @@ import (
 const CoordinationSupport = 1
 const TaskLifecycleSupport = 1
 const RoleSupport = 1
+const ReportToSupport = 1
 const PresenceTTL = 30 * time.Second
 
 // HookPresenceTTL bounds a hook-reported state: hooks fire only on events, so a long
@@ -268,7 +269,12 @@ func (b *Broker) SetReportsTo(id, to string) error {
 			if !ok {
 				break
 			}
-			if cur = t.info.ReportsTo; cur == id {
+			// The lead is reports_to, else the spawner, as agm list -tree reads it: one that spawned
+			// the other and then reports to it is a cycle all the same.
+			if cur = t.info.ReportsTo; cur == "" {
+				cur = t.info.Parent
+			}
+			if cur == id {
 				return errf(CodeReportCycle, "%s would report in a cycle: %s", id, strings.Join(append(chain, id), " -> "))
 			} else if cur != "" {
 				chain = append(chain, cur)

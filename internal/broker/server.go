@@ -257,6 +257,7 @@ func dispatch(b *Broker, c *conn, self *string, req *Request) (any, error) {
 			"coordination": CoordinationSupport, "idempotency": IdempotencySupport,
 			"take_ids": TakeIDsSupport, "task_lifecycle": TaskLifecycleSupport, "role": RoleSupport, "delivery_tracking": 1,
 			"studio_traffic": StudioTrafficSupport, "studio_watch": StudioWatchSupport,
+			"report_to": ReportToSupport,
 		}, nil
 	case "resolve": // read-only, like list
 		return b.Resolve(req.To)

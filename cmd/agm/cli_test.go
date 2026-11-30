@@ -39,6 +39,16 @@ func agm(t *testing.T, as string, args ...string) (stdout, errOut string, code i
 	return out, stderr, code
 }
 
+// mustRun runs one agm command that must succeed, and returns its stdout.
+func mustRun(t *testing.T, as string, args ...string) string {
+	t.Helper()
+	out, stderr, code := agm(t, as, args...)
+	if code != 0 {
+		t.Fatalf("%v: %s (%d)", args, stderr, code)
+	}
+	return out
+}
+
 func jsonError(t *testing.T, stderr string) (code string) {
 	t.Helper()
 	var e struct {

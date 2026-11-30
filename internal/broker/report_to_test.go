@@ -9,14 +9,7 @@ import (
 )
 
 func TestReportsToSetClearValidationAndPersistence(t *testing.T) {
-	spool := filepath.Join(t.TempDir(), "spool.json")
-	b, err := New(DefaultLimits(), spool)
-	if err != nil {
-		t.Fatal(err)
-	}
-	hello(t, b, "a", "alice")
-	hello(t, b, "b", "bob")
-	hello(t, b, "c", "carol")
+	b, spool := threeSessions(t)
 	lead := func(bb *Broker, id string) string {
 		t.Helper()
 		info, err := bb.Resolve(id)
@@ -45,7 +38,7 @@ func TestReportsToSetClearValidationAndPersistence(t *testing.T) {
 	if err := b.SetReportsTo("b", "c"); err != nil {
 		t.Fatal(err)
 	}
-	err = b.SetReportsTo("c", "a") // a -> b -> c -> a
+	err := b.SetReportsTo("c", "a") // a -> b -> c -> a
 	if code(err) != CodeReportCycle || !strings.Contains(err.Error(), "c -> a -> b -> c") {
 		t.Fatalf("cycle: %v", err)
 	}
@@ -68,14 +61,7 @@ func TestReportsToSetClearValidationAndPersistence(t *testing.T) {
 }
 
 func TestReportsToClearedWhenLeadIsRemoved(t *testing.T) {
-	spool := filepath.Join(t.TempDir(), "spool.json")
-	b, err := New(DefaultLimits(), spool)
-	if err != nil {
-		t.Fatal(err)
-	}
-	hello(t, b, "a", "alice")
-	hello(t, b, "b", "bob")
-	hello(t, b, "c", "carol")
+	b, spool := threeSessions(t)
 	for _, id := range []string{"a", "c"} {
 		if err := b.SetReportsTo(id, "b"); err != nil {
 			t.Fatal(err)
@@ -140,15 +126,7 @@ func TestReportToOpAfterHello(t *testing.T) {
 func TestStudioWatchSeesReportsTo(t *testing.T) {
 	b, sock, _ := served(t)
 	hello(t, b, "b", "bob")
-	w := dialPing(t, sock)
-	w.ask(t, protocolLine)
-	w.ask(t, "{\"id\":2,\"op\":\"studio_watch\"}")
-	pinged := func(want bool, step string) {
-		t.Helper()
-		if line := w.line(400 * time.Millisecond); (line != "") != want {
-			t.Fatalf("after %s: line %q, want ping %v", step, line, want)
-		}
-	}
+	_, pinged := watched(t, sock)
 	a := dialRaw(t, sock)
 	a.ask(t, rawHelloA)
 	pinged(true, "hello")
@@ -166,8 +144,8 @@ func TestSendKeepsToWhileLeadFieldExists(t *testing.T) {
 	if err := json.Unmarshal([]byte(`{"id":1,"op":"send","to":"bob","text":"hi","lead":"x"}`), &req); err != nil {
 		t.Fatal(err)
 	}
-	if req.SendReq.To != "bob" || req.Lead != "x" {
-		t.Fatalf("to=%q lead=%q", req.SendReq.To, req.Lead)
+	if req.To != "bob" || req.Lead != "x" {
+		t.Fatalf("to=%q lead=%q", req.To, req.Lead)
 	}
 	b, sock, _ := served(t)
 	hello(t, b, "b", "bob")
@@ -177,4 +155,38 @@ func TestSendKeepsToWhileLeadFieldExists(t *testing.T) {
 	if !strings.Contains(line, `"to":"b"`) {
 		t.Fatalf("send over the socket: %s", line)
 	}
+}
+
+// The lead is reports_to, else the spawner, as agm list -tree reads it: a spawner that then reports to
+// what it spawned is in a cycle with it, and is refused.
+func TestReportsToRefusesACycleThroughTheSpawner(t *testing.T) {
+	b, err := New(DefaultLimits(), filepath.Join(t.TempDir(), "spool.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	hello(t, b, "lead", "lead")
+	if _, _, err := b.Spawn("lead", "worker"); err != nil {
+		t.Fatal(err)
+	}
+	hello(t, b, "worker", "worker")
+	if err := b.SetReportsTo("lead", "worker"); code(err) != CodeReportCycle {
+		t.Fatalf("lead spawned worker, so lead cannot report to it: %v", err)
+	}
+	if err := b.SetReportsTo("worker", "lead"); err != nil {
+		t.Fatalf("what the spawner leads is no cycle: %v", err)
+	}
+}
+
+// threeSessions is a broker on a spool file, with alice, bob and carol said hello.
+func threeSessions(t *testing.T) (*Broker, string) {
+	t.Helper()
+	spool := filepath.Join(t.TempDir(), "spool.json")
+	b, err := New(DefaultLimits(), spool)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, s := range [][2]string{{"a", "alice"}, {"b", "bob"}, {"c", "carol"}} {
+		hello(t, b, s[0], s[1])
+	}
+	return b, spool
 }

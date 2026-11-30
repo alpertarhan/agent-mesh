@@ -296,15 +296,7 @@ func TestStudioWatchPingsOnlyOnObservableChange(t *testing.T) {
 // ping the tool line lags until the viewer's next tick. An identical report stays silent.
 func TestStudioWatchSeesAToolChange(t *testing.T) {
 	_, sock, _ := served(t)
-	w := dialPing(t, sock)
-	w.ask(t, protocolLine)
-	w.ask(t, "{\"id\":2,\"op\":\"studio_watch\"}")
-	pinged := func(want bool, step string) {
-		t.Helper()
-		if line := w.line(400 * time.Millisecond); (line != "") != want {
-			t.Fatalf("after %s: line %q, want ping %v", step, line, want)
-		}
-	}
+	_, pinged := watched(t, sock)
 	a := dialRaw(t, sock)
 	a.ask(t, rawHelloA)
 	pinged(true, "hello")
@@ -343,5 +335,19 @@ func TestStudioShowReturnsOneRetainedMessageUnbound(t *testing.T) {
 	}
 	if len(b.List()) != 2 {
 		t.Fatalf("studio_show bound a session: %+v", b.List())
+	}
+}
+
+// watched is a Studio watcher on sock with the check the watch tests make after each step.
+func watched(t *testing.T, sock string) (*pingConn, func(want bool, step string)) {
+	t.Helper()
+	w := dialPing(t, sock)
+	w.ask(t, protocolLine)
+	w.ask(t, "{\"id\":2,\"op\":\"studio_watch\"}")
+	return w, func(want bool, step string) {
+		t.Helper()
+		if line := w.line(400 * time.Millisecond); (line != "") != want {
+			t.Fatalf("after %s: line %q, want ping %v", step, line, want)
+		}
 	}
 }

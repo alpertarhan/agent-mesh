@@ -45,6 +45,17 @@ func (c *client) needRole() error {
 	return nil
 }
 
+func (c *client) needReportTo() error {
+	if err := c.needProtocol("agm report-to"); err != nil {
+		return err
+	}
+	if c.reportTo < broker.ReportToSupport {
+		exe, _ := os.Executable()
+		return coded(codeOutdated, fmt.Errorf("the running daemon lacks agm report-to; restart it with this binary: %s restart", shellQuote(cmp(exe, "agm"))))
+	}
+	return nil
+}
+
 func roleCommand(as string, args []string) error {
 	const usage = "role set [-json] NAME DESCRIPTION | role clear [-json]"
 	if len(args) == 0 || (args[0] != "set" && args[0] != "clear") {
@@ -122,7 +133,7 @@ func reportToCommand(as string, args []string) error {
 		return err
 	}
 	defer c.nc.Close()
-	if err := c.needProtocol("report-to"); err != nil {
+	if err := c.needReportTo(); err != nil {
 		return err
 	}
 	// The lead resolves exactly as a send recipient does: id, name or unique prefix.

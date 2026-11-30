@@ -12,11 +12,7 @@ func TestReportToWhoamiAndTreeCLI(t *testing.T) {
 	b, _ := testBroker(t)
 	run := func(as string, args ...string) string {
 		t.Helper()
-		out, stderr, code := agm(t, as, args...)
-		if code != 0 {
-			t.Fatalf("%v: %s (%d)", args, stderr, code)
-		}
-		return out
+		return mustRun(t, as, args...)
 	}
 	for _, s := range []struct{ id, name, harness string }{
 		{"lead-1", "Lead", "claude"}, {"w-1", "worker", "pi"}, {"w-2", "Archie", "omp"}, {"w-3", "child", "pi"}, {"solo", "solo", "pi"},
@@ -123,5 +119,16 @@ func TestListTreeParentFallbackAndCycle(t *testing.T) {
 	printTree(&sb, &sb, nil)
 	if !strings.Contains(sb.String(), "no sessions yet") {
 		t.Fatalf("empty tree: %q", sb.String())
+	}
+}
+
+func TestReportToCapabilityGate(t *testing.T) {
+	c := &client{proto: broker.Protocol}
+	if err := c.needReportTo(); err == nil || !strings.Contains(err.Error(), "lacks agm report-to") {
+		t.Fatalf("missing capability: %v", err)
+	}
+	c.reportTo = broker.ReportToSupport
+	if err := c.needReportTo(); err != nil {
+		t.Fatal(err)
 	}
 }
