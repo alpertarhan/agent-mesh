@@ -493,7 +493,8 @@ export default function agentMesh(pi) {
 						const r = replies.get(frame.id);
 						clearTimeout(r.timer);
 						replies.delete(frame.id);
-						frame.error ? r.reject(Object.assign(new Error(frame.error.message || frame.error.code), { code: frame.error.code })) : r.resolve(frame.result);
+						if (frame.error) r.reject(Object.assign(new Error(frame.error.message || frame.error.code), { code: frame.error.code }));
+						else r.resolve(frame.result);
 					}
 				} catch {
 					try { console.error("agent-mesh: bad mesh frame", safe(line.slice(0, 200))); } catch {}
