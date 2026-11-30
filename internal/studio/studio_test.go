@@ -547,7 +547,7 @@ func TestViewSessionsCopiesPresenceAndDropsPaths(t *testing.T) {
 	at := time.Date(2026, 1, 2, 3, 4, 5, 0, time.UTC)
 	tools := []string{"a", "b", "c", "d", "e", "f", "g", "h", "i", "j"}
 	in := []broker.SessionInfo{
-		{ID: "x", Cwd: "/secret/dir", PID: 4242, Pane: "pane-9",
+		{ID: "x", Cwd: "/secret/dir", PID: 4242, Pane: "pane-9", Task: &broker.TaskInfo{Summary: "fix the build", Scope: []string{"/secret/scope"}, UpdatedAt: at},
 			Presence: &broker.Presence{State: "waiting", WaitingFor: "permission", Stale: true, UpdatedAt: at, StateSince: at, ActiveTools: tools}},
 		{ID: "y", Cwd: "/secret/dir"},
 	}
@@ -562,12 +562,12 @@ func TestViewSessionsCopiesPresenceAndDropsPaths(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	for _, leak := range []string{"secret", "4242", "pane", "cwd", "pid"} {
+	for _, leak := range []string{"secret", "scope", "4242", "pane", "cwd", "pid"} {
 		if strings.Contains(string(raw), leak) {
 			t.Fatalf("%q leaked: %s", leak, raw)
 		}
 	}
-	for _, want := range []string{`"stale":true`, `"state_since"`, `"updated_at"`, `"active_tools":["a"`} {
+	for _, want := range []string{`"stale":true`, `"state_since"`, `"updated_at"`, `"active_tools":["a"`, `"summary":"fix the build"`} {
 		if !strings.Contains(string(raw), want) {
 			t.Fatalf("missing %s: %s", want, raw)
 		}
