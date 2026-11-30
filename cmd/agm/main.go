@@ -339,150 +339,167 @@ func run(as, cmd string, args []string) error {
 	case "wait":
 		return cmdWait(as, args)
 	case "history":
-		n := fs.Int("n", 20, "number of messages (max 200)")
-		with := fs.String("with", "", "only messages between you and this peer")
-		thread := fs.String("thread", "", "only the reply thread of this message")
-		asJSON := jsonFlag(fs)
-		if err := parse(fs, args); err != nil {
-			return err
-		}
-		if fs.NArg() != 0 {
-			return usageErr("%s takes no arguments, got %q (flags go before arguments)", cmd, fs.Args())
-		}
-		c, err := session(as, broker.SessionInfo{})
-		if err != nil {
-			return err
-		}
-		defer c.nc.Close()
-		if err := c.needProtocol("history"); err != nil {
-			return err
-		}
-		var h []broker.Summary
-		if err := c.call(broker.Request{Op: "history", Limit: *n, With: *with, Thread: *thread}, &h); err != nil {
-			return err
-		}
-		if *asJSON {
-			if h == nil {
-				h = []broker.Summary{}
-			}
-			return encodeOut(h)
-		}
-		return writeOut(func(w io.Writer) error { printHistory(w, os.Stderr, h); return nil })
-
+		return cmdHistory(cmd, as, args)
 	case "track", "seen":
 		return cmdTrack(cmd, as, args)
 	case "show":
-		asJSON := jsonFlag(fs)
-		if err := parse(fs, args); err != nil {
-			return err
-		}
-		if fs.NArg() != 1 {
-			return usageErr("show [-json] <msg-id>")
-		}
-		c, err := session(as, broker.SessionInfo{})
-		if err != nil {
-			return err
-		}
-		defer c.nc.Close()
-		if err := c.needProtocol("show"); err != nil {
-			return err
-		}
-		var m broker.Message
-		if err := c.call(broker.Request{Op: "show", IDs: []string{fs.Arg(0)}}, &m); err != nil {
-			return err
-		}
-		if *asJSON {
-			return encodeOut(m)
-		}
-		return writeOut(func(w io.Writer) error { printMessage(w, &m); return nil })
-
+		return cmdShow(as, args)
 	case "ack":
-		asJSON := jsonFlag(fs)
-		if err := parse(fs, args); err != nil {
-			return err
-		}
-		if fs.NArg() == 0 {
-			return usageErr("ack [-json] <msg-id>...")
-		}
-		var ids []string
-		for _, id := range fs.Args() {
-			if !isMsgID(id) {
-				return usageErr("ack needs full 16-character message ids, got %q", id)
-			}
-			if !slices.Contains(ids, id) {
-				ids = append(ids, id)
-			}
-		}
-		c, err := session(as, broker.SessionInfo{})
-		if err != nil {
-			return err
-		}
-		defer c.nc.Close()
-		if err := c.needProtocol("ack receipts"); err != nil {
-			return err
-		}
-		acked := []string{}
-		if err := c.call(broker.Request{Op: "ack", IDs: ids}, &acked); err != nil {
-			return err
-		}
-		res := ackResult{Acked: acked, NotQueued: []string{}}
-		for _, id := range ids {
-			if !slices.Contains(acked, id) {
-				res.NotQueued = append(res.NotQueued, id)
-			}
-		}
-		if *asJSON {
-			return encodeOut(res)
-		}
-		for _, id := range res.NotQueued {
-			fmt.Fprintf(os.Stderr, "not queued: %s\n", id)
-		}
-		return writeOut(func(w io.Writer) error {
-			for _, id := range res.Acked {
-				if _, err := fmt.Fprintln(w, id); err != nil {
-					return err
-				}
-			}
-			return nil
-		})
-
+		return cmdAck(as, args)
 	case "inbox":
-		ack := fs.Bool("ack", false, "acknowledge (remove) shown messages")
-		asJSON := jsonFlag(fs)
-		if err := parse(fs, args); err != nil {
-			return err
-		}
-		if fs.NArg() != 0 {
-			return usageErr("%s takes no arguments, got %q (flags go before arguments)", cmd, fs.Args())
-		}
-		c, err := session(as, broker.SessionInfo{})
-		if err != nil {
-			return err
-		}
-		defer c.nc.Close()
-		var msgs []*broker.Message
-		if err := c.call(broker.Request{Op: "inbox"}, &msgs); err != nil {
-			return err
-		}
-		if *asJSON {
-			if msgs == nil {
-				msgs = []*broker.Message{}
-			}
-			err = encodeOut(msgs)
-		} else {
-			err = writeOut(func(w io.Writer) error { printInbox(w, os.Stderr, msgs); return nil })
-		}
-		if err != nil || !*ack || len(msgs) == 0 {
-			return err // not acked unless the messages were really written
-		}
-		ids := make([]string, len(msgs))
-		for i, m := range msgs {
-			ids[i] = m.ID
-		}
-		return c.call(broker.Request{Op: "ack", IDs: ids}, nil)
+		return cmdInbox(cmd, as, args)
 	}
 	flag.Usage()
 	return usageErr("unknown command %q", cmd)
+}
+
+func cmdHistory(cmd, as string, args []string) error {
+	fs := flag.NewFlagSet(cmd, flag.ContinueOnError)
+	n := fs.Int("n", 20, "number of messages (max 200)")
+	with := fs.String("with", "", "only messages between you and this peer")
+	thread := fs.String("thread", "", "only the reply thread of this message")
+	asJSON := jsonFlag(fs)
+	if err := parse(fs, args); err != nil {
+		return err
+	}
+	if fs.NArg() != 0 {
+		return usageErr("%s takes no arguments, got %q (flags go before arguments)", cmd, fs.Args())
+	}
+	c, err := session(as, broker.SessionInfo{})
+	if err != nil {
+		return err
+	}
+	defer c.nc.Close()
+	if err := c.needProtocol("history"); err != nil {
+		return err
+	}
+	var h []broker.Summary
+	if err := c.call(broker.Request{Op: "history", Limit: *n, With: *with, Thread: *thread}, &h); err != nil {
+		return err
+	}
+	if *asJSON {
+		if h == nil {
+			h = []broker.Summary{}
+		}
+		return encodeOut(h)
+	}
+	return writeOut(func(w io.Writer) error { printHistory(w, os.Stderr, h); return nil })
+}
+
+func cmdShow(as string, args []string) error {
+	fs := flag.NewFlagSet("show", flag.ContinueOnError)
+	asJSON := jsonFlag(fs)
+	if err := parse(fs, args); err != nil {
+		return err
+	}
+	if fs.NArg() != 1 {
+		return usageErr("show [-json] <msg-id>")
+	}
+	c, err := session(as, broker.SessionInfo{})
+	if err != nil {
+		return err
+	}
+	defer c.nc.Close()
+	if err := c.needProtocol("show"); err != nil {
+		return err
+	}
+	var m broker.Message
+	if err := c.call(broker.Request{Op: "show", IDs: []string{fs.Arg(0)}}, &m); err != nil {
+		return err
+	}
+	if *asJSON {
+		return encodeOut(m)
+	}
+	return writeOut(func(w io.Writer) error { printMessage(w, &m); return nil })
+}
+
+func cmdAck(as string, args []string) error {
+	fs := flag.NewFlagSet("ack", flag.ContinueOnError)
+	asJSON := jsonFlag(fs)
+	if err := parse(fs, args); err != nil {
+		return err
+	}
+	if fs.NArg() == 0 {
+		return usageErr("ack [-json] <msg-id>...")
+	}
+	var ids []string
+	for _, id := range fs.Args() {
+		if !isMsgID(id) {
+			return usageErr("ack needs full 16-character message ids, got %q", id)
+		}
+		if !slices.Contains(ids, id) {
+			ids = append(ids, id)
+		}
+	}
+	c, err := session(as, broker.SessionInfo{})
+	if err != nil {
+		return err
+	}
+	defer c.nc.Close()
+	if err := c.needProtocol("ack receipts"); err != nil {
+		return err
+	}
+	acked := []string{}
+	if err := c.call(broker.Request{Op: "ack", IDs: ids}, &acked); err != nil {
+		return err
+	}
+	res := ackResult{Acked: acked, NotQueued: []string{}}
+	for _, id := range ids {
+		if !slices.Contains(acked, id) {
+			res.NotQueued = append(res.NotQueued, id)
+		}
+	}
+	if *asJSON {
+		return encodeOut(res)
+	}
+	for _, id := range res.NotQueued {
+		fmt.Fprintf(os.Stderr, "not queued: %s\n", id)
+	}
+	return writeOut(func(w io.Writer) error {
+		for _, id := range res.Acked {
+			if _, err := fmt.Fprintln(w, id); err != nil {
+				return err
+			}
+		}
+		return nil
+	})
+}
+
+func cmdInbox(cmd, as string, args []string) error {
+	fs := flag.NewFlagSet(cmd, flag.ContinueOnError)
+	ack := fs.Bool("ack", false, "acknowledge (remove) shown messages")
+	asJSON := jsonFlag(fs)
+	if err := parse(fs, args); err != nil {
+		return err
+	}
+	if fs.NArg() != 0 {
+		return usageErr("%s takes no arguments, got %q (flags go before arguments)", cmd, fs.Args())
+	}
+	c, err := session(as, broker.SessionInfo{})
+	if err != nil {
+		return err
+	}
+	defer c.nc.Close()
+	var msgs []*broker.Message
+	if err := c.call(broker.Request{Op: "inbox"}, &msgs); err != nil {
+		return err
+	}
+	if *asJSON {
+		if msgs == nil {
+			msgs = []*broker.Message{}
+		}
+		err = encodeOut(msgs)
+	} else {
+		err = writeOut(func(w io.Writer) error { printInbox(w, os.Stderr, msgs); return nil })
+	}
+	if err != nil || !*ack || len(msgs) == 0 {
+		return err // not acked unless the messages were really written
+	}
+	ids := make([]string, len(msgs))
+	for i, m := range msgs {
+		ids[i] = m.ID
+	}
+	return c.call(broker.Request{Op: "ack", IDs: ids}, nil)
 }
 
 // cmdSend is send, ask and reply, each also as -file.
