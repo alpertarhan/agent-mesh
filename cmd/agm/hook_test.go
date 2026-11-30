@@ -77,6 +77,53 @@ func TestSpawnName(t *testing.T) {
 	}
 }
 
+// crush has no session-start event, so its hook is the only place to tell the agent that the mesh
+// exists: on the tool call that first registers the session, once. Later calls carry mail only.
+func TestCrushHookIntro(t *testing.T) {
+	testBroker(t)
+	run := func(id string) string {
+		t.Helper()
+		data, err := json.Marshal(map[string]any{"hook_event_name": "PreToolUse", "session_id": id, "cwd": "/w", "tool_name": "bash", "tool_input": map[string]string{"command": "make"}})
+		if err != nil {
+			t.Fatal(err)
+		}
+		var buf bytes.Buffer
+		if err := hook("crush", nil, bytes.NewReader(data), &buf, io.Discard); err != nil {
+			t.Fatal(err)
+		}
+		return buf.String()
+	}
+	ctxOf := func(out string) string {
+		t.Helper()
+		if out == "" { // nothing to say and nothing to allow: the hook prints nothing
+			return ""
+		}
+		var resp struct {
+			Decision string `json:"decision"`
+			Context  string `json:"context"`
+		}
+		if err := json.Unmarshal([]byte(out), &resp); err != nil || resp.Decision != "none" {
+			t.Fatalf("hook output is not crush JSON with no decision: %v\n%s", err, out)
+		}
+		return resp.Context
+	}
+	if ctx := ctxOf(run("crush-1")); !strings.Contains(ctx, "You are on agent-mesh") || !strings.Contains(ctx, "crush-1") {
+		t.Fatalf("the first tool call of a session: %q", ctx)
+	}
+	if ctx := ctxOf(run("crush-1")); ctx != "" {
+		t.Fatalf("the intro repeated on the second tool call: %q", ctx)
+	}
+	if _, stderr, code := agm(t, "alice", "send", "crush-1", "status?"); code != 0 {
+		t.Fatalf("send: %s", stderr)
+	}
+	if ctx := ctxOf(run("crush-1")); !strings.Contains(ctx, "status?") || strings.Contains(ctx, "You are on agent-mesh") {
+		t.Fatalf("mail after the intro: %q", ctx)
+	}
+	if ctx := ctxOf(run("crush-2")); !strings.Contains(ctx, "You are on agent-mesh") || !strings.Contains(ctx, "crush-2") {
+		t.Fatalf("another session is told on its own first call: %q", ctx)
+	}
+}
+
 // TestFactoryDroidHookDelivery exercises the documented Droid hook
 // contract in-process with an isolated daemon: two sessions in one cwd are
 // distinct mesh sessions, inbox mail arrives as additionalContext at

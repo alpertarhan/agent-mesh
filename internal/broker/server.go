@@ -291,11 +291,13 @@ func dispatch(b *Broker, c *conn, self *string, req *Request) (any, error) {
 		if *self != "" && *self != req.Session.ID {
 			return nil, errf(CodeBadRequest, "connection already bound to %q", *self)
 		}
+		// new: this hello created the session, so nothing has told its agent about the mesh yet.
+		fresh := !b.Known(req.Session.ID)
 		if err := b.Hello(*req.Session, c, req.Subscribe || req.Wait, req.Wait); err != nil {
 			return nil, err
 		}
 		*self = req.Session.ID
-		return map[string]string{"id": *self}, nil
+		return map[string]any{"id": *self, "new": fresh}, nil
 	}
 	if *self == "" {
 		return nil, errf(CodeNotRegistered, "say hello first")

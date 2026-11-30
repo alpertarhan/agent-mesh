@@ -130,10 +130,13 @@ func hook(harness string, args []string, in io.Reader, out, errOut io.Writer) er
 	}
 	mail, msgs := take(c)
 	intro := "[agent-mesh] " + integrations.Instruction(meshCmd(), ev.SessionID) + "\n"
+	// crush has no session-start event: the tool call that first registers the session is where its
+	// agent is told, once.
+	first := harness == "crush" && c.fresh
 	// The hierarchy is told where context can be injected each turn, never on other events
 	// (a Stop with context would block the agent).
 	var note string
-	if ev.Event == "SessionStart" || ev.Event == "UserPromptSubmit" || harness == "agy" && ev.Event == "PreInvocation" {
+	if ev.Event == "SessionStart" || ev.Event == "UserPromptSubmit" || harness == "agy" && ev.Event == "PreInvocation" || first {
 		note = hierarchyNote(c, ev.SessionID)
 	}
 	if harness == "agy" {
@@ -141,7 +144,7 @@ func hook(harness string, args []string, in io.Reader, out, errOut io.Writer) er
 		return requeueOnErr(c, msgs, agyOutput(out, ev.Event, intro, mail))
 	}
 	ctx := note + mail
-	if ev.Event == "SessionStart" {
+	if ev.Event == "SessionStart" || first {
 		ctx = intro + note + mail
 	}
 	// crush has no command-level allow list: pre-approve plain mesh messaging commands.

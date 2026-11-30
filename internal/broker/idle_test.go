@@ -95,6 +95,32 @@ func eventually(t *testing.T, what string, cond func() bool) {
 
 const protocolLine = "{\"id\":1,\"op\":\"protocol\"}"
 
+// The first hello of a session id is the one moment its agent has not been told about the mesh
+// yet: the crush hook, which has no session-start event, waits for this answer.
+func TestHelloSaysWhetherTheSessionIsNew(t *testing.T) {
+	_, sock, _ := served(t)
+	nc, err := net.Dial("unix", sock)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer nc.Close()
+	sc := bufio.NewScanner(nc)
+	round := func(line, want string) {
+		t.Helper()
+		if _, err := fmt.Fprintln(nc, line); err != nil {
+			t.Fatal(err)
+		}
+		if !sc.Scan() || !strings.Contains(sc.Text(), want) {
+			t.Fatalf("%s: want %s, got %q", line, want, sc.Text())
+		}
+	}
+	const hello = `{"id":1,"op":"hello","session":{"id":"c","harness":"crush"}}`
+	round(hello, `"new":true`)
+	round(hello, `"new":false`)            // the same session says hello again
+	round(`{"id":2,"op":"bye"}`, `"id":2`) // no mail: the session goes
+	round(hello, `"new":true`)
+}
+
 // Every visit counts, also one that begins and ends between two daemon ticks, and a
 // connection that said nothing yet keeps the broker from being idle.
 func TestActivityCountsVisitsAndOpenConnections(t *testing.T) {

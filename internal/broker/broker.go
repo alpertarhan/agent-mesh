@@ -245,6 +245,14 @@ func (b *Broker) Hello(info SessionInfo, sink Sink, subscribe, exclusive bool) e
 	return nil
 }
 
+// Known reports whether the broker already holds a session with this id.
+func (b *Broker) Known(id string) bool {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	_, ok := b.sessions[id]
+	return ok
+}
+
 func (b *Broker) ensure(id string) *session {
 	s, ok := b.sessions[id]
 	if !ok {

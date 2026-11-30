@@ -117,7 +117,9 @@ not nested):
 
 A connection starts anonymous. `hello` binds it to exactly one session id and creates
 or refreshes that session's record; non-empty `session` fields overwrite the stored
-ones, so a reconnecting adapter just says `hello` again.
+ones, so a reconnecting adapter just says `hello` again. The result is
+`{"id": "…", "new": true|false}`: `new` is true when this call created the record. A
+daemon from before the field omits it; read that as false.
 
 - Before `hello`, only `protocol`, `list`, `resolve`, `studio_traffic`, `studio_watch`, `studio_show`, `spawn` and `shutdown` work;
   everything else fails with `not_registered`.

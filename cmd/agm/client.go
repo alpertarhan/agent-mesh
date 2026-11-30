@@ -30,7 +30,8 @@ type client struct {
 	takeIDs          int               // atomic bounded hook delivery
 	deliveryTracking int
 	roleSupport      int
-	taskLifecycle    int // linked, explicitly declared task states
+	taskLifecycle    int  // linked, explicitly declared task states
+	fresh            bool // session() created the session: nothing has told this agent about the mesh yet
 }
 
 // rpcDeadline, if set (by `wait -timeout`), bounds all I/O on connections dialed
@@ -160,11 +161,15 @@ func session(id string, info broker.SessionInfo) (*client, error) {
 		return nil, err
 	}
 	info.ID = id
-	if err := c.call(broker.Request{Op: "hello", Session: &info}, nil); err != nil {
+	var res struct {
+		ID  string `json:"id"`
+		New bool   `json:"new"` // absent from a daemon that predates it: then false
+	}
+	if err := c.call(broker.Request{Op: "hello", Session: &info}, &res); err != nil {
 		c.nc.Close()
 		return nil, err
 	}
-	c.id = id
+	c.id, c.fresh = id, res.New
 	return c, nil
 }
 
