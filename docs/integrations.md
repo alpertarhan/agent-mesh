@@ -120,14 +120,14 @@ different allowance:
 |---|---|---|
 | Claude Code | `Bash(<p> <verb> *)` for `list`, `send`, `ask`, `reply`, `inbox`, `history`, `show`, `whoami`, `resolve`, `wait`, `ack` (plus bare `list`/`inbox`/`history`/`whoami`), `<p>` = `agm` and `<bin>` | those verbs only. `install`, `uninstall`, `spawn`, `restart`, `daemon` and the `*-file` verbs go through Claude's normal permission policy |
 | Codex | `.codex/rules/agent-mesh.rules` `prefix_rule` | `agm`/`<bin>` followed by `list`, `send`, `ask`, `reply`, `inbox`, `history`, `show`, `whoami`, `resolve`, `wait` or `ack`; these run outside the Codex sandbox (the sandbox blocks the socket) |
-| crush | decided per call by `agm hook crush` (`"decision": "allow"`) | exactly one `agm [-as ID] list\|send\|ask\|reply\|inbox\|history\|show\|whoami\|resolve\|wait\|ack\|task\|role\|report-to ...` command, where `-as ID` names the session whose hook runs (any other ID goes through crush's prompt). Pipes, chaining, redirects, substitutions or globs outside quotes fall back to crush's normal permission prompt |
+| crush | decided per call by `agm hook crush` (`"decision": "allow"`) | exactly one `agm [-as ID] list\|send\|ask\|reply\|inbox\|history\|show\|whoami\|resolve\|wait\|ack\|task\|role ...` command, where `-as ID` names the session whose hook runs (any other ID goes through crush's prompt). Pipes, chaining, redirects, substitutions or globs outside quotes fall back to crush's normal permission prompt |
 | Antigravity CLI | anchored regex in `permissions.allow` | a single `agm`/`<bin>` `list\|send\|ask\|reply\|inbox\|history\|show\|whoami\|resolve\|wait\|ack` command without shell metacharacters |
 | Grok Build | nothing: `agm` commands follow Grok's permission mode (`ask` by default) | allow rules live in `~/.grok/config.toml` (`[permission] rules`), which agent-mesh does not edit |
 | Muse Code | nothing: Muse's own approvals and sandbox apply to the `agm` commands the model runs | no allow list is edited; permission profiles are the user's choice |
 | pi, omp, opencode | nothing | the harness's own shell-tool policy applies |
 
 Claude Code, Codex, crush and Antigravity also include `inspect`, `watch` and
-`task` in their managed command allowances, and crush `role` and `report-to`. The
+`task` in their managed command allowances, and crush `role`. The
 newer `track` and `seen` commands follow host permissions, as `role` does outside
 crush; using them may require explicit approval or socket access. Updating the
 adapter does not grant that access.
