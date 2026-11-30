@@ -239,3 +239,19 @@ func TestHelloCapsCwdAndTaskScopeTotal(t *testing.T) {
 		t.Fatalf("scope summing 4000 bytes: %v", err)
 	}
 }
+
+// Finding 7: the Studio fingerprint covers the presence model and provider,
+// which Studio displays; a model change under an unchanged state still pings.
+func TestStudioWatchSeesAModelChange(t *testing.T) {
+	_, sock, _ := served(t)
+	_, pinged := watched(t, sock)
+	a := dialRaw(t, sock)
+	a.ask(t, rawHelloA)
+	pinged(true, "hello")
+	a.ask(t, "{\"id\":2,\"op\":\"observe\",\"presence\":{\"state\":\"busy\",\"model\":\"first\"}}")
+	pinged(true, "the first report")
+	a.ask(t, "{\"id\":3,\"op\":\"observe\",\"presence\":{\"state\":\"busy\",\"model\":\"second\"}}")
+	pinged(true, "a model change")
+	a.ask(t, "{\"id\":4,\"op\":\"observe\",\"presence\":{\"state\":\"busy\",\"model\":\"second\"}}")
+	pinged(false, "an identical report")
+}

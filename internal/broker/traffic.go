@@ -97,7 +97,7 @@ func (b *Broker) StudioPing() {
 	for i := range sessions {
 		sessions[i].LastSeen = time.Time{}
 		if p := sessions[i].Presence; p != nil {
-			sessions[i].Presence = &Presence{State: sessions[i].Activity, WaitingFor: p.WaitingFor, ActiveTools: p.ActiveTools}
+			sessions[i].Presence = &Presence{State: sessions[i].Activity, Provider: p.Provider, Model: p.Model, WaitingFor: p.WaitingFor, ActiveTools: p.ActiveTools}
 		}
 	}
 	fp, err := json.Marshal(struct {
