@@ -464,39 +464,39 @@ export default function agentMesh(pi) {
 					} catch {
 						continue;
 					}
-				if (frame.event === "message" && frame.message) {
-					deliver(frame.message);
-				} else if (frame.id === helloId) {
-					clearTimeout(handshake);
-					if (frame.error) {
-						setState("unavailable", frame.error.code || "hello failed");
-						s.destroy();
-					} else {
-						everConnected = true;
-						failures = 0;
-						setState("connected");
-						void startObserving(s, id);
-						ack([...lateAcks]);
-						lateAcks.clear();
-						// A list that does not come leaves the session where it is.
-						// ast-grep-ignore
-						sessionRequest({ op: "list" })
-							.then((list) => {
-								if (sock !== s || sessionId !== id) return;
-								myName = list?.find?.((x) => x.id === id)?.name;
-								status();
-								void syncName();
-							})
-							.catch(() => {});
+					if (frame.event === "message" && frame.message) {
+						deliver(frame.message);
+					} else if (frame.id === helloId) {
+						clearTimeout(handshake);
+						if (frame.error) {
+							setState("unavailable", frame.error.code || "hello failed");
+							s.destroy();
+						} else {
+							everConnected = true;
+							failures = 0;
+							setState("connected");
+							void startObserving(s, id);
+							ack([...lateAcks]);
+							lateAcks.clear();
+							// A list that does not come leaves the session where it is.
+							// ast-grep-ignore
+							sessionRequest({ op: "list" })
+								.then((list) => {
+									if (sock !== s || sessionId !== id) return;
+									myName = list?.find?.((x) => x.id === id)?.name;
+									status();
+									void syncName();
+								})
+								.catch(() => {});
+						}
+					} else if (replies.has(frame.id)) {
+						const r = replies.get(frame.id);
+						clearTimeout(r.timer);
+						replies.delete(frame.id);
+						frame.error ? r.reject(Object.assign(new Error(frame.error.message || frame.error.code), { code: frame.error.code })) : r.resolve(frame.result);
 					}
-				} else if (replies.has(frame.id)) {
-					const r = replies.get(frame.id);
-					clearTimeout(r.timer);
-					replies.delete(frame.id);
-					frame.error ? r.reject(Object.assign(new Error(frame.error.message || frame.error.code), { code: frame.error.code })) : r.resolve(frame.result);
-				}
 				} catch {
-					try { console.error("agent-mesh: bad mesh frame", line); } catch {}
+					try { console.error("agent-mesh: bad mesh frame", safe(line.slice(0, 200))); } catch {}
 				}
 			}
 		});

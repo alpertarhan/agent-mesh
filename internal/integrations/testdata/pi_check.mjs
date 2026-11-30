@@ -185,8 +185,15 @@ await waitFor("connected status", () => status() === "{success:●}{dim: mesh ·
 assert.deepEqual(encodings, ["utf8"], "adapter socket must setEncoding(\"utf8\")");
 
 const adapterSocket = adapterSockets.at(-1);
-adapterSocket.emit('data', JSON.stringify({ event: 'message', message: { id: 'bad-frame', from: 'peer', text: 'hello', attachments: [null] } }) + '\n');
+// The frame is valid JSON with a raw C1 control: what the adapter logs for it must not reach a terminal.
+const logged = [];
+const realError = console.error;
+console.error = (...parts) => { logged.push(parts.map(String).join(' ')); };
+adapterSocket.emit('data', '{"event":"message","message":{"id":"bad-frame","from":"peer","text":"a\u009b31mb","attachments":[null]}}\n');
 await sleep(50);
+console.error = realError;
+assert.equal(logged.length, 1, JSON.stringify(logged));
+assert.ok(!/[\u0080-\u009f]/.test(logged.join(' ')), JSON.stringify(logged));
 
 const bob = peer("peer-1", "bob");
 const own = peer("pi-1", undefined); // second connection as pi-1: reads its queue
