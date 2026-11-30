@@ -335,157 +335,9 @@ func run(as, cmd string, args []string) error {
 		return err
 
 	case "send", "ask", "reply", "send-file", "ask-file", "reply-file":
-		// *-file verbs read a file (or stdin) into the body: separate verbs so harness
-		// allowlists can pre-approve plain messaging without granting file reads.
-		verb, fromFile := strings.CutSuffix(cmd, "-file")
-		timeout := 120 * time.Second
-		noWait := new(bool)
-		if verb == "ask" {
-			fs.DurationVar(&timeout, "timeout", timeout, "ask timeout")
-			noWait = fs.Bool("no-wait", false, "print the question id and return; get the answer later with `wait -reply-to ID`")
-		}
-		refs := refFlag(fs)
-		receipt := fs.Bool("receipt", false, "compact broker acceptance receipt, not a read/completion receipt")
-		var requestKey string
-		fs.Func("key", "sender-scoped retry key; reuse only for the identical message", func(value string) error {
-			if value == "" {
-				return errors.New("must not be empty")
-			}
-			requestKey = value
-			return nil
-		})
-		asJSON := jsonFlag(fs)
-		if err := parse(fs, args); err != nil {
-			return err
-		}
-		if timeout <= 0 {
-			return usageErr("-timeout must be positive, got %s", timeout)
-		}
-		if verb == "ask" && !*noWait && (requestKey != "" || *receipt) {
-			return usageErr("-key and -receipt require -no-wait for asks; use wait -reply-to ID separately")
-		}
-		target := "<to>"
-		if verb == "reply" {
-			target = "<msg-id>"
-		}
-		var text string
-		var atts []broker.Attachment
-		var err error
-		if fromFile {
-			if fs.NArg() != 2 {
-				return usageErr("%s [-json] [-ref PATH]... %s <path|-> (flags go before %s)", cmd, target, target)
-			}
-			text, atts, err = messageBody(nil, fs.Arg(1), *refs, os.Stdin)
-		} else {
-			if fs.NArg() < 1 {
-				return usageErr("%s [-json] [-ref PATH]... %s [text...]", cmd, target)
-			}
-			if err := trailingFlag(cmd, fs, args); err != nil {
-				return err
-			}
-			text, atts, err = messageBody(fs.Args()[1:], "", *refs, os.Stdin)
-		}
-		if err != nil {
-			return coded(codeInput, err)
-		}
-		c, err := session(as, broker.SessionInfo{})
-		if err != nil {
-			return err
-		}
-		defer c.nc.Close()
-		req := broker.SendReq{Text: text, Attachments: atts, ExpectsReply: verb == "ask", NoWait: *noWait, RequestKey: requestKey}
-		if verb == "reply" {
-			req.ReplyTo = fs.Arg(0)
-		} else {
-			req.To = fs.Arg(0)
-		}
-		if len(atts) > 0 || req.NoWait {
-			if err := c.needProtocol("-ref / -no-wait"); err != nil {
-				return err
-			}
-		}
-		if requestKey != "" {
-			if err := c.needIdempotency(); err != nil {
-				return err
-			}
-		}
-		var m broker.Message
-		if verb != "reply" {
-			noteMail(c, fs.Arg(0))
-		}
-		if err := c.call(broker.Request{Op: "send", SendReq: req}, &m); err != nil {
-			return err
-		}
-		if verb != "ask" || *noWait {
-			var err error
-			switch {
-			case *receipt:
-				err = printSendReceipt(m, requestKey, *asJSON)
-			case *asJSON:
-				err = encodeOut(m)
-			default:
-				err = printlnOut(m.ID)
-			}
-			if err != nil { // the message is queued: do not resend
-				return coded(codeOutput, fmt.Errorf("message %s was sent, but printing the result failed: %w", m.ID, err))
-			}
-			return nil
-		}
-		if isTTY(os.Stderr) && !*asJSON {
-			fmt.Fprintf(os.Stderr, "asked %s (message %s); waiting up to %s for the reply...\n", fs.Arg(0), m.ID, timeout)
-		}
-		reply, err := c.waitReply(m.ID, timeout)
-		if err != nil {
-			return err
-		}
-		return printReply(reply, *asJSON)
-
+		return cmdSend(cmd, as, args)
 	case "wait":
-		qid := fs.String("reply-to", "", "id of a question you sent (ask -no-wait)")
-		until := fs.String("until", "", "block until TARGET reports this state: idle, busy, waiting, unknown, offline, or done (its linked task)")
-		timeout := fs.Duration("timeout", 120*time.Second, "how long to wait")
-		asJSON := jsonFlag(fs)
-		if err := parse(fs, args); err != nil {
-			return err
-		}
-		if *until != "" {
-			if *qid != "" || fs.NArg() != 1 {
-				return usageErr("wait [-json] [-timeout 120s] -until idle|busy|waiting|unknown|offline|done <target>")
-			}
-			return waitUntil(*until, fs.Arg(0), *timeout, *asJSON)
-		}
-		if *qid == "" || fs.NArg() != 0 {
-			return usageErr("wait [-json] [-timeout 120s] -reply-to <question-id>")
-		}
-		if *timeout <= 0 {
-			return usageErr("-timeout must be positive, got %s", *timeout)
-		}
-		deadline := time.Now().Add(*timeout) // one budget: identity, hello, lookup and the wait
-		rpcDeadline = deadline
-		c, err := session(as, broker.SessionInfo{})
-		if err != nil {
-			return err
-		}
-		defer c.nc.Close()
-		// The daemon returns an existing reply, or registers this connection and pushes
-		// the reply when it arrives. Nothing is acked or removed from the mailbox.
-		if err := c.needProtocol("wait"); err != nil {
-			return err
-		}
-		var reply *broker.Message
-		if err := c.call(broker.Request{Op: "wait", IDs: []string{*qid}}, &reply); err != nil {
-			return err
-		}
-		if reply == nil {
-			if isTTY(os.Stderr) && !*asJSON {
-				fmt.Fprintf(os.Stderr, "waiting up to %s for a reply to %s...\n", *timeout, *qid)
-			}
-			if reply, err = c.waitReplyUntil(*qid, deadline, *timeout); err != nil {
-				return err
-			}
-		}
-		return printReply(reply, *asJSON)
-
+		return cmdWait(as, args)
 	case "history":
 		n := fs.Int("n", 20, "number of messages (max 200)")
 		with := fs.String("with", "", "only messages between you and this peer")
@@ -518,40 +370,7 @@ func run(as, cmd string, args []string) error {
 		return writeOut(func(w io.Writer) error { printHistory(w, os.Stderr, h); return nil })
 
 	case "track", "seen":
-		asJSON := jsonFlag(fs)
-		if err := parse(fs, args); err != nil {
-			return err
-		}
-		if fs.NArg() != 1 || !isMsgID(fs.Arg(0)) {
-			return usageErr("%s [-json] <full-message-id>; find the id with agm history", cmd)
-		}
-		c, err := session(as, broker.SessionInfo{})
-		if err != nil {
-			return err
-		}
-		defer c.nc.Close()
-		if err := c.needProtocol(cmd); err != nil {
-			return err
-		}
-		if c.deliveryTracking < 1 {
-			return coded(codeOutdated, errors.New("the daemon lacks delivery tracking; upgrade and restart it"))
-		}
-		var r broker.MessageStatus
-		if err := c.call(broker.Request{Op: cmd, IDs: []string{fs.Arg(0)}}, &r); err != nil {
-			return err
-		}
-		if *asJSON {
-			return encodeOut(r)
-		}
-		return writeOut(func(w io.Writer) error {
-			seen := "not confirmed"
-			if r.SeenAt != nil {
-				seen = r.SeenAt.Format(time.RFC3339)
-			}
-			fmt.Fprintf(w, "%s  %s → %s\nqueued: %t   delivery: %s\nseen: %s   reply: %s\n", peer(r.ID), peer(r.From), peer(r.To), r.Queued, peer(r.Delivery), seen, cmp(peer(r.ReplyID), "none retained"))
-			return nil
-		})
-
+		return cmdTrack(cmd, as, args)
 	case "show":
 		asJSON := jsonFlag(fs)
 		if err := parse(fs, args); err != nil {
@@ -664,6 +483,201 @@ func run(as, cmd string, args []string) error {
 	}
 	flag.Usage()
 	return usageErr("unknown command %q", cmd)
+}
+
+// cmdSend is send, ask and reply, each also as -file.
+func cmdSend(cmd, as string, args []string) error {
+	fs := flag.NewFlagSet(cmd, flag.ContinueOnError)
+	// *-file verbs read a file (or stdin) into the body: separate verbs so harness
+	// allowlists can pre-approve plain messaging without granting file reads.
+	verb, fromFile := strings.CutSuffix(cmd, "-file")
+	timeout := 120 * time.Second
+	noWait := new(bool)
+	if verb == "ask" {
+		fs.DurationVar(&timeout, "timeout", timeout, "ask timeout")
+		noWait = fs.Bool("no-wait", false, "print the question id and return; get the answer later with `wait -reply-to ID`")
+	}
+	refs := refFlag(fs)
+	receipt := fs.Bool("receipt", false, "compact broker acceptance receipt, not a read/completion receipt")
+	var requestKey string
+	fs.Func("key", "sender-scoped retry key; reuse only for the identical message", func(value string) error {
+		if value == "" {
+			return errors.New("must not be empty")
+		}
+		requestKey = value
+		return nil
+	})
+	asJSON := jsonFlag(fs)
+	if err := parse(fs, args); err != nil {
+		return err
+	}
+	if timeout <= 0 {
+		return usageErr("-timeout must be positive, got %s", timeout)
+	}
+	if verb == "ask" && !*noWait && (requestKey != "" || *receipt) {
+		return usageErr("-key and -receipt require -no-wait for asks; use wait -reply-to ID separately")
+	}
+	target := "<to>"
+	if verb == "reply" {
+		target = "<msg-id>"
+	}
+	var text string
+	var atts []broker.Attachment
+	var err error
+	if fromFile {
+		if fs.NArg() != 2 {
+			return usageErr("%s [-json] [-ref PATH]... %s <path|-> (flags go before %s)", cmd, target, target)
+		}
+		text, atts, err = messageBody(nil, fs.Arg(1), *refs, os.Stdin)
+	} else {
+		if fs.NArg() < 1 {
+			return usageErr("%s [-json] [-ref PATH]... %s [text...]", cmd, target)
+		}
+		if err := trailingFlag(cmd, fs, args); err != nil {
+			return err
+		}
+		text, atts, err = messageBody(fs.Args()[1:], "", *refs, os.Stdin)
+	}
+	if err != nil {
+		return coded(codeInput, err)
+	}
+	c, err := session(as, broker.SessionInfo{})
+	if err != nil {
+		return err
+	}
+	defer c.nc.Close()
+	req := broker.SendReq{Text: text, Attachments: atts, ExpectsReply: verb == "ask", NoWait: *noWait, RequestKey: requestKey}
+	if verb == "reply" {
+		req.ReplyTo = fs.Arg(0)
+	} else {
+		req.To = fs.Arg(0)
+	}
+	if len(atts) > 0 || req.NoWait {
+		if err := c.needProtocol("-ref / -no-wait"); err != nil {
+			return err
+		}
+	}
+	if requestKey != "" {
+		if err := c.needIdempotency(); err != nil {
+			return err
+		}
+	}
+	var m broker.Message
+	if verb != "reply" {
+		noteMail(c, fs.Arg(0))
+	}
+	if err := c.call(broker.Request{Op: "send", SendReq: req}, &m); err != nil {
+		return err
+	}
+	if verb != "ask" || *noWait {
+		var err error
+		switch {
+		case *receipt:
+			err = printSendReceipt(m, requestKey, *asJSON)
+		case *asJSON:
+			err = encodeOut(m)
+		default:
+			err = printlnOut(m.ID)
+		}
+		if err != nil { // the message is queued: do not resend
+			return coded(codeOutput, fmt.Errorf("message %s was sent, but printing the result failed: %w", m.ID, err))
+		}
+		return nil
+	}
+	if isTTY(os.Stderr) && !*asJSON {
+		fmt.Fprintf(os.Stderr, "asked %s (message %s); waiting up to %s for the reply...\n", fs.Arg(0), m.ID, timeout)
+	}
+	reply, err := c.waitReply(m.ID, timeout)
+	if err != nil {
+		return err
+	}
+	return printReply(reply, *asJSON)
+}
+
+func cmdWait(as string, args []string) error {
+	fs := flag.NewFlagSet("wait", flag.ContinueOnError)
+	qid := fs.String("reply-to", "", "id of a question you sent (ask -no-wait)")
+	until := fs.String("until", "", "block until TARGET reports this state: idle, busy, waiting, unknown, offline, or done (its linked task)")
+	timeout := fs.Duration("timeout", 120*time.Second, "how long to wait")
+	asJSON := jsonFlag(fs)
+	if err := parse(fs, args); err != nil {
+		return err
+	}
+	if *until != "" {
+		if *qid != "" || fs.NArg() != 1 {
+			return usageErr("wait [-json] [-timeout 120s] -until idle|busy|waiting|unknown|offline|done <target>")
+		}
+		return waitUntil(*until, fs.Arg(0), *timeout, *asJSON)
+	}
+	if *qid == "" || fs.NArg() != 0 {
+		return usageErr("wait [-json] [-timeout 120s] -reply-to <question-id>")
+	}
+	if *timeout <= 0 {
+		return usageErr("-timeout must be positive, got %s", *timeout)
+	}
+	deadline := time.Now().Add(*timeout) // one budget: identity, hello, lookup and the wait
+	rpcDeadline = deadline
+	c, err := session(as, broker.SessionInfo{})
+	if err != nil {
+		return err
+	}
+	defer c.nc.Close()
+	// The daemon returns an existing reply, or registers this connection and pushes
+	// the reply when it arrives. Nothing is acked or removed from the mailbox.
+	if err := c.needProtocol("wait"); err != nil {
+		return err
+	}
+	var reply *broker.Message
+	if err := c.call(broker.Request{Op: "wait", IDs: []string{*qid}}, &reply); err != nil {
+		return err
+	}
+	if reply == nil {
+		if isTTY(os.Stderr) && !*asJSON {
+			fmt.Fprintf(os.Stderr, "waiting up to %s for a reply to %s...\n", *timeout, *qid)
+		}
+		if reply, err = c.waitReplyUntil(*qid, deadline, *timeout); err != nil {
+			return err
+		}
+	}
+	return printReply(reply, *asJSON)
+}
+
+// cmdTrack is track and seen, which differ only in the operation sent.
+func cmdTrack(cmd, as string, args []string) error {
+	fs := flag.NewFlagSet(cmd, flag.ContinueOnError)
+	asJSON := jsonFlag(fs)
+	if err := parse(fs, args); err != nil {
+		return err
+	}
+	if fs.NArg() != 1 || !isMsgID(fs.Arg(0)) {
+		return usageErr("%s [-json] <full-message-id>; find the id with agm history", cmd)
+	}
+	c, err := session(as, broker.SessionInfo{})
+	if err != nil {
+		return err
+	}
+	defer c.nc.Close()
+	if err := c.needProtocol(cmd); err != nil {
+		return err
+	}
+	if c.deliveryTracking < 1 {
+		return coded(codeOutdated, errors.New("the daemon lacks delivery tracking; upgrade and restart it"))
+	}
+	var r broker.MessageStatus
+	if err := c.call(broker.Request{Op: cmd, IDs: []string{fs.Arg(0)}}, &r); err != nil {
+		return err
+	}
+	if *asJSON {
+		return encodeOut(r)
+	}
+	return writeOut(func(w io.Writer) error {
+		seen := "not confirmed"
+		if r.SeenAt != nil {
+			seen = r.SeenAt.Format(time.RFC3339)
+		}
+		fmt.Fprintf(w, "%s  %s → %s\nqueued: %t   delivery: %s\nseen: %s   reply: %s\n", peer(r.ID), peer(r.From), peer(r.To), r.Queued, peer(r.Delivery), seen, cmp(peer(r.ReplyID), "none retained"))
+		return nil
+	})
 }
 
 // printReply prints a reply like `ask`: the text on stdout and attachments on stderr,
