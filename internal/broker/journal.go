@@ -379,10 +379,16 @@ func (b *Broker) replayJournalLocked(seq int64) (int, error) {
 		}
 		applied++
 	}
-	// Ask timers for asks the journal added or replaced.
+	// Ask timers for asks the journal added or replaced; one that expired
+	// while the daemon was down is dropped, as snapshot load drops it.
 	for id, a := range b.asks {
-		if a.timer == nil && a.Deadline.After(b.now()) {
+		if a.timer != nil {
+			continue
+		}
+		if a.Deadline.After(b.now()) {
 			b.addAsk(id, a)
+		} else {
+			delete(b.asks, id)
 		}
 	}
 	b.trimHistory()
