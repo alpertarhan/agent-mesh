@@ -9,6 +9,7 @@ import (
 	"strings"
 	"text/tabwriter"
 	"time"
+	"unicode"
 	"unicode/utf8"
 
 	"github.com/alpertarhan/agent-mesh/internal/broker"
@@ -40,14 +41,14 @@ func peerErr(s string) string {
 }
 
 // termSafe replaces terminal-dangerous runes in s with U+FFFD: C0 controls except
-// \n and \t, DEL, C1 controls (CSI at U+009B) and the bidi controls. With ESC gone,
+// \n and \t, DEL, C1 controls (CSI at U+009B), the bidi controls and the other format characters (category Cf). With ESC gone,
 // what remains of a sequence is harmless text, and the markers show what was removed.
 func termSafe(s string) string {
 	return strings.Map(func(r rune) rune {
 		switch {
 		case r == '\n' || r == '\t':
 			return r
-		case r < 0x20 || r == 0x7f, r >= 0x80 && r <= 0x9f, r >= 0x202a && r <= 0x202e, r >= 0x2066 && r <= 0x2069:
+		case r < 0x20 || r == 0x7f, r >= 0x80 && r <= 0x9f, r >= 0x202a && r <= 0x202e, r >= 0x2066 && r <= 0x2069, unicode.Is(unicode.Cf, r):
 			return utf8.RuneError
 		}
 		return r

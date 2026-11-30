@@ -647,3 +647,14 @@ func TestPrintInboxTerminalSafe(t *testing.T) {
 		}
 	}
 }
+
+func TestTermSafeReplacesFormatCharacters(t *testing.T) {
+	for _, r := range []rune{0x200f, 0x061c, 0xe006d, 0x200b, 0xad} {
+		if got := termSafe("a" + string(r) + "b"); got != "a\uFFFDb" {
+			t.Errorf("U+%04X kept: %q", r, got)
+		}
+	}
+	if got := termSafe("héllo wörld\tok"); got != "héllo wörld\tok" {
+		t.Errorf("plain text changed: %q", got)
+	}
+}
