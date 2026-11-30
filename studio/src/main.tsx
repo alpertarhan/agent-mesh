@@ -6,13 +6,14 @@ import { Feed } from "./Feed";
 import { IconPause, IconPower, IconSearch } from "./icons";
 import { Listbox } from "./Listbox";
 import { Inspector } from "./Inspector";
-import { toMs, waited } from "./layout";
+import { toMs, waited, type View } from "./layout";
 import { delivery, harnessOf, kind, needsYou, secondLine, stateOf, unanswered, type Kind, type Selection, type Snapshot, type Traffic } from "./model";
 import { useStudio } from "./useStudio";
 import "./style.css";
 
 const NO_TRAFFIC: Traffic[] = [];
 const KINDS = ["all", "ask", "reply", "send"] as const;
+const VIEWS: View[] = ["team", "state", "harness"];
 const NEWEST = (a: Traffic, b: Traffic) => Date.parse(b.at) - Date.parse(a.at) || (a.id < b.id ? 1 : -1);
 
 function Mark() {
@@ -78,6 +79,19 @@ function App() {
 	/** the tape shows only the messages between these two agents */
 	const [pair, setPair] = useState<[string, string] | null>(null);
 	const [needOnly, setNeedOnly] = useState(false);
+	// How the shelves are arranged, and who stands pinned at the front, stay as they were left.
+	const [view, setView] = useState<View>(() => (VIEWS as View[]).find((v) => v === localStorage.getItem("studio.view")) ?? "team");
+	const [pinned, setPinned] = useState<Set<string>>(() => new Set(JSON.parse(localStorage.getItem("studio.pinned") ?? "[]") as string[]));
+	const pin = useCallback((id: string, on: boolean) => {
+		setPinned((old) => {
+			const next = new Set(old);
+			if (on) next.add(id);
+			else next.delete(id);
+			localStorage.setItem("studio.pinned", JSON.stringify([...next]));
+			return next;
+		});
+	}, []);
+	useEffect(() => localStorage.setItem("studio.view", view), [view]);
 	// Ages on the nameplates and at the pass move with the clock, five seconds at a time.
 	const [, tick] = useState(0);
 	useEffect(() => {
@@ -380,6 +394,13 @@ function App() {
 					) : (
 						<p className="clear">Nothing waits for you.</p>
 					)}
+					<div className="keys views" role="group" aria-label="Arrange the shelves by">
+						{VIEWS.map((v) => (
+							<button key={v} type="button" aria-pressed={view === v} onClick={() => setView(v)}>
+								{v === "team" ? "Team" : v === "state" ? "State" : "Harness"}
+							</button>
+						))}
+					</div>
 				</section>
 			)}
 			<main className="stage">
@@ -394,6 +415,8 @@ function App() {
 						harness={shown}
 						need={need}
 						needOnly={needing}
+							view={view}
+							pinned={pinned}
 						pointed={pointed}
 						names={names}
 						onSelect={select}
@@ -407,6 +430,8 @@ function App() {
 					selection={selection}
 					snapshot={snapshot ?? { sessions: [], traffic: [], traffic_supported: false }}
 					names={names}
+					pinned={pinned}
+					onPin={pin}
 					load={studio.message}
 					onPick={(id) => select({ type: "message", id })}
 					onConversation={(a, b) => setPair([a, b])}

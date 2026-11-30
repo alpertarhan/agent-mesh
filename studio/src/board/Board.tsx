@@ -1,6 +1,6 @@
 import { useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type KeyboardEvent } from "react";
-import { FLY_MS, HANG_MS, LEAVE_MS, leads, notes as liveNotes, sections, shelves, type Note } from "../layout";
-import { delivery, harnessOf, type Selection, type Session, type Traffic } from "../model";
+import { CAPTION_W, FLY_MS, GROUP_GAP, HANG_MS, LEAVE_MS, TAG_MIN, leads, notes as liveNotes, sections, shelves, sizeOf, type Note, type Section, type View } from "../layout";
+import { delivery, harnessOf, needsYou, stateOf, type Selection, type Session, type Traffic } from "../model";
 import { kitOf } from "./Buddy";
 import { Figure } from "./Figure";
 
@@ -9,6 +9,16 @@ const calm = () => matchMedia("(prefers-reduced-motion: reduce)").matches;
 /** At most this many notes hang under the shelves at once: the newest, and never wider than this. */
 const MOST = 12;
 const NOTE_W = 300;
+/** The height of a figure's stand and the foot of its nameplate, as style.css sets them: where a note hangs from. */
+/** A figure never stretches wider than this, so a small crew alone on a shelf leaves the rest of it empty. */
+const FIG_MAX = 180;
+const STAND = 56;
+const PLATE_BOTTOM = 102;
+/** The shelf of states, the waiting crew first; any other state counts as idle and is named as it is reported. */
+const RANK: Record<string, number> = { busy: 1, idle: 2, unknown: 3, offline: 4 };
+/** Crews stay folded from one visit to the next. */
+const FOLDED = "studio.folded";
+const readSet = (key: string) => new Set(JSON.parse(localStorage.getItem(key) ?? "[]") as string[]);
 /** Where a plane's nose is in its own box, so a path is the plane's centre line. */
 const PLANE = [9, 6];
 
@@ -31,11 +41,15 @@ type Props = {
 	needOnly: boolean;
 	/** the tape row under the pointer or the keyboard */
 	pointed: Traffic | null;
+	/** what the shelves are arranged by */
+	view: View;
+	/** the agents pinned to the crew at the front of the first shelf */
+	pinned: Set<string>;
 	names: (id: string) => string;
 	onSelect: (s: Selection) => void;
 };
 
-export function Board({ sessions, live, rows, flowing, selection, harness, need, needOnly, pointed, names, onSelect }: Props) {
+export function Board({ sessions, live, rows, flowing, selection, harness, need, needOnly, view, pinned, pointed, names, onSelect }: Props) {
 	const root = useRef<HTMLDivElement>(null);
 	const [width, setWidth] = useState(0);
 	const [now, setNow] = useState(() => Date.now());
@@ -84,30 +98,83 @@ export function Board({ sessions, live, rows, flowing, selection, harness, need,
 		return () => ro.disconnect();
 	}, []);
 
-	const groups = useMemo(() => sections(sessions), [sessions]);
+	// A folded crew stands behind one figure until it is opened again.
+	const [folded, setFolded] = useState<Set<string>>(() => readSet(FOLDED));
+	const keyOf = (g: Section) => g.lead ?? g.caption ?? "";
+	const toggleFold = (g: Section) =>
+		setFolded((old) => {
+			const next = new Set(old);
+			if (next.has(keyOf(g))) next.delete(keyOf(g));
+			else next.add(keyOf(g));
+			localStorage.setItem(FOLDED, JSON.stringify([...next]));
+			return next;
+		});
+	// How the shelves are arranged. By state the waiting crew comes first; by harness the fullest crews come
+	// first. Pinned agents stand in front, on a crew of their own, whatever the arrangement.
+	const groups = useMemo(() => {
+		const byName = (a: Session, b: Session) => (a.name ?? a.id).localeCompare(b.name ?? b.id);
+		const count = new Map<string, number>();
+		for (const s of sessions) count.set(harnessOf(s), (count.get(harnessOf(s)) ?? 0) + 1);
+		const rank = (s: Session) => (needsYou(s) ? 0 : (RANK[stateOf(s)] ?? 2));
+		const name = (s: Session) => (needsYou(s) ? "Waiting" : stateOf(s) === "unknown" ? "No signal" : stateOf(s)[0].toUpperCase() + stateOf(s).slice(1));
+		const rest = sessions.filter((s) => !pinned.has(s.id));
+		const order =
+			view === "state"
+				? [...rest].sort((a, b) => rank(a) - rank(b) || byName(a, b))
+				: view === "harness"
+					? [...rest].sort((a, b) => (count.get(harnessOf(b)) ?? 0) - (count.get(harnessOf(a)) ?? 0) || harnessOf(a).localeCompare(harnessOf(b)))
+					: rest;
+		const out = sections(order, view === "team" ? undefined : view === "state" ? name : harnessOf);
+		const front = sessions.filter((s) => pinned.has(s.id)).sort(byName);
+		if (front.length) out.unshift({ caption: "Pinned", members: front });
+		// A folded crew keeps its lead, else its first agent, and says how many stand behind it.
+		return out.map((g) => (g.members.length > 1 && folded.has(keyOf(g)) ? { ...g, members: [g.members.find((m) => m.id === g.lead) ?? g.members[0]], fold: g.members.length - 1 } : g));
+	}, [sessions, view, pinned, folded]);
 	const crews = useMemo(() => shelves(groups, width), [groups, width]);
 	const byId = useMemo(() => new Map(sessions.map((s) => [s.id, s])), [sessions]);
-	// Where each figure sits, for the notes: measured after the figures are placed.
+	// Where each figure sits, for the notes: layout offsets, read after the figures are placed, so that a figure
+	// walking to a new place is found where it will stand, not where it is on screen.
 	const shape = width + ":" + crews.map((shelf) => shelf.map((g) => g.members.map((m) => m.id).join(",")).join("|")).join("/");
 	useLayoutEffect(() => {
 		const el = root.current;
 		if (!el || width <= 0) return;
-		const base = el.getBoundingClientRect();
 		const out = new Map<string, Box>();
-		el.querySelectorAll<HTMLElement>(".shelf").forEach((shelf) => {
-			const top = shelf.getBoundingClientRect().top - base.top;
-			shelf.querySelectorAll<HTMLElement>(".slot").forEach((slot) => {
-				const svg = slot.querySelector("svg")?.getBoundingClientRect(),
-					plate = slot.querySelector<HTMLElement>(".plate")?.getBoundingClientRect();
-				if (!svg || !plate) return;
-				const b = slot.getBoundingClientRect();
-				out.set(slot.dataset.id!, { x: b.left - base.left, w: b.width, head: svg.top - base.top, foot: svg.bottom - base.top, under: plate.bottom - base.top, shelf: top });
-			});
-		});
+		for (const slot of el.querySelectorAll<HTMLElement>(".slot")) {
+			const crew = slot.closest<HTMLElement>(".crew")!,
+				svg = slot.querySelector("svg");
+			if (!svg) continue;
+			const top = crew.offsetTop + slot.offsetTop;
+			out.set(slot.dataset.id!, { x: crew.offsetLeft + slot.offsetLeft, w: slot.offsetWidth, head: top + STAND - svg.height.baseVal.value, foot: top + STAND, under: top + PLATE_BOTTOM, shelf: crew.offsetTop });
+		}
 		setBoxes(out);
 	}, [shape]); // eslint-disable-line react-hooks/exhaustive-deps -- width is part of shape
 
+	// A figure that changes place walks there from where it stood. Its place is kept after every render; at the first
+	// layout of all the figures are where they are born, and nobody walks in.
+	const places = useRef(new Map<string, [number, number]>());
+	const walks = useRef(new Map<string, Animation>());
+	const born = useRef(false);
+	useLayoutEffect(() => {
+		const el = root.current;
+		if (!el || width <= 0) return;
+		const now = new Map<string, [number, number]>();
+		for (const slot of el.querySelectorAll<HTMLElement>(".slot")) {
+			const crew = slot.closest<HTMLElement>(".crew")!,
+				id = slot.dataset.id!,
+				at: [number, number] = [crew.offsetLeft + slot.offsetLeft, crew.offsetTop + slot.offsetTop];
+			now.set(id, at);
+			walks.current.get(id)?.cancel();
+			const was = born.current ? places.current.get(id) : undefined;
+			if (!was || calm() || (was[0] === at[0] && was[1] === at[1])) continue;
+			walks.current.set(id, slot.animate([{ transform: `translate(${was[0] - at[0]}px, ${was[1] - at[1]}px)` }, { transform: "none" }], { duration: 460, easing: "cubic-bezier(0.16, 1, 0.3, 1)" }));
+		}
+		places.current = now;
+		born.current = true;
+	}); // eslint-disable-line react-hooks/exhaustive-deps -- any render may move a figure
+
 	const lead = useMemo(() => leads(sessions), [sessions]);
+	// A lead carries its pennant on any shelf it stands on.
+	const chiefs = useMemo(() => new Set(lead.values()), [lead]);
 	const selectedId = selection?.type === "agent" ? selection.id : null;
 	const dim = (s: Session) =>
 		(needOnly && need.size > 0 && !need.has(s.id)) || (!!harness && harnessOf(s) !== harness) || (!!pointed && pointed.from !== s.id && pointed.to !== s.id);
@@ -142,41 +209,69 @@ export function Board({ sessions, live, rows, flowing, selection, harness, need,
 	return (
 		// role: each crew names its lead for screen readers.
 		<div className="board" ref={root} role="group" aria-label="Agents on the shelves" onKeyDown={onKey}>
-			{crews.map((shelf, r) => (
-				<div className="shelf" key={r}>
-					{shelf.map((g, i) => {
-						// The plank takes the colour of the lead this crew stands under; agents with no lead get plain steel.
-						const chief = g.lead ?? g.cont;
-						const chiefSession = chief ? byId.get(chief) : undefined;
-						const team = chiefSession ? kitOf(harnessOf(chiefSession)).c : undefined;
-						return (
-							<ul
-								key={(chief ?? "solo") + i}
-								className="crew"
-								data-solo={!chief || undefined}
-								style={{ flex: g.members.length + " 1 0%", ...(team ? { "--team": team } : {}) } as CSSProperties}
-								aria-label={g.lead ? names(g.lead) + " and its reports" : g.cont ? names(g.cont) + ", more of its reports" : "Agents with no lead"}
-							>
-								{g.members.map((s) => (
-									<Figure
-										key={s.id}
-										s={s}
-										lead={s.id === g.lead}
-										under={s.id !== g.lead && lead.has(s.id) ? names(lead.get(s.id)!) : undefined}
-										dim={dim(s)}
-										selected={s.id === selectedId}
-										pointed={pointed?.from === s.id || pointed?.to === s.id}
-										tabStop={s.id === tabStop}
-										hit={hits[s.id]}
-										onFocus={setStop}
-										onSelect={(id) => onSelect({ type: "agent", id })}
-									/>
-								))}
-							</ul>
-						);
-					})}
-				</div>
-			))}
+			{crews.map((shelf, r) => {
+				// Every figure on a shelf is as wide as the others, whatever its crew keeps at its ends: a caption, or
+				// the count a folded crew shows beside its one figure.
+				const units = shelf.reduce((a, g) => a + g.members.length, 0),
+					pads = shelf.reduce((a, g) => a + (g.caption ? CAPTION_W : 0) + (g.fold ? TAG_MIN : 0), 0),
+					free = width - pads - GROUP_GAP * (shelf.length - 1);
+				return (
+					<div className="shelf" key={r}>
+						{shelf.map((g, i) => {
+							// The plank takes the colour of the lead a crew stands under; the waiting crew is amber; the rest are plain steel.
+							const chief = g.lead ? byId.get(g.lead) : undefined;
+							const team = chief ? kitOf(harnessOf(chief)).c : g.caption === "Waiting" ? "var(--amber)" : undefined;
+							return (
+								<ul
+									key={(g.lead ?? g.caption ?? "solo") + i}
+									className="crew"
+									data-solo={!team || undefined}
+									data-caption={g.caption || undefined}
+									data-folded={g.fold ? "" : undefined}
+									style={{ flex: "0 1 auto", width: (g.caption ? CAPTION_W : 0) + (g.fold ? TAG_MIN : 0) + Math.min((free * g.members.length) / units, g.members.length * FIG_MAX), ...(team ? { "--team": team } : {}) } as CSSProperties}
+									aria-label={g.lead ? names(g.lead) + (g.tail ? ", more of its reports" : " and its reports") : (g.caption ?? "Agents with no lead")}
+								>
+									{g.caption ? (
+										<li className="tab caption-tab">
+											<span className="caption" aria-hidden="true">
+												{g.caption}
+											</span>
+										</li>
+									) : null}
+									{g.members.map((s) => (
+										<Figure
+											key={s.id}
+											s={s}
+											lead={chiefs.has(s.id)}
+											under={lead.has(s.id) ? names(lead.get(s.id)!) : undefined}
+											dim={dim(s)}
+											selected={s.id === selectedId}
+											pointed={pointed?.from === s.id || pointed?.to === s.id}
+											tabStop={s.id === tabStop}
+											hit={hits[s.id]}
+											onFocus={setStop}
+											onSelect={(id) => onSelect({ type: "agent", id })}
+										/>
+									))}
+									{g.members.length > 1 || g.fold ? (
+										<li className="tab fold-tab">
+											<button
+												type="button"
+												className="fold"
+												aria-expanded={!!g.fold}
+												aria-label={g.fold ? `Show the ${g.fold} agents folded behind this figure` : `Fold this crew of ${g.members.length}`}
+												onClick={() => toggleFold(g)}
+											>
+												{g.fold ? "+" + g.fold : "–"}
+											</button>
+										</li>
+									) : null}
+								</ul>
+							);
+						})}
+					</div>
+				);
+			})}
 			<div className="notes">
 				{/* Oldest first in the DOM. What would lie under a newer note has no place and is not rendered. */}
 				{notes.map((t) => {

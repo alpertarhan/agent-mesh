@@ -36,13 +36,20 @@ export function leads(sessions: LayoutSession[]): Map<string, string> {
 	return out;
 }
 
-/** One crew on a shelf: a lead and the agents that report to it, or agents with no lead at all. */
+/** One crew on a shelf: a lead and the agents that report to it, agents with no lead at all, or the agents of one group. */
 export type Section<T extends LayoutSession = LayoutSession> = {
 	lead?: string;
+	/** What a crew without a lead is named on its shelf: "Busy", "claude", "Pinned". */
+	caption?: string;
 	members: T[];
-	/** A team too wide for one shelf goes on under this name; its lead stands only on the first. */
-	cont?: string;
+	/** A later piece of a crew too wide for one shelf; its lead stands only on the first. */
+	tail?: boolean;
+	/** How many members a folded crew hides behind its one figure. */
+	fold?: number;
 };
+
+/** What the shelves are arranged by: who reports to whom, the state each agent is in, or its harness. */
+export type View = "team" | "state" | "harness";
 
 const byName = (a: LayoutSession, b: LayoutSession) => (a.name ?? a.id).localeCompare(b.name ?? b.id) || (a.id < b.id ? -1 : 1);
 
@@ -51,7 +58,13 @@ const byName = (a: LayoutSession, b: LayoutSession) => (a.name ?? a.id).localeCo
  * nobody after it; an agent that has reports of its own stands as a lead and says whom it is under. Agents with no
  * lead and no reports close the line together.
  */
-export function sections<T extends LayoutSession>(sessions: T[]): Section<T>[] {
+export function sections<T extends LayoutSession>(sessions: T[], groupBy?: (s: T) => string): Section<T>[] {
+	if (groupBy) {
+		// Named crews, in the order the list first names each, every crew by name within.
+		const groups = new Map<string, T[]>();
+		for (const s of sessions) groups.set(groupBy(s), [...(groups.get(groupBy(s)) ?? []), s]);
+		return [...groups].map(([caption, members]) => ({ caption, members: [...members].sort(byName) }));
+	}
 	const lead = leads(sessions);
 	const reports = new Map<string, T[]>();
 	for (const s of sessions) {
@@ -69,18 +82,26 @@ export function sections<T extends LayoutSession>(sessions: T[]): Section<T>[] {
 export const TAG_MIN = 92;
 export const TAG_GAP = 4;
 export const GROUP_GAP = 28;
+/** The place a crew keeps at its left end when it is named by a caption instead of a lead. */
+export const CAPTION_W = 64;
 
-/** The width a shelf of n figures in g crews needs. */
-export const shelfWidth = (n: number, g: number) => n * TAG_MIN + (n - 1) * TAG_GAP + (g - 1) * GROUP_GAP;
+/** The figures a crew stands: its members, and the count a folded crew shows beside its one figure. */
+export const sizeOf = (p: Section) => p.members.length + (p.fold ? 1 : 0);
+
+/** The width a shelf of n figures in g crews needs, c of them named by a caption instead of a lead. */
+export const shelfWidth = (n: number, g: number, c = 0) => n * TAG_MIN + (n - 1) * TAG_GAP + (g - 1) * GROUP_GAP + c * CAPTION_W;
 
 /** How many figures fit side by side on a shelf of this width, one crew or more. */
 export const perShelf = (width: number) => Math.max(1, Math.floor((width + TAG_GAP) / (TAG_MIN + TAG_GAP)));
 
-/** A crew too wide for an empty shelf is cut into pieces that fit; its lead stands on the first. */
-function cut<T extends LayoutSession>(sec: Section<T>, fit: number): Section<T>[] {
-	if (sec.members.length <= fit) return [sec];
+/** A crew too wide for an empty shelf is cut into pieces that fit; its lead stands only on the first. */
+function cut<T extends LayoutSession>(sec: Section<T>, width: number): Section<T>[] {
+	// A caption takes the place of most of a figure at the crew's left end.
+	const fit = sec.caption ? Math.max(1, Math.floor((width - CAPTION_W + TAG_GAP) / (TAG_MIN + TAG_GAP))) : perShelf(width);
+	if (sizeOf(sec) <= fit) return [sec];
 	const out: Section<T>[] = [];
-	for (let i = 0; i < sec.members.length; i += fit) out.push(i === 0 ? { ...sec, members: sec.members.slice(0, fit) } : { cont: sec.lead, members: sec.members.slice(i, i + fit) });
+	for (let i = 0; i < sec.members.length; i += fit)
+		out.push(i === 0 ? { ...sec, members: sec.members.slice(0, fit) } : { lead: sec.lead, caption: sec.caption, tail: true, members: sec.members.slice(i, i + fit) });
 	return out;
 }
 
@@ -92,19 +113,19 @@ function cut<T extends LayoutSession>(sec: Section<T>, fit: number): Section<T>[
 export function shelves<T extends LayoutSession>(sections: Section<T>[], width: number): Section<T>[][] {
 	const fit = perShelf(width);
 	const rest: Section<T>[] = [];
-	for (const sec of sections) rest.push(...cut(sec, fit));
+	for (const sec of sections) rest.push(...cut(sec, width));
 	const out: Section<T>[][] = [];
 	while (rest.length) {
 		const shelf: Section<T>[] = [];
 		let n = 0;
 		for (let i = 0; i < rest.length && n < fit; ) {
 			const p = rest[i]!;
-			if (shelf.length && shelfWidth(n + p.members.length, shelf.length + 1) > width) {
+			if (shelf.length && shelfWidth(n + sizeOf(p), shelf.length + 1, shelf.filter((x) => x.caption).length + (p.caption ? 1 : 0)) > width) {
 				i++;
 				continue;
 			}
 			shelf.push(p);
-			n += p.members.length;
+			n += sizeOf(p);
 			rest.splice(i, 1);
 			i = 0;
 		}

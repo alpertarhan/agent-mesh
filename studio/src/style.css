@@ -611,9 +611,82 @@ svg {
 	gap: var(--tag-gap);
 	min-width: 0;
 	margin: 0;
-	/* A note hangs 52px below a nameplate; the next shelf's padding keeps its figures clear of it. */
+	/* A note hangs 52px below a nameplate; the next shelf's padding keeps its figures clear of it. A named crew
+	keeps its caption at the left end; a folded one keeps room for its count at the right. */
 	padding: 0 0 50px;
 	list-style: none;
+}
+.crew[data-caption] {
+	padding-left: 64px;
+}
+.crew[data-folded] {
+	padding-right: 92px;
+}
+/* A crew's ends: its caption clipped to the shelf edge, and the key that folds it behind one figure. The key sits
+over the empty margin of the last figure's stand, and shows when the crew is pointed at or keyboarded into. */
+.tab {
+	z-index: 2;
+	position: absolute;
+	top: 43px;
+}
+.caption-tab {
+	left: 5px;
+}
+.fold-tab {
+	right: 4px;
+}
+.crew[data-folded] .fold-tab {
+	right: 30px;
+}
+.caption {
+	display: inline-flex;
+	align-items: center;
+	height: 15px;
+	max-width: 58px;
+	padding: 0 5px;
+	overflow: hidden;
+	border: 1px solid var(--edge);
+	border-radius: 3px;
+	background: var(--ground);
+	color: var(--ink-2);
+	font: 600 10px/1 var(--sans);
+	letter-spacing: 0.04em;
+	text-transform: uppercase;
+	white-space: nowrap;
+}
+.fold {
+	height: 15px;
+	min-width: 17px;
+	padding: 0 4px;
+	border: 1px solid var(--edge);
+	border-radius: 8px;
+	background: var(--sheet);
+	color: var(--ink-2);
+	font: 600 11px/13px var(--sans);
+	cursor: pointer;
+	opacity: 0;
+	transition:
+		opacity var(--move) var(--ease),
+		background var(--move) var(--ease),
+		color var(--move) var(--ease);
+}
+.crew:hover .fold,
+.crew:focus-within .fold,
+.crew[data-folded] .fold {
+	opacity: 1;
+}
+@media (hover: none) {
+	/* Nothing hovers on a touch screen: the key is always in sight. */
+	.fold {
+		opacity: 1;
+	}
+}
+.fold:hover {
+	background: var(--ground-2);
+	color: var(--ink);
+}
+.fold:focus-visible {
+	outline-offset: 1px;
 }
 /* The plank: a lit top edge, a front in the colour of the lead this crew stands under, the shadow it casts. */
 .crew::after {

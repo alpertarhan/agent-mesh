@@ -198,6 +198,39 @@ test("watch a live mesh, read a thread in full and exit only Studio", async ({ p
 		await page.screenshot({ path: info.outputPath("live-tray.png") });
 		await page.getByRole("button", { name: "Close details" }).click();
 		await page.screenshot({ path: info.outputPath("live-desktop.png") });
+		// The shelves can be arranged by state or by harness: named crews in a fixed order, every figure still on a plank.
+		const arrange = page.getByRole("group", { name: "Arrange the shelves by" });
+		await arrange.getByRole("button", { name: "State" }).click();
+		await expect(page.locator(".shelf")).toHaveCount(1);
+		await expect(page.locator(".crew .caption")).toHaveText(["Waiting", "Busy", "No signal"]);
+		await expect(page.locator('.crew[data-caption="Waiting"] .figure')).toHaveCount(1);
+		await arrange.getByRole("button", { name: "Harness" }).click();
+		await expect(page.locator(".crew .caption")).toHaveText(["pi", "shell", "codex", "droid", "muse", "omp"]);
+		await expect(page.locator('.crew[data-caption="shell"] .figure')).toHaveCount(2);
+		// The arrangement stays as it was left: a reload finds it again.
+		await page.reload();
+		await expect(arrange.getByRole("button", { name: "Harness" })).toHaveAttribute("aria-pressed", "true");
+		await expect(page.locator(".crew .caption")).toHaveText(["pi", "shell", "codex", "droid", "muse", "omp"]);
+		await arrange.getByRole("button", { name: "Team" }).click();
+		await expect(page.locator(".figure[data-lead] .name")).toHaveText("Release lead");
+		// A crew folds behind its lead and opens again.
+		const crew = page.locator(".crew").first();
+		await crew.hover();
+		await crew.locator(".fold").click();
+		await expect(page.locator(".figure")).toHaveCount(5);
+		await expect(crew.locator(".fold")).toHaveText("+3");
+		await crew.locator(".fold").click();
+		await expect(page.locator(".figure")).toHaveCount(8);
+		// An agent can be pinned to a crew at the front of the first shelf, and unpinned again.
+		await figure("Docs").click();
+		await inspector.getByRole("button", { name: "Pin to the front shelf" }).click();
+		await expect(page.locator(".shelf").first().locator(".crew").first()).toHaveAttribute("data-caption", "Pinned");
+		await expect(page.locator('.crew[data-caption="Pinned"] .name')).toHaveText("Docs");
+		await page.keyboard.press("Escape");
+		await figure("Docs").click();
+		await inspector.getByRole("button", { name: "Unpin from the front shelf" }).click();
+		await expect(page.locator(".crew[data-caption]")).toHaveCount(0);
+		await page.keyboard.press("Escape");
 		// Night darkens the shelves and the nameplates; the notes stay white.
 		await page.emulateMedia({ colorScheme: "dark" });
 		await page.waitForTimeout(600);

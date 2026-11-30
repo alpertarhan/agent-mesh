@@ -28,6 +28,9 @@ type Props = {
 	selection: Exclude<Selection, null>;
 	snapshot: Snapshot;
 	names: (id: string) => string;
+	/** the agents pinned to the crew at the front of the first shelf */
+	pinned: Set<string>;
+	onPin: (id: string, on: boolean) => void;
 	load: (id: string) => Promise<Message | null>;
 	onPick: (id: string) => void;
 	/** Filter the feed to the messages between two agents, in both directions. */
@@ -78,7 +81,7 @@ function List({ title, rows, names, current, onPick }: { title: string; rows: Ro
 	);
 }
 
-export function Inspector({ selection, snapshot, names, load, onPick, onConversation, onClose }: Props) {
+export function Inspector({ selection, snapshot, names, pinned, onPin, load, onPick, onConversation, onClose }: Props) {
 	const traffic = snapshot.traffic;
 	const pick = (id: string) => () => onPick(id);
 	const [full, setFull] = useState<Message | null | undefined>(undefined);
@@ -173,6 +176,9 @@ export function Inspector({ selection, snapshot, names, load, onPick, onConversa
 					{context?.window ? (<><dt>Context</dt><dd>{Math.round((context.tokens / context.window) * 100)}% of {context.window.toLocaleString()}</dd></>) : null}
 				</dl>
 				<Cli lines={[`agm inspect ${s.id}`]} />
+				<button type="button" className="act" aria-pressed={pinned.has(s.id)} onClick={() => onPin(s.id, !pinned.has(s.id))}>
+					{pinned.has(s.id) ? "Unpin from the front shelf" : "Pin to the front shelf"}
+				</button>
 				<List title={`Messages involving ${s.name || s.id}`} rows={traffic.filter((t) => t.from === s.id || t.to === s.id).slice(0, 12)} names={names} onPick={onPick} />
 			</>
 		);
