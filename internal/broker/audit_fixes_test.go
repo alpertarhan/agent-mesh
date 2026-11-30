@@ -2,7 +2,6 @@ package broker
 
 import (
 	"fmt"
-	"os"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -28,9 +27,7 @@ func TestRequeueReportsPersistenceFailure(t *testing.T) {
 	if err != nil || len(taken) != 1 {
 		t.Fatalf("take: %v %d", err, len(taken))
 	}
-	if err := os.Mkdir(spool+".tmp", 0o700); err != nil {
-		t.Fatal(err)
-	}
+	unblock := failJournalAppends(t)
 	if err := b.Requeue("bob", taken); code(err) != CodePersistence {
 		t.Fatalf("failed requeue error = %v, want persistence_failed", err)
 	}
@@ -44,9 +41,7 @@ func TestRequeueReportsPersistenceFailure(t *testing.T) {
 	if in, _ := restored.Inbox("bob"); len(in) != 0 {
 		t.Fatalf("failed requeue left %d messages on disk", len(in))
 	}
-	if err := os.Remove(spool + ".tmp"); err != nil {
-		t.Fatal(err)
-	}
+	unblock()
 	if err := b.Requeue("bob", taken); err != nil {
 		t.Fatalf("requeue after recovery: %v", err)
 	}

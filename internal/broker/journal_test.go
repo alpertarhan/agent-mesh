@@ -2,6 +2,7 @@ package broker
 
 import (
 	"encoding/json"
+	"errors"
 	"os"
 	"path/filepath"
 	"sort"
@@ -50,6 +51,16 @@ func canonicalState(t *testing.T, b *Broker) string {
 	return string(data)
 }
 
+// failJournalAppends makes every journal append fail until the returned
+// function runs: the failure injection that replaced blocking spool.json.tmp
+// once commits stopped rewriting the snapshot.
+func failJournalAppends(t *testing.T) func() {
+	t.Helper()
+	old := journalOpen
+	journalOpen = func(string) (*os.File, error) { return nil, errors.New("journal appends blocked by test") }
+	return func() { journalOpen = old }
+}
+
 func journalBroker(t *testing.T) (*Broker, string) {
 	t.Helper()
 	spool := filepath.Join(t.TempDir(), "spool.json")
@@ -91,7 +102,7 @@ func journalOnly(t *testing.T, b *Broker, spool string) {
 	b.mu.Lock()
 	b.disk = diskSummary{sessions: map[string]uint64{}, mailboxes: map[string]uint64{}, asks: map[string]uint64{}, evidence: map[string]uint64{}}
 	b.journalSize, b.journalCount = 0, 0
-	if err := os.Remove(spool); err != nil {
+	if err := os.Remove(spool); err != nil && !os.IsNotExist(err) {
 		t.Fatal(err)
 	}
 	if err := os.Remove(filepath.Join(filepath.Dir(spool), "spool.log")); err != nil && !os.IsNotExist(err) {
@@ -166,9 +177,15 @@ func TestJournalTornLastLineIgnored(t *testing.T) {
 func TestJournalLoadsOldDirectoryWithoutJournal(t *testing.T) {
 	b, spool := journalBroker(t)
 	journalOps(t, b)
-	if _, err := os.Stat(filepath.Join(filepath.Dir(spool), "spool.log")); !os.IsNotExist(err) {
-		t.Fatalf("journal exists in an old-style directory: %v", err)
+	// An old directory has only the snapshot: write it and take the journal away.
+	b.mu.Lock()
+	if err := b.store(); err != nil {
+		t.Fatal(err)
 	}
+	if err := os.Remove(filepath.Join(filepath.Dir(spool), "spool.log")); err != nil {
+		t.Fatal(err)
+	}
+	b.mu.Unlock()
 	reloaded, err := New(DefaultLimits(), spool)
 	if err != nil {
 		t.Fatal(err)

@@ -245,6 +245,11 @@ func keyEntries(b *Broker, keys []string) []keyedSend {
 	return out
 }
 
+// journalOpen opens the journal for appending; tests replace it to fail writes.
+var journalOpen = func(path string) (*os.File, error) {
+	return os.OpenFile(path, os.O_CREATE|os.O_APPEND|os.O_WRONLY, 0o600)
+}
+
 // appendJournalLocked assigns sequence numbers and appends the records in one
 // write. On failure the journal is truncated back to its previous size, so a
 // failed commit leaves no complete record behind. Caller holds b.mu.
@@ -252,10 +257,8 @@ func (b *Broker) appendJournalLocked(recs []journalRecord, sum diskSummary) erro
 	if b.spool == "" {
 		return nil
 	}
-	if len(recs) == 0 {
-		b.disk = sum
-		return nil
-	}
+	// Even an empty diff is appended (and can fail): DrainIfIdle must prove it
+	// can write before it closes the door.
 	seq := b.disk.seq
 	var buf []byte
 	for i := range recs {
@@ -268,7 +271,7 @@ func (b *Broker) appendJournalLocked(recs []journalRecord, sum diskSummary) erro
 		buf = append(buf, data...)
 		buf = append(buf, '\n')
 	}
-	f, err := os.OpenFile(b.journalPath(), os.O_CREATE|os.O_APPEND|os.O_WRONLY, 0o600)
+	f, err := journalOpen(b.journalPath())
 	if err != nil {
 		return errf(CodePersistence, "message state could not be saved: %v", err)
 	}

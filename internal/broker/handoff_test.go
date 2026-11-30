@@ -1,7 +1,6 @@
 package broker
 
 import (
-	"os"
 	"path/filepath"
 	"slices"
 	"strconv"
@@ -58,9 +57,7 @@ func TestTakeAndAckAreDurable(t *testing.T) {
 		}
 		return queued(restarted)
 	}
-	if err := os.Mkdir(spool+".tmp", 0o700); err != nil {
-		t.Fatal(err)
-	}
+	unblock := failJournalAppends(t)
 	if msgs, err := b.Take("bob", want[1]); code(err) != CodePersistence || msgs != nil {
 		t.Fatalf("failed take: %+v, %v", msgs, err)
 	}
@@ -73,9 +70,7 @@ func TestTakeAndAckAreDurable(t *testing.T) {
 	if got := onDisk(); !slices.Equal(got, want) {
 		t.Fatalf("restart after failed writes: %v", got)
 	}
-	if err := os.Remove(spool + ".tmp"); err != nil {
-		t.Fatal(err)
-	}
+	unblock()
 	if msgs, err := b.Take("bob", want[1]); err != nil || !slices.Equal(msgIDs(msgs), want[1:2]) {
 		t.Fatalf("take: %+v, %v", msgs, err)
 	}
@@ -176,9 +171,7 @@ func TestHandoffCommitAfterFailedWriteAndReplacement(t *testing.T) {
 		}
 		return msgIDs(msgs)
 	}
-	if err := os.Mkdir(spool+".tmp", 0o700); err != nil {
-		t.Fatal(err)
-	}
+	unblock := failJournalAppends(t)
 	held, err := b.Hold("bob", want...)
 	if err != nil {
 		t.Fatal(err)
@@ -194,9 +187,7 @@ func TestHandoffCommitAfterFailedWriteAndReplacement(t *testing.T) {
 		t.Fatalf("mail stayed reserved after a failed commit: %+v, %v", again, err)
 	}
 	again.Release()
-	if err := os.Remove(spool + ".tmp"); err != nil {
-		t.Fatal(err)
-	}
+	unblock()
 	// The old session struct goes (as after MailTTL) and the id says hello again.
 	held, err = b.Hold("bob", want...)
 	if err != nil {

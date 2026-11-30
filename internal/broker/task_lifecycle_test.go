@@ -1,7 +1,6 @@
 package broker
 
 import (
-	"os"
 	"path/filepath"
 	"testing"
 )
@@ -118,9 +117,7 @@ func TestTaskLifecyclePersistenceRollback(t *testing.T) {
 	if err := b.SetTask("b", &TaskInfo{Summary: "job", State: "accepted", RequestID: q.ID}); err != nil {
 		t.Fatal(err)
 	}
-	if err := os.Mkdir(spool+".tmp", 0o700); err != nil {
-		t.Fatal(err)
-	}
+	unblock := failJournalAppends(t)
 	if err := b.SetTask("b", &TaskInfo{Summary: "finished", State: "done"}); code(err) != CodePersistence {
 		t.Fatalf("want persistence failure: %v", err)
 	}
@@ -128,9 +125,7 @@ func TestTaskLifecyclePersistenceRollback(t *testing.T) {
 	if info.Task.State != "accepted" || info.Task.RequestID != q.ID {
 		t.Fatal("failed write changed task metadata")
 	}
-	if err := os.Remove(spool + ".tmp"); err != nil {
-		t.Fatal(err)
-	}
+	unblock()
 	if err := b.SetTask("b", &TaskInfo{Summary: "finished", State: "done"}); err != nil {
 		t.Fatal(err)
 	}

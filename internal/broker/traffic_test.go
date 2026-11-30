@@ -76,7 +76,7 @@ func TestTrafficIsMetadataOnlyAndBindsNothing(t *testing.T) {
 	if _, err := b.Send("b", SendReq{To: "a", Text: "secret-answer", ReplyTo: q.ID}, nil); err != nil {
 		t.Fatal(err)
 	}
-	before, err := os.ReadFile(spool)
+	before, err := os.ReadFile(filepath.Join(filepath.Dir(spool), "spool.log"))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -124,7 +124,7 @@ func TestTrafficIsMetadataOnlyAndBindsNothing(t *testing.T) {
 	if list := b.List(); len(list) != 2 {
 		t.Fatalf("a session appeared: %+v", list)
 	}
-	if after, _ := os.ReadFile(spool); string(after) != string(before) {
+	if after, _ := os.ReadFile(filepath.Join(filepath.Dir(spool), "spool.log")); string(after) != string(before) {
 		t.Fatal("reading traffic wrote the spool")
 	}
 }

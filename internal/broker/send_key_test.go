@@ -3,7 +3,6 @@ package broker
 import (
 	"encoding/json"
 	"fmt"
-	"os"
 	"path/filepath"
 	"reflect"
 	"strings"
@@ -186,9 +185,7 @@ func TestSendKeyFailedPersistenceDoesNotReserveKey(t *testing.T) {
 	}
 	hello(t, b, "alice", "alice")
 	bob := hello(t, b, "bob", "bob")
-	if err := os.Mkdir(spool+".tmp", 0o700); err != nil {
-		t.Fatal(err)
-	}
+	unblock := failJournalAppends(t)
 	req := SendReq{To: "bob", Text: "not accepted", RequestKey: "recovered-key"}
 	if _, err := b.Send("alice", req, nil); code(err) != CodePersistence {
 		t.Fatalf("want failed persistence, got %v", err)
@@ -196,9 +193,7 @@ func TestSendKeyFailedPersistenceDoesNotReserveKey(t *testing.T) {
 	if len(b.sendKeys) != 0 || bob.len() != 0 {
 		t.Fatal("failed send reserved key or published")
 	}
-	if err := os.Remove(spool + ".tmp"); err != nil {
-		t.Fatal(err)
-	}
+	unblock()
 	req.Text = "accepted after recovery"
 	original, err := b.Send("alice", req, nil)
 	if err != nil {

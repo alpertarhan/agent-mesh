@@ -1058,7 +1058,9 @@ func (b *Broker) addAsk(id string, a *pendingAsk) {
 
 func (b *Broker) dropAsk(id string) {
 	if a, ok := b.asks[id]; ok {
-		a.timer.Stop()
+		if a.timer != nil { // an ask replayed from the journal has none until the fixup
+			a.timer.Stop()
+		}
 		delete(b.asks, id)
 	}
 }
@@ -1110,15 +1112,19 @@ func (b *Broker) persistSend(m *Message, ask *pendingAsk, answered string, key *
 		staged.asks[m.ID] = ask
 	}
 	delete(staged.asks, answered)
-	return staged.store()
+	if err := staged.journalCommitLocked(); err != nil {
+		return err
+	}
+	b.disk, b.journalSize, b.journalCount, b.snapSize = staged.disk, staged.journalSize, staged.journalCount, staged.snapSize
+	return nil
 }
 
-// commit is the strict persistence behaviour: it saves and, when the save fails,
-// runs restore so the caller's state is exactly as it was, then returns the error.
-// persistSend does not use it: it stages a private copy and exposes the message
-// only after its write. Callers hold b.mu, as they do for store.
+// commit is the strict persistence behaviour: it journals the change and, when
+// the append fails, runs restore so the caller's state is exactly as it was,
+// then returns the error. persistSend does not use it: it stages a private copy
+// and exposes the message only after its write. Callers hold b.mu.
 func (b *Broker) commit(restore func()) error {
-	if err := b.store(); err != nil {
+	if err := b.journalCommitLocked(); err != nil {
 		if restore != nil {
 			restore()
 		}
@@ -1127,11 +1133,11 @@ func (b *Broker) commit(restore func()) error {
 	return nil
 }
 
-// save is the best-effort persistence behaviour: it logs a failed checkpoint for
-// mutations that must not fail their caller (hello, bye, sweep, tell, ask expiry)
-// and reports whether the state reached disk.
+// save is the best-effort persistence behaviour: it logs a failed journal
+// append for mutations that must not fail their caller (hello, bye, sweep,
+// tell, ask expiry) and reports whether the state reached disk.
 func (b *Broker) save() bool {
-	if err := b.store(); err != nil {
+	if err := b.journalCommitLocked(); err != nil {
 		log.Printf("mesh: spool save: %v", err)
 		return false
 	}

@@ -23,7 +23,7 @@ func TestHelloFreshnessCheckpoint(t *testing.T) {
 	}
 	file := func() os.FileInfo {
 		t.Helper()
-		st, err := os.Stat(spool)
+		st, err := os.Stat(filepath.Join(filepath.Dir(spool), "spool.log"))
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -58,16 +58,12 @@ func TestHelloFreshnessCheckpoint(t *testing.T) {
 	if !restore().LastSeen.Equal(now) {
 		t.Fatal("freshness was never checkpointed")
 	}
-	if err := os.Mkdir(spool+".tmp", 0700); err != nil {
-		t.Fatal(err)
-	}
+	unblock := failJournalAppends(t)
 	bind("renamed") // best-effort checkpoint fails
 	if restore().Name != "first" {
 		t.Fatal("failed write changed spool")
 	}
-	if err := os.Remove(spool + ".tmp"); err != nil {
-		t.Fatal(err)
-	}
+	unblock()
 	bind("")
 	if restore().Name != "renamed" {
 		t.Fatal("unchanged hello failed to retry identity write")

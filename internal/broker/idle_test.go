@@ -186,7 +186,7 @@ func TestDrainSavesThenClosesTheDoor(t *testing.T) {
 		t.Fatalf("drain: %v, %v", drained, err)
 	}
 	info, _ := b.Resolve("a")
-	data, err := os.ReadFile(spool)
+	data, err := os.ReadFile(filepath.Join(filepath.Dir(spool), "spool.log"))
 	if err != nil || !strings.Contains(string(data), info.LastSeen.Format(time.RFC3339Nano)) {
 		t.Fatalf("the drain did not save the current state: %v, %s", err, data)
 	}
@@ -222,10 +222,8 @@ func TestDrainSavesThenClosesTheDoor(t *testing.T) {
 		t.Fatalf("offline mail alone kept the daemon up: %v, %v", drained, err)
 	}
 
-	failing, failSock, failSpool := served(t)
-	if err := os.Mkdir(failSpool+".tmp", 0o700); err != nil {
-		t.Fatal(err)
-	}
+	failing, failSock, _ := served(t)
+	defer failJournalAppends(t)()
 	if drained, err := failing.DrainIfIdle(time.Now(), 0, nil); code(err) != CodePersistence || drained {
 		t.Fatalf("a failed save must not drain: %v, %v", drained, err)
 	}
