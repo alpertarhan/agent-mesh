@@ -59,6 +59,7 @@ export class Box { constructor() { this.children = []; } addChild(c) { this.chil
 		"opencode":        {"opencode", "tui.js", "opencode_check.mjs", ""},
 	} {
 		t.Run(name, func(t *testing.T) {
+			t.Parallel()
 			sock := filepath.Join(dir, name+".sock")
 			ln, err := broker.Listen(sock)
 			if err != nil {
@@ -71,6 +72,11 @@ export class Box { constructor() { this.children = []; } addChild(c) { this.chil
 			t.Cleanup(func() { cancel(); <-done })
 			tg, _ := Find(tc.harness)
 			adapter := filepath.Join(dir, tc.file)
+			if tc.file == "pi/agent-mesh.mts" {
+				adapter = filepath.Join(dir, "pi", "agent-mesh-"+name+".mts")
+			} else if tc.file == "tui.js" {
+				adapter = filepath.Join(dir, name+"-tui.js")
+			}
 			if err := os.WriteFile(adapter, []byte(tg.render("/nonexistent/agm")), 0o600); err != nil {
 				t.Fatal(err)
 			}
