@@ -10,6 +10,7 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
+	"strconv"
 )
 
 // The journal is an append-only log (spool.log next to spool.json) in front of
@@ -83,7 +84,7 @@ func mailboxFP(mail []*Message) uint64 {
 	if len(mail) == 0 {
 		return 0
 	}
-	return hashOf(mail[0].ID, mail[len(mail)-1].ID, string(rune(len(mail))))
+	return hashOf(mail[0].ID, mail[len(mail)-1].ID, strconv.Itoa(len(mail)))
 }
 
 func askFP(a *pendingAsk) uint64 {
@@ -91,7 +92,7 @@ func askFP(a *pendingAsk) uint64 {
 	if a.Async {
 		async = "a"
 	}
-	return hashOf(a.From, a.To, string(rune(a.Hop)), a.Deadline.Format("2006-01-02T15:04:05.999999999Z07:00"), async)
+	return hashOf(a.From, a.To, strconv.Itoa(a.Hop), a.Deadline.Format("2006-01-02T15:04:05.999999999Z07:00"), async)
 }
 
 func evidenceFP(e DeliveryEvidence) uint64 {
