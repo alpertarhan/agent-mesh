@@ -136,8 +136,13 @@ func restart() error {
 }
 
 // requireID refuses a typed id that names a listed session without being its id: a
-// name or a prefix would otherwise register a second session that takes that mail.
+// name or a prefix would otherwise register a second session that takes that mail. It asks
+// the daemon's own resolution, so it follows the same rules as a send target.
 func (c *client) requireID(id string) error {
+	var caps struct{ Protocol int }
+	if err := c.call(broker.Request{Op: "protocol"}, &caps); err != nil || caps.Protocol < 2 {
+		return nil // no resolve before protocol 2; the verb's own check reports an old daemon
+	}
 	var who broker.SessionInfo
 	err := c.call(broker.Request{Op: "resolve", SendReq: broker.SendReq{To: id}}, &who)
 	var e *broker.Error
