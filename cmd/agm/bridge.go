@@ -1092,23 +1092,31 @@ func (b *Bridge) stampRow(home int, id string) {
 // drainRowBye answers for a registered row's remaining mail and byes it away:
 // each message bounces to its sender (asks get their reply), the inbox is
 // acked batch by batch until empty (N6), and the bye follows unless a proxy
-// or another transient owns the row by then (N3). A bye that cannot be sent
-// leaves the row tracked, so the reaper finishes it later (G2).
+// or another transient owns the row by then (N3). A bounce refused for now
+// (the row's send budget, say) ends the batch with that mail still queued,
+// and a bye that cannot be sent leaves the row tracked: either way the reaper
+// finishes it later (G2).
 func (b *Bridge) drainRowBye(conn *bconn, home int, id string) {
 	for {
 		var msgs []*broker.Message
 		if err := conn.callDL(b.ctx, broker.Request{Op: "inbox"}, &msgs, fixedDL(b.respDL())); err != nil || len(msgs) == 0 {
 			break
 		}
-		for _, m := range msgs {
-			b.bounceOn(conn, fmt.Sprintf("%s left", id), m)
-		}
 		ids := make([]string, 0, len(msgs))
 		for _, m := range msgs {
+			if !b.bounceOn(conn, fmt.Sprintf("%s left", id), m) {
+				break
+			}
 			ids = append(ids, m.ID)
+		}
+		if len(ids) == 0 {
+			break
 		}
 		if err := conn.callDL(b.ctx, broker.Request{Op: "ack", IDs: ids}, nil, b.reqBudget()); err != nil {
 			b.logf("bridge: %s: %d message(s) bounced but not acked: %v; the reaper returns", id, len(ids), err)
+			break
+		}
+		if len(ids) < len(msgs) {
 			break
 		}
 	}
@@ -1130,10 +1138,11 @@ func (b *Bridge) drainRowBye(conn *bconn, home int, id string) {
 	// holds mail, and the next tick's reap finishes it again (H1a)
 }
 
-// bounceOn tells the sender of m, over conn, that the message did not land.
-// Used by a transient's last release (E2): the row held mail that nothing
-// else will answer for. Best effort - the bye follows regardless.
-func (b *Bridge) bounceOn(conn *bconn, reason string, m *broker.Message) {
+// bounceOn tells the sender of m, over conn, that the message did not land,
+// and reports whether m is answered for: bounced, or refused for good. Used by
+// a transient's last release (E2) and the reaper: the row held mail that
+// nothing else will answer for.
+func (b *Bridge) bounceOn(conn *bconn, reason string, m *broker.Message) bool {
 	err := conn.callDL(b.ctx, broker.Request{
 		Op: "send",
 		SendReq: broker.SendReq{
@@ -1142,9 +1151,15 @@ func (b *Bridge) bounceOn(conn *bconn, reason string, m *broker.Message) {
 			ReplyTo: ternary(m.ExpectsReply, m.ID, ""),
 		},
 	}, nil, b.reqBudget())
-	if err != nil {
-		b.logf("bridge: bounce for %s's row failed: %v", m.To, err)
+	if err == nil {
+		return true
 	}
+	var be *broker.Error
+	if errors.As(err, &be) && !bridgeTransient(be.Code) {
+		b.logf("bridge: bounce for %s's row failed: %v", m.To, err)
+		return true
+	}
+	return false // refused for now or the connection died: the next reap retries it
 }
 
 // respDL is the budget for calls whose answer can be a full frame (list,

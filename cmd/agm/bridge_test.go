@@ -1098,3 +1098,46 @@ func TestBridgeRelayKeyConflictAcks(t *testing.T) {
 		}
 	}
 }
+
+// A finished row bounces every queued message from its own id, so past the
+// send burst the far daemon refuses the bounces for a while. The mail whose
+// bounce was refused must stay queued for the next reap instead of being
+// acked away: every sender hears back.
+func TestBridgeReapBouncesPastTheBurst(t *testing.T) {
+	lim := broker.DefaultLimits()
+	lim.SendPerMin = 120 // the burst stays 10; the budget refills in seconds
+	r := newBridgeRigManual(t, lim)
+	row := dialSession(t, r.socks[1], "laptop/x", "laptop/x", "pi", false)
+	r.b.rows.add(0, "x") // our row; its session x is gone
+	var senders []*bsession
+	for i := 0; i < 3; i++ {
+		s := dialSession(t, r.socks[1], fmt.Sprintf("y%d", i), fmt.Sprintf("y%d", i), "pi", true)
+		senders = append(senders, s)
+		for k := 0; k < 4; k++ {
+			s.send(broker.SendReq{To: "laptop/x", Text: fmt.Sprintf("m%d-%d", i, k)})
+		}
+	}
+	row.conn.close()
+	bounced := func() int {
+		n := 0
+		for _, s := range senders {
+			for _, m := range s.msgsFrom("laptop/x") {
+				if strings.Contains(m.Text, "not delivered") {
+					n++
+				}
+			}
+		}
+		return n
+	}
+	waitFor(t, 15*time.Second, func() bool {
+		r.b.tickOnce()
+		return bounced() == 12
+	}, "a bounce for each of the 12 queued messages")
+	waitFor(t, 5*time.Second, func() bool {
+		r.b.tickOnce()
+		return findSession(listOn(t, r.socks[1]), func(s broker.SessionInfo) bool { return s.ID == "laptop/x" }) == nil
+	}, "the finished row byed")
+	if n := bounced(); n != 12 {
+		t.Fatalf("%d bounces, want 12", n)
+	}
+}
