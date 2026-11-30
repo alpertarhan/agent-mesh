@@ -184,6 +184,10 @@ assert.equal(status(), "{warning:◐}{dim: mesh · connecting…}");
 await waitFor("connected status", () => status() === "{success:●}{dim: mesh · }{accent:*tester*}");
 assert.deepEqual(encodings, ["utf8"], "adapter socket must setEncoding(\"utf8\")");
 
+const adapterSocket = adapterSockets.at(-1);
+adapterSocket.emit('data', JSON.stringify({ event: 'message', message: { id: 'bad-frame', from: 'peer', text: 'hello', attachments: [null] } }) + '\n');
+await sleep(50);
+
 const bob = peer("peer-1", "bob");
 const own = peer("pi-1", undefined); // second connection as pi-1: reads its queue
 await Promise.all([bob.ready, own.ready]);

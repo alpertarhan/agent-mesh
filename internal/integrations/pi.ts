@@ -457,12 +457,13 @@ export default function agentMesh(pi) {
 			while ((nl = buf.indexOf("\n")) >= 0) {
 				const line = buf.slice(0, nl);
 				buf = buf.slice(nl + 1);
-				let frame;
 				try {
-					frame = JSON.parse(line);
-				} catch {
-					continue;
-				}
+					let frame;
+					try {
+						frame = JSON.parse(line);
+					} catch {
+						continue;
+					}
 				if (frame.event === "message" && frame.message) {
 					deliver(frame.message);
 				} else if (frame.id === helloId) {
@@ -493,6 +494,9 @@ export default function agentMesh(pi) {
 					clearTimeout(r.timer);
 					replies.delete(frame.id);
 					frame.error ? r.reject(Object.assign(new Error(frame.error.message || frame.error.code), { code: frame.error.code })) : r.resolve(frame.result);
+				}
+				} catch {
+					try { console.error("agent-mesh: bad mesh frame", line); } catch {}
 				}
 			}
 		});
