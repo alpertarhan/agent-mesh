@@ -1,6 +1,7 @@
 package broker
 
 import (
+	"fmt"
 	"os"
 	"path/filepath"
 	"testing"
@@ -128,5 +129,28 @@ func TestToldSurvivesRestart(t *testing.T) {
 	}
 	if restored.Untold("agent") {
 		t.Fatal("told flag was not saved with the hello checkpoint")
+	}
+}
+
+// Finding 10: when the reply-routing ring evicts a question id, its wait
+// watchers can never fire again and must go with it.
+func TestWatchersEvictedWithRoutingRing(t *testing.T) {
+	b := newBroker(t, nil)
+	if err := b.Hello(SessionInfo{ID: "parent"}, nil, false, false); err != nil {
+		t.Fatal(err)
+	}
+	s := &sink{}
+	for i := 0; i < 2*seenCap; i++ {
+		id := fmt.Sprintf("q%d", i)
+		b.remember(&Message{ID: id, From: "parent", To: "worker", Text: "q", ExpectsReply: true})
+		if _, err := b.Wait("parent", id, s); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if len(b.watchers) != seenCap {
+		t.Fatalf("watchers = %d, want %d (the routing ring size)", len(b.watchers), seenCap)
+	}
+	if _, ok := b.watchers["q0"]; ok {
+		t.Fatal("evicted question id still has watchers")
 	}
 }

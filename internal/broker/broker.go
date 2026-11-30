@@ -966,6 +966,7 @@ func (b *Broker) remember(m *Message) {
 	b.seenRing = append(b.seenRing, m.ID)
 	if len(b.seenRing) > seenCap {
 		delete(b.seen, b.seenRing[0])
+		delete(b.watchers, b.seenRing[0]) // a reply to an evicted id can no longer be routed to them
 		b.seenRing = b.seenRing[1:]
 	}
 }
