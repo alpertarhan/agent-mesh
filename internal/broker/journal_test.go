@@ -1,0 +1,171 @@
+package broker
+
+import (
+	"encoding/json"
+	"os"
+	"path/filepath"
+	"sort"
+	"testing"
+)
+
+// canonicalState renders everything the spool persists, so a reloaded broker
+// can be compared with the live one byte for byte.
+func canonicalState(t *testing.T, b *Broker) string {
+	t.Helper()
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	type canon struct {
+		Sessions  []SessionInfo
+		Mailboxes map[string][]*Message
+		Asks      map[string]*pendingAsk
+		Seen      map[string]seenMsg
+		SeenRing  []string
+		History   []*Message
+		SendKeys  []keyedSend
+		Evidence  map[string]DeliveryEvidence
+	}
+	c := canon{
+		Mailboxes: map[string][]*Message{}, Asks: b.asks, Seen: b.seen,
+		SeenRing: b.seenRing, History: b.history, Evidence: b.evidence,
+	}
+	ids := make([]string, 0, len(b.sessions))
+	for id := range b.sessions {
+		ids = append(ids, id)
+	}
+	sort.Strings(ids)
+	for _, id := range ids {
+		s := b.sessions[id]
+		c.Sessions = append(c.Sessions, s.info)
+		if len(s.mailbox) > 0 {
+			c.Mailboxes[id] = s.mailbox
+		}
+	}
+	for _, k := range b.sendKeyRing {
+		c.SendKeys = append(c.SendKeys, b.sendKeys[k])
+	}
+	data, err := json.Marshal(c)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return string(data)
+}
+
+func journalBroker(t *testing.T) (*Broker, string) {
+	t.Helper()
+	spool := filepath.Join(t.TempDir(), "spool.json")
+	b, err := New(DefaultLimits(), spool)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return b, spool
+}
+
+func journalOps(t *testing.T, b *Broker) {
+	t.Helper()
+	hello(t, b, "a", "alice")
+	hello(t, b, "b", "bob")
+	m, err := b.Send("a", SendReq{To: "b", Text: "one", RequestKey: "k1"}, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := b.Send("b", SendReq{To: "a", Text: "two"}, nil); err != nil {
+		t.Fatal(err)
+	}
+	if err := b.SetTask("b", &TaskInfo{Summary: "work", Scope: []string{"/tmp"}}); err != nil {
+		t.Fatal(err)
+	}
+	taken, err := b.Take("b", m.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := b.Requeue("b", taken); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// journalOnly makes the journal the only record of the state: commits still
+// write the snapshot at this step, so the disk summary is rewound to the
+// empty load-time one and the snapshot removed before the journal commit.
+func journalOnly(t *testing.T, b *Broker, spool string) {
+	t.Helper()
+	b.mu.Lock()
+	b.disk = diskSummary{sessions: map[string]uint64{}, mailboxes: map[string]uint64{}, asks: map[string]uint64{}, evidence: map[string]uint64{}}
+	if err := os.Remove(spool); err != nil {
+		t.Fatal(err)
+	}
+	if err := b.journalCommitLocked(); err != nil {
+		t.Fatal(err)
+	}
+	b.mu.Unlock()
+}
+
+func TestJournalRoundtrip(t *testing.T) {
+	b, spool := journalBroker(t)
+	journalOps(t, b)
+	journalOnly(t, b, spool)
+	if st, err := os.Stat(filepath.Join(filepath.Dir(spool), "spool.log")); err != nil || st.Size() == 0 {
+		t.Fatalf("journal missing or empty: %v", err)
+	}
+	reloaded, err := New(DefaultLimits(), spool)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got, want := canonicalState(t, reloaded), canonicalState(t, b); got != want {
+		t.Fatalf("reloaded state differs:\n got %s\nwant %s", got, want)
+	}
+}
+
+func TestJournalTornLastLineIgnored(t *testing.T) {
+	b, spool := journalBroker(t)
+	journalOps(t, b)
+	journalOnly(t, b, spool)
+	logPath := filepath.Join(filepath.Dir(spool), "spool.log")
+	f, err := os.OpenFile(logPath, os.O_APPEND|os.O_WRONLY, 0o600)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := f.WriteString("{\"seq\":999,\"op\":\"put\",\"box\":\"sess"); err != nil {
+		t.Fatal(err)
+	}
+	if err := f.Close(); err != nil {
+		t.Fatal(err)
+	}
+	reloaded, err := New(DefaultLimits(), spool)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got, want := canonicalState(t, reloaded), canonicalState(t, b); got != want {
+		t.Fatal("torn last line changed the reloaded state")
+	}
+	// The torn tail is truncated at load, so the next journal append is clean.
+	if _, err := reloaded.Send("a", SendReq{To: "b", Text: "after torn"}, nil); err != nil {
+		t.Fatal(err)
+	}
+	reloaded.mu.Lock()
+	if err := reloaded.journalCommitLocked(); err != nil {
+		t.Fatal(err)
+	}
+	reloaded.mu.Unlock()
+	again, err := New(DefaultLimits(), spool)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got, want := canonicalState(t, again), canonicalState(t, reloaded); got != want {
+		t.Fatal("state after a post-torn append differs after reload")
+	}
+}
+
+func TestJournalLoadsOldDirectoryWithoutJournal(t *testing.T) {
+	b, spool := journalBroker(t)
+	journalOps(t, b)
+	if _, err := os.Stat(filepath.Join(filepath.Dir(spool), "spool.log")); !os.IsNotExist(err) {
+		t.Fatalf("journal exists in an old-style directory: %v", err)
+	}
+	reloaded, err := New(DefaultLimits(), spool)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got, want := canonicalState(t, reloaded), canonicalState(t, b); got != want {
+		t.Fatal("old directory without a journal loaded differently")
+	}
+}

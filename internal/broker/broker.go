@@ -110,6 +110,13 @@ type Broker struct {
 	// Register work before returning so no scheduled delivery can race the idle checkpoint.
 	Waker func(SessionInfo)
 
+	// Journal state (see journal.go): the summary of what is on disk, and the
+	// size of spool.log since the last compaction.
+	disk         diskSummary
+	journalSize  int64
+	journalCount int
+	snapSize     int64
+
 	// Daemon lifecycle: see Activity, Idle and DrainIfIdle.
 	draining bool
 	conns    int       // accepted connections whose handler has not returned
@@ -1065,14 +1072,15 @@ func newID() string {
 // --- spool ---
 
 type snapshot struct {
-	Evidence  map[string]DeliveryEvidence `json:"delivery_evidence,omitempty"`
-	Sessions  []SessionInfo               `json:"sessions"`
-	Mailboxes map[string][]*Message       `json:"mailboxes"`
-	Asks      map[string]*pendingAsk      `json:"asks"`
-	Seen      map[string]seenMsg          `json:"seen"`
-	SeenRing  []string                    `json:"seen_ring"`
-	History   []*Message                  `json:"history,omitempty"`
-	SendKeys  []keyedSend                 `json:"send_keys,omitempty"`
+	JournalSeq int64                       `json:"journal_seq,omitempty"`
+	Evidence   map[string]DeliveryEvidence `json:"delivery_evidence,omitempty"`
+	Sessions   []SessionInfo               `json:"sessions"`
+	Mailboxes  map[string][]*Message       `json:"mailboxes"`
+	Asks       map[string]*pendingAsk      `json:"asks"`
+	Seen       map[string]seenMsg          `json:"seen"`
+	SeenRing   []string                    `json:"seen_ring"`
+	History    []*Message                  `json:"history,omitempty"`
+	SendKeys   []keyedSend                 `json:"send_keys,omitempty"`
 }
 
 // persistSend commits a private copy before exposing a message to subscribers or
@@ -1083,6 +1091,7 @@ func (b *Broker) persistSend(m *Message, ask *pendingAsk, answered string, key *
 	}
 	staged := &Broker{
 		evidence: maps.Clone(b.evidence), spool: b.spool, sessions: maps.Clone(b.sessions), asks: maps.Clone(b.asks),
+		disk: b.disk.clone(), journalSize: b.journalSize, journalCount: b.journalCount, snapSize: b.snapSize,
 		seen: maps.Clone(b.seen), seenRing: slices.Clone(b.seenRing),
 		history: slices.Clone(b.history), historyBytes: b.historyBytes,
 		sendKeys: b.sendKeys, sendKeyRing: b.sendKeyRing,
@@ -1134,7 +1143,7 @@ func (b *Broker) store() error {
 	if b.spool == "" {
 		return nil
 	}
-	snap := snapshot{Evidence: b.evidence, Mailboxes: map[string][]*Message{}, Asks: b.asks, Seen: b.seen, SeenRing: b.seenRing, History: b.history}
+	snap := snapshot{JournalSeq: b.disk.seq, Evidence: b.evidence, Mailboxes: map[string][]*Message{}, Asks: b.asks, Seen: b.seen, SeenRing: b.seenRing, History: b.history}
 	for _, key := range b.sendKeyRing {
 		snap.SendKeys = append(snap.SendKeys, b.sendKeys[key])
 	}
@@ -1154,6 +1163,8 @@ func (b *Broker) store() error {
 	if err != nil {
 		return errf(CodePersistence, "message state could not be saved: %v", err)
 	}
+	b.snapSize = int64(len(data))
+	b.disk = b.summarizeLocked(b.disk.seq) // the snapshot on disk is now exactly this state
 	return nil
 }
 
@@ -1161,16 +1172,16 @@ func (b *Broker) load() error {
 	if b.spool == "" {
 		return nil
 	}
-	data, err := os.ReadFile(b.spool)
-	if errors.Is(err, os.ErrNotExist) {
-		return nil
-	}
-	if err != nil {
-		return err
-	}
 	var snap snapshot
-	if err := json.Unmarshal(data, &snap); err != nil {
+	data, err := os.ReadFile(b.spool)
+	if err != nil && !errors.Is(err, os.ErrNotExist) {
 		return err
+	}
+	if err == nil {
+		if err := json.Unmarshal(data, &snap); err != nil {
+			return err
+		}
+		b.snapSize = int64(len(data))
 	}
 	for _, info := range snap.Sessions {
 		s := b.ensure(info.ID)
@@ -1200,7 +1211,8 @@ func (b *Broker) load() error {
 			b.addAsk(id, a)
 		}
 	}
-	return nil
+	_, err = b.replayJournalLocked(snap.JournalSeq)
+	return err
 }
 
 // admit counts a connection the daemon accepted. It refuses once the broker drains:
