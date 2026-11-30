@@ -906,11 +906,11 @@ func waitFor(t *testing.T, d time.Duration, cond func() bool, what string) {
 }
 
 // slowTiming keeps t out of go test -short, the fast local loop: t waits on
-// real time for 2 s or more. make check runs without -short, so CI runs it.
+// real time for 1.5 s or more. make check runs without -short, so CI runs it.
 func slowTiming(t *testing.T) {
 	t.Helper()
 	if testing.Short() {
-		t.Skip("skipped under -short: waits 2 s or more of real time; run go test without -short to include it")
+		t.Skip("skipped under -short: waits 1.5 s or more of real time; run go test without -short to include it")
 	}
 }
 

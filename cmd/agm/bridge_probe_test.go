@@ -1089,6 +1089,7 @@ func TestBridgeProbeP23ReturnBeforeBye(t *testing.T) {
 // P24: a session leaves while the tunnel is down; mail for it sits in the far
 // row. When the tunnel returns, its sender must be told.
 func TestBridgeProbeP24LeaveWhileTunnelDown(t *testing.T) {
+	slowTiming(t)
 	dir := probeDir(t)
 	l, s, cutp := filepath.Join(dir, "l.sock"), filepath.Join(dir, "s.sock"), filepath.Join(dir, "cut.sock")
 	brokerAt(t, l, broker.DefaultLimits())
@@ -1694,6 +1695,7 @@ func (ht *halfTunnel) halfOpen() {
 // so farOK is false, and the gone branch must not dial. Without the guard,
 // every tick also waits out a hello on the accepted-but-dead connection.
 func TestBridgeProbeP35GoneProxyBehindHalfOpenTunnel(t *testing.T) {
+	slowTiming(t)
 	dir := probeDir(t)
 	l, s, hp := filepath.Join(dir, "l.sock"), filepath.Join(dir, "s.sock"), filepath.Join(dir, "half.sock")
 	brokerAt(t, l, broker.DefaultLimits())
@@ -1862,6 +1864,7 @@ func TestBridgeProbeP38MailToATransientRow(t *testing.T) {
 // while it is down: behind a half-open tunnel, every tick waits out a hello
 // for each laptop session whose liveness changed.
 func TestBridgeProbeP39TransitionBehindHalfOpenTunnel(t *testing.T) {
+	slowTiming(t)
 	dir := probeDir(t)
 	l, s, hp := filepath.Join(dir, "l.sock"), filepath.Join(dir, "s.sock"), filepath.Join(dir, "half.sock")
 	brokerAt(t, l, broker.DefaultLimits())
@@ -2144,6 +2147,7 @@ func TestBridgeProbeP44AcquireKeepsTheRefusal(t *testing.T) {
 // transient on the same id, and the old bye then deregisters it: P29's loss
 // again. Before E2 the bye went out at once, so the window was nil.
 func TestBridgeProbeP45ReleaseDrainRacesANewAcquire(t *testing.T) {
+	slowTiming(t)
 	dir := probeDir(t)
 	l, s, lag := filepath.Join(dir, "l.sock"), filepath.Join(dir, "s.sock"), filepath.Join(dir, "lag.sock")
 	brokerAt(t, l, broker.DefaultLimits())
@@ -2299,6 +2303,7 @@ func TestBridgeProbeP34bStopEndsParkedWorkers(t *testing.T) {
 // prefixed rows for MailTTL (24 h), and a send to it is accepted and never
 // answered. A dead transient's release (it cannot bye) leaves the same row.
 func TestBridgeProbeP47OrphanRowAfterRestart(t *testing.T) {
+	slowTiming(t)
 	dir := probeDir(t)
 	l, s := filepath.Join(dir, "l.sock"), filepath.Join(dir, "s.sock")
 	brokerAt(t, l, broker.DefaultLimits())

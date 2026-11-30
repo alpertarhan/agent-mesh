@@ -122,6 +122,7 @@ func TestDaemonAutoStaysForOpenConnections(t *testing.T) {
 
 // A delivery in flight holds the daemon; the grace starts again when it is done.
 func TestDaemonAutoStaysForAWakeInFlight(t *testing.T) {
+	slowTiming(t)
 	shortIdle(t)
 	sock := filepath.Join(daemonDir(t), "s.sock")
 	old := codexDeliver
@@ -144,6 +145,7 @@ func TestDaemonAutoStaysForAWakeInFlight(t *testing.T) {
 // A retry in flight holds the daemon even when its queue is already settled: the
 // first, refused wake settled it, only the running second one keeps the daemon up.
 func TestDaemonAutoStaysWhileARetryIsInFlight(t *testing.T) {
+	slowTiming(t)
 	shortIdle(t)
 	sock := filepath.Join(daemonDir(t), "s.sock")
 	old := codexDeliver
