@@ -281,6 +281,25 @@ func (b *Broker) SetReportsTo(id, to string) error {
 			}
 		}
 	}
+	if to == "" && s.info.ReportsTo != "" {
+		// Clearing falls back to the spawner as the lead: that chain must not loop either.
+		seen := map[string]bool{}
+		chain := []string{id}
+		for cur := s.info.Parent; cur != "" && !seen[cur]; {
+			seen[cur] = true
+			chain = append(chain, cur)
+			if cur == id {
+				return errf(CodeReportCycle, "%s would report in a cycle: %s", id, strings.Join(append(chain, id), " -> "))
+			}
+			t, ok := b.sessions[cur]
+			if !ok {
+				break
+			}
+			if cur = t.info.ReportsTo; cur == "" {
+				cur = t.info.Parent
+			}
+		}
+	}
 	prev := s.info.ReportsTo
 	if prev == to {
 		return nil

@@ -255,3 +255,41 @@ func TestStudioWatchSeesAModelChange(t *testing.T) {
 	a.ask(t, "{\"id\":4,\"op\":\"observe\",\"presence\":{\"state\":\"busy\",\"model\":\"second\"}}")
 	pinged(false, "an identical report")
 }
+
+// Finding 9: clearing report_to falls back to the spawning parent as the
+// effective lead, so a clear that would close a lead cycle is refused like a
+// set that would.
+func TestReportsToClearCannotCloseLeadCycle(t *testing.T) {
+	b := newBroker(t, nil)
+	hello(t, b, "parent", "parent")
+	hello(t, b, "third", "third")
+	if _, _, err := b.Spawn("parent", "child"); err != nil {
+		t.Fatal(err)
+	}
+	if err := b.Hello(SessionInfo{ID: "child", Name: "child"}, nil, false, false); err != nil {
+		t.Fatal(err)
+	}
+	if err := b.SetReportsTo("child", "third"); err != nil {
+		t.Fatal(err)
+	}
+	if err := b.SetReportsTo("parent", "child"); err != nil {
+		t.Fatal(err)
+	}
+	if err := b.SetReportsTo("child", ""); code(err) != CodeReportCycle {
+		t.Fatalf("clear closing a lead cycle: err = %v, want report_cycle", err)
+	}
+	got, err := b.Resolve("child")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got.ReportsTo != "third" {
+		t.Fatalf("refused clear changed reports_to to %q", got.ReportsTo)
+	}
+	// A clear that closes no cycle still works.
+	if err := b.SetReportsTo("parent", ""); err != nil {
+		t.Fatal(err)
+	}
+	if err := b.SetReportsTo("child", ""); err != nil {
+		t.Fatalf("harmless clear: %v", err)
+	}
+}
