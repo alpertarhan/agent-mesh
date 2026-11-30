@@ -654,6 +654,11 @@ func TestTermSafeReplacesFormatCharacters(t *testing.T) {
 			t.Errorf("U+%04X kept: %q", r, got)
 		}
 	}
+	for _, r := range []rune{0x200c, 0x200d} { // the zero-width joiners: scripts and emoji sequences need them
+		if got := termSafe("a" + string(r) + "b"); got != "a"+string(r)+"b" {
+			t.Errorf("U+%04X replaced: %q", r, got)
+		}
+	}
 	if got := termSafe("héllo wörld\tok"); got != "héllo wörld\tok" {
 		t.Errorf("plain text changed: %q", got)
 	}
