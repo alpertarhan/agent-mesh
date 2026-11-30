@@ -384,17 +384,20 @@ func TestSendMarshalsOnceForFramedSinks(t *testing.T) {
 }
 
 // Wave 3, task 4: the per-connection output queue is bounded in bytes as well
-// as frames, so a reader that stops reading cannot pin unbounded memory.
+// as frames, so a reader that stops reading cannot pin unbounded memory. The
+// bound is four times the per-session mailbox byte cap: a subscribing hello
+// replays a full mailbox whose frames run larger than the counted bytes
+// (envelope plus escaping), and a healthy connection must survive that.
 func TestConnQueueBoundedByBytes(t *testing.T) {
 	c := &conn{out: make(chan []byte, outQueue), done: make(chan struct{})}
 	frame := make([]byte, 1<<20)
-	for i := 0; i < 8; i++ {
+	for i := 0; i < 32; i++ {
 		if !c.PushBytes(frame) {
-			t.Fatalf("frame %d of 1 MiB refused under the 8 MiB queue bound", i)
+			t.Fatalf("frame %d of 1 MiB refused under the 32 MiB queue bound", i)
 		}
 	}
 	if c.PushBytes(frame) {
-		t.Fatal("ninth 1 MiB frame accepted past the 8 MiB queue bound")
+		t.Fatal("33rd 1 MiB frame accepted past the 32 MiB queue bound")
 	}
 	select {
 	case <-c.done:

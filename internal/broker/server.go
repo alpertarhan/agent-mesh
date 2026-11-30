@@ -18,7 +18,7 @@ import (
 )
 
 const outQueue = 256                  // per-connection write buffer; overflow disconnects the slow client
-const outBytes = 8 << 20              // and at most this many queued bytes, whatever the frame sizes
+const outBytes = 32 << 20             // at most this many queued bytes: four times the per-session mailbox cap, so a mailbox replay whose frames outgrow the counted bytes cannot close a healthy connection
 const writeTimeout = 30 * time.Second // a write that stalls this long closes the connection
 
 // lockedListener owns its lock files: an unreachable os.File is closed by Go's GC.
