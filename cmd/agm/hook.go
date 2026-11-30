@@ -103,14 +103,14 @@ func hook(harness string, args []string, in io.Reader, out, errOut io.Writer) er
 		return wait(ev.SessionID, info, errOut)
 	}
 	if ev.Event == "SessionEnd" {
-		if c, err := helloAs(ev.SessionID, broker.SessionInfo{}, true); err == nil { // it only says bye
+		if c, err := helloAs(ev.SessionID, broker.SessionInfo{}, true, false); err == nil { // it only says bye
 			_ = c.call(broker.Request{Op: "bye"}, nil)
 		}
 		return nil
 	}
 	// A hook on an event that cannot carry context says hello for presence only: it does not count as
 	// having told the agent, so a crush turn that starts before the first tool call changes nothing.
-	c, err := helloAs(ev.SessionID, info, presenceOnly(harness, ev.Event))
+	c, err := helloAs(ev.SessionID, info, presenceOnly(harness, ev.Event), false)
 	if err != nil {
 		return nil
 	}
@@ -326,7 +326,7 @@ func wait(id string, info broker.SessionInfo, errOut io.Writer) error {
 			if !ok {
 				return nil
 			}
-			t, err := session(id, broker.SessionInfo{})
+			t, err := helloAs(id, broker.SessionInfo{}, false, false)
 			if err != nil {
 				return nil
 			}

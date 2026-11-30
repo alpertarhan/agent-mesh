@@ -133,6 +133,24 @@ func restart() error {
 	return nil
 }
 
+// requireID refuses a typed id that names a listed session without being its id: a
+// name or a prefix would otherwise register a second session that takes that mail.
+func (c *client) requireID(id string) error {
+	var who broker.SessionInfo
+	err := c.call(broker.Request{Op: "resolve", SendReq: broker.SendReq{To: id}}, &who)
+	var e *broker.Error
+	if errors.As(err, &e) && e.Code == broker.CodeUnknownTarget {
+		return nil // not listed: a new session, which hello registers
+	}
+	if err != nil {
+		return err // ambiguous, or the daemon did not answer
+	}
+	if who.ID != id {
+		return &broker.Error{Code: broker.CodeAmbiguous, Message: fmt.Sprintf("%q is the name or prefix of session %s, not an id; pass its id", id, who.ID)}
+	}
+	return nil
+}
+
 // asSource says where a non-empty -as value came from (main sets it).
 var asSource = "flag -as"
 
@@ -163,19 +181,28 @@ func (c *client) identify(as string) (string, string, error) {
 // session dials and says hello as the identified session: a command, or a hook on an event that can
 // carry context. It counts as having told the agent about the mesh.
 func session(id string, info broker.SessionInfo) (*client, error) {
-	return helloAs(id, info, false)
+	return helloAs(id, info, false, true)
 }
 
 // helloAs is session for a hook on an event that cannot carry context when presenceOnly is set: the
 // daemon then keeps the session untold, and the first hello that can carry context still gets new.
-func helloAs(id string, info broker.SessionInfo, presenceOnly bool) (*client, error) {
+// given: id was typed (-as or $AGM_SESSION) and may not be the name or prefix of a listed
+// session; a hook's id is the one its harness chose.
+func helloAs(id string, info broker.SessionInfo, presenceOnly, given bool) (*client, error) {
 	c, err := dial()
 	if err != nil {
 		return nil, err
 	}
+	typed := id != "" // the -as or $AGM_SESSION value itself, not an env or ancestry id
 	if id, _, err = c.identify(id); err != nil {
 		c.nc.Close()
 		return nil, err
+	}
+	if given && typed {
+		if err := c.requireID(id); err != nil {
+			c.nc.Close()
+			return nil, err
+		}
 	}
 	info.ID = id
 	var res struct {
