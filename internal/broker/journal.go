@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"hash/fnv"
+	"log"
 	"maps"
 	"os"
 	"path/filepath"
@@ -292,7 +293,36 @@ func (b *Broker) appendJournalLocked(recs []journalRecord, sum diskSummary) erro
 // appends the result. Caller holds b.mu.
 func (b *Broker) journalCommitLocked() error {
 	recs, sum := b.journalDiffLocked()
-	return b.appendJournalLocked(recs, sum)
+	if err := b.appendJournalLocked(recs, sum); err != nil {
+		return err
+	}
+	b.maybeCompactLocked()
+	return nil
+}
+
+// compactLocked writes the snapshot (with journal_seq set to the last appended
+// record) and then truncates the journal. A crash between the two is safe:
+// replay skips records the snapshot already includes. Caller holds b.mu.
+func (b *Broker) compactLocked() error {
+	if b.spool == "" {
+		return nil
+	}
+	if err := b.store(); err != nil {
+		return err
+	}
+	if err := os.Truncate(b.journalPath(), 0); err != nil && !errors.Is(err, os.ErrNotExist) {
+		return err
+	}
+	b.journalSize, b.journalCount = 0, 0
+	return nil
+}
+
+func (b *Broker) maybeCompactLocked() {
+	if b.journalSize > max(1<<20, 2*b.snapSize) || b.journalCount > 10000 {
+		if err := b.compactLocked(); err != nil {
+			log.Printf("mesh: spool compaction: %v", err)
+		}
+	}
 }
 
 // replayJournalLocked applies the records newer than seq (the snapshot's

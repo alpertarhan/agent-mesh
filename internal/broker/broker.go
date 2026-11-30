@@ -1217,7 +1217,13 @@ func (b *Broker) load() error {
 			b.addAsk(id, a)
 		}
 	}
-	_, err = b.replayJournalLocked(snap.JournalSeq)
+	applied, err := b.replayJournalLocked(snap.JournalSeq)
+	if err == nil && applied > 0 {
+		// Fold a replayed journal into the snapshot once, so the next start is cheap.
+		if cerr := b.compactLocked(); cerr != nil {
+			log.Printf("mesh: spool compaction at startup: %v", cerr)
+		}
+	}
 	return err
 }
 

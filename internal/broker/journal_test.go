@@ -7,6 +7,7 @@ import (
 	"path/filepath"
 	"sort"
 	"testing"
+	"time"
 )
 
 // canonicalState renders everything the spool persists, so a reloaded broker
@@ -36,7 +37,9 @@ func canonicalState(t *testing.T, b *Broker) string {
 	sort.Strings(ids)
 	for _, id := range ids {
 		s := b.sessions[id]
-		c.Sessions = append(c.Sessions, s.info)
+		info := s.info
+		info.LastSeen = time.Time{} // hello checkpoints freshness lazily; the journal contract excludes its lag
+		c.Sessions = append(c.Sessions, info)
 		if len(s.mailbox) > 0 {
 			c.Mailboxes[id] = s.mailbox
 		}
