@@ -138,7 +138,7 @@ func TestWhoamiResolve(t *testing.T) {
 	if json.Unmarshal([]byte(out), &who) != nil || who.Registered || who.Session != nil {
 		t.Fatalf("unregistered: %q", out)
 	}
-	for _, env := range []string{"AGM_SESSION", "CODEX_THREAD_ID", "ANTIGRAVITY_CONVERSATION_ID"} {
+	for _, env := range []string{"AGM_SESSION", "CODEX_THREAD_ID", "ANTIGRAVITY_CONVERSATION_ID", "PI_SESSION_ID"} {
 		t.Setenv(env, "")
 	}
 	if _, stderr, code := agm(t, "", "whoami", "-json"); code != 1 || jsonError(t, stderr) != codeNoIdentity {

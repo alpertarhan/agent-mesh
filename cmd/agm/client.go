@@ -165,8 +165,9 @@ func (c *client) identify(as string) (string, string, error) {
 	// cannot tell its sessions apart; it exports the thread id (= hook session_id).
 	// Antigravity exports its conversation id the same way, and Grok Build its session
 	// id (it documents the variable for hooks; when the shell tool inherits it, sessions
-	// of one process are still told apart).
-	for _, env := range []string{"CODEX_THREAD_ID", "ANTIGRAVITY_CONVERSATION_ID", "GROK_SESSION_ID", "MUSE_SESSION_ID"} {
+	// of one process are still told apart), and pi PI_SESSION_ID: every tool process has it,
+	// each subagent its own value, although they share one process.
+	for _, env := range []string{"CODEX_THREAD_ID", "ANTIGRAVITY_CONVERSATION_ID", "GROK_SESSION_ID", "MUSE_SESSION_ID", "PI_SESSION_ID"} {
 		if id := os.Getenv(env); id != "" {
 			return id, "env " + env, nil
 		}

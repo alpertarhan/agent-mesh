@@ -26,7 +26,7 @@ agm [-as SESSION] <command> [args]
 | `report-to [-of SESSION] -clear [-json]` | Report to no one. |
 | `role set [-json] NAME 'DESCRIPTION'` | Publish this session's recurring responsibility. Name and description are required clean single lines, at most 64 and 256 bytes. Display only; not access, address, availability, mailbox, task or wake state. |
 | `role clear [-json]` | Clear this session's published role. New session IDs start roleless. |
-| `whoami [-json]` | The session this command acts as and where that came from (`flag -as`, `env AGM_SESSION`, `env CODEX_THREAD_ID`, `env ANTIGRAVITY_CONVERSATION_ID`, `env GROK_SESSION_ID`, `env MUSE_SESSION_ID`, `process ancestry (harness pid N)`), plus its record if registered. Read-only: never registers or refreshes a session. |
+| `whoami [-json]` | The session this command acts as and where that came from (`flag -as`, `env AGM_SESSION`, `env CODEX_THREAD_ID`, `env ANTIGRAVITY_CONVERSATION_ID`, `env GROK_SESSION_ID`, `env MUSE_SESSION_ID`, `env PI_SESSION_ID`, `process ancestry (harness pid N)`), plus its record if registered. Read-only: never registers or refreshes a session. |
 | `resolve [-json] <target>` | The session a message to `<target>` would reach (full id and details), by the daemon's own rules (see Targets), or the same `unknown_target`/`ambiguous_target` error. Read-only; needs no identity. |
 | `send [-json] [-receipt] [-key TOKEN] [-ref PATH]... <to> [text...]` | Queue a message for `<to>` and print its message id (`-json`: the queued message). |
 | `ask [-json] [-no-wait] [-receipt] [-key TOKEN] [-timeout 120s] [-ref PATH]... <to> [text...]` | By default, wait for a reply and print its text (`-json`: the complete reply, references included). With `-no-wait`, return immediately with the question id (`-json`: the queued question). Without `-json`, reply attachments and interactive waiting progress go to stderr. Successful JSON mode writes nothing to stderr. |
@@ -434,7 +434,9 @@ lookup in `spawn`) pick the session id in this order:
 3. `$ANTIGRAVITY_CONVERSATION_ID` (set by Antigravity CLI for shell commands).
 4. `$GROK_SESSION_ID` (documented by Grok Build for its hooks; used when a shell command has it).
 5. `$MUSE_SESSION_ID` (set by Muse Code for its hooks and for the commands the model runs).
-6. Process ancestry: up to 8 ancestor PIDs of the `agm` process are matched against the
+6. `$PI_SESSION_ID` (set by pi for every tool process; each subagent has its own value,
+   although it shares its parent's process).
+7. Process ancestry: up to 8 ancestor PIDs of the `agm` process are matched against the
    harness PIDs that adapters and hooks registered. The nearest match wins; if one
    process hosts several sessions (for example crush switching sessions), the most
    recently seen one is used. Pass `-as` when that is ambiguous.
