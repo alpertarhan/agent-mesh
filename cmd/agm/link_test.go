@@ -1238,3 +1238,19 @@ func TestLinkGateOnlyPollKeepsSocket(t *testing.T) {
 		t.Fatalf("the poll removed the live gate socket: %v", err)
 	}
 }
+
+// With -bridge and no agm on DEST, the pre-step's last command exits 127. The
+// dir still answered, so the gate must come up alone instead of failing hard.
+func TestLinkHomeMissingRemoteAgm(t *testing.T) {
+	dir := t.TempDir()
+	home := filepath.Join(dir, "h")
+	if err := os.MkdirAll(home, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	remotePreStepSSH(t, dir, home)
+	script, _ := linkPreStep(linkRemoteSock, linkOpts{bridge: true, remoteAgm: filepath.Join(dir, "no-agm")})
+	got, sock, _, extErr, err := linkHome(context.Background(), "dest", script, true)
+	if err != nil || got == "" || sock != "" || extErr == nil {
+		t.Fatalf("home=%q sock=%q extErr=%v err=%v; want the dir and an extended error", got, sock, extErr, err)
+	}
+}

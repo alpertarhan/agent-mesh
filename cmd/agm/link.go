@@ -130,7 +130,8 @@ func linkPreStep(remoteSocket string, opts linkOpts) (script, base string) {
 		shellQuote(dir), shellQuote(remoteSocket), shellQuote(dir))
 	if opts.bridge {
 		agm := shellQuote(opts.remoteAgm)
-		script += fmt.Sprintf(" && %s list >/dev/null 2>&1; %s version 2>&1; %s status -json 2>&1", agm, agm, agm)
+		// the closing true keeps a missing agm (exit 127) from failing the dir the gate needs
+		script += fmt.Sprintf(" && %s list >/dev/null 2>&1; %s version 2>&1; %s status -json 2>&1; true", agm, agm, agm)
 	}
 	return script, base
 }
