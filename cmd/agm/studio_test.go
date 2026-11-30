@@ -3,6 +3,7 @@ package main
 import (
 	"context"
 	"net"
+	"strings"
 	"testing"
 	"time"
 
@@ -38,5 +39,15 @@ func TestStudioRunShutsDownServeOnContextCancel(t *testing.T) {
 		}
 	case <-time.After(2 * time.Second):
 		t.Fatal("studioRun did not shut down Serve")
+	}
+}
+
+func TestLaunchPageGoesOnToTheLink(t *testing.T) {
+	u := "http://127.0.0.1:4321/#token=abc_-123"
+	page := launchPage(u)
+	for _, want := range []string{`location.replace("http://127.0.0.1:4321/#token=abc_-123")`, `<a href="http://127.0.0.1:4321/#token=abc_-123">`} {
+		if !strings.Contains(page, want) {
+			t.Fatalf("launch page lacks %s: %s", want, page)
+		}
 	}
 }

@@ -69,18 +69,21 @@ events as the broker accepts messages, with no polling; that connection keeps an
 automatic daemon awake while the viewer runs. When disconnected, the last
 snapshot is stale, not evidence that a session ended.
 
-The map distinguishes recorded spawn ancestry from directed message routes.
+A line on a plank marks who reports to whom; dotted, who spawned whom.
 The board and feed show a 200-code-point preview of each retained message, not
 transcripts; missing messages and private subagents are not reconstructed. The
 full text is fetched only for the selected message and never includes attachment
 paths. A message reaches the feed once its plane has reached the receiver. Select an
 agent to see its traffic, or a message to follow retained replies. Freeze view
 holds the display without stopping delivery. Older daemons show sessions only, with a hint that
-traffic needs a restart. Local socket users can see traffic metadata; do not forward
-the HTTP port or share the private launch link.
+Local socket users can see traffic metadata; do not forward
+the HTTP port or share the private launch link. The browser is opened through a private file in the mesh's
+directory, so the link is never in a process's arguments.
 
-Agents stand as figures on shelves, a team together, arranged by **Team**, **State** or
-**Harness**; the three sit top right. A message is a paper plane, thrown by its sender and
+Agents stand as figures on shelves, a team together, arranged by **Team**, **Tree**, **State** or
+**Harness**; the four sit at the right end of the pass. Tree keeps a whole family on one plank
+(`agm list -tree`). A line on the plank joins a lead to each agent that reports to it (`agm report-to`;
+dotted, to the one it spawned, `agm spawn`); it is drawn only where both stand on the same shelf. A message is a paper plane, thrown by its sender and
 caught by its receiver, and hangs as a note under the receiver with its word on the tape.
 Notes to one figure lie in a pile, the newest on top. An ask is lobbed high and waits with an
 amber ring until its reply comes back along the way it went. Work its taker links to the ask with
@@ -528,7 +531,7 @@ agm wait -json -timeout 10m -until offline worker-7
 `-until` takes `idle`, `busy`, `waiting`, `unknown`, `offline` or `done`, and one target, resolved like a
 `send` recipient. It looks once a second, as `watch` does, and registers nothing. It prints `<name> <state>`,
 or `<name> done · <summary>` (`-json`: the session). Ctrl+C stops it; a timeout fails with `timeout`, so run
-it again to keep waiting. A target that leaves the mesh fails with `unknown_target`.
+A target that has not said hello yet is waited for like any other (`agm spawn` returns before the new session is up); one that leaves the mesh fails with `unknown_target`.
 
 The state is what the target's harness reported, and `done` is the target's own claim. Neither proves the work
 is right or finished: read the reply. `offline` means the daemon cannot reach the session now; its mail stays queued.

@@ -8,7 +8,10 @@ import (
 	"os"
 	"os/exec"
 	"os/signal"
+	"path/filepath"
 	"runtime"
+	"strconv"
+
 	"syscall"
 
 	"github.com/alpertarhan/agent-mesh/internal/studio"
@@ -41,7 +44,9 @@ func studioCommand(args []string) error {
 		}
 	} else {
 		fmt.Fprintln(os.Stderr, "Studio:", u)
-		openBrowser(u)
+		if close, err := openBrowser(u); err == nil {
+			defer close()
+		}
 	}
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
@@ -57,13 +62,34 @@ func studioRun(ctx context.Context, srv *studio.Server, listener net.Listener) e
 	return srv.Serve(listener)
 }
 
-func openBrowser(u string) {
+// openBrowser opens Studio without the launch link in any process's arguments, where another account on
+// the machine could read it: a private file in the mesh's directory holds the link, the opener is given
+// only that file, and the file goes with Studio.
+func openBrowser(u string) (remove func(), err error) {
+	dir := filepath.Dir(socketPath())
+	path := filepath.Join(dir, "studio-open.html")
+	if err := os.MkdirAll(dir, 0o700); err != nil {
+		return nil, err
+	}
+	if err := os.WriteFile(path, []byte(launchPage(u)), 0o600); err != nil {
+		return nil, err
+	}
 	name := "xdg-open"
 	if runtime.GOOS == "darwin" {
 		name = "open"
 	}
-	cmd := exec.Command(name, u)
-	if err := cmd.Start(); err == nil {
-		go cmd.Wait()
+	cmd := exec.Command(name, path)
+	if err := cmd.Start(); err != nil {
+		_ = os.Remove(path)
+		return nil, err
 	}
+	go func() { _ = cmd.Wait() }()
+	return func() { _ = os.Remove(path) }, nil
+}
+
+// launchPage is the file the browser is given: it goes on to the launch link at once.
+func launchPage(u string) string {
+	return "<!doctype html><meta charset=\"utf-8\"><title>agent-mesh Studio</title>" +
+		"<script>location.replace(" + strconv.Quote(u) + ")</script>" +
+		"<p>Opening <a href=\"" + u + "\">agent-mesh Studio</a>.</p>"
 }
