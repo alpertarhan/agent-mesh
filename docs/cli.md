@@ -610,7 +610,8 @@ is specified in [protocol.md](protocol.md).
 | Path | Content |
 |---|---|
 | `$AGM_SOCKET` (default `~/.agent-mesh/mesh.sock`) | Unix socket, mode `0600`; its directory is created `0700` when missing and must be private already when it exists |
-| `<socket dir>/spool.json` | Persisted state: sessions, queued mail, pending asks, recent message ids, message history |
+| `<socket dir>/spool.json` | Snapshot of the persisted state: sessions, queued mail, pending asks, recent message ids, message history, and the `journal_seq` it includes |
+| `<socket dir>/spool.log` | Append-only journal in front of the snapshot: one record per change since the snapshot; replayed at startup, then compacted away |
 | `<socket dir>/daemon.log` | Output of auto-started daemons (appended) |
 | `<socket>.lock` | `flock` held by the running daemon, so only one daemon runs per socket |
 | `<socket dir>/spool.json.lock` | `flock` held by the running daemon, so only one daemon uses a directory's state |
@@ -644,9 +645,15 @@ is specified in [protocol.md](protocol.md).
   take it: after upgrading, let the old daemon exit (it does within 30 s of its binary
   changing) or run `agm restart` before starting a daemon on another socket in the
   same directory.
-- **Persistence.** Mailbox changes are saved synchronously on send, ack and take. Repeated
+- **Persistence.** Mailbox changes are saved synchronously on send, ack and take: each change is
+  appended as a small record to `spool.log` instead of rewriting `spool.json`. Repeated
   identity binds can defer a freshness-only checkpoint for up to 30 seconds. Queued messages and unexpired
-  asks survive `agm restart`, crashes and upgrades.
+  asks survive `agm restart`, crashes and upgrades. The journal is compacted into `spool.json`
+  (which then carries the `journal_seq` it includes, and the journal is truncated) once it passes
+  the larger of 1 MiB and twice the snapshot size, or 10000 records, and once at startup after a
+  replay that had records. An older daemon started on the same directory reads only `spool.json`,
+  so it loses everything still only in `spool.log`: downgrade only right after a restart, when the
+  startup compaction has just folded the journal into the snapshot.
 - **Upgrades.** Every 30 s the daemon checks whether its binary was replaced or
   removed, and exits if so. The next client starts the new binary. `agm install`
   also restarts a running daemon.

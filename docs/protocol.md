@@ -33,8 +33,14 @@ The protocol version is 2 (see [Versioning](#versioning)).
   for a few seconds. The daemon has no opinion about it.
 - `SIGINT`/`SIGTERM` stop the daemon and remove the socket file; any connection can
   request the same with `shutdown`. Queued mail and other state survive in
-  `<socket dir>/spool.json`. State files, restarts and the daemon's 30 s tick are
-  described in [cli.md](cli.md#socket-state-and-daemon-lifecycle).
+  `<socket dir>/spool.json` plus the append-only journal `<socket dir>/spool.log` in
+  front of it: each accepted change is appended as one small record, and at startup
+  the daemon replays the records newer than the snapshot's `journal_seq` (a torn
+  last line is ignored), then compacts them into the snapshot. The journal is also
+  compacted once it passes the larger of 1 MiB and twice the snapshot size, or
+  10000 records. An older daemon on the same directory reads only the snapshot and
+  loses what is still only in the journal. State files, restarts and the daemon's
+  30 s tick are described in [cli.md](cli.md#socket-state-and-daemon-lifecycle).
 
 For experiments, run an isolated daemon with `AGM_SOCKET` in a temp directory
 ([cli.md](cli.md#isolated-daemons-with-agm_socket)); never test against `~/.agent-mesh`.
