@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 )
@@ -210,5 +211,31 @@ func TestRequeueAcceptsOnlyRetainedMailForCaller(t *testing.T) {
 	}
 	if in, _ := b.Inbox("bob"); len(in) != 2 {
 		t.Fatalf("mailbox after capped requeue = %d, want 2", len(in))
+	}
+}
+
+// Finding 4: a hello cwd is capped at 4096 bytes and the summed task scope
+// paths at 4096 bytes, so one session's metadata cannot push a list response
+// past the frame limit.
+func TestHelloCapsCwdAndTaskScopeTotal(t *testing.T) {
+	b := newBroker(t, nil)
+	long := "/" + strings.Repeat("a", 4999)
+	if err := b.Hello(SessionInfo{ID: "agent", Cwd: long}, nil, false, false); err != nil {
+		t.Fatal(err)
+	}
+	got, err := b.Resolve("agent")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(got.Cwd) > 4096 {
+		t.Fatalf("cwd kept %d bytes, want at most 4096", len(got.Cwd))
+	}
+	p := "/" + strings.Repeat("b", 2999) // 3000 bytes each: legal alone, 6000 summed
+	if err := b.SetTask("agent", &TaskInfo{Summary: "work", Scope: []string{p, p}}); code(err) != CodeBadRequest {
+		t.Fatalf("scope summing 6000 bytes: err = %v, want bad_request", err)
+	}
+	q := "/" + strings.Repeat("c", 1999) // 2000 bytes each: 4000 summed, accepted
+	if err := b.SetTask("agent", &TaskInfo{Summary: "work", Scope: []string{q, q}}); err != nil {
+		t.Fatalf("scope summing 4000 bytes: %v", err)
 	}
 }

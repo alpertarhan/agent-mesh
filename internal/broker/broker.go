@@ -179,7 +179,7 @@ func (b *Broker) Hello(info SessionInfo, sink Sink, subscribe, exclusive bool) e
 	// Identity fields are peer-supplied and printed everywhere: one clean line each.
 	// A harness is matched in lower case everywhere (mail mode, waking, Studio), so that is how it is kept.
 	info.Name, info.Harness = CleanLine(info.Name, 64), strings.ToLower(CleanLine(info.Harness, 32))
-	info.Cwd, info.Pane = CleanLine(info.Cwd, 0), CleanLine(info.Pane, 64)
+	info.Cwd, info.Pane = CutUTF8(CleanLine(info.Cwd, 0), 4096), CleanLine(info.Pane, 64)
 	b.mu.Lock()
 	defer b.mu.Unlock()
 	s := b.ensure(info.ID)

@@ -553,6 +553,8 @@ Defaults compiled into the daemon (`broker.DefaultLimits`). None of them can be 
 | History | last 500 messages and at most 4 MiB in total, full bodies | oldest dropped; `show` then fails with `unknown_message` |
 | Spawned agents | 8 live or pending at once | `spawn_limit` |
 | Spawn depth | 2 (user-started agents are depth 0) | `spawn_limit` |
+| Session cwd | at most 4096 bytes | longer values are cut at hello |
+| Task scope paths | up to 8 paths, 4096 bytes each and summed | `bad_request` |
 
 Hook/Codex deliveries use at most **8000 UTF-8 bytes per message** and **24000 bytes
 per batch**, including headers, attachment previews, reference notes and retrieval/

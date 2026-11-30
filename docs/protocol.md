@@ -452,7 +452,7 @@ separate. No response body. Errors: `bad_request`, `not_registered`.
 
 Requires a bound session and `coordination >= 1`. Sets the caller's explicitly
 published task: `summary` (up to 500 visible characters), up to eight absolute,
-single-line `scope` paths (4096 bytes each), and optional `waiting_for` (256 visible
+single-line `scope` paths (4096 bytes each, 4096 bytes summed), and optional `waiting_for` (256 visible
 characters). Scope paths are metadata: no files are read and no locks are taken.
 An empty task object clears it. The broker sets `updated_at` and persists the task;
 a failed write rolls it back. `hello` cannot overwrite another connection's task
@@ -498,7 +498,7 @@ identities and are never rewritten.
 | `id` | input (required) | session id; free-form, treated as an identity claim |
 | `name` | input/output | display name, one clean line, at most 64 runes; empty input keeps the stored or generated one |
 | `harness` | input/output | harness tag, one clean line, at most 32 runes, kept in lower case (e.g. `pi`, `omp`, `opencode`, `claude`, `codex`, `crush`, `agy`, `grok`) |
-| `cwd` | input/output | working directory, one clean line, uncapped; shown by `agm list` |
+| `cwd` | input/output | working directory, one clean line, at most 4096 bytes; shown by `agm list` |
 | `pid` | input/output | owning harness process; non-zero input overwrites, `0` keeps |
 | `pane` | input/output | herdr pane, one clean line, at most 64 runes |
 | `parent`, `depth` | output only | set by the daemon from `spawn` reservations |

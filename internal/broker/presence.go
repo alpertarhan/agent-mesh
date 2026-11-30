@@ -316,10 +316,15 @@ func (b *Broker) SetTask(id string, value *TaskInfo) error {
 	if len(task.Scope) > 8 {
 		return errf(CodeBadRequest, "at most 8 task scope paths")
 	}
+	scopeBytes := 0
 	for _, p := range task.Scope {
 		if !strings.HasPrefix(p, "/") || len(p) > 4096 || CleanLine(p, 0) != p {
 			return errf(CodeBadRequest, "task scope needs absolute, single-line paths of at most 4096 bytes")
 		}
+		scopeBytes += len(p)
+	}
+	if scopeBytes > 4096 {
+		return errf(CodeBadRequest, "task scope paths must sum to at most 4096 bytes")
 	}
 	if task.Summary == "" {
 		if len(task.Scope) > 0 || task.WaitingFor != "" || task.State != "" || task.RequestID != "" {
