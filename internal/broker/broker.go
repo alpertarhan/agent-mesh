@@ -617,8 +617,11 @@ func (b *Broker) Spawn(parent, name string) (string, int, error) {
 }
 
 // Requeue puts msgs back at the front of session id's mailbox after a failed delivery.
-// The prepend is saved before success is reported: on a failed save the mailbox is
-// exactly as it was, so taken mail is never only in memory when a restart hits.
+// Only retained mail that was routed to this session goes back, once, under the
+// mailbox cap: the client-supplied copies are never trusted, so a requeue cannot
+// forge, duplicate or overfill mail. The prepend is saved before success is
+// reported: on a failed save the mailbox is exactly as it was, so taken mail is
+// never only in memory when a restart hits.
 func (b *Broker) Requeue(id string, msgs []*Message) error {
 	b.mu.Lock()
 	defer b.mu.Unlock()
@@ -626,8 +629,40 @@ func (b *Broker) Requeue(id string, msgs []*Message) error {
 	if !ok || len(msgs) == 0 {
 		return nil
 	}
+	retained := make(map[string]*Message, len(b.history))
+	for _, m := range b.history {
+		if m.To == id {
+			retained[m.ID] = m
+		}
+	}
+	queued := make(map[string]bool, len(s.mailbox))
+	for _, m := range s.mailbox {
+		queued[m.ID] = true
+	}
+	var accepted []*Message
+	dropped := 0
+	for _, m := range msgs {
+		if m == nil {
+			dropped++
+			continue
+		}
+		r, ok := retained[m.ID]
+		if !ok || queued[m.ID] || len(s.mailbox)+len(accepted) >= b.lim.MailboxCap {
+			dropped++
+			continue
+		}
+		queued[m.ID] = true
+		accepted = append(accepted, r)
+	}
+	if dropped > 0 {
+		// The wire result has no place for this; one line names the loss.
+		log.Printf("requeue %s: dropped %d message(s) not retained for this session, already queued, or past the mailbox cap", id, dropped)
+	}
+	if len(accepted) == 0 {
+		return nil
+	}
 	prev := s.mailbox
-	s.mailbox = append(append([]*Message(nil), msgs...), s.mailbox...)
+	s.mailbox = append(append([]*Message(nil), accepted...), s.mailbox...)
 	if err := b.store(); err != nil {
 		s.mailbox = prev
 		return err

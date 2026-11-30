@@ -154,3 +154,61 @@ func TestWatchersEvictedWithRoutingRing(t *testing.T) {
 		t.Fatal("evicted question id still has watchers")
 	}
 }
+
+// Finding 2: requeue only puts back retained mail that was routed to the
+// caller. Forged ids, tampered copies of a real id, duplicates and mail past
+// the mailbox cap are dropped, never queued.
+func TestRequeueAcceptsOnlyRetainedMailForCaller(t *testing.T) {
+	b := newBroker(t, func(l *Limits) { l.MailboxCap = 2 })
+	hello(t, b, "alice", "alice")
+	hello(t, b, "bob", "bob")
+	m, err := b.Send("alice", SendReq{To: "bob", Text: "original"}, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	taken, err := b.Take("bob", m.ID)
+	if err != nil || len(taken) != 1 {
+		t.Fatalf("take: %v %d", err, len(taken))
+	}
+	// The same taken message twice in one call queues once.
+	if err := b.Requeue("bob", []*Message{taken[0], taken[0]}); err != nil {
+		t.Fatal(err)
+	}
+	if in, _ := b.Inbox("bob"); len(in) != 1 {
+		t.Fatalf("duplicate requeue queued %d, want 1", len(in))
+	}
+	// Already queued: not queued again. Never sent: not queued at all.
+	if err := b.Requeue("bob", taken); err != nil {
+		t.Fatal(err)
+	}
+	if err := b.Requeue("bob", []*Message{nil, {ID: "forged0000000001", From: "alice", To: "bob", Text: "never sent"}}); err != nil {
+		t.Fatal(err)
+	}
+	if in, _ := b.Inbox("bob"); len(in) != 1 {
+		t.Fatalf("forged or duplicate requeue queued %d, want 1", len(in))
+	}
+	// A tampered copy of a real id comes back with the retained body.
+	if _, err := b.Take("bob", m.ID); err != nil {
+		t.Fatal(err)
+	}
+	if err := b.Requeue("bob", []*Message{{ID: m.ID, From: "alice", To: "bob", Text: "tampered"}}); err != nil {
+		t.Fatal(err)
+	}
+	in, _ := b.Inbox("bob")
+	if len(in) != 1 || in[0].Text != "original" {
+		t.Fatalf("requeued body = %v, want the retained original", in)
+	}
+	// Mailbox cap still applies to requeued mail.
+	if _, err := b.Send("alice", SendReq{To: "bob", Text: "filler"}, nil); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := b.Take("bob", m.ID); err != nil {
+		t.Fatal(err)
+	}
+	if err := b.Requeue("bob", taken); err != nil {
+		t.Fatal(err)
+	}
+	if in, _ := b.Inbox("bob"); len(in) != 2 {
+		t.Fatalf("mailbox after capped requeue = %d, want 2", len(in))
+	}
+}
