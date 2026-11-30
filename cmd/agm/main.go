@@ -123,20 +123,11 @@ func main() {
 func run(as, cmd string, args []string) error {
 	jsonOut = nil // set by the command's -json flag
 	rpcDeadline = time.Time{}
-	fs := flag.NewFlagSet(cmd, flag.ContinueOnError)
 	switch cmd {
 	case "help":
-		if len(args) != 0 {
-			return usageErr("agm help takes no arguments; run agm help for commands and workflows")
-		}
-		return writeOut(func(w io.Writer) error { _, err := io.WriteString(w, usage); return err })
+		return cmdHelp(args)
 	case "daemon":
-		auto := len(args) == 1 && args[0] == "-auto"
-		if len(args) > 0 && !auto {
-			return usageErr("daemon [-auto]")
-		}
-		return daemonMode(auto)
-
+		return cmdDaemon(args)
 	case "install", "refresh", "uninstall", "status":
 		return manage(cmd, args)
 
@@ -163,25 +154,9 @@ func run(as, cmd string, args []string) error {
 		return watchCommand(args)
 
 	case "hook":
-		if len(args) < 1 {
-			return usageErr("hook <harness> [--wait]")
-		}
-		return hook(args[0], args[1:], os.Stdin, os.Stdout, os.Stderr)
-
+		return cmdHook(args)
 	case "link":
-		name := fs.String("name", "", "session prefix for the linked host (default DEST when it fits)")
-		remoteSocket := fs.String("remote-socket", linkRemoteSock, "remote socket path (relative to the remote home)")
-		bridge := fs.Bool("bridge", false, "also mirror sessions between the two daemons")
-		localName := fs.String("local-name", "", "prefix for this host's sessions on DEST (default: the short hostname)")
-		remoteAgm := fs.String("remote-agm", "agm", "the agm binary on DEST (with -bridge)")
-		if err := parse(fs, args); err != nil {
-			return err
-		}
-		if fs.NArg() != 1 {
-			return usageErr("link [-name NAME] [-remote-socket PATH] [-bridge [-local-name LOCAL] [-remote-agm PATH]] DEST")
-		}
-		return link(fs.Arg(0), *name, *remoteSocket, linkOpts{bridge: *bridge, localName: *localName, remoteAgm: *remoteAgm})
-
+		return cmdLink(args)
 	case "list":
 		return cmdList(cmd, args)
 	case "whoami":
@@ -207,6 +182,44 @@ func run(as, cmd string, args []string) error {
 	}
 	flag.Usage()
 	return usageErr("unknown command %q", cmd)
+}
+
+func cmdHelp(args []string) error {
+	if len(args) != 0 {
+		return usageErr("agm help takes no arguments; run agm help for commands and workflows")
+	}
+	return writeOut(func(w io.Writer) error { _, err := io.WriteString(w, usage); return err })
+}
+
+func cmdDaemon(args []string) error {
+	auto := len(args) == 1 && args[0] == "-auto"
+	if len(args) > 0 && !auto {
+		return usageErr("daemon [-auto]")
+	}
+	return daemonMode(auto)
+}
+
+func cmdHook(args []string) error {
+	if len(args) < 1 {
+		return usageErr("hook <harness> [--wait]")
+	}
+	return hook(args[0], args[1:], os.Stdin, os.Stdout, os.Stderr)
+}
+
+func cmdLink(args []string) error {
+	fs := flag.NewFlagSet("link", flag.ContinueOnError)
+	name := fs.String("name", "", "session prefix for the linked host (default DEST when it fits)")
+	remoteSocket := fs.String("remote-socket", linkRemoteSock, "remote socket path (relative to the remote home)")
+	bridge := fs.Bool("bridge", false, "also mirror sessions between the two daemons")
+	localName := fs.String("local-name", "", "prefix for this host's sessions on DEST (default: the short hostname)")
+	remoteAgm := fs.String("remote-agm", "agm", "the agm binary on DEST (with -bridge)")
+	if err := parse(fs, args); err != nil {
+		return err
+	}
+	if fs.NArg() != 1 {
+		return usageErr("link [-name NAME] [-remote-socket PATH] [-bridge [-local-name LOCAL] [-remote-agm PATH]] DEST")
+	}
+	return link(fs.Arg(0), *name, *remoteSocket, linkOpts{bridge: *bridge, localName: *localName, remoteAgm: *remoteAgm})
 }
 
 func cmdList(cmd string, args []string) error {
