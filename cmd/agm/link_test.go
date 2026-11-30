@@ -757,7 +757,7 @@ func TestLinkGateFrameBoundary(t *testing.T) {
 		}
 		if d := target - w0.Len(); d != 0 { // one empirical correction pass
 			text = strings.Repeat("\u2028", k) + strings.Repeat("a", m+d)
-			req.SendReq.Text = text
+			req.Text = text
 			w0.Reset()
 			if err := enc.Encode(&req); err != nil {
 				t.Fatal(err)
@@ -984,10 +984,7 @@ func TestLinkStartsSSHAndStopsOnSignal(t *testing.T) {
 			go func() { done <- cmd.Wait() }()
 			// wait for the FORWARD invocation (the second ssh call): the log
 			// grows the pre-step line first, then -R (and -L with -bridge)
-			want := "-R"
-			if bridge {
-				want += " -L"
-			}
+
 			forwarded := false
 			for i := 0; i < 160 && !forwarded; i++ {
 				time.Sleep(25 * time.Millisecond)

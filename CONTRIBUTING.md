@@ -18,7 +18,8 @@ make build    # ./agm
 make test     # go test -race ./...
 make fmt      # gofmt -w .
 make vet      # go vet ./...
-make check    # gofmt check, go vet, go test -race: what CI runs
+make lint     # golangci-lint with .golangci.yml (errcheck, govet, gosec, staticcheck, unused); a separate binary
+make check    # gofmt check, go vet, go test -race; CI then runs the Studio steps below, make build and the browser check
 make clean    # remove ./agm
 ```
 

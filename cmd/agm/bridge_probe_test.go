@@ -1273,7 +1273,7 @@ func TestBridgeProbeP25bProduction(t *testing.T) {
 
 // P28-P36 and P31b from the FREEZE-3c.1e review (silent-raven), kept as
 // regression tests, with the symForward/halfForward helpers (both
-// directions throttled; a half-open ssh -L), stackCount and ackAllBut.
+// directions throttled; a half-open ssh -L) and ackAllBut.
 // P29 is adapted to the refcounted transient registry (acquire/release
 // instead of two dialTransient calls), as noted in the freeze.
 
@@ -1612,19 +1612,6 @@ func TestBridgeProbeP33AckBehindPush(t *testing.T) {
 	if n != 2 {
 		t.Errorf("the live proxy wedged: alice got %d of 2", n)
 	}
-}
-
-// stackCount counts goroutines whose stack contains fn.
-func stackCount(fn string) int {
-	buf := make([]byte, 8<<20)
-	n := runtime.Stack(buf, true)
-	c := 0
-	for _, g := range strings.Split(string(buf[:n]), "\n\n") {
-		if strings.Contains(g, fn) {
-			c++
-		}
-	}
-	return c
 }
 
 // halfTunnel models a half-open ssh -L: halfOpen drops every live connection,

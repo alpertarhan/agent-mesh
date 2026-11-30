@@ -107,7 +107,7 @@ func RefNote() string { return refNoteTmpl }
 
 // textToken is the placeholder the raw adapters carry so they stay valid JS/TS; install
 // replaces it with textJSON().
-const textToken = "/*__MESH_TEXT__*/ null"
+const textToken = "/*__MESH_TEXT__*/ null" // #nosec G101 -- a template token, not a credential
 
 // textJSON renders the template set as a JSON object literal for the adapters'
 // `const TEXT = /*__MESH_TEXT__*/ null;` (keys: instruction, frame, reply,

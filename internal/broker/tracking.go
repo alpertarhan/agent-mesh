@@ -5,7 +5,8 @@ import (
 	"time"
 )
 
-// Evidence is separate from immutable wire messages and follows history retention.
+// DeliveryEvidence is what the broker confirmed about one message's delivery and seen mark. It is
+// separate from the immutable wire message and follows history retention.
 type DeliveryEvidence struct {
 	Delivery string     `json:"delivery,omitempty"`
 	SeenAt   *time.Time `json:"seen_at,omitempty"`

@@ -267,7 +267,7 @@ func link(dest, nameFlag, remoteSocket string, opts linkOpts) error {
 		}
 		return err
 	}
-	defer os.Remove(sock)
+	defer func() { _ = os.Remove(sock) }()
 	fmt.Printf("link %s: serving %s; remote sessions need ids and names starting with %q\n", dest, remoteSocket, name+"/")
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
@@ -572,7 +572,7 @@ func linkSession(ctx context.Context, dest, script, base, localSock, localRemote
 			select {
 			case <-ctx.Done():
 				gcancel()
-				<-sshDone
+				_ = <-sshDone
 				return 0
 			case rerr := <-sshDone:
 				// the -R session died: the gate is down, so let the outer loop
@@ -589,7 +589,7 @@ func linkSession(ctx context.Context, dest, script, base, localSock, localRemote
 					_ = sock2
 					logLinkErr(dest, nil)
 					gcancel()
-					<-sshDone
+					_ = <-sshDone
 					return time.Since(start)
 				} else if ctx.Err() == nil {
 					if ext2 != nil {

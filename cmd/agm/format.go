@@ -194,7 +194,7 @@ func printList(w, errOut io.Writer, list []broker.SessionInfo, metrics bool) {
 		}
 		fmt.Fprintln(tw)
 	}
-	tw.Flush()
+	_ = tw.Flush() // the columns are printed; a closed pipe is the reader's choice
 }
 
 // printInbox prints queued messages in full (inbox is where they are read).

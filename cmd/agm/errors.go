@@ -105,7 +105,7 @@ func reportError(err error, w io.Writer) int {
 		code = ce.Code
 	}
 	if jsonOut != nil && *jsonOut {
-		json.NewEncoder(w).Encode(map[string]any{"error": map[string]string{"code": code, "message": msg}})
+		_ = json.NewEncoder(w).Encode(map[string]any{"error": map[string]string{"code": code, "message": msg}})
 	} else {
 		fmt.Fprintln(w, "agm:", err)
 	}

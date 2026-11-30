@@ -20,7 +20,7 @@ import (
 //go:embed context.js
 var contextHelper string
 
-const contextToken = "/*__MESH_CONTEXT__*/"
+const contextToken = "/*__MESH_CONTEXT__*/" // #nosec G101 -- a template token, not a credential
 
 //go:embed pi.ts
 var piAdapter string
@@ -161,7 +161,7 @@ func (t *Target) Installed(home string) bool {
 	return err == nil
 }
 
-// Status: "not installed", "current", "outdated" (differs from what this binary at bin
+// Status is "not installed", "current", "outdated" (differs from what this binary at bin
 // would install, e.g. adapter changed or binary moved), or "foreign" (a file at our
 // path that mesh did not write; never touched).
 func (t *Target) Status(home, bin string) string {
@@ -253,7 +253,7 @@ func (t *Target) Install(home, bin string) error {
 			return fmt.Errorf("%s exists and is not managed by agent-mesh", t.Path)
 		}
 		dst := filepath.Join(home, t.Path)
-		if err := os.MkdirAll(filepath.Dir(dst), 0o755); err != nil {
+		if err := os.MkdirAll(filepath.Dir(dst), 0o755); err != nil { // #nosec G301 -- the harness's own config directory, like its neighbours; the files inside are 0600
 			return err
 		}
 		if err := writeAtomic(dst, []byte(t.render(bin)), 0o644); err != nil {
@@ -286,7 +286,7 @@ func (t *Target) Uninstall(home string) error {
 				return err
 			}
 			if filepath.Base(filepath.Dir(p)) == "agent-mesh" {
-				os.Remove(filepath.Dir(p)) // our own dir; only succeeds if empty
+				_ = os.Remove(filepath.Dir(p)) // our own dir; only succeeds if empty
 			}
 		}
 	}
@@ -303,7 +303,7 @@ func writeAtomic(dst string, data []byte, mode os.FileMode) error {
 	if err != nil {
 		return err
 	}
-	defer os.Remove(f.Name())
+	defer func() { _ = os.Remove(f.Name()) }()
 	if err := f.Chmod(mode); err != nil {
 		return errors.Join(err, f.Close())
 	}
@@ -328,7 +328,7 @@ func writeConfig(p string, prev, data []byte) error {
 	} else if err != nil && !errors.Is(err, os.ErrNotExist) {
 		return err
 	}
-	if err := os.MkdirAll(filepath.Dir(p), 0o755); err != nil {
+	if err := os.MkdirAll(filepath.Dir(p), 0o755); err != nil { // #nosec G301 -- the directory of the skill, read by harnesses under this home
 		return err
 	}
 	mode := os.FileMode(0o600)
@@ -468,7 +468,7 @@ func (d *jsonDoc) bytes() []byte {
 	}
 	b.WriteByte('}')
 	var out bytes.Buffer
-	json.Indent(&out, b.Bytes(), "", "  ")
+	_ = json.Indent(&out, b.Bytes(), "", "  ") // an object built here, so it is JSON
 	out.WriteByte('\n')
 	return out.Bytes()
 }
