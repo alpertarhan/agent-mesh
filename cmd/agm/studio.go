@@ -67,12 +67,21 @@ func studioRun(ctx context.Context, srv *studio.Server, listener net.Listener) e
 // only that file, and the file goes with Studio.
 func openBrowser(u string) (remove func(), err error) {
 	dir := filepath.Dir(socketPath())
-	path := filepath.Join(dir, "studio-open.html")
 	if err := os.MkdirAll(dir, 0o700); err != nil {
 		return nil, err
 	}
-	if err := os.WriteFile(path, []byte(launchPage(u)), 0o600); err != nil {
+	f, err := os.CreateTemp(dir, "studio-open-*.html")
+	if err != nil {
 		return nil, err
+	}
+	path := f.Name()
+	_, werr := f.WriteString(launchPage(u))
+	if cerr := f.Close(); werr == nil {
+		werr = cerr
+	}
+	if werr != nil {
+		_ = os.Remove(path)
+		return nil, werr
 	}
 	name := "xdg-open"
 	if runtime.GOOS == "darwin" {
