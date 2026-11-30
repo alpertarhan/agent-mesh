@@ -606,3 +606,15 @@ func TestEmptyInboxAndHistoryPrintAnEmptyJSONList(t *testing.T) {
 		}
 	}
 }
+
+func TestDaemonStartErrorNamesTheLog(t *testing.T) {
+	sock := filepath.Join(t.TempDir(), "m.sock")
+	t.Setenv("AGM_SOCKET", sock)
+	oldExe := executable
+	executable = func() (string, error) { return "/bin/true", nil } // a "daemon" that exits at once
+	t.Cleanup(func() { executable = oldExe })
+	_, err := dialDaemon()
+	if err == nil || !strings.HasSuffix(err.Error(), filepath.Join(filepath.Dir(sock), "daemon.log")) {
+		t.Fatalf("want the error to end with the daemon.log path, got %v", err)
+	}
+}

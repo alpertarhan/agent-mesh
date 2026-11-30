@@ -77,13 +77,15 @@ func dialDaemon() (net.Conn, error) {
 		nc, err = net.Dial("unix", sock)
 	}
 	if err != nil {
-		return nil, fmt.Errorf("daemon did not come up on %s: %w", sock, err)
+		return nil, fmt.Errorf("daemon did not come up on %s: %w; see %s", sock, err, filepath.Join(filepath.Dir(sock), "daemon.log"))
 	}
 	return nc, nil
 }
 
+var executable = os.Executable // a test seam: the daemon is this binary
+
 func startDaemon(sock string) error {
-	exe, err := os.Executable()
+	exe, err := executable()
 	if err != nil {
 		return err
 	}
