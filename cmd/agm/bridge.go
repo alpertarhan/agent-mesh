@@ -1478,7 +1478,9 @@ func (b *Bridge) applyMirrors(i int, own []broker.SessionInfo, farOK bool, farLi
 			key := transientKey(i, id)
 			skip := ""
 			b.mu.Lock()
-			reaping := b.reaping[key]
+			tr := b.transients[key]
+			// a transient's last release finishes the row like a reap: bounce, ack, bye
+			reaping := b.reaping[key] || (tr != nil && tr.closing != nil)
 			if reaping {
 				b.holdFloor[key] = b.listStarted[i] + 1 // this list could not create it
 			}

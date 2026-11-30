@@ -1141,3 +1141,35 @@ func TestBridgeReapBouncesPastTheBurst(t *testing.T) {
 		t.Fatalf("%d bounces, want 12", n)
 	}
 }
+
+// A transient's last release finishes the departed sender's row: it bounces
+// and acks the row's mail, then byes it. A proxy created for the returning
+// session in that window would relay the same mail the release bounces, so
+// the session gets a message its sender was told did not land. Creation
+// waits until the release is done, as it does for a reap.
+func TestBridgeCreationWaitsOutAClosingTransient(t *testing.T) {
+	r := newBridgeRigManual(t, broker.DefaultLimits())
+	closing := &btransient{b: r.b, home: 0, id: "x", ready: make(chan struct{}), closing: make(chan struct{})}
+	r.b.mu.Lock()
+	r.b.transients[transientKey(0, "x")] = closing
+	r.b.mu.Unlock()
+	dialSession(t, r.socks[0], "x", "x", "pi", true)
+	dialSession(t, r.socks[1], "y", "y", "pi", true)
+	hasProxy := func() bool {
+		r.b.mu.Lock()
+		defer r.b.mu.Unlock()
+		return r.b.proxies[0]["x"] != nil
+	}
+	r.b.tickOnce()
+	if hasProxy() {
+		t.Fatal("a proxy for x was created while x's transient was finishing its row")
+	}
+	r.b.mu.Lock()
+	delete(r.b.transients, transientKey(0, "x"))
+	r.b.mu.Unlock()
+	close(closing.closing)
+	r.b.tickOnce()
+	if !hasProxy() {
+		t.Fatal("no proxy for x once the release was done")
+	}
+}
