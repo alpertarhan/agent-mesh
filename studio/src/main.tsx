@@ -7,7 +7,7 @@ import { IconClose, IconPause, IconPower, IconSearch } from "./icons";
 import { Listbox } from "./Listbox";
 import { Inspector } from "./Inspector";
 import { toMs, waited, type View } from "./layout";
-import { clock, delivery, harnessOf, kind, needsYou, secondLine, stateOf, thread, unanswered, type Kind, type Selection, type Snapshot, type Traffic } from "./model";
+import { delivery, harnessOf, kind, needsYou, secondLine, stateOf, thread, unanswered, type Kind, type Selection, type Snapshot, type Traffic } from "./model";
 import { useStudio } from "./useStudio";
 import "./style.css";
 
@@ -106,7 +106,6 @@ function useAway(snapshot: Snapshot | null, need: Set<string>) {
 	return [away, () => setAway(null)] as const;
 }
 
-
 function App() {
 	const studio = useStudio();
 	const { snapshot, live, status, error } = studio;
@@ -117,15 +116,15 @@ function App() {
 	const [tape, setTape] = useState<"collapsed" | "normal" | "tall">("normal");
 	/** the tape shows only the messages between these two agents */
 	const [pair, setPair] = useState<[string, string] | null>(null);
-	
-		// A followed thread stays in sight in the tape's header: who is talking, how much has been said, and the newest word.
-		const [follow, setFollow] = useState<string | null>(null);
-		const followed = useMemo(() => {
-			if (!follow || !snapshot) return null;
-			const rows = snapshot.traffic.filter((t) => thread(snapshot.traffic, follow).has(t.id)).sort((a, b) => Date.parse(a.at) - Date.parse(b.at));
-			const anchor = snapshot.traffic.find((t) => t.id === follow) ?? rows[0];
-			return anchor && rows.length ? { rows, anchor } : null;
-		}, [follow, snapshot]);
+
+	// A followed thread stays in sight in the tape's header: who is talking, how much has been said, and the newest word.
+	const [follow, setFollow] = useState<string | null>(null);
+	const followed = useMemo(() => {
+		if (!follow || !snapshot) return null;
+		const rows = snapshot.traffic.filter((t) => thread(snapshot.traffic, follow).has(t.id)).sort((a, b) => Date.parse(a.at) - Date.parse(b.at));
+		const anchor = snapshot.traffic.find((t) => t.id === follow) ?? rows[0];
+		return anchor && rows.length ? { rows, anchor } : null;
+	}, [follow, snapshot]);
 		// A thread outlives its anchor on the tape: the newest reply to it takes its place, until nothing is left.
 		useEffect(() => {
 			if (!follow || !snapshot || snapshot.traffic.some((t) => t.id === follow)) return;
@@ -518,7 +517,7 @@ function App() {
 					onClose={closeDetails}
 				/>
 			)}
-						<Feed
+			<Feed
 				rows={rows}
 				total={total}
 				names={names}

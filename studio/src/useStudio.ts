@@ -19,7 +19,7 @@ type Event = {
 };
 
 /** A pulse takes this long to reach its receiver; the feed waits for it to dock. */
-export const TRAVEL_MS = 1400;
+const TRAVEL_MS = 1400;
 const calm = () => matchMedia("(prefers-reduced-motion: reduce)").matches;
 
 export function useStudio() {

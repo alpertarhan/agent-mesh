@@ -176,7 +176,7 @@ test("notes pile up under their figure, newest on top; one under a neighbour's n
 	const f = place([at("5", "far", 10, "flying")], boxes, 1000).get("5")!.frames!;
 	assert.deepEqual([f.length, f[0]!.at, f.at(-1)!.at], [17, 0, 1]);
 	});
-	
+
 	test("mail to a figure nothing wakes is not caught: it drops under the nameplate, with nothing to carry", () => {
 		const box = (x: number): Box => ({ x, w: 100, head: 50, foot: 110, under: 110, shelf: 0 }),
 			boxes = new Map([["a", box(40)], ["b", box(160)]]),

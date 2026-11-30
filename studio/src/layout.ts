@@ -1,7 +1,7 @@
 /** What the shelf needs to know about a session. */
 export type LayoutSession = { id: string; name?: string; parent?: string; reports_to?: string };
 export type LayoutTraffic = { id: string; from: string; to: string; at: string; reply_to?: string; expects_reply?: boolean; preview?: string };
-export type Kind = "ask" | "reply" | "send";
+type Kind = "ask" | "reply" | "send";
 export const kindOf = (m: Pick<LayoutTraffic, "reply_to" | "expects_reply">): Kind => (m.reply_to ? "reply" : m.expects_reply ? "ask" : "send");
 
 export function toMs(at: unknown): number {
@@ -110,7 +110,7 @@ export function trees<T extends LayoutSession>(sessions: T[]): Section<T>[] {
 
 /** The narrowest a figure with its nameplate, the room between figures and between crews, in px. */
 export const TAG_MIN = 92;
-export const TAG_GAP = 4;
+const TAG_GAP = 4;
 export const GROUP_GAP = 28;
 /** The place a crew keeps at its left end when it is named by a caption instead of a lead. */
 export const CAPTION_W = 64;
@@ -165,7 +165,7 @@ export function shelves<T extends LayoutSession>(sections: Section<T>[], width: 
 }
 
 /** A message in the air: it flies from the figure that sent it, lands as a note at the figure it is for, and leaves. */
-export type NoteState = "winding" | "flying" | "catching" | "hanging" | "leaving";
+type NoteState = "winding" | "flying" | "catching" | "hanging" | "leaving";
 /** A note in play. wind and air are how long it was wound up for and how long it flies; replyTo is the ask it answers. */
 export type Note = {
 	id: string;
@@ -239,9 +239,9 @@ export type Frame = { at: number; x: number; y: number; r: number };
 /** Where one note sits, its plane's path and, once, how far it is carried from the figure's hand to where it hangs. */
 export type Plan = { w: number; end: [number, number]; frames: Frame[] | null; carry: [number, number] | null; gone?: boolean; /** set when nothing caught it: it dropped into the inbox under the nameplate */ slot?: boolean };
 /** A note is never wider than this. */
-export const NOTE_W = 300;
+const NOTE_W = 300;
 /** Where a figure's hand is when it lets a plane go or takes one: beside its head, toward the other figure. */
-export const hand = (b: Box, side: number): [number, number] => [b.x + b.w / 2 + side * 20.5, b.head + 20];
+const hand = (b: Box, side: number): [number, number] => [b.x + b.w / 2 + side * 20.5, b.head + 20];
 
 /* Notes to one figure lie in a pile: the newest on top, with this many older ones showing an edge below it, this far apart,
  * in the room before the next shelf. */

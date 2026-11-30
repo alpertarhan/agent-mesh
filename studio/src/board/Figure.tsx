@@ -63,8 +63,8 @@ export function Figure({ s, under, lead, dim, selected, pointed, tabStop, hit, a
 	// What waits for the user, or is blocked, steps out of the line under an amber mark; its plate says why, and how long.
 	const out = !!second?.amber;
 	const quiet = isQuiet(s);
-		// Idle in a harness that nothing wakes: it sleeps, and its mail waits in the inbox for a prompt.
-		const asleep = mood === "idle" && !!s.mail && s.mail !== "push";
+	// Idle in a harness that nothing wakes: it sleeps, and its mail waits in the inbox for a prompt.
+	const asleep = mood === "idle" && !!s.mail && s.mail !== "push";
 	// Its task, or what it waits for, or why it is blocked.
 	const line = second?.text ?? "";
 	const word = state === "unknown" ? "no signal" : state;
@@ -83,7 +83,7 @@ export function Figure({ s, under, lead, dim, selected, pointed, tabStop, hit, a
 		heat === "fire" ? "on fire" : heat ? "busy with mail" : "",
 				asleep ? (s.mail === "inbox" ? "asleep: reads mail only when it runs agm inbox" : "asleep: reads mail at its next prompt; nothing wakes it") : "",
 		tools.length ? "tools in use: " + tools.join(", ") + " (agm inspect)" : "",
-		used !== null ? "context " + Math.round(used * 100) + "% of " + ctx!.window.toLocaleString() + " (agm observe)" : "",
+		used !== null ? "context " + Math.round(used * 100) + "% of " + ctx!.window.toLocaleString() + " (agm inspect)" : "",
 	]
 		.filter(Boolean)
 		.join(", ");
@@ -240,7 +240,7 @@ export function Figure({ s, under, lead, dim, selected, pointed, tabStop, hit, a
 				data-point={pointed || undefined}
 				data-heat={heat || undefined}
 				data-mail={mail || undefined}
-								data-asleep={asleep || undefined}
+				data-asleep={asleep || undefined}
 				aria-pressed={selected || undefined}
 				aria-label={about}
 				tabIndex={tabStop ? 0 : -1}

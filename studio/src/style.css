@@ -787,10 +787,10 @@ over the empty margin of the last figure's stand, and shows when the crew is poi
 .figure[data-out] .buddy {
 	filter: drop-shadow(0 6px 6px rgb(var(--shade) / 30%));
 }
-.ping {
+/* A mark beside the head: a round badge in amber, with a rim in the colour of the ground. */
+.ping,
+.say {
 	position: absolute;
-	top: 1px;
-	left: calc(50% + 11px);
 	display: grid;
 	place-items: center;
 	width: 17px;
@@ -802,25 +802,17 @@ over the empty margin of the last figure's stand, and shows when the crew is poi
 	font-size: 12px;
 	font-weight: 800;
 	line-height: 1;
+}
+.ping {
+	top: 1px;
+	left: calc(50% + 11px);
 	animation: ping 1.4s ease-in-out infinite;
 }
 /* What a figure makes of the note that just landed: a question to answer, in amber, or the answer it waited for, in
    blue. It pops up beside the head, hangs a moment and rises away. */
 .say {
-	position: absolute;
 	top: -7px;
 	left: calc(50% - 28px);
-	display: grid;
-	place-items: center;
-	width: 17px;
-	height: 17px;
-	border-radius: 50%;
-	background: var(--amber);
-	box-shadow: 0 0 0 2px var(--ground);
-	color: var(--ink);
-	font-size: 12px;
-	font-weight: 800;
-	line-height: 1;
 	pointer-events: none;
 	animation: say 2.6s var(--ease) both;
 }

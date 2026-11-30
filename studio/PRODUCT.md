@@ -27,7 +27,7 @@ messages as a tape below, and a tray for the selection. It observes; it never im
 - Asked on 2026-11-30, after the shelf: figures that resemble each harness's brand. Each is drawn in the brand's colours
   with a head and a chest mark that recall it; no logo file is shipped.
 - Asked on 2026-11-30, after the brand-coloured figures: a more interactive board. All of it is in the browser: shelves
-  arranged by team, state or harness, crews folded, agents pinned, a card over a pointed figure, terminal commands with
+  arranged by team, by the tree of who leads or spawned whom, by state or by harness, with a line on the plank from a lead to its reports, crews folded, agents pinned, a card over a pointed figure, terminal commands with
   a copy key, marks for what waits unmarked (a clock, a pulsing gauge, an amber tape row), a followed thread, and a strip
   for what arrived while the tab was hidden.
 

@@ -31,7 +31,9 @@ tape, and each scrolls inside itself. Below 900px the page scrolls again.
 - **The pass** (44px, a 4px amber top edge when something waits): one line, one chip per agent that needs someone, its
   reason and age: "Studio UI is waiting for a prompt · 1s", "Docs has 2 asks unanswered · 4m". What does not fit
   sits behind a count ("+18 more") that opens the rest; a chip selects that agent. At the line's right end the
-  arrangement keys: Team, State, Harness. By state the crews are Waiting (whose plank is amber), Busy, Idle, No signal
+  arrangement keys: Team, Tree, State, Harness. By tree a lead stands with all that hang under it, depth first
+    (`agm list -tree`); in Team and Tree a line on the plank runs from a lead to each under it, dotted to a spawned
+    one, where both stand on the same shelf. By state the crews are Waiting (whose plank is amber), Busy, Idle, No signal
   and Offline; by harness the fullest crews come first, then alphabetically. On a phone the keys take a line of their own.
 - **Away strip** (40px, under the bar, only when there is something to tell): back at a tab that was hidden for two
   minutes or more, "Away 47m · 2 messages arrived · 1 agent came to need you", a chip for each agent that came to

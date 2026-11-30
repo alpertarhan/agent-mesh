@@ -336,7 +336,7 @@ export function Buddy({ harness, mood, lead = false, blink, expr, look, heat, sl
 				</g>
 			</g>
 			{sleep ? <text className="zzz" x="35" y="7.5" fontSize="8" fontWeight="700" fill="var(--ink-2)">z</text> : null}
-						{!glad && here && mood === "busy" ? (
+			{!glad && here && mood === "busy" ? (
 				<>
 					<path {...stroke} d="M16.3 11.4l4.6 1.1" />
 					<path {...stroke} d="M31.7 11.4l-4.6 1.1" />

@@ -1,4 +1,4 @@
-export type Role = { name: string; description?: string };
+type Role = { name: string; description?: string };
 export type Session = {
 	id: string;
 	name?: string;
@@ -62,7 +62,7 @@ export const kind = (m: { reply_to?: string | null; expects_reply?: boolean | nu
 export const stateOf = (s: Session) =>
 	s.live || s.connected ? s.activity || "unknown" : "offline";
 /** How far the daemon reaches the session: mailbox only, linked (live or connected, no fresh presence) or observed. */
-export type Level = "mailbox" | "linked" | "observed";
+type Level = "mailbox" | "linked" | "observed";
 export const levelOf = (s: Session): Level =>
 	!(s.live || s.connected) ? "mailbox" : s.presence && !s.stale ? "observed" : "linked";
 /**
@@ -76,7 +76,7 @@ export function secondLine(s: Session): { text: string; amber: boolean; title: s
 		return { text: `blocked · ${why}`, amber: true, title: `${task.summary}${task.waiting_for ? ` — waiting for ${task.waiting_for}` : ""} (agm task)` };
 	}
 	const reason = s.presence?.waiting_for?.trim();
-	if (stateOf(s) === "waiting" && reason) return { text: reason, amber: true, title: `Waiting for ${reason} (agm observe)` };
+	if (stateOf(s) === "waiting" && reason) return { text: reason, amber: true, title: `Waiting for ${reason} (agm inspect)` };
 	return task ? { text: task.summary, amber: false, title: `${task.summary}${task.waiting_for ? ` — waiting for ${task.waiting_for}` : ""} (agm task)` } : null;
 }
 /** An agent that waits for the user: its reported state is waiting, or its task is blocked. Only a housing that reports can say so. */
@@ -84,7 +84,7 @@ export const needsYou = (s: Session) => levelOf(s) === "observed" && (stateOf(s)
 export const harnessOf = (s: Session) => s.harness || "unknown";
 
 /** An agent idle with a task on its plate for this long gets a clock: it may be finished without saying so. */
-export const QUIET_MS = 20 * 60_000;
+const QUIET_MS = 20 * 60_000;
 export const isQuiet = (s: Session, now = Date.now()) =>
 	levelOf(s) === "observed" && stateOf(s) === "idle" && !!s.task?.summary && now - Date.parse(s.state_since ?? "") >= QUIET_MS;
 export const clock = (v: string | undefined) =>

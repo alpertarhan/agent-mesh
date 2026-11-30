@@ -1,6 +1,6 @@
 import { useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type KeyboardEvent } from "react";
 import { createPortal } from "react-dom";
-import { CAPTION_W, CATCH_MS, GROUP_GAP, TAG_MIN, flight, hand, leads, nextChange, notes as liveNotes, place, sections, shelves, trees, type Box, type Frame, type Note, type Plan, type Section, type View } from "../layout";
+import { CAPTION_W, CATCH_MS, GROUP_GAP, TAG_MIN, leads, nextChange, notes as liveNotes, place, sections, shelves, trees, type Box, type Frame, type Note, type Plan, type Section, type View } from "../layout";
 import { HEAT, HEAT_MS, claim, delivery, harnessOf, heatOf, needsYou, recent, stateOf, workOf, type Heat, type Selection, type Session, type Traffic } from "../model";
 import { kitOf } from "./Buddy";
 import { Figure, type Act } from "./Figure";
@@ -63,7 +63,7 @@ export function Board({ sessions, live, rows, flowing, selection, harness, need,
 	const byId = useMemo(() => new Map(sessions.map((s) => [s.id, s])), [sessions]);
 		// Figures of a harness that nothing wakes: nothing reaches for their mail. It drops into the inbox to wait for a prompt.
 		const dozing = useMemo(() => new Set(sessions.filter((s) => s.mail && s.mail !== "push").map((s) => s.id)), [sessions]);
-	
+
 		// Pointing at a figure raises a card with what its agent is doing; it leaves with the pointer, and stands aside
 		// for the tray. It goes by the figure's place on screen, so it follows a figure that is walking.
 		const [peek, setPeek] = useState<string | null>(null);
@@ -533,7 +533,7 @@ function Paper({ t, plan, word, why, pointed, answered, names, onPick }: PaperPr
 			data-state={t.state}
 			data-point={pointed || undefined}
 			data-gone={plan.gone || undefined}
-						data-slot={plan.slot || undefined}
+			data-slot={plan.slot || undefined}
 			data-answered={answered || undefined}
 			style={{ width: w, left: end[0], top: end[1] }}
 			aria-label={t.kind + ": " + names(t.from) + " to " + names(t.to) + ", " + word + (why ? ", " + why : "")}
