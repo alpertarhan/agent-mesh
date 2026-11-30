@@ -185,7 +185,14 @@ func (c *conn) enqueue(data []byte) bool {
 		c.queued.Add(-int64(len(data)))
 		return false
 	case c.out <- data:
-		return true
+		// done may have closed while the send raced it: do not report success
+		// to a connection that is already gone.
+		select {
+		case <-c.done:
+			return false
+		default:
+			return true
+		}
 	default:
 		c.queued.Add(-int64(len(data)))
 		c.Close()
