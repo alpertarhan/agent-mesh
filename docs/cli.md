@@ -44,7 +44,7 @@ agm [-as SESSION] <command> [args]
 | `install [harness...]` | Install adapters/hooks. With no arguments: every harness detected in `$HOME`. |
 | `refresh` | Refresh only outdated, already managed integrations. No daemon start or restart. The default daemon also does this once at startup; custom sockets skip it. |
 | `uninstall <harness...>` | Remove adapters/hooks. Needs at least one name. |
-| `status [-json] [harness...]` | Whether the daemon is running (never starts it), the adapter install state per target, and how each harness receives mail. Installed does not mean connected: `agm list` shows live sessions. |
+| `status [-json] [harness...]` | Whether the daemon is running (never starts it), the adapter install state per target, how each harness receives mail, and where each harness's agent is told that agent-mesh is installed (`TOLD`, `told` in JSON). Installed does not mean connected: `agm list` shows live sessions. |
 | `restart` | Stop the running daemon and start one from this binary. |
 | `studio [-no-open]` | Open the local read-only live board of sessions and message traffic. Use `-no-open` to print its private launch URL instead of opening the browser. |
 | `daemon [-auto]` | Run the broker in the foreground. Without flags it stays up; launchers pass `-auto` to allow idle exit. |

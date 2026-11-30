@@ -664,10 +664,53 @@ func TestCrushLine(t *testing.T) {
 	}
 }
 
+// Grok ignores what hooks print and loads ~/.grok/AGENTS.md into every session, so that is where
+// its agent is told: one marked block, which leaves the user's own instructions byte for byte.
+func TestGrokNote(t *testing.T) {
+	home := t.TempDir()
+	tg, _ := Find("grok")
+	notes := filepath.Join(home, ".grok", "AGENTS.md")
+	tg.Install(home, "/a/agm")
+	data, err := os.ReadFile(notes)
+	if err != nil || !strings.HasPrefix(string(data), "<!-- MESH_INTEGRATION_ID=grok;") || !strings.Contains(string(data), "`/a/agm inbox`") || !tg.Installed(home) {
+		t.Fatalf("notes without a file of the user's: %q %v", data, err)
+	}
+	tg.Uninstall(home)
+	if _, err := os.Stat(notes); !os.IsNotExist(err) {
+		t.Fatalf("a notes file that held only our block stayed behind: %v", err)
+	}
+
+	mine := "# My rules\n\nBe brief.\n"
+	if err := os.MkdirAll(filepath.Join(home, ".grok"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(notes, []byte(mine), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	tg.Install(home, "/a/agm")
+	if bak, err := os.ReadFile(notes + ".bak"); err != nil || string(bak) != mine {
+		t.Fatalf("what the user had before ours must be saved as .bak: %q %v", bak, err)
+	}
+	tg.Install(home, "/b/agm")
+	data, _ = os.ReadFile(notes)
+	if !strings.HasPrefix(string(data), mine) || strings.Count(string(data), "MESH_INTEGRATION_ID=grok") != 1 || !strings.Contains(string(data), "`/b/agm inbox`") || strings.Contains(string(data), "/a/agm") || tg.Status(home, "/b/agm") != "current" {
+		t.Fatalf("notes beside the user's file:\n%s", data)
+	}
+	tg.Uninstall(home)
+	data, _ = os.ReadFile(notes)
+	if string(data) != mine {
+		t.Fatalf("after uninstall:\n%q", data)
+	}
+}
+
 func TestSkill(t *testing.T) {
 	for _, name := range []string{"skill", "claude-skill"} {
 		home := t.TempDir()
 		tg, _ := Find(name)
+		// The shared skill needs no directory first: it is the only thing that tells its readers. Claude's waits for ~/.claude.
+		if got := tg.Installed(home); got != (name == "skill") {
+			t.Fatalf("%s: detected on an empty home = %v", name, got)
+		}
 		if err := tg.Install(home, "/opt/agm"); err != nil {
 			t.Fatal(err)
 		}

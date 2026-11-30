@@ -195,10 +195,13 @@ idle-agent wake paths.
 | Muse Code | Hooks in the settings file; mail at session start and each prompt, no idle wake | `muse` |
 | Factory Droid | Hooks, added as context at session start and prompt | `droid` |
 
-`agm install` detects harnesses already present on your machine. You can also
-install explicit targets or the standalone messaging skills (`skill` and
-`claude-skill`). `agm status` reports whether adapters are current; `agm uninstall
-HARNESS` removes an integration.
+`agm install` detects harnesses already present on your machine and always adds the
+shared `skill` (the one standing notice for harnesses that read `~/.agents/skills`).
+For Grok Build, whose hooks cannot tell the agent anything, it also writes a short
+block into `~/.grok/AGENTS.md`. You can also install explicit targets or the
+standalone messaging skills (`skill` and `claude-skill`). `agm status` reports
+whether adapters are current and where each harness's agent is told that agent-mesh
+is installed; `agm uninstall HARNESS` removes an integration.
 
 Agents on another host can join too: `agm link DEST` serves a restricted mesh
 socket on one ssh host, over an ssh remote forward with a gate that only admits
