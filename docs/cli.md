@@ -86,7 +86,8 @@ amber ring until its reply comes back along the way it went. Work its taker link
 -request` is said on the tape: Accepted, Working, Blocked or Done, no reply, until the reply arrives. A figure that
 mail keeps coming to
 mail keeps coming to glows in its own colour and jumps; one that waits for the user steps out of the line under an
-an amber mark. With reduced motion on, a note starts where it lands and nothing moves.
+an amber mark. An agent that `agm spawn` starts is set down from the hand of the one that spawned it, when
+that one stands on the board. With reduced motion on, a note starts where it lands and nothing moves.
 
 **Close Studio** or Ctrl+C ends only the local viewer. Closing its last tab
 also releases the viewer after a short reconnection grace period.
