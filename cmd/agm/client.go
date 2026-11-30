@@ -124,7 +124,7 @@ func restart() error {
 			}
 		}
 		if !stopped {
-			return errors.New("daemon did not stop (older version?); stop it with: pkill -f 'agm daemon'")
+			return fmt.Errorf("daemon did not stop (older version?); stop the process listening on %s by its pid (ss -xlp on Linux, lsof on macOS)", sock)
 		}
 	}
 	c, err := dial()
