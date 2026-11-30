@@ -1256,7 +1256,7 @@ func (b *Broker) load() error {
 		}
 	}
 	seq := int64(0)
-	discarded := false
+	legacy := data != nil && snap.JournalSeq == nil // written by an older daemon, or by this one before journal_seq
 	if snap.JournalSeq != nil {
 		seq = *snap.JournalSeq
 	} else if data != nil {
@@ -1268,17 +1268,24 @@ func (b *Broker) load() error {
 				return err
 			}
 			log.Printf("mesh: discarded %s: an older daemon rewrote the snapshot without journal_seq; continuing from the snapshot", b.journalPath())
-			discarded = true
 		}
 	}
 	applied, err := b.replayJournalLocked(seq)
-	if err == nil && (applied > 0 || discarded) {
-		// Fold a replayed journal into the snapshot once, so the next start is cheap.
+	if err != nil {
+		return err
+	}
+	if applied > 0 || legacy {
+		// Fold a replayed journal into the snapshot once, so the next start is
+		// cheap; a legacy snapshot must gain journal_seq now, or the journal
+		// written from here on would be discarded as stale at the next start.
 		if cerr := b.compactLocked(); cerr != nil {
+			if legacy {
+				return cerr // serving would lose the journal at the next start
+			}
 			log.Printf("mesh: spool compaction at startup: %v", cerr)
 		}
 	}
-	return err
+	return nil
 }
 
 // admit counts a connection the daemon accepted. It refuses once the broker drains:
