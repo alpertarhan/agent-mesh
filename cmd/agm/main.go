@@ -183,157 +183,13 @@ func run(as, cmd string, args []string) error {
 		return link(fs.Arg(0), *name, *remoteSocket, linkOpts{bridge: *bridge, localName: *localName, remoteAgm: *remoteAgm})
 
 	case "list":
-		asJSON := jsonFlag(fs)
-		activity := fs.String("state", "", "activity: idle, busy, waiting, error, unknown")
-		metrics := fs.Bool("metrics", false, "show last-request TPS, TTFT, context usage and metric age")
-		tree := fs.Bool("tree", false, "print the reporting tree (reports_to, else the spawning parent) instead of the table")
-		role := fs.String("role", "", "only sessions whose role name is this (case-insensitive)")
-		byHarness := fs.String("harness", "", "only sessions of this harness (case-insensitive)")
-		if err := parse(fs, args); err != nil {
-			return err
-		}
-		if fs.NArg() != 0 {
-			return usageErr("%s takes no arguments, got %q (flags go before arguments)", cmd, fs.Args())
-		}
-		if *tree && *metrics {
-			return usageErr("list -tree cannot be combined with -metrics")
-		}
-		if *activity != "" && !broker.ValidActivity(*activity) {
-			return usageErr("invalid -state %q: idle, busy, waiting, error, unknown", *activity)
-		}
-		rpcDeadline = time.Now().Add(10 * time.Second)
-		c, err := dial()
-		if err != nil {
-			return err
-		}
-		defer c.nc.Close()
-		if *activity != "" || *metrics {
-			if err := c.needCoordination(); err != nil {
-				return err
-			}
-		}
-		var list []broker.SessionInfo
-		if err := c.call(broker.Request{Op: "list"}, &list); err != nil {
-			return err
-		}
-		if *activity != "" {
-			list = slices.DeleteFunc(list, func(s broker.SessionInfo) bool { return cmp(s.Activity, "unknown") != *activity })
-		}
-		if *role != "" || *byHarness != "" {
-			list = slices.DeleteFunc(list, func(s broker.SessionInfo) bool {
-				return (*role != "" && (s.Role == nil || !strings.EqualFold(s.Role.Name, *role))) || (*byHarness != "" && !strings.EqualFold(s.Harness, *byHarness))
-			})
-		}
-		if len(list) == 0 && (*activity != "" || *role != "" || *byHarness != "") {
-			return writeOut(func(w io.Writer) error {
-				_, err := fmt.Fprintln(w, "no sessions match the filter")
-				return err
-			})
-		}
-		if *asJSON {
-			return encodeOut(list)
-		}
-		if *tree {
-			return writeOut(func(w io.Writer) error { printTree(w, os.Stderr, list); return nil })
-		}
-		return writeOut(func(w io.Writer) error { printList(w, os.Stderr, list, *metrics); return nil })
-
+		return cmdList(cmd, args)
 	case "whoami":
-		// Read-only: no hello, so nothing is registered or refreshed.
-		asJSON := jsonFlag(fs)
-		if err := parse(fs, args); err != nil {
-			return err
-		}
-		if fs.NArg() != 0 {
-			return usageErr("whoami [-json]")
-		}
-		c, err := dial()
-		if err != nil {
-			return err
-		}
-		defer c.nc.Close()
-		id, source, err := c.identify(as)
-		if err != nil {
-			return err
-		}
-		var list []broker.SessionInfo
-		if err := c.call(broker.Request{Op: "list"}, &list); err != nil {
-			return err
-		}
-		who := whoami{ID: id, Source: source}
-		for i := range list {
-			if list[i].ID == id {
-				who.Registered, who.Session = true, &list[i]
-			}
-		}
-		if *asJSON {
-			return encodeOut(who)
-		}
-		return writeOut(func(w io.Writer) error { printWhoami(w, who, list); return nil })
-
+		return cmdWhoami(as, args)
 	case "resolve", "inspect":
-		asJSON := jsonFlag(fs)
-		if err := parse(fs, args); err != nil {
-			return err
-		}
-		if fs.NArg() != 1 {
-			return usageErr("%s [-json] <target>", cmd)
-		}
-		rpcDeadline = time.Now().Add(10 * time.Second)
-		c, err := dial()
-		if err != nil {
-			return err
-		}
-		defer c.nc.Close()
-		if err := c.needProtocol(cmd); err != nil {
-			return err
-		}
-		if cmd == "inspect" {
-			if err := c.needCoordination(); err != nil {
-				return err
-			}
-		}
-		var info broker.SessionInfo
-		if err := c.call(broker.Request{Op: "resolve", SendReq: broker.SendReq{To: fs.Arg(0)}}, &info); err != nil {
-			return err
-		}
-		mode := ""
-		if cmd == "inspect" {
-			mode = delivery[info.Harness]
-			if strings.Contains(info.ID, "/") {
-				mode = "linked identity; final host delivery is not observed here"
-			}
-		}
-		if *asJSON {
-			return encodeOut(struct {
-				broker.SessionInfo
-				DeliveryHint string `json:"delivery_hint,omitempty"`
-			}{info, mode})
-		}
-		return writeOut(func(w io.Writer) error {
-			printSession(w, info)
-			if mode != "" {
-				fmt.Fprintf(w, "delivery %s (harness behavior, not a receipt)\n", mode)
-			}
-			return nil
-		})
-
+		return cmdResolve(cmd, args)
 	case "hello":
-		name := fs.String("name", os.Getenv("AGM_NAME"), "display name (default $AGM_NAME)")
-		harness := fs.String("harness", "", "harness (pi, omp, opencode, claude, ...)")
-		if err := parse(fs, args); err != nil {
-			return err
-		}
-		if fs.NArg() != 0 {
-			return usageErr("%s takes no arguments, got %q (flags go before arguments)", cmd, fs.Args())
-		}
-		cwd, _ := os.Getwd()
-		c, err := session(as, broker.SessionInfo{Name: *name, Harness: *harness, Cwd: cwd})
-		if err == nil {
-			c.nc.Close()
-		}
-		return err
-
+		return cmdHello(cmd, as, args)
 	case "send", "ask", "reply", "send-file", "ask-file", "reply-file":
 		return cmdSend(cmd, as, args)
 	case "wait":
@@ -351,6 +207,167 @@ func run(as, cmd string, args []string) error {
 	}
 	flag.Usage()
 	return usageErr("unknown command %q", cmd)
+}
+
+func cmdList(cmd string, args []string) error {
+	fs := flag.NewFlagSet(cmd, flag.ContinueOnError)
+	asJSON := jsonFlag(fs)
+	activity := fs.String("state", "", "activity: idle, busy, waiting, error, unknown")
+	metrics := fs.Bool("metrics", false, "show last-request TPS, TTFT, context usage and metric age")
+	tree := fs.Bool("tree", false, "print the reporting tree (reports_to, else the spawning parent) instead of the table")
+	role := fs.String("role", "", "only sessions whose role name is this (case-insensitive)")
+	byHarness := fs.String("harness", "", "only sessions of this harness (case-insensitive)")
+	if err := parse(fs, args); err != nil {
+		return err
+	}
+	if fs.NArg() != 0 {
+		return usageErr("%s takes no arguments, got %q (flags go before arguments)", cmd, fs.Args())
+	}
+	if *tree && *metrics {
+		return usageErr("list -tree cannot be combined with -metrics")
+	}
+	if *activity != "" && !broker.ValidActivity(*activity) {
+		return usageErr("invalid -state %q: idle, busy, waiting, error, unknown", *activity)
+	}
+	rpcDeadline = time.Now().Add(10 * time.Second)
+	c, err := dial()
+	if err != nil {
+		return err
+	}
+	defer c.nc.Close()
+	if *activity != "" || *metrics {
+		if err := c.needCoordination(); err != nil {
+			return err
+		}
+	}
+	var list []broker.SessionInfo
+	if err := c.call(broker.Request{Op: "list"}, &list); err != nil {
+		return err
+	}
+	if *activity != "" {
+		list = slices.DeleteFunc(list, func(s broker.SessionInfo) bool { return cmp(s.Activity, "unknown") != *activity })
+	}
+	if *role != "" || *byHarness != "" {
+		list = slices.DeleteFunc(list, func(s broker.SessionInfo) bool {
+			return (*role != "" && (s.Role == nil || !strings.EqualFold(s.Role.Name, *role))) || (*byHarness != "" && !strings.EqualFold(s.Harness, *byHarness))
+		})
+	}
+	if len(list) == 0 && (*activity != "" || *role != "" || *byHarness != "") {
+		return writeOut(func(w io.Writer) error {
+			_, err := fmt.Fprintln(w, "no sessions match the filter")
+			return err
+		})
+	}
+	if *asJSON {
+		return encodeOut(list)
+	}
+	if *tree {
+		return writeOut(func(w io.Writer) error { printTree(w, os.Stderr, list); return nil })
+	}
+	return writeOut(func(w io.Writer) error { printList(w, os.Stderr, list, *metrics); return nil })
+}
+
+func cmdWhoami(as string, args []string) error {
+	fs := flag.NewFlagSet("whoami", flag.ContinueOnError)
+	// Read-only: no hello, so nothing is registered or refreshed.
+	asJSON := jsonFlag(fs)
+	if err := parse(fs, args); err != nil {
+		return err
+	}
+	if fs.NArg() != 0 {
+		return usageErr("whoami [-json]")
+	}
+	c, err := dial()
+	if err != nil {
+		return err
+	}
+	defer c.nc.Close()
+	id, source, err := c.identify(as)
+	if err != nil {
+		return err
+	}
+	var list []broker.SessionInfo
+	if err := c.call(broker.Request{Op: "list"}, &list); err != nil {
+		return err
+	}
+	who := whoami{ID: id, Source: source}
+	for i := range list {
+		if list[i].ID == id {
+			who.Registered, who.Session = true, &list[i]
+		}
+	}
+	if *asJSON {
+		return encodeOut(who)
+	}
+	return writeOut(func(w io.Writer) error { printWhoami(w, who, list); return nil })
+}
+
+// cmdResolve is resolve and inspect, which share everything but the delivery hint.
+func cmdResolve(cmd string, args []string) error {
+	fs := flag.NewFlagSet(cmd, flag.ContinueOnError)
+	asJSON := jsonFlag(fs)
+	if err := parse(fs, args); err != nil {
+		return err
+	}
+	if fs.NArg() != 1 {
+		return usageErr("%s [-json] <target>", cmd)
+	}
+	rpcDeadline = time.Now().Add(10 * time.Second)
+	c, err := dial()
+	if err != nil {
+		return err
+	}
+	defer c.nc.Close()
+	if err := c.needProtocol(cmd); err != nil {
+		return err
+	}
+	if cmd == "inspect" {
+		if err := c.needCoordination(); err != nil {
+			return err
+		}
+	}
+	var info broker.SessionInfo
+	if err := c.call(broker.Request{Op: "resolve", SendReq: broker.SendReq{To: fs.Arg(0)}}, &info); err != nil {
+		return err
+	}
+	mode := ""
+	if cmd == "inspect" {
+		mode = delivery[info.Harness]
+		if strings.Contains(info.ID, "/") {
+			mode = "linked identity; final host delivery is not observed here"
+		}
+	}
+	if *asJSON {
+		return encodeOut(struct {
+			broker.SessionInfo
+			DeliveryHint string `json:"delivery_hint,omitempty"`
+		}{info, mode})
+	}
+	return writeOut(func(w io.Writer) error {
+		printSession(w, info)
+		if mode != "" {
+			fmt.Fprintf(w, "delivery %s (harness behavior, not a receipt)\n", mode)
+		}
+		return nil
+	})
+}
+
+func cmdHello(cmd, as string, args []string) error {
+	fs := flag.NewFlagSet(cmd, flag.ContinueOnError)
+	name := fs.String("name", os.Getenv("AGM_NAME"), "display name (default $AGM_NAME)")
+	harness := fs.String("harness", "", "harness (pi, omp, opencode, claude, ...)")
+	if err := parse(fs, args); err != nil {
+		return err
+	}
+	if fs.NArg() != 0 {
+		return usageErr("%s takes no arguments, got %q (flags go before arguments)", cmd, fs.Args())
+	}
+	cwd, _ := os.Getwd()
+	c, err := session(as, broker.SessionInfo{Name: *name, Harness: *harness, Cwd: cwd})
+	if err == nil {
+		c.nc.Close()
+	}
+	return err
 }
 
 func cmdHistory(cmd, as string, args []string) error {
