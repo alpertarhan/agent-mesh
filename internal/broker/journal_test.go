@@ -85,12 +85,16 @@ func journalOps(t *testing.T, b *Broker) {
 
 // journalOnly makes the journal the only record of the state: commits still
 // write the snapshot at this step, so the disk summary is rewound to the
-// empty load-time one and the snapshot removed before the journal commit.
+// empty load-time one and both spool files are removed before the commit.
 func journalOnly(t *testing.T, b *Broker, spool string) {
 	t.Helper()
 	b.mu.Lock()
 	b.disk = diskSummary{sessions: map[string]uint64{}, mailboxes: map[string]uint64{}, asks: map[string]uint64{}, evidence: map[string]uint64{}}
+	b.journalSize, b.journalCount = 0, 0
 	if err := os.Remove(spool); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Remove(filepath.Join(filepath.Dir(spool), "spool.log")); err != nil && !os.IsNotExist(err) {
 		t.Fatal(err)
 	}
 	if err := b.journalCommitLocked(); err != nil {
@@ -137,21 +141,25 @@ func TestJournalTornLastLineIgnored(t *testing.T) {
 	if got, want := canonicalState(t, reloaded), canonicalState(t, b); got != want {
 		t.Fatal("torn last line changed the reloaded state")
 	}
-	// The torn tail is truncated at load, so the next journal append is clean.
+	// Later writes stay readable: a send after the torn load reloads exactly,
+	// and a fresh journal commit rebuilds the state on its own.
 	if _, err := reloaded.Send("a", SendReq{To: "b", Text: "after torn"}, nil); err != nil {
 		t.Fatal(err)
 	}
-	reloaded.mu.Lock()
-	if err := reloaded.journalCommitLocked(); err != nil {
-		t.Fatal(err)
-	}
-	reloaded.mu.Unlock()
 	again, err := New(DefaultLimits(), spool)
 	if err != nil {
 		t.Fatal(err)
 	}
 	if got, want := canonicalState(t, again), canonicalState(t, reloaded); got != want {
-		t.Fatal("state after a post-torn append differs after reload")
+		t.Fatal("state after a post-torn send differs after reload")
+	}
+	journalOnly(t, reloaded, spool)
+	third, err := New(DefaultLimits(), spool)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got, want := canonicalState(t, third), canonicalState(t, reloaded); got != want {
+		t.Fatal("state after a post-torn journal commit differs after reload")
 	}
 }
 
