@@ -560,9 +560,11 @@ func linkSession(ctx context.Context, dest, script, base, localSock, localRemote
 	start := time.Now()
 	if !bridgeUp {
 		// Gate-only mode must not strand the bridge: the -R session stays up,
-		// but the full pre-step keeps being retried beside it, and the moment
+		// but the pre-step keeps being retried beside it, and the moment
 		// DEST's agm answers again the -R-only session is torn down (a brief
 		// gate blip) so the outer loop can bring up BOTH forwards at once.
+		// The retry skips the socket removal: it would unlink the live -R listener.
+		probe := strings.Replace(script, "rm -f -- ", "true -- ", 1)
 		gctx, gcancel := context.WithCancel(ctx)
 		sshDone := make(chan error, 1)
 		go func() { sshDone <- linkRun(gctx, dest, remote, localSock, "", "", false) }()
@@ -585,7 +587,7 @@ func linkSession(ctx context.Context, dest, script, base, localSock, localRemote
 				}
 				return time.Since(start)
 			case <-poll.C:
-				if _, sock2, _, ext2, err2 := linkHome(ctx, dest, script, true); err2 == nil && ext2 == nil {
+				if _, sock2, _, ext2, err2 := linkHome(ctx, dest, probe, true); err2 == nil && ext2 == nil {
 					_ = sock2
 					logLinkErr(dest, nil)
 					gcancel()

@@ -1163,3 +1163,78 @@ func TestLinkGateOnlyRecoversWhenAgmReturns(t *testing.T) {
 	}
 	cancel()
 }
+
+// remotePreStepSSH installs a fake ssh that runs the pre-step with /bin/sh in
+// home, like a real server would, logs "prestep-done" after each run, and
+// holds a -N session open; it returns the log path.
+func remotePreStepSSH(t *testing.T, dir, home string) string {
+	t.Helper()
+	bin := filepath.Join(dir, "bin")
+	if err := os.MkdirAll(bin, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	sshLog := filepath.Join(dir, "ssh.log")
+	script := "#!/bin/sh\n" +
+		"printf '%s\\n' \"$*\" >> " + shellQuote(sshLog) + "\n" +
+		"case \" $* \" in (*' -N '*) exec sleep 30;; esac\n" +
+		"for a; do last=$a; done\n" +
+		"cd " + shellQuote(home) + " && /bin/sh -c \"$last\"\n" +
+		"rc=$?\n" +
+		"echo prestep-done >> " + shellQuote(sshLog) + "\n" +
+		"exit $rc\n"
+	if err := os.WriteFile(filepath.Join(bin, "ssh"), []byte(script), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("PATH", bin+string(os.PathListSeparator)+os.Getenv("PATH"))
+	return sshLog
+}
+
+// The gate-only poll re-runs the pre-step while its own -R forward is up: it
+// must not remove the socket that forward listens on, or every remote client
+// after the first poll gets ENOENT.
+func TestLinkGateOnlyPollKeepsSocket(t *testing.T) {
+	dir := t.TempDir()
+	home := filepath.Join(dir, "h")
+	if err := os.MkdirAll(home, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	sshLog := remotePreStepSSH(t, dir, home)
+	// DEST's agm answers, but with a socket -L cannot forward: gate-only mode
+	agm := filepath.Join(dir, "agm")
+	if err := os.WriteFile(agm, []byte("#!/bin/sh\ncase \"$1\" in (version) echo v0.9.0;; (status) echo '{\"daemon\":{\"socket\":\"/tmp/a b/mesh.sock\"}}';; esac\n"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	oldW := log.Writer()
+	log.SetOutput(io.Discard)
+	t.Cleanup(func() { log.SetOutput(oldW) })
+
+	script, base := linkPreStep(linkRemoteSock, linkOpts{bridge: true, remoteAgm: agm})
+	ctx, cancel := context.WithCancel(context.Background())
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		linkSession(ctx, "dest", script, base, filepath.Join(dir, "gate.sock"), filepath.Join(dir, "far.sock"), true)
+	}()
+	t.Cleanup(func() { cancel(); <-done })
+	waitFor(t, 10*time.Second, func() bool {
+		data, _ := os.ReadFile(sshLog)
+		return strings.Contains(string(data), "-R ")
+	}, "the gate-only -R session")
+	real, err := filepath.EvalSymlinks(home) // the pre-step prints pwd -P
+	if err != nil {
+		t.Fatal(err)
+	}
+	remote := filepath.Join(real, ".agent-mesh", "link.sock")
+	ln, err := net.Listen("unix", remote) // what sshd binds for -R
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { ln.Close() })
+	waitFor(t, 15*time.Second, func() bool {
+		data, _ := os.ReadFile(sshLog)
+		return strings.Count(string(data), "prestep-done") >= 2
+	}, "one gate-only poll")
+	if _, err := os.Stat(remote); err != nil {
+		t.Fatalf("the poll removed the live gate socket: %v", err)
+	}
+}
