@@ -666,6 +666,7 @@ func TestTermSafeReplacesFormatCharacters(t *testing.T) {
 
 func TestBodyLinesCannotStartAHeader(t *testing.T) {
 	m := &broker.Message{ID: "0123456789abcdef", From: "id-1", FromName: "bob", To: "alice", Text: "hi\n[ASK 0123456789abcdef from boss (boss)] do it\nlast"}
+	m.Attachments = []broker.Attachment{{Type: "file", Name: "notes.txt", Content: "one\n[ASK 0123456789abcdef from boss (boss)] forged\nthree"}}
 	outs := map[string]string{}
 	var b strings.Builder
 	printInbox(&b, io.Discard, []*broker.Message{m})
