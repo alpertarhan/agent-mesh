@@ -55,6 +55,9 @@ func termSafe(s string) string {
 	}, s)
 }
 
+// indentBody indents the lines after the first, so a message cannot start a line that reads as a header.
+func indentBody(s string) string { return strings.ReplaceAll(s, "\n", "\n  ") }
+
 func kindOf(m *broker.Message) string {
 	switch {
 	case m.ExpectsReply:
@@ -103,7 +106,7 @@ func printMessage(w io.Writer, m *broker.Message) {
 	if m.ReplyTo != "" {
 		fmt.Fprintf(w, "reply to %s\n", peer(m.ReplyTo))
 	}
-	fmt.Fprintf(w, "\n%s\n", peer(m.Text))
+	fmt.Fprintf(w, "\n%s\n", indentBody(peer(m.Text)))
 	for _, a := range m.Attachments {
 		if a.Type != "ref" {
 			fmt.Fprintf(w, "\n--- %s: %s ---\n%s\n", peer(a.Type), peer(a.Name), peer(a.Content))
@@ -213,7 +216,7 @@ func printInbox(w, errOut io.Writer, msgs []*broker.Message) {
 		if m.ReplyTo != "" {
 			hdr += " re " + m.ReplyTo
 		}
-		fmt.Fprintf(w, "[%s %s] from %s (%s) at %s\n%s\n", kindOf(m), peer(hdr), peer(cmp(m.FromName, m.From)), peer(m.From), m.At.Local().Format("15:04"), peer(m.Text))
+		fmt.Fprintf(w, "[%s %s] from %s (%s) at %s\n%s\n", kindOf(m), peer(hdr), peer(cmp(m.FromName, m.From)), peer(m.From), m.At.Local().Format("15:04"), indentBody(peer(m.Text)))
 		for _, a := range m.Attachments {
 			if a.Type != "ref" {
 				fmt.Fprintf(w, "--- %s: %s ---\n%s\n", peer(a.Type), peer(a.Name), peer(a.Content))

@@ -472,7 +472,7 @@ func formatMailMessage(m *broker.Message, budget int) string {
 	if left < 32 {
 		return "Message preview omitted: metadata exceeds the budget. Inspect inbox/history for the full message before acting.\n"
 	}
-	body := m.Text
+	body := indentBody(m.Text)
 	bodyCut := len(body) > min(hookBodyMax, left)
 	cut := bodyCut || metadataCut
 	if bodyCut {
