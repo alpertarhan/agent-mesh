@@ -51,3 +51,18 @@ func TestRequeueReportsPersistenceFailure(t *testing.T) {
 		t.Fatalf("requeue after recovery queued %d, want 1", len(in))
 	}
 }
+
+// Finding 3: a connection that is already closed must never report a push as
+// delivered; Send trusts Push and otherwise leaves the reply out of the mailbox.
+func TestClosedConnPushReportsGone(t *testing.T) {
+	c := &conn{out: make(chan []byte, 64), done: make(chan struct{})}
+	c.Close()
+	for i := 0; i < 64; i++ {
+		if c.Push(&Message{Text: "reply"}) {
+			t.Fatalf("push %d to a closed connection reported success", i)
+		}
+	}
+	if len(c.out) != 0 {
+		t.Fatalf("closed connection queued %d pushes", len(c.out))
+	}
+}

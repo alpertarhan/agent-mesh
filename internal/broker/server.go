@@ -155,6 +155,13 @@ func (c *conn) write(v any) bool {
 	if err != nil {
 		return false
 	}
+	// A closed connection must not report success when its queue has room:
+	// with done closed and room free, the select below would pick at random.
+	select {
+	case <-c.done:
+		return false
+	default:
+	}
 	select {
 	case <-c.done:
 		return false
