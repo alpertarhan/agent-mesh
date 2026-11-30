@@ -45,9 +45,41 @@ func DefaultLimits() Limits {
 }
 
 // Sink receives pushed messages. Push must not block; false means the sink is gone.
+// A sink may also take a pre-marshalled frame via framedSink, so one marshal
+// serves every subscriber of the same message.
 type Sink interface {
 	Push(*Message) bool
 	Close()
+}
+
+// framedSink is the optional Sink extension for sinks that can take an
+// already marshalled event frame (the socket connection does).
+type framedSink interface {
+	PushBytes([]byte) bool
+}
+
+// eventPush pushes one message to many sinks, marshalling the event frame at
+// most once, lazily, for the framed sinks among them.
+type eventPush struct {
+	m      *Message
+	frame  []byte
+	failed bool
+}
+
+func (p *eventPush) push(s Sink) bool {
+	if fs, ok := s.(framedSink); ok {
+		if p.frame == nil && !p.failed {
+			if data, err := json.Marshal(Event{Event: "message", Message: p.m}); err == nil {
+				p.frame = append(data, '\n')
+			} else {
+				p.failed = true
+			}
+		}
+		if p.frame != nil {
+			return fs.PushBytes(p.frame)
+		}
+	}
+	return s.Push(p.m)
 }
 
 type session struct {
@@ -242,7 +274,7 @@ func (b *Broker) Hello(info SessionInfo, sink Sink, subscribe, exclusive bool) e
 			if s.held[m.ID] { // reserved for a delivery in flight: not this subscriber's yet
 				continue
 			}
-			if !sink.Push(m) {
+			if !(&eventPush{m: m}).push(sink) {
 				delete(s.subs, sink)
 				break
 			}
@@ -536,7 +568,7 @@ func (b *Broker) Send(from string, r SendReq, sink Sink) (*Message, error) {
 		// ponytail: a reply pushed to the waiting ask connection is not queued. It was
 		// archived above, so if that process dies before printing it, `wait -reply-to`
 		// and `history` still find it until history evicts it. Enqueue + ack if that matters.
-		if ask.sink != nil && ask.sink.Push(m) {
+		if ask.sink != nil && (&eventPush{m: m}).push(ask.sink) {
 			// The durable queue copy was committed before delivery. A failed cleanup
 			// can replay it after restart, but cannot lose it.
 			b.save()
@@ -544,8 +576,9 @@ func (b *Broker) Send(from string, r SendReq, sink Sink) (*Message, error) {
 		}
 	}
 	dst.mailbox = append(dst.mailbox, m)
+	push := &eventPush{m: m}
 	for s := range dst.subs {
-		if !s.Push(m) {
+		if !push.push(s) {
 			delete(dst.subs, s)
 		}
 	}

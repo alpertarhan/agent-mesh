@@ -346,3 +346,37 @@ func TestSendMailboxBytesExceptWaitingAsker(t *testing.T) {
 		t.Fatalf("reply to a waiting asker past the byte cap: %v", err)
 	}
 }
+
+// Wave 3, task 2: a message pushed to framed sinks (socket connections) is
+// marshalled once and shared as bytes; plain sinks still get Push.
+type framedSinkFake struct {
+	sink
+	frames [][]byte
+}
+
+func (f *framedSinkFake) PushBytes(d []byte) bool { f.frames = append(f.frames, d); return true }
+
+func TestSendMarshalsOnceForFramedSinks(t *testing.T) {
+	b := newBroker(t, nil)
+	hello(t, b, "a", "alice")
+	f1, f2 := &framedSinkFake{}, &framedSinkFake{}
+	for _, f := range []*framedSinkFake{f1, f2} {
+		if err := b.Hello(SessionInfo{ID: "b", Name: "bob"}, f, true, false); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if _, err := b.Send("a", SendReq{To: "b", Text: "fanout"}, nil); err != nil {
+		t.Fatal(err)
+	}
+	for i, f := range []*framedSinkFake{f1, f2} {
+		if len(f.frames) != 1 {
+			t.Fatalf("framed sink %d got %d frames, want 1", i, len(f.frames))
+		}
+		if f.len() != 0 {
+			t.Fatalf("framed sink %d also got %d Push calls", i, f.len())
+		}
+	}
+	if string(f1.frames[0]) != string(f2.frames[0]) || !strings.Contains(string(f1.frames[0]), "fanout") {
+		t.Fatalf("frames differ or lack the message: %q vs %q", f1.frames[0], f2.frames[0])
+	}
+}

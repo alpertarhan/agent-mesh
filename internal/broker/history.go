@@ -340,9 +340,10 @@ func (b *Broker) notifyWatchers(m *Message) {
 	if m.ReplyTo == "" || w == nil {
 		return
 	}
+	push := &eventPush{m: m}
 	for sink, sess := range w {
 		if sess == m.To {
-			sink.Push(m)
+			push.push(sink)
 			delete(w, sink)
 		}
 	}

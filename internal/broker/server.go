@@ -149,12 +149,20 @@ type conn struct {
 
 func (c *conn) Push(m *Message) bool { return c.write(Event{Event: "message", Message: m}) }
 
+// PushBytes queues an already framed event line (see framedSink in broker.go);
+// the bytes are shared between connections and never mutated after framing.
+func (c *conn) PushBytes(data []byte) bool { return c.enqueue(data) }
+
 // write never blocks: a full queue closes the connection.
 func (c *conn) write(v any) bool {
 	data, err := json.Marshal(v)
 	if err != nil {
 		return false
 	}
+	return c.enqueue(append(data, '\n'))
+}
+
+func (c *conn) enqueue(data []byte) bool {
 	// A closed connection must not report success when its queue has room:
 	// with done closed and room free, the select below would pick at random.
 	select {
@@ -165,7 +173,7 @@ func (c *conn) write(v any) bool {
 	select {
 	case <-c.done:
 		return false
-	case c.out <- append(data, '\n'):
+	case c.out <- data:
 		return true
 	default:
 		c.Close()
