@@ -107,6 +107,19 @@ function harness() {
 {
   const h = harness();
   h.send(h.sockets[0]); await tick();
+  const write = h.sockets[0].write;
+  h.sockets[0].write = () => { throw new Error('ACK write failed'); };
+  h.calls[0].callback(null); await tick();
+  h.sockets[0].write = write;
+  h.send(h.sockets[0], 'good-again', 'hello'); await tick();
+  assert.equal(h.calls.length, 2, 'delivery chain stalled after format error');
+  h.calls[1].callback(null); await tick();
+  h.close();
+  console.log('PASS: a formatting error does not stall later delivery');
+}
+{
+  const h = harness();
+  h.send(h.sockets[0]); await tick();
   h.sockets[0].emit('close');
   h.fire(250);
   h.sockets[1].emit('connect');

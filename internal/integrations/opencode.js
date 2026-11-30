@@ -118,7 +118,7 @@ function connectSession(sessionID, directory, toast, initialIdle) {
 		if (!m?.id || pending.has(m.id)) return;
 		pending.add(m.id);
 		chain = chain.then(async () => {
-			if (closed) { pending.delete(m.id); return; }
+			if (closed) return;
 			const text = format(m, sessionID);
 			const bytes = meshBytes(text);
 			for (let wait = 1000; !closed; wait = Math.min(wait * 2, 30_000)) {
@@ -143,8 +143,7 @@ function connectSession(sessionID, directory, toast, initialIdle) {
 				}
 				await sleep(wait);
 			}
-			pending.delete(m.id); // closed: stays queued in the broker for the next selection
-		});
+		}).catch((err) => { try { console.error("agent-mesh: delivery failed", err); } catch {} }).finally(() => pending.delete(m.id));
 	};
 
 	const connect = () => {
