@@ -1,19 +1,18 @@
 import { useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type KeyboardEvent } from "react";
 import { createPortal } from "react-dom";
-import { CAPTION_W, FLY_MS, GROUP_GAP, HANG_MS, LEAVE_MS, TAG_MIN, leads, notes as liveNotes, sections, shelves, sizeOf, type Note, type Section, type View } from "../layout";
-import { delivery, harnessOf, needsYou, stateOf, type Selection, type Session, type Traffic } from "../model";
+import { CAPTION_W, CATCH_MS, FLY_MS, GROUP_GAP, TAG_MIN, WIND_MS, flight, hand, leads, nextChange, notes as liveNotes, place, sections, shelves, type Box, type Frame, type Note, type Plan, type Section, type View } from "../layout";
+import { HEAT, HEAT_MS, delivery, harnessOf, heatOf, needsYou, recent, stateOf, type Heat, type Selection, type Session, type Traffic } from "../model";
 import { kitOf } from "./Buddy";
-import { Figure } from "./Figure";
+import { Figure, type Act } from "./Figure";
 import { Peek } from "./Peek";
 
 const NONE: Traffic[] = [];
 const calm = () => matchMedia("(prefers-reduced-motion: reduce)").matches;
-/** At most this many notes hang under the shelves at once: the newest, and never wider than this. */
+/** At most this many notes are on the board at once: the oldest, so that nothing hanging is dropped for a newer note. */
 const MOST = 12;
-const NOTE_W = 300;
-/** The height of a figure's stand and the foot of its nameplate, as style.css sets them: where a note hangs from. */
 /** A figure never stretches wider than this, so a small crew alone on a shelf leaves the rest of it empty. */
 const FIG_MAX = 180;
+/** The height of a figure's stand and the foot of its nameplate, as style.css sets them: where a note hangs from. */
 const STAND = 56;
 const PLATE_BOTTOM = 102;
 /** The shelf of states, the waiting crew first; any other state counts as idle and is named as it is reported. */
@@ -23,11 +22,10 @@ const FOLDED = "studio.folded";
 const readSet = (key: string) => new Set(JSON.parse(localStorage.getItem(key) ?? "[]") as string[]);
 /** Where a plane's nose is in its own box, so a path is the plane's centre line. */
 const PLANE = [9, 6];
-
-/** Where a figure stands, for the notes: measured after the figures are placed. */
-type Box = { x: number; w: number; head: number; foot: number; under: number; shelf: number };
-type Frame = { at: number; x: number; y: number; r: number };
-type Plan = { w: number; end: [number, number]; frames: Frame[] | null };
+/** One sender throws one plane at a time: the planes of a burst leave its hand this far apart. */
+const TOSS_MS = 170;
+/** After letting go, a figure's arm is still coming back while its plane is this far into its flight. */
+const FOLLOW_MS = 520;
 
 type Props = {
 	sessions: Session[];
@@ -93,24 +91,64 @@ export function Board({ sessions, live, rows, flowing, selection, harness, need,
 		const h = history.current;
 		return live ? live.filter((t) => !h?.has(t.id)) : NONE;
 	}, [live]);
-	const notes = useMemo(() => liveNotes(fresh, now, fly).slice(0, MOST), [fresh, now, fly]);
-	// The clock restarts with every new row, then ticks only when a note is about to land or leave.
+	// One sender throws one plane at a time: the planes of a burst leave its hand a moment apart.
+	const tossed = useMemo(() => {
+		const out: Traffic[] = [],
+			free = new Map<string, number>();
+		for (const t of [...fresh].sort((a, b) => Date.parse(a.at) - Date.parse(b.at))) {
+			const at = Date.parse(t.at),
+				hand = free.get(t.from),
+				start = hand === undefined ? at : Math.max(at, hand + TOSS_MS);
+			free.set(t.from, start);
+			out.push(start === at ? t : { ...t, at: new Date(start).toISOString() });
+		}
+		return out;
+	}, [fresh]);
+	const wind = fly ? WIND_MS : 0;
+	const notes = useMemo(() => liveNotes(tossed, now, fly).slice(0, MOST), [tossed, now, fly]);
+	// Mail of the last twenty seconds, per figure: what makes it glad, then buzzing, then on fire. At most four are on
+	// fire at once, and a figure that waits for the user keeps its worried face.
+	const mail = useMemo(() => recent(rows, now), [rows, now]);
+	const worried = useMemo(() => new Set(sessions.filter(needsYou).map((s) => s.id)), [sessions]);
+	const onFire = useMemo(
+		() => [...mail].filter(([, times]) => times.length >= HEAT.fire).sort((a, b) => b[1].length - a[1].length).slice(0, 4).map(([id]) => id),
+		[mail],
+	);
+	const heat = useMemo(() => {
+		const out = new Map<string, Heat>();
+		for (const [id, times] of mail) {
+			const h = times.length >= HEAT.fire && !onFire.includes(id) ? "buzzing" : heatOf(times.length);
+			if (h && !worried.has(id)) out.set(id, h);
+		}
+		return out;
+	}, [mail, onFire, worried]);
+	// The clock restarts with every new row, then ticks only when something on the board is about to change: a note
+	// changes state, a plane held back behind another is thrown, or a hot figure cools a step.
 	useEffect(() => {
 		if (flowing) setNow(Date.now());
 	}, [fresh, flowing]);
 	useEffect(() => {
-		if (!notes.length || !flowing) return;
-		const next = Math.min(...notes.map((t) => (t.state === "flying" ? fly : t.state === "hanging" ? fly + HANG_MS : fly + HANG_MS + LEAVE_MS) - t.age));
-		const id = window.setTimeout(() => setNow(Date.now()), Math.max(20, next + 10));
+		if (!flowing) return;
+		const cools = [...mail].flatMap(([, times]) => {
+			const h = heatOf(times.length);
+			return h ? [times[times.length - HEAT[h]]! + HEAT_MS - now] : [];
+		});
+		const soon = Math.min(
+			...notes.map((t) => nextChange(t.age, fly) - t.age),
+			...tossed.filter((t) => Date.parse(t.at) > now).map((t) => Date.parse(t.at) - now),
+			...cools,
+		);
+		if (!Number.isFinite(soon)) return;
+		const id = window.setTimeout(() => setNow(Date.now()), Math.max(20, soon + 10));
 		return () => window.clearTimeout(id);
-	}, [notes, fly, flowing]);
-	// When a note lands, the figure it lands at hops once.
+	}, [notes, tossed, mail, fly, flowing]);
+	// When a plane is caught, the figure that caught it hops.
 	const [hits, setHits] = useState<Record<string, number>>({});
 	const seen = useRef(new Map<string, Note["state"]>());
 	useEffect(() => {
 		let bump: Record<string, number> | null = null;
 		for (const t of notes) {
-			if (seen.current.get(t.id) === "flying" && t.state === "hanging") (bump ??= {})[t.to] = Date.now();
+			if (seen.current.get(t.id) === "flying" && t.state === "catching") (bump ??= {})[t.to] = Date.now();
 			seen.current.set(t.id, t.state);
 		}
 		if (bump) setHits((h) => ({ ...h, ...bump }));
@@ -203,6 +241,40 @@ export function Board({ sessions, live, rows, flowing, selection, harness, need,
 		born.current = true;
 	}); // eslint-disable-line react-hooks/exhaustive-deps -- any render may move a figure
 
+	// What each figure is doing with its hands for the notes in the air.
+	const middle = (id: string) => (boxes.get(id)?.x ?? 0) + (boxes.get(id)?.w ?? 0) / 2;
+	const acts = useMemo(() => {
+		const out = new Map<string, Act>();
+		const toward = (from: string, to: string): 1 | -1 => (middle(to) >= middle(from) ? 1 : -1);
+		for (const t of notes) {
+			if (t.state === "winding" || (t.state === "flying" && t.age - wind < FOLLOW_MS)) {
+				if (!out.has(t.from)) out.set(t.from, { kind: "throw", key: t.id, side: toward(t.from, t.to) });
+			}
+			if (t.state === "flying" && t.age - wind > fly * 0.55) out.set(t.to, { kind: "reach", key: t.id, side: toward(t.to, t.from) });
+			else if (t.state === "catching") out.set(t.to, { kind: "catch", key: t.id, side: toward(t.to, t.from) });
+		}
+		return out;
+	}, [notes, boxes, wind, fly]); // eslint-disable-line react-hooks/exhaustive-deps -- middle reads boxes
+	// A shelf glances at the figure that mail keeps coming to.
+	const looks = useMemo(() => {
+		const out = new Map<string, "l" | "r">();
+		for (const shelf of crews) {
+			const ids = shelf.flatMap((g) => g.members.map((m) => m.id));
+			const star = ids.filter((id) => (mail.get(id)?.length ?? 0) >= HEAT.buzzing).sort((a, b) => (mail.get(b)?.length ?? 0) - (mail.get(a)?.length ?? 0))[0];
+			if (!star) continue;
+			for (const id of ids) if (id !== star && !acts.has(id)) out.set(id, middle(id) < middle(star) ? "r" : "l");
+		}
+		return out;
+	}, [crews, mail, boxes, acts]); // eslint-disable-line react-hooks/exhaustive-deps -- middle reads boxes
+	// A figure new to the shelf drops onto it. The first snapshot is nobody's arrival.
+	const known = useRef<Set<string> | null>(null);
+	const arrived = useMemo(() => {
+		const ids = new Set(sessions.map((s) => s.id));
+		const out = new Set<string>();
+		if (known.current) for (const id of ids) if (!known.current.has(id)) out.add(id);
+		known.current = ids;
+		return out;
+	}, [sessions]);
 	const lead = useMemo(() => leads(sessions), [sessions]);
 	// A lead carries its pennant on any shelf it stands on.
 	const chiefs = useMemo(() => new Set(lead.values()), [lead]);
@@ -210,6 +282,19 @@ export function Board({ sessions, live, rows, flowing, selection, harness, need,
 	const dim = (s: Session) =>
 		(needOnly && need.size > 0 && !need.has(s.id)) || (!!harness && harnessOf(s) !== harness) || (!!pointed && pointed.from !== s.id && pointed.to !== s.id);
 	const plans = useMemo(() => place(notes, boxes, width), [notes, boxes, width]);
+	// A reply leaves its path drawn in the air for a moment: the thread shows as a line going back.
+	const [rallies, setRallies] = useState<{ id: string; d: string; at: number }[]>([]);
+	const drawn = useRef(new Set<string>());
+	useEffect(() => {
+		const add: { id: string; d: string; at: number }[] = [];
+		for (const t of notes) {
+			const frames = plans.get(t.id)?.frames;
+			if (t.kind !== "reply" || t.state !== "flying" || !frames || drawn.current.has(t.id)) continue;
+			drawn.current.add(t.id);
+			add.push({ id: t.id, d: frames.map((f, i) => (i ? "L" : "M") + f.x.toFixed(0) + " " + f.y.toFixed(0)).join(""), at: now });
+		}
+		if (add.length || rallies.some((r) => now - r.at > 3000)) setRallies((old) => [...old, ...add].filter((r) => now - r.at < 3000).slice(-6));
+	}, [notes, plans, now, rallies]);
 
 	// Tab lands on one figure; the arrow keys walk the shelf and step between shelves.
 	const [stop, setStop] = useState<string | null>(null);
@@ -280,6 +365,11 @@ export function Board({ sessions, live, rows, flowing, selection, harness, need,
 											pointed={pointed?.from === s.id || pointed?.to === s.id}
 											tabStop={s.id === tabStop}
 											hit={hits[s.id]}
+											act={acts.get(s.id)}
+											mail={mail.get(s.id)?.length}
+											heat={heat.get(s.id)}
+											born={arrived.has(s.id)}
+											look={looks.get(s.id)}
 											onFocus={setStop}
 											onPeek={onPeek}
 											onSelect={(id) => onSelect({ type: "agent", id })}
@@ -304,12 +394,12 @@ export function Board({ sessions, live, rows, flowing, selection, harness, need,
 					</div>
 				);
 			})}
-			{peeked && createPortal(<Peek s={peeked} rows={rows} names={names} place={placePeek} />, document.body)}
+			{peeked && createPortal(<Peek s={peeked} rows={rows} mail={mail.get(peeked.id)?.length} names={names} place={placePeek} />, document.body)}
 			<div className="notes">
 				{/* Oldest first in the DOM. What would lie under a newer note has no place and is not rendered. */}
 				{notes.map((t) => {
 					const plan = plans.get(t.id);
-					if (!plan || t.state === "flying") return null;
+					if (!plan || t.state === "flying" || t.state === "winding") return null;
 					const row = rows.find((r) => r.id === t.id) ?? null;
 					const said = row ? delivery(rows, row) : null;
 					const word = said === "replied" ? "Replied" : said === "awaiting reply" ? "Awaiting reply" : said === "seen" ? "Seen" : "Sent";
@@ -319,71 +409,43 @@ export function Board({ sessions, live, rows, flowing, selection, harness, need,
 			<div className="air" aria-hidden="true">
 				{notes.map((t) => {
 					const plan = plans.get(t.id);
-					return plan?.frames && t.state === "flying" ? <Plane key={t.id} t={t} frames={plan.frames} /> : null;
+					return plan?.frames && t.state === "flying" ? <Plane key={t.id} time={t.age - wind} frames={plan.frames} kind={t.kind} /> : null;
 				})}
+				{rallies.length ? (
+					<svg className="rallies">
+						{rallies.map((r) => (
+							<path key={r.id} className="rally" d={r.d} />
+					))}
+					</svg>
+				) : null}
 			</div>
 		</div>
 	);
-}
-
-/**
- * Where every note sits: centred under its receiver and kept inside the board, so that each figure stands over
- * its own mail, as wide as its place. Notes are placed newest first, and one that would lie under a newer note
- * at a neighbour is not placed at all: what hangs never overlaps, so every note can be read whole.
- */
-function place(notes: Note[], boxes: Map<string, Box>, width: number): Map<string, Plan> {
-	const kept: [number, number][] = [];
-	const out = new Map<string, Plan>();
-	for (const t of notes.slice().reverse()) {
-		const b = boxes.get(t.to);
-		if (!b) continue;
-		const w = Math.min(NOTE_W, width - 16, Math.max(260, b.w));
-		const x = Math.max(8, Math.min(width - w - 8, b.x + (b.w - w) / 2));
-		if (kept.some(([kx, kw]) => x < kx + kw - 2 && kx < x + w - 2)) continue;
-		kept.push([x, w]);
-		const end: [number, number] = [x, b.under + 6];
-		out.set(t.id, { w, end, frames: t.state === "flying" ? flight(boxes.get(t.from), end) : null });
-	}
-	return out;
-}
-/**
- * A plane's path: it leaves the head of the figure that sent it, arcs over the shelf and comes down on the tape of the
- * note it will become. Fourteen points of one quadratic curve, each with the plane's heading.
- */
-function flight(a: Box | undefined, end: [number, number]): Frame[] | null {
-	if (!a) return null;
-	const p0: [number, number] = [a.x + a.w / 2, a.head + 4];
-	const p2: [number, number] = [end[0] + 18, end[1] - 2];
-	const p1: [number, number] = [(p0[0] + p2[0]) / 2, Math.min(p0[1], p2[1]) - 36 - Math.min(70, Math.abs(p2[0] - p0[0]) * 0.12)];
-	const at = (t: number): [number, number] => [
-		(1 - t) ** 2 * p0[0] + 2 * (1 - t) * t * p1[0] + t ** 2 * p2[0],
-		(1 - t) ** 2 * p0[1] + 2 * (1 - t) * t * p1[1] + t ** 2 * p2[1],
-	];
-	const frames: Frame[] = [];
-	const n = 14;
-	for (let i = 0; i <= n; i++) {
-		const t = i / n;
-		const [x, y] = at(t);
-		const [x2, y2] = at(Math.min(1, t + 0.02));
-		frames.push({ at: t, x, y, r: (Math.atan2(y2 - y, x2 - x) * 180) / Math.PI });
-	}
-	return frames;
 }
 
 type PaperProps = { t: Note; plan: Plan; word: string; pointed: boolean; names: (id: string) => string; onPick: (id: string) => void };
 
 /**
  * A note that has landed. The button sits where the note hangs, so that is where it is clicked and focused; the paper
- * inside unfolds from its tape. The name on it is the sender's: the figure above is whom it is for.
+ * inside unfolds from its tape. Caught, it first comes down from the figure's hand, still folded. The name on it is
+ * the sender's: the figure above it is whom it is for.
  */
 function Paper({ t, plan, word, pointed, names, onPick }: PaperProps) {
-	const { w, end } = plan;
+	const el = useRef<HTMLButtonElement>(null);
+	const { w, end, carry } = plan;
+	useLayoutEffect(() => {
+		// A note mounts as it is caught, and is carried once.
+		if (t.state !== "catching" || !carry || !el.current || calm()) return;
+		const held = "translate(" + carry[0].toFixed(1) + "px, " + carry[1].toFixed(1) + "px) scale(0.3, 0.5)";
+		el.current.animate([{ transform: held }, { transform: held, offset: 0.16 }, { transform: "none" }], { duration: CATCH_MS, easing: "ease-in-out" });
+	}, []); // eslint-disable-line react-hooks/exhaustive-deps -- once, where the note mounts
 	return (
 		<button
 			type="button"
 			className="note"
 			data-state={t.state}
 			data-point={pointed || undefined}
+			data-gone={plan.gone || undefined}
 			style={{ width: w, left: end[0], top: end[1] }}
 			aria-label={t.kind + ": " + names(t.from) + " to " + names(t.to) + ", " + word}
 			onClick={() => onPick(t.id)}
@@ -393,7 +455,10 @@ function Paper({ t, plan, word, pointed, names, onPick }: PaperProps) {
 				<span className="who">
 					<i className="dot" data-kind={t.kind} />
 					<span className="from">{names(t.from)}</span>
-					<span className="word">{word}</span>
+					{/* Keyed by the word, so that a word that comes later lands like a stamp. */}
+					<span className="word" key={word}>
+						{word}
+					</span>
 				</span>
 				<span className="prev">{t.preview || "No text"}</span>
 			</span>
@@ -401,37 +466,50 @@ function Paper({ t, plan, word, pointed, names, onPick }: PaperProps) {
 	);
 }
 
-/** The paper plane in flight. It picks up its path wherever the message is in its flight. */
-function Plane({ t, frames }: { t: Note; frames: Frame[] }) {
-	const el = useRef<HTMLSpanElement>(null);
+/**
+ * The paper plane in flight, a dotted trail behind it and two lines of speed where it left the hand. It picks up its
+ * path wherever the message is in its flight; time is how far into it, in ms.
+ */
+function Plane({ time, frames, kind }: { time: number; frames: Frame[]; kind: Note["kind"] }) {
+	const els = useRef<(HTMLSpanElement | null)[]>([]);
 	const key = JSON.stringify(frames);
-	useLayoutEffect(() => {
-		if (!el.current) return;
-		const anim = el.current.animate(
+	const steps = useMemo(
+		() =>
 			frames.map((f) => ({
 				offset: f.at,
-				transform:
-					"translate(" +
-					(f.x - PLANE[0]).toFixed(1) +
-					"px, " +
-					(f.y - PLANE[1]).toFixed(1) +
-					"px) rotate(" +
-					f.r.toFixed(1) +
-					"deg) scale(1, " +
-					(Math.abs(f.r) > 90 ? -1 : 1) +
-					")",
+				transform: "translate(" + (f.x - PLANE[0]).toFixed(1) + "px, " + (f.y - PLANE[1]).toFixed(1) + "px) rotate(" + f.r.toFixed(1) + "deg) scale(1, " + (Math.abs(f.r) > 90 ? -1 : 1) + ")",
 			})),
-			{ duration: FLY_MS, fill: "forwards" },
-		);
-		anim.currentTime = Math.min(t.age, FLY_MS);
-		return () => anim.cancel();
+		[key], // eslint-disable-line react-hooks/exhaustive-deps -- the key carries the whole path
+	);
+	useLayoutEffect(() => {
+		const runs = els.current.map((el, i) => {
+			if (!el) return null;
+			const anim = el.animate(
+				i ? steps.map((s) => ({ ...s, transform: s.transform + " scale(0.4)" })) : steps,
+				{ duration: FLY_MS, fill: "both" },
+			);
+			anim.currentTime = Math.min(time, FLY_MS) - i * 55;
+			return anim;
+		});
+		return () => runs.forEach((a) => a?.cancel());
 	}, [key]); // eslint-disable-line react-hooks/exhaustive-deps -- the key carries the whole path
 	return (
-		<span className="plane" ref={el}>
-			<svg viewBox="0 0 18 12" width="18" height="12">
-				<path d="M0 6.4 18 0 12.4 12 8.6 7.8z" fill="#fff" stroke="#17314b" strokeWidth="1" strokeLinejoin="round" />
-				<path d="M8.6 7.8 18 0" stroke="#17314b" strokeWidth=".9" />
-			</svg>
+		<span className={"plane " + kind}>
+			{[1, 2, 3].map((i) => (
+				<span key={i} className="trail" ref={(el) => {
+					els.current[i] = el;
+				}} />
+			))}
+			<span className="dart" ref={(el) => {
+					els.current[0] = el;
+				}}>
+				<svg viewBox="0 0 18 12" width="18" height="12">
+					<path d="M0 6.4 18 0 12.4 12 8.6 7.8z" fill="#fff" stroke="#17314b" strokeWidth="1" strokeLinejoin="round" />
+					<path d="M8.6 7.8 18 0" stroke="#17314b" strokeWidth=".9" />
+					<path className="keel" d="M0 6.4 8.6 7.8 12.4 12z" />
+				</svg>
+				<i className="puff" aria-hidden="true" />
+			</span>
 		</span>
 	);
 }

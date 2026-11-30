@@ -135,29 +135,116 @@ export function shelves<T extends LayoutSession>(sections: Section<T>[], width: 
 }
 
 /** A message in the air: it flies from the figure that sent it, lands as a note at the figure it is for, and leaves. */
-export type NoteState = "flying" | "hanging" | "leaving";
+export type NoteState = "winding" | "flying" | "catching" | "hanging" | "leaving";
 export type Note = { id: string; from: string; to: string; kind: Kind; preview?: string; state: NoteState; age: number };
 
-/** A note flies for as long as its row takes to reach the tape, hangs for a while, then fades. */
-export const FLY_MS = 1400;
+/** A note is wound up for, flies for, is carried for, hangs for a while, then fades. */
+export const WIND_MS = 220;
+export const FLY_MS = 1150;
+export const CATCH_MS = 260;
 export const HANG_MS = 20000;
 export const LEAVE_MS = 400;
+const STATES: NoteState[] = ["winding", "flying", "catching", "hanging", "leaving"];
+
+/** When each state of a note begins, in ms from its row's time. With no flight there is no wind-up and no catch either. */
+const begins = (fly: number) => {
+	const wind = fly ? WIND_MS : 0,
+		carry = fly ? CATCH_MS : 0,
+		rest = wind + fly + carry;
+	return [0, wind, wind + fly, rest, rest + HANG_MS, rest + HANG_MS + LEAVE_MS];
+};
+/** How long until a note of this age changes state; nothing once it has left. */
+export const nextChange = (age: number, fly: number): number => begins(fly).find((t) => t > age) ?? Infinity;
 
 /** The notes for traffic that arrived live, oldest first whatever order the snapshot lists them in. fly is 0 under reduced motion: the note starts where it lands. */
 export function notes(live: LayoutTraffic[], now: number, fly: number): Note[] {
 	const out: Note[] = [];
+	const at = begins(fly);
 	for (const m of live) {
 		const age = now - Date.parse(m.at);
-		if (age < 0 || age >= fly + HANG_MS + LEAVE_MS) continue;
+		if (age < 0 || age >= at[5]!) continue;
 		out.push({
 			id: m.id,
 			from: m.from,
 			to: m.to,
 			kind: kindOf(m),
 			preview: m.preview,
-			state: age < fly ? "flying" : age < fly + HANG_MS ? "hanging" : "leaving",
+			state: STATES[at.slice(1).findIndex((t) => age < t)],
 			age,
 		});
 	}
 	return out.sort((x, y) => y.age - x.age);
+}
+
+/** Where a figure stands, in board pixels: measured after the figures are placed. under is where its mail hangs from. */
+export type Box = { x: number; w: number; head: number; foot: number; under: number; shelf: number };
+export type Frame = { at: number; x: number; y: number; r: number };
+/** Where one note sits, its plane's path and, once, how far it is carried from the figure's hand to where it hangs. */
+export type Plan = { w: number; end: [number, number]; frames: Frame[] | null; carry: [number, number] | null; gone?: boolean };
+/** A note is never wider than this. */
+export const NOTE_W = 300;
+/** Where a figure's hand is when it lets a plane go or takes one: beside its head, toward the other figure. */
+export const hand = (b: Box, side: number): [number, number] => [b.x + b.w / 2 + side * 20.5, b.head + 20];
+
+/* Notes to one figure lie in a pile: the newest on top, with this many older ones showing an edge below it, this far apart,
+ * in the room before the next shelf. */
+const PILE = 3,
+	STEP = 6;
+
+/**
+ * Where every note sits: centred under its receiver and kept inside the board, so that each figure stands over
+ * its own mail, as wide as its place. Notes are placed newest first, and one that would lie under a newer note
+ * at a neighbour is put away: what hangs never overlaps a neighbour's, so the newest can be read whole.
+ */
+export function place(notes: Note[], boxes: Map<string, Box>, width: number): Map<string, Plan> {
+	const kept: [number, number, string][] = [],
+		pile = new Map<string, number>(),
+		out = new Map<string, Plan>();
+	for (const t of notes.slice().reverse()) {
+		const b = boxes.get(t.to),
+			a = boxes.get(t.from);
+		if (!b) continue;
+		const w = Math.min(NOTE_W, width - 16, Math.max(260, b.w)),
+			x = Math.max(8, Math.min(width - w - 8, b.x + (b.w - w) / 2)),
+			n = pile.get(t.to) ?? 0,
+			end: [number, number] = [x, b.under + 6 + Math.min(n, PILE - 1) * STEP];
+		// The plane leaves the sender's hand and is taken in the receiver's, each on the side that faces the other.
+		const side = a && hand(a, 0)[0] > hand(b, 0)[0] ? -1 : 1,
+			till: [number, number] = hand(b, -side),
+			carry: [number, number] | null = a ? [till[0] - (end[0] + w / 2), till[1] - end[1]] : null;
+		if (kept.some(([kx, kw, to]) => to !== t.to && x < kx + kw - 2 && kx < x + w - 2)) {
+			out.set(t.id, { w, end, frames: null, carry, gone: true });
+			continue;
+		}
+		pile.set(t.to, n + 1);
+		kept.push([x, w, t.to]);
+		out.set(t.id, { w, end, frames: a && t.state === "flying" ? flight(hand(a, side), till) : null, carry });
+	}
+	return out;
+}
+/**
+ * A plane's path: it leaves the sender's hand fast, arcs over the shelf and settles into the receiver's, slowing as it
+ * comes down. It rocks a little, as paper does, and its nose drops into the hand. Sixteen points, each with the
+ * plane's heading.
+ */
+export function flight(p0: [number, number], p2: [number, number]): Frame[] {
+	// It never rises above the board, and the higher the hands already are, the less it needs to.
+	const rise = Math.max(8, Math.min(34 + Math.abs(p2[0] - p0[0]) * 0.09, 64, p0[1] - 8));
+	const p1: [number, number] = [(p0[0] + p2[0]) / 2, Math.min(p0[1], p2[1]) - rise * 2];
+	const at = (t: number): [number, number] => [
+		(1 - t) ** 2 * p0[0] + 2 * (1 - t) * t * p1[0] + t ** 2 * p2[0],
+		(1 - t) ** 2 * p0[1] + 2 * (1 - t) * t * p1[1] + t ** 2 * p2[1],
+	];
+	const frames: Frame[] = [];
+	const n = 16;
+	for (let i = 0; i <= n; i++) {
+		const t = i / n,
+			e = 1 - Math.pow(1 - t, 1.8);
+		const [x, y] = at(e),
+			[x2, y2] = at(Math.min(1, e + 0.02));
+		const rock = 5 * Math.sin(t * Math.PI * 4.4) * (1 - t),
+			dive = (t > 0.85 ? ((t - 0.85) / 0.15) * 34 : 0) * (x2 >= x ? 1 : -1);
+		frames.push({ at: t, x, y, r: (Math.atan2(y2 - y, x2 - x) * 180) / Math.PI + rock + dive });
+	}
+	return frames;
 }

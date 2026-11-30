@@ -4,6 +4,8 @@ import {
 	HANG_MS,
 	LEAVE_MS,
 	FLY_MS,
+	CATCH_MS,
+	WIND_MS,
 	kindOf,
 	leadOf,
 	leads,
@@ -12,12 +14,16 @@ import {
 	shelves,
 	perShelf,
 	sizeOf,
+	nextChange,
 	notes,
+	place,
 	toMs,
 	waited,
 	type LayoutSession,
 	type Section,
+	type Box,
 	type LayoutTraffic,
+	type Note,
 } from "../src/layout.ts";
 
 const s = (id: string, extra: Partial<LayoutSession> = {}): LayoutSession => ({ id, ...extra });
@@ -93,22 +99,53 @@ test("a folded crew takes the place of its one figure and the count beside it", 
 	assert.deepEqual(shelves([folded, { members: [s("x")] }], 300).map((r) => r.map((x) => x.members.map((m) => m.id))), [[["a"]], [["x"]]]);
 	assert.deepEqual(shelves([folded, { members: [s("x")] }], 1392).map((r) => r.map((x) => x.members.map((m) => m.id))), [[["a"], ["x"]]]);
 });
-test("a note flies, hangs and leaves by the age of its row; reduced motion starts it where it lands", () => {
-	const live = [msg("new", 200), msg("hung", FLY_MS + 5), msg("old", FLY_MS + HANG_MS + 10), msg("gone", FLY_MS + HANG_MS + LEAVE_MS), msg("ask", FLY_MS - 1, { expects_reply: true })];
+test("a note winds up, flies, is carried, hangs and leaves by the age of its row; reduced motion starts it where it lands", () => {
+	const R = WIND_MS + FLY_MS + CATCH_MS,
+		live = [
+			msg("new", WIND_MS - 20),
+			msg("air", WIND_MS + 5),
+			msg("hand", R - 5),
+			msg("hung", R + 10),
+			msg("old", R + HANG_MS + 10),
+			msg("gone", R + HANG_MS + LEAVE_MS),
+			msg("ask", R - 15, { expects_reply: true }),
+		];
 	const all = notes(live, T0, FLY_MS);
 	// Oldest first, so the oldest keeps its place and the newest lands on top.
 	const shape = all.map((t) => [t.id, t.state, t.kind]);
 	assert.deepEqual(shape, [
 		["old", "leaving", "send"],
 		["hung", "hanging", "send"],
-		["ask", "flying", "ask"],
-		["new", "flying", "send"],
+		["hand", "catching", "send"],
+		["ask", "catching", "ask"],
+		["air", "flying", "send"],
+		["new", "winding", "send"],
 	]);
 	assert.deepEqual(notes([...live].reverse(), T0, FLY_MS).map((t) => t.id), all.map((t) => t.id));
 	assert.deepEqual(notes([msg("new", 0)], T0, 0).map((t) => t.state), ["hanging"]);
+	// When the next change of state is due, for the clock to wake on it.
+	assert.deepEqual([0, WIND_MS, R, R + HANG_MS, R + HANG_MS + LEAVE_MS].map((age) => nextChange(age, FLY_MS)), [WIND_MS, WIND_MS + FLY_MS, R + HANG_MS, R + HANG_MS + LEAVE_MS, Infinity]);
+	assert.equal(nextChange(0, 0), HANG_MS);
 	assert.equal(kindOf({ reply_to: "x" }), "reply");
 	assert.equal(kindOf({ expects_reply: true }), "ask");
 	assert.equal(toMs("2026-11-30T10:00:00Z"), T0);
 	assert.equal(toMs(""), 0);
 	assert.deepEqual([waited(48_200), waited(245_000), waited(5_100_000)], ["48s", "4m", "1h 25m"]);
+});
+
+test("notes pile up under their figure, newest on top; one under a neighbour's newer note is put away where it hangs", () => {
+	const box = (x: number): Box => ({ x, w: 100, head: 50, foot: 110, under: 110, shelf: 0 }),
+		boxes = new Map([["a", box(40)], ["b", box(160)], ["far", box(900)]]),
+		at = (id: string, to: string, age: number, state: Note["state"] = "hanging"): Note => ({ id, from: "far", to, kind: "send", state, age });
+	// Listed oldest first; the newest sits highest and two older ones show an edge below it.
+	const p = place([at("1", "a", 900), at("2", "a", 800), at("3", "a", 700), at("4", "a", 600)], boxes, 1000);
+	assert.deepEqual(["4", "3", "2", "1"].map((id) => p.get(id)!.end[1]), [116, 122, 128, 128]);
+	assert.equal(p.get("1")!.w, 260);
+	// b stands within a note's width of a: its newer note wins and a's stays where it hung, out of sight.
+	const q = place([at("1", "a", 900), at("2", "b", 800)], boxes, 1000);
+	assert.equal(q.get("2")!.gone, undefined);
+	assert.deepEqual([q.get("1")!.gone, q.get("1")!.end[1]], [true, 116]);
+	// A note in flight has its path: seventeen points from one hand to the other.
+	const f = place([at("5", "far", 10, "flying")], boxes, 1000).get("5")!.frames!;
+	assert.deepEqual([f.length, f[0]!.at, f.at(-1)!.at], [17, 0, 1]);
 });

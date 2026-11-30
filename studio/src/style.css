@@ -746,7 +746,34 @@ over the empty margin of the last figure's stand, and shows when the crew is poi
 	display: grid;
 	place-items: end center;
 	height: 56px;
+	transform-origin: 50% 100%;
 	transition: transform var(--move) var(--ease);
+}
+/* Mail that keeps coming: a figure sways with it, or jumps for joy; its feet stay on the plank. */
+.figure:not([data-out])[data-heat="buzzing"] .stand {
+	animation: sway 1.1s ease-in-out infinite;
+}
+.figure:not([data-out])[data-heat="fire"] .stand {
+	animation: jump 2.4s var(--ease) infinite;
+}
+/* A light on the plank under it, in its own colour. */
+.glow {
+	position: absolute;
+	left: 4%;
+	right: 4%;
+	bottom: 0;
+	height: 12px;
+	border-radius: 50%;
+	background: radial-gradient(closest-side, var(--kit), transparent 72%);
+	opacity: 0;
+	pointer-events: none;
+	transition: opacity 600ms var(--ease);
+}
+.figure[data-heat="buzzing"] .glow {
+	opacity: 0.5;
+}
+.figure[data-heat="fire"] .glow {
+	animation: glow 1.6s ease-in-out infinite;
 }
 .figure:hover .stand,
 .figure:focus-visible .stand {
@@ -1022,6 +1049,54 @@ over the empty margin of the last figure's stand, and shows when the crew is poi
 	overflow: visible;
 	transition: filter var(--move) var(--ease);
 }
+/* The rig: an arm turns about its shoulder, a hand and the gaze travel, a circling plane turns about itself, all in
+the figure's own 48px box. The halo reaches past the box. */
+.buddy {
+	overflow: visible;
+}
+.buddy .arm,
+.buddy .palm,
+.buddy .gaze,
+.buddy .orbit path {
+	transform-box: view-box;
+}
+.buddy .arm.l {
+	transform-origin: 9.25px 28.5px;
+}
+.buddy .arm.r {
+	transform-origin: 38.75px 28.5px;
+}
+.buddy .orbit path {
+	transform-origin: 0 0;
+}
+/* The eyes go to the side the figure looks to: toward the busiest on its shelf. A throw or a catch turns them itself. */
+.buddy .gaze {
+	transition: transform 240ms var(--ease);
+}
+.buddy[data-look="r"] .gaze {
+	transform: translate(1.3px, -0.4px);
+}
+.buddy[data-look="l"] .gaze {
+	transform: translate(-1.3px, -0.4px);
+}
+/* Mail that keeps coming: a halo in the figure's own colour, a blush with its smile, notes piled at its feet. */
+.buddy .halo {
+	transition: opacity 600ms var(--ease);
+}
+.buddy[data-heat="buzzing"] .halo {
+	opacity: 0.65;
+}
+.buddy[data-heat="fire"] .halo {
+	animation: halo 1.6s ease-in-out infinite;
+}
+.buddy .blush {
+	fill: #ff9d9d;
+	opacity: 0;
+	transition: opacity 300ms var(--ease);
+}
+.buddy[data-expr] .blush {
+	opacity: 0.6;
+}
 .buddy .cast {
 	fill: rgb(var(--shade) / 22%);
 }
@@ -1089,11 +1164,80 @@ over the empty margin of the last figure's stand, and shows when the crew is poi
 .air {
 	z-index: 4;
 }
+/* The plane, three dots of trail behind it and two lines of speed at its start, each on its own path. */
 .plane {
 	position: absolute;
 	left: 0;
 	top: 0;
 	filter: drop-shadow(0 2px 2px rgb(var(--shade) / 28%));
+}
+.plane > * {
+	position: absolute;
+	left: 0;
+	top: 0;
+	display: block;
+}
+.plane .trail {
+	left: 7px;
+	top: 4px;
+	width: 4px;
+	height: 4px;
+	border-radius: 50%;
+	background: #fff;
+	box-shadow: 0 0 0 1px #17314b;
+	opacity: 0.6;
+}
+.plane .keel {
+	fill: #dfe7f3;
+}
+/* An ask carries amber, a reply blue: on the fold of the plane and on its trail. */
+.plane.ask .keel,
+.plane.ask .trail {
+	fill: #e3a94f;
+	background: #e3a94f;
+}
+.plane.reply .keel,
+.plane.reply .trail {
+	fill: #315ccb;
+	background: #315ccb;
+}
+.puff {
+	left: -14px;
+	top: 5px;
+	width: 10px;
+	height: 1.5px;
+	border-radius: 1px;
+	background: #17314b;
+	transform-origin: 100% 50%;
+	animation: puff 420ms var(--ease) both;
+}
+.puff::after {
+	content: "";
+	position: absolute;
+	left: 3px;
+	top: -4px;
+	width: 7px;
+	height: 1.5px;
+	border-radius: 1px;
+	background: inherit;
+}
+/* The path a reply took stays drawn for a moment: the thread shows as a dotted line going back. */
+.rallies {
+	position: absolute;
+	left: 0;
+	top: 0;
+	width: 100%;
+	height: 100%;
+	overflow: visible;
+}
+.rally {
+	fill: none;
+	stroke: #315ccb;
+	stroke-width: 1.5;
+	stroke-dasharray: 2 6;
+	stroke-linecap: round;
+	opacity: 0;
+	animation: rally 2.6s ease-out forwards;
 }
 /* A note that has landed. The button sits where the note hangs, so that is where it is clicked and focused. */
 .note {
@@ -1105,9 +1249,14 @@ over the empty margin of the last figure's stand, and shows when the crew is poi
 	appearance: none;
 	text-align: left;
 	pointer-events: auto;
-	transition: opacity 320ms var(--ease);
+	/* A note of the pile moves down as a newer one lands on it. */
+	transition:
+		top 320ms var(--ease),
+		opacity 320ms var(--ease);
 }
-.note[data-state="leaving"] {
+/* Gone: it has left, or a newer note lies where it hung, at a neighbour. */
+.note[data-state="leaving"],
+.note[data-gone] {
 	opacity: 0;
 	pointer-events: none;
 }
@@ -1125,8 +1274,16 @@ over the empty margin of the last figure's stand, and shows when the crew is poi
 		0 1px 2px rgb(23 49 75 / 12%),
 		0 9px 14px -9px rgb(23 49 75 / 50%);
 	transform-origin: 50% 0;
-	animation: unfold 300ms var(--ease) both;
+	animation: unfold 380ms var(--ease) both;
 }
+/* The writing comes with the paper: the sender first, then what it says. */
+.paper .who {
+	animation: ink 260ms var(--ease) 60ms both;
+}
+.paper .prev {
+	animation: ink 300ms var(--ease) 200ms both;
+}
+
 .note[data-state="leaving"] .paper {
 	animation: none;
 }
@@ -1153,6 +1310,7 @@ over the empty margin of the last figure's stand, and shows when the crew is poi
 	transform: translateX(-50%) rotate(-1.5deg);
 	border-radius: 1px;
 	background: #b9c8de;
+	transition: background 240ms var(--ease);
 }
 .paper[data-word="Seen"] .tape,
 .paper[data-word="Replied"] .tape {
@@ -1200,7 +1358,7 @@ over the empty margin of the last figure's stand, and shows when the crew is poi
 	letter-spacing: 0.05em;
 	text-transform: uppercase;
 	color: #566583;
-	animation: word 240ms var(--ease);
+	animation: stamp 360ms var(--ease) both;
 }
 .paper[data-word="Seen"] .word,
 .paper[data-word="Replied"] .word {
@@ -1789,22 +1947,106 @@ over the empty margin of the last figure's stand, and shows when the crew is poi
 @keyframes unfold {
 	from {
 		opacity: 0;
-		transform: translateY(-10px) scaleY(0.3);
+		transform: translateY(-8px) scaleY(0.22);
+	}
+	62% {
+		opacity: 1;
+		transform: translateY(0) scaleY(1.05);
 	}
 	to {
-		opacity: 1;
 		transform: none;
 	}
 }
 
-@keyframes word {
+@keyframes ink {
 	from {
-		transform: scale(1.35);
 		opacity: 0;
+		transform: translateY(3px);
+	}
+}
+
+/* A word that comes later, Seen or Replied, lands like a stamp. */
+@keyframes stamp {
+	from {
+		opacity: 0;
+		transform: scale(1.9) rotate(-9deg);
+	}
+	60% {
+		opacity: 1;
+		transform: scale(0.94) rotate(1.5deg);
 	}
 	to {
 		transform: none;
+	}
+}
+
+@keyframes sway {
+	0%,
+	100% {
+		transform: rotate(-2.2deg);
+	}
+	50% {
+		transform: rotate(2.2deg);
+	}
+}
+
+/* Squash, stretch in the air, squash on landing: a jump for joy. */
+@keyframes jump {
+	0%,
+	82%,
+	100% {
+		transform: none;
+	}
+	10% {
+		transform: scale(1.07, 0.9) translateY(1px);
+	}
+	38% {
+		transform: translateY(-9px) scale(0.96, 1.06);
+	}
+	66% {
+		transform: scale(1.06, 0.92);
+	}
+}
+
+@keyframes halo {
+	50% {
+		opacity: 0.6;
+	}
+}
+
+@keyframes glow {
+	0%,
+	100% {
 		opacity: 1;
+	}
+	50% {
+		opacity: 0.55;
+	}
+}
+
+@keyframes puff {
+	0% {
+		opacity: 0;
+		transform: translateX(6px) scaleX(0.4);
+	}
+	20% {
+		opacity: 0.6;
+	}
+	100% {
+		opacity: 0;
+		transform: translateX(-10px) scaleX(1.2);
+	}
+}
+
+@keyframes rally {
+	0% {
+		opacity: 0;
+	}
+	12% {
+		opacity: 0.55;
+	}
+	100% {
+		opacity: 0;
 	}
 }
 
@@ -1976,7 +2218,12 @@ over the empty margin of the last figure's stand, and shows when the crew is poi
 	.row,
 	.mini-row,
 	.c,
-	.keys button {
+	.keys button,
+	.buddy .gaze,
+	.buddy .halo,
+	.buddy .blush,
+	.glow,
+	.tape {
 		transition: none;
 	}
 	.word,
@@ -1989,7 +2236,14 @@ over the empty margin of the last figure's stand, and shows when the crew is poi
 	.peek,
 	.follow-count,
 	.follow-latest,
-	.gauge::after {
+	.gauge::after,
+	.figure[data-heat]:not([data-out]) .stand,
+	.figure[data-heat] .glow,
+	.buddy[data-heat] .halo,
+	.paper .who,
+	.paper .prev,
+	.puff,
+	.rally {
 		animation: none;
 	}
 }

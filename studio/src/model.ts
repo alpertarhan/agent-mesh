@@ -127,6 +127,25 @@ export function delivery(
 	return m.seen_at ? "seen" : "unseen";
 }
 
+/** The mail of the last twenty seconds makes a figure glad, then buzzing, then on fire. */
+export const HEAT_MS = 20_000;
+export const HEAT = { glad: 2, buzzing: 5, fire: 9 } as const;
+export type Heat = keyof typeof HEAT;
+/** When each row of that window reached its receiver, oldest first, per receiver. */
+export function recent(rows: Traffic[], now: number): Map<string, number[]> {
+	const out = new Map<string, number[]>();
+	for (const t of rows) {
+		const at = Date.parse(t.at);
+		if (!(at > now - HEAT_MS && at <= now + 1000)) continue;
+		const times = out.get(t.to);
+		if (times) times.push(at);
+		else out.set(t.to, [at]);
+	}
+	for (const times of out.values()) times.sort((a, b) => a - b);
+	return out;
+}
+export const heatOf = (n: number): Heat | null => (n >= HEAT.fire ? "fire" : n >= HEAT.buzzing ? "buzzing" : n >= HEAT.glad ? "glad" : null);
+
 /** Asks no retained row answers (some row with reply_to equal to its id). */
 export function unanswered(rows: Traffic[]): Traffic[] {
 	const answered = new Set(rows.map((r) => r.reply_to));

@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { isQuiet, needsYou, secondLine, type Session } from "../src/model.ts";
+import { HEAT_MS, heatOf, isQuiet, needsYou, recent, secondLine, type Session, type Traffic } from "../src/model.ts";
 
 const live = (over: Partial<Session>): Session => ({ id: "a", live: true, queued: 0, presence: {}, activity: "busy", ...over });
 
@@ -45,4 +45,15 @@ test("an agent idle with a task for twenty minutes gets the clock; one that is b
 	assert.equal(isQuiet(idle(40, { task: undefined }), now), false);
 	assert.equal(isQuiet(idle(40, { stale: true }), now), false);
 	assert.equal(isQuiet(live({ activity: "idle", task: { summary: "Write the notes" } }), now), false);
+});
+
+test("mail of the last twenty seconds counts per receiver, oldest first, and sets the heat step", () => {
+	const T0 = Date.parse("2026-11-30T10:00:00Z"),
+		row = (id: string, to: string, age: number): Traffic => ({ id, from: "x", to, at: new Date(T0 - age).toISOString() }),
+		rows = [row("1", "a", 1000), row("2", "a", 5000), row("3", "b", HEAT_MS - 1), row("4", "a", HEAT_MS), row("5", "a", -2000)];
+	assert.deepEqual([...recent(rows, T0)], [
+		["a", [T0 - 5000, T0 - 1000]],
+		["b", [T0 - HEAT_MS + 1]],
+	]);
+	assert.deepEqual([0, 2, 5, 9].map(heatOf), [null, "glad", "buzzing", "fire"]);
 });

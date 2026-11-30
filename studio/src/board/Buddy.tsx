@@ -1,4 +1,4 @@
-import { useId, type CSSProperties } from "react";
+import { useEffect, useId, useRef, type CSSProperties } from "react";
 
 /** How a figure stands: busy at its laptop, idle, waiting for the user, gone, or saying nothing. */
 export type Mood = "busy" | "idle" | "waiting" | "offline" | "unknown";
@@ -157,10 +157,19 @@ type Props = {
 	lead?: boolean;
 	/** seconds before this figure blinks, spread out so a shelf never blinks at once */
 	blink: number;
+	/** glad under a stream of mail, or on fire with it */
+	expr?: "glad" | "joy";
+	/** the side its eyes go to: toward the figure it throws to or catches from, or the busiest on its shelf */
+	look?: "l" | "r";
+	/** mail keeps coming: a halo in its own colour, then paper planes circling its head and notes piling at its feet */
+	heat?: "buzzing" | "fire";
 };
 
 /** One agent as a small figure in its harness's colours: feet on the shelf, a face that says how it is doing. */
-export function Buddy({ harness, mood, lead = false, blink }: Props) {
+/** True when the system asks for less motion: then nothing circles a figure's head. */
+const calm = () => matchMedia("(prefers-reduced-motion: reduce)").matches;
+
+export function Buddy({ harness, mood, lead = false, blink, expr, look, heat }: Props) {
 	const k = kitOf(harness);
 	// A figure makes its own gradient: ids are unique in a page, and a shelf holds many figures.
 	const uid = useId().replace(/[^a-zA-Z0-9]/g, "");
@@ -177,34 +186,35 @@ export function Buddy({ harness, mood, lead = false, blink }: Props) {
 	const stroke = { stroke: eye, strokeWidth: 1.3, strokeLinecap: "round" as const, fill: "none" };
 	const wire = { stroke: k.dark ? k.ink : deep, strokeWidth: 1.6, strokeLinecap: "round" as const };
 	const px = k.head === "pixel";
-	// A hand is a mitt, or the pincer of a harness that has claws; the pincer opens away from the arm.
-	const hand = (x: number, y: number, up = false) => (
-		<g>
+	// A hand is a mitt, or the pincer of a harness that has claws; the pincer opens away from the arm. It is drawn
+	// where its arm ends, and carries from there when the figure throws or catches.
+	const hand = (side: "l" | "r", x: number, y: number, up = false) => (
+		<g className={"palm " + side} data-x={x} data-y={y}>
 			{px ? <rect className="hand" x={x - 2.6} y={y - 2.6} width="5.2" height="5.2" rx=".6" fill={deep} /> : <circle className="hand" cx={x} cy={y} r={k.claws ? 3.4 : 2.7} fill={k.c} />}
 			{k.claws && here ? <path d={"M" + x + " " + (up ? y - 3.7 : y + 3.7) + "V" + (up ? y + 0.2 : y - 0.2)} stroke="var(--ground)" strokeWidth="1.6" strokeLinecap="round" /> : null}
 		</g>
 	);
-	const armDown = (x: number) => <rect className="arm" x={x} y="27.5" width="5.5" height="11" rx={px ? 0.8 : 2.75} fill={deep} {...rim} />;
+	const armDown = (side: "l" | "r", x: number) => <rect className={"arm " + side} x={x} y="27.5" width="5.5" height="11" rx={px ? 0.8 : 2.75} fill={deep} {...rim} />;
 	const hands = !here
 		? null
 		: mood === "busy"
 			? (
 				<>
-					{hand(19.4, 36)}
-					{hand(28.6, 36)}
+					{hand("l", 19.4, 36)}
+					{hand("r", 28.6, 36)}
 				</>
 			)
 			: mood === "waiting"
 				? (
 					<>
-						{hand(9.25, 39.5)}
-						{hand(36.6, 14.2, true)}
+						{hand("l", 9.25, 39.5)}
+						{hand("r", 36.6, 14.2, true)}
 					</>
 				)
 				: (
 					<>
-						{hand(9.25, 39.5)}
-						{hand(38.75, 39.5)}
+						{hand("l", 9.25, 39.5)}
+						{hand("r", 38.75, 39.5)}
 					</>
 				);
 	const head =
@@ -259,6 +269,13 @@ export function Buddy({ harness, mood, lead = false, blink }: Props) {
 		eyeY = 16.3,
 		wide = mood === "waiting" ? 2.7 : 2.5,
 		tall = mood === "waiting" ? 3.7 : mood === "busy" ? 2.1 : 3.1;
+	// Glad and on fire get an open smile that shows the tongue. A figure that waits for the user keeps its own face.
+	const glad = !!expr && here && mood !== "waiting",
+		joy = expr === "joy",
+		my = k.head === "heart" ? 20.6 : 21.8,
+		smile = joy ? "M18.8 " + (my - 0.8) + "q5.2 6.4 10.4 0z" : "M19.6 " + (my - 0.6) + "q4.4 4.8 8.8 0z",
+		tongue = joy ? "M21.6 " + (my + 0.9) + "q2.4 1.9 4.8 0z" : "M22 " + (my + 0.3) + "q2 1.5 4 0z",
+		ey = k.head === "heart" ? 14.4 : 16.9;
 	const mouth =
 		!here
 			? k.head === "heart"
@@ -277,43 +294,51 @@ export function Buddy({ harness, mood, lead = false, blink }: Props) {
 						: "M21.6 22.2h4.8";
 	const face = (
 		<>
-			<g className="eyes">
-				{!here ? (
-					<>
-						<path {...stroke} d="M16.6 16.4q2.4 2.3 4.8 0" />
-						<path {...stroke} d="M26.6 16.4q2.4 2.3 4.8 0" />
-					</>
-				) : k.head === "heart" ? (
-					<>
-						<rect x="18.1" y="12.2" width="1.8" height="4.2" fill={eye} />
-						<rect x="28.1" y="12.2" width="1.8" height="4.2" fill={eye} />
-					</>
-				) : px ? (
-					<>
-						{eyeX.map((x) => (
-							<g key={x}>
-								<rect x={x - 1.7} y={eyeY - tall} width="3.4" height={tall * 2} fill={eye} />
-								<rect x={x + 0.2} y={eyeY - tall + 0.5} width="1.1" height="1.1" fill={k.glint} />
-							</g>
-						))}
-					</>
-				) : (
-					<>
-						{eyeX.map((x) => (
-							<g key={x}>
-								<ellipse cx={x} cy={eyeY} rx={wide} ry={tall} fill={eye} />
-								<circle cx={x + 0.9} cy={eyeY - 1} r="0.85" fill={k.glint} />
-							</g>
-						))}
-					</>
-				)}
+			{/* The gaze turns as a whole, under the eyes that blink on their own. */}
+			<g className="gaze">
+				<g className="eyes">
+					{!here ? (
+						<>
+							<path {...stroke} d="M16.6 16.4q2.4 2.3 4.8 0" />
+							<path {...stroke} d="M26.6 16.4q2.4 2.3 4.8 0" />
+						</>
+					) : joy ? (
+						<>
+							<path {...stroke} d={"M16.4 " + ey + "q2.6-2.7 5.2 0"} />
+							<path {...stroke} d={"M26.4 " + ey + "q2.6-2.7 5.2 0"} />
+						</>
+					) : k.head === "heart" ? (
+						<>
+							<rect x="18.1" y="12.2" width="1.8" height="4.2" fill={eye} />
+							<rect x="28.1" y="12.2" width="1.8" height="4.2" fill={eye} />
+						</>
+					) : px ? (
+						<>
+							{eyeX.map((x) => (
+								<g key={x}>
+									<rect x={x - 1.7} y={eyeY - tall} width="3.4" height={tall * 2} fill={eye} />
+									<rect x={x + 0.2} y={eyeY - tall + 0.5} width="1.1" height="1.1" fill={k.glint} />
+								</g>
+							))}
+						</>
+					) : (
+						<>
+							{eyeX.map((x) => (
+								<g key={x}>
+									<ellipse cx={x} cy={eyeY} rx={wide} ry={tall} fill={eye} />
+									<circle cx={x + 0.9} cy={eyeY - 1} r="0.85" fill={k.glint} />
+								</g>
+							))}
+						</>
+					)}
+				</g>
 			</g>
-			{here && mood === "busy" ? (
+			{!glad && here && mood === "busy" ? (
 				<>
 					<path {...stroke} d="M16.3 11.4l4.6 1.1" />
 					<path {...stroke} d="M31.7 11.4l-4.6 1.1" />
 				</>
-			) : here && mood === "waiting" ? (
+			) : !glad && here && mood === "waiting" ? (
 				<>
 					<path {...stroke} d="M16.6 10.6q2.3-2 4.6-.5" />
 					<path {...stroke} d="M31.4 10.6q-2.3-2-4.6-.5" />
@@ -327,22 +352,66 @@ export function Buddy({ harness, mood, lead = false, blink }: Props) {
 			) : null}
 			{here && mood === "waiting" ? (
 				<ellipse cx="24" cy="22.2" rx={k.head === "heart" ? 1.8 : 2.1} ry={k.head === "heart" ? 2 : 2.6} fill={eye} />
+			) : glad ? (
+				<>
+					<path d={smile} fill={eye} />
+					<path d={tongue} fill="#ff9d9d" />
+				</>
 			) : (
 				<path {...stroke} d={mouth} />
 			)}
+			{glad ? (
+				<>
+					<ellipse className="blush" cx="15.2" cy={my - 1.1} rx="2.7" ry="1.5" />
+					<ellipse className="blush" cx="32.8" cy={my - 1.1} rx="2.7" ry="1.5" />
+				</>
+			) : null}
 		</>
 	);
+	const el = useRef<SVGSVGElement>(null);
+	// Paper planes circle the head of a figure that mail keeps coming to, behind the head and out at its sides.
+	useEffect(() => {
+		const svg = el.current;
+		if (!heat || !svg) return;
+		const orbit = svg.querySelector(".orbit");
+		if (!orbit) return;
+		const ms = heat === "fire" ? 2400 : 3600;
+		if (calm()) return;
+		// An ellipse round the top of the head: each plane turns with its path, and is smaller where it passes out of sight.
+		const turns = Array.from({ length: 25 }, (_, n) => {
+			const u = (n / 24) * Math.PI * 2,
+				x = 19 * Math.cos(u),
+				y = 6.5 * Math.sin(u),
+				facing = (Math.atan2(6.5 * Math.cos(u), -19 * Math.sin(u)) * 180) / Math.PI;
+			return { transform: "translate(" + (24 + x).toFixed(1) + "px, " + (9 + y).toFixed(1) + "px) rotate(" + facing.toFixed(0) + "deg) scale(" + (y > 0 ? 0.75 : 1) + ")" };
+		});
+		const runs = [...orbit.children].map((p, i) => p.animate(turns, { duration: ms, iterations: Infinity, delay: (-i * ms) / 3 }));
+		return () => runs.forEach((r) => r.cancel());
+	}, [heat]);
 	return (
 		<svg
 			className="buddy"
 			viewBox="0 0 48 50"
 			width={lead ? 54 : 48}
 			height={lead ? 56 : 50}
+			ref={el}
 			data-mood={mood}
 			data-dark={k.dark || undefined}
+			data-expr={glad ? expr : undefined}
+			data-look={look}
+			data-heat={heat}
 			aria-hidden="true"
 			style={{ "--blink": blink + "s" } as CSSProperties}
 		>
+			{heat ? (
+				<defs>
+					<radialGradient id={"h" + uid}>
+						<stop offset="0" stopColor={k.c} stopOpacity=".5" />
+						<stop offset="0.7" stopColor={k.c} stopOpacity=".18" />
+						<stop offset="1" stopColor={k.c} stopOpacity="0" />
+					</radialGradient>
+				</defs>
+			) : null}
 			{stops.length > 0 ? (
 				<defs>
 					<linearGradient id={"s" + uid} x1="0" y1="1" x2="0" y2="0">
@@ -352,19 +421,20 @@ export function Buddy({ harness, mood, lead = false, blink }: Props) {
 					</linearGradient>
 				</defs>
 			) : null}
+			{heat ? <circle className="halo" cx="24" cy="24" r="36" fill={"url(#h" + uid + ")"} /> : null}
 			<ellipse className="cast" cx="24" cy="48" rx={lead ? 17 : 14.5} ry="2.2" />
 			<g className="torso">
 				<rect className="foot" x="15" y="42.5" width="7" height="5.5" rx={px ? 0.6 : 2.6} fill={deep} {...rim} />
 				<rect className="foot" x="26" y="42.5" width="7" height="5.5" rx={px ? 0.6 : 2.6} fill={deep} {...rim} />
 				{mood === "busy" && here ? (
 					<>
-						<rect className="arm" x="8.2" y="28.5" width="5.5" height="10" rx={px ? 0.8 : 2.75} fill={deep} transform="rotate(-30 10.95 28.5)" {...rim} />
-						<rect className="arm" x="34.3" y="28.5" width="5.5" height="10" rx={px ? 0.8 : 2.75} fill={deep} transform="rotate(30 37.05 28.5)" {...rim} />
+						<rect className="arm l" x="8.2" y="28.5" width="5.5" height="10" rx={px ? 0.8 : 2.75} fill={deep} transform="rotate(-30 10.95 28.5)" {...rim} />
+						<rect className="arm r" x="34.3" y="28.5" width="5.5" height="10" rx={px ? 0.8 : 2.75} fill={deep} transform="rotate(30 37.05 28.5)" {...rim} />
 					</>
 				) : (
 					<>
-						{armDown(6.5)}
-						{mood === "waiting" && here ? <rect className="arm" x="37.4" y="15.5" width="5.5" height="12.5" rx={px ? 0.8 : 2.75} fill={deep} transform="rotate(-24 40.15 27.5)" {...rim} /> : armDown(36)}
+						{armDown("l", 6.5)}
+						{mood === "waiting" && here ? <rect className="arm r" x="37.4" y="15.5" width="5.5" height="12.5" rx={px ? 0.8 : 2.75} fill={deep} transform="rotate(-24 40.15 27.5)" {...rim} /> : armDown("r", 36)}
 					</>
 				)}
 				{px ? (
@@ -383,6 +453,14 @@ export function Buddy({ harness, mood, lead = false, blink }: Props) {
 					</>
 				) : null}
 				{hands}
+				{/* Notes pile at the feet of a figure that mail keeps coming to. */}
+				{heat === "fire" ? (
+					<g className="pile" fill="#fff" stroke={INK} strokeWidth=".6">
+						<rect x="3.6" y="43.6" width="8" height="5" rx=".6" transform="rotate(-14 7.6 46.1)" />
+						<rect x="35.8" y="44.4" width="8" height="5" rx=".6" transform="rotate(11 39.8 46.9)" />
+						<rect x="8.6" y="46.6" width="7" height="4.4" rx=".6" transform="rotate(5 12.1 48.8)" />
+					</g>
+				) : null}
 				{lead ? (
 					<>
 						<line x1="7.6" y1="39" x2="7.6" y2="8" stroke={k.dark ? PAPER : INK} strokeWidth="1.4" strokeLinecap="round" />
@@ -390,6 +468,13 @@ export function Buddy({ harness, mood, lead = false, blink }: Props) {
 					</>
 				) : null}
 			</g>
+			{heat && !calm() ? (
+				<g className="orbit" fill="#fff" stroke={INK} strokeWidth=".7" strokeLinejoin="round">
+					{[0, 1, 2].map((i) => (
+						<path key={i} d="M-3.2 0 3.2-2 1 2z" />
+					))}
+				</g>
+			) : null}
 			{head}
 			{crown}
 			{face}

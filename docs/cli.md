@@ -72,16 +72,18 @@ The map distinguishes recorded spawn ancestry from directed message routes.
 The board and feed show a 200-code-point preview of each retained message, not
 transcripts; missing messages and private subagents are not reconstructed. The
 full text is fetched only for the selected message and never includes attachment
-paths. A message reaches the feed when its pulse docks at the receiver. Select an
+paths. A message reaches the feed once its plane has reached the receiver. Select an
 agent to see its traffic, or a message to follow retained replies. Freeze view
 holds the display without stopping delivery. Older daemons show sessions only, with a hint that
 traffic needs a restart. Local socket users can see traffic metadata; do not forward
 the HTTP port or share the private launch link.
 
-Three layouts sit top right: **Flow** (the busiest agent in the middle, partners beside it),
-**Teams** (who spawned whom) and **Harness** (one rack per harness, counting busy, waiting and not reporting). Housings glide between
-them, and a housing you drag is remembered per layout. An amber ring marks an ask that is still
-waiting for its reply.
+Agents stand as figures on shelves, a team together, arranged by **Team**, **State** or
+**Harness**; the three sit top right. A message is a paper plane, thrown by its sender and
+caught by its receiver, and hangs as a note under the receiver with its word on the tape.
+Notes to one figure lie in a pile, the newest on top. A figure that mail keeps coming to
+glows in its own colour and jumps; one that waits for the user steps out of the line under
+an amber mark. With reduced motion on, a note starts where it lands and nothing moves.
 
 **Close Studio** or Ctrl+C ends only the local viewer. Closing its last tab
 also releases the viewer after a short reconnection grace period.

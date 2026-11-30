@@ -5,13 +5,15 @@ type Props = {
 	s: Session;
 	/** the newest rows on hand */
 	rows: Traffic[];
+	/** how much mail reached it in the last twenty seconds */
+	mail?: number;
 	names: (id: string) => string;
 	/** sets where the card stands: under the figure, or over it when the window ends below */
 	place: (el: HTMLElement | null) => void;
 };
 
 /** The card over a figure that is pointed at: what its agent is doing, and its latest messages. It sends nothing. */
-export function Peek({ s, rows, names, place }: Props) {
+export function Peek({ s, rows, mail, names, place }: Props) {
 	const name = s.name || s.id;
 	const level = levelOf(s);
 	const state = level === "observed" ? stateOf(s) : level === "linked" ? "no signal" : "offline";
@@ -26,6 +28,7 @@ export function Peek({ s, rows, names, place }: Props) {
 		s.harness,
 		s.presence?.model,
 		s.queued ? s.queued + " in the inbox" : "",
+		mail ? mail + " in the last 20s" : "",
 		used !== null ? `context ${used}% of ${ctx!.window.toLocaleString()}` : "",
 		tools.length ? "tools: " + tools.join(", ") : "",
 	]
