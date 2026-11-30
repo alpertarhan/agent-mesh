@@ -438,6 +438,10 @@ func (b *Broker) Send(from string, r SendReq, sink Sink) (*Message, error) {
 		return nil, errf(CodeHopLimit, "reply chain exceeded %d hops", b.lim.MaxHops)
 	}
 	ask := b.asks[r.ReplyTo]
+	if ask != nil && !ask.Deadline.After(b.now()) {
+		b.dropAsk(r.ReplyTo) // expired: the reaper may still be waiting for this lock
+		ask = nil
+	}
 	answersAsk := ask != nil && ask.From == dst.info.ID && ask.To == src.info.ID
 	if !answersAsk && len(dst.mailbox) >= b.lim.MailboxCap {
 		return nil, errf(CodeMailboxFull, "mailbox of %q is full (%d)", dst.info.ID, b.lim.MailboxCap)

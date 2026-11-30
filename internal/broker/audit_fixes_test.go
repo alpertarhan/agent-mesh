@@ -90,3 +90,24 @@ func TestHelloIgnoresExpiredSpawnReservation(t *testing.T) {
 		t.Fatalf("expired reservation linked the session: parent=%q depth=%d", got.Parent, got.Depth)
 	}
 }
+
+// Finding 6: a reply that arrives after the ask deadline falls back to the
+// mailbox, even when the reaper timer has not removed the ask yet.
+func TestReplyToExpiredAskGoesToMailbox(t *testing.T) {
+	b := newBroker(t, nil)
+	now := time.Now()
+	b.now = func() time.Time { return now }
+	asker := hello(t, b, "parent", "parent")
+	hello(t, b, "worker", "worker")
+	q, err := b.Send("parent", SendReq{To: "worker", Text: "question", ExpectsReply: true}, asker)
+	if err != nil {
+		t.Fatal(err)
+	}
+	now = now.Add(b.lim.AskTimeout + time.Second)
+	if _, err := b.Send("worker", SendReq{ReplyTo: q.ID, Text: "late answer"}, nil); err != nil {
+		t.Fatal(err)
+	}
+	if in, _ := b.Inbox("parent"); len(in) != 1 {
+		t.Fatalf("expired ask reply queued %d, want 1 (mailbox fallback)", len(in))
+	}
+}
