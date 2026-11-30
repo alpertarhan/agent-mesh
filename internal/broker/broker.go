@@ -1130,7 +1130,7 @@ func (b *Broker) persistSend(m *Message, ask *pendingAsk, answered string, key *
 	}
 	staged := &Broker{
 		evidence: maps.Clone(b.evidence), spool: b.spool, sessions: maps.Clone(b.sessions), asks: maps.Clone(b.asks),
-		disk: b.disk.clone(), journalSize: b.journalSize, journalCount: b.journalCount, snapSize: b.snapSize,
+		disk: b.disk.clone(), journalSize: b.journalSize, journalCount: b.journalCount, snapSize: b.snapSize, compactRetryAt: b.compactRetryAt,
 		seen: maps.Clone(b.seen), seenRing: slices.Clone(b.seenRing),
 		history: slices.Clone(b.history), historyBytes: b.historyBytes,
 		sendKeys: b.sendKeys, sendKeyRing: b.sendKeyRing,
@@ -1152,7 +1152,7 @@ func (b *Broker) persistSend(m *Message, ask *pendingAsk, answered string, key *
 	if err := staged.journalCommitLocked(); err != nil {
 		return err
 	}
-	b.disk, b.journalSize, b.journalCount, b.snapSize = staged.disk, staged.journalSize, staged.journalCount, staged.snapSize
+	b.disk, b.journalSize, b.journalCount, b.snapSize, b.compactRetryAt = staged.disk, staged.journalSize, staged.journalCount, staged.snapSize, staged.compactRetryAt
 	return nil
 }
 
