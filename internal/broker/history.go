@@ -11,9 +11,13 @@ import (
 // retrievable (`agm show`) after it was acked, taken or cut short in a hook preview.
 // Bounds: HistoryMax messages AND HistoryBytes in total (oldest evicted first). Each
 // message is already at most MaxMessage encoded, so stored bodies are complete.
+// Variables, not constants, so tests can shrink the bounds and exercise eviction.
+var (
+	HistoryMax   = 500
+	HistoryBytes = 4 << 20
+)
+
 const (
-	HistoryMax      = 500
-	HistoryBytes    = 4 << 20
 	previewRunes    = 160
 	historyLimitMax = 200
 	// MaxMessage bounds the JSON of a pushed message event, so every push, reply and

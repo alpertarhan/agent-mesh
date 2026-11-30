@@ -3,6 +3,7 @@ package broker
 import (
 	"encoding/json"
 	"errors"
+	"io"
 	"os"
 	"path/filepath"
 	"sort"
@@ -27,8 +28,13 @@ func canonicalState(t *testing.T, b *Broker) string {
 		Evidence  map[string]DeliveryEvidence
 	}
 	c := canon{
-		Mailboxes: map[string][]*Message{}, Asks: b.asks, Seen: b.seen,
+		Mailboxes: map[string][]*Message{}, Asks: map[string]*pendingAsk{}, Seen: b.seen,
 		SeenRing: b.seenRing, History: b.history, Evidence: b.evidence,
+	}
+	for id, a := range b.asks { // expired asks are dropped by load and by the reaper alike; they are not durable state
+		if a.Deadline.After(time.Now()) {
+			c.Asks[id] = a
+		}
 	}
 	ids := make([]string, 0, len(b.sessions))
 	for id := range b.sessions {
@@ -60,7 +66,7 @@ func canonicalState(t *testing.T, b *Broker) string {
 func failJournalAppends(t *testing.T) func() {
 	t.Helper()
 	old := journalOpen
-	journalOpen = func(string) (*os.File, error) { return nil, errors.New("journal appends blocked by test") }
+	journalOpen = func(string) (io.WriteCloser, error) { return nil, errors.New("journal appends blocked by test") }
 	return func() { journalOpen = old }
 }
 

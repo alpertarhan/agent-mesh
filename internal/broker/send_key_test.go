@@ -91,7 +91,7 @@ func TestSendKeyConflictAndSenderScope(t *testing.T) {
 
 func TestSendKeySurvivesAckHistoryEvictionRecipientRemovalAndRestart(t *testing.T) {
 	lim := DefaultLimits()
-	lim.MailboxCap, lim.SendBurst = HistoryMax+2, HistoryMax+2
+	lim.MailboxCap, lim.SendBurst = HistoryMax+2, float64(HistoryMax+2)
 	spool := filepath.Join(t.TempDir(), "spool.json")
 	b, err := New(lim, spool)
 	if err != nil {
@@ -213,7 +213,7 @@ func TestSendKeyFailedPersistenceDoesNotReserveKey(t *testing.T) {
 
 func TestSendKeyValidationAndBoundedWindow(t *testing.T) {
 	b := newBroker(t, func(l *Limits) {
-		l.MailboxCap, l.SendBurst = sendKeyCap+2, sendKeyCap+2
+		l.MailboxCap, l.SendBurst = sendKeyCap+2, float64(sendKeyCap+2)
 	})
 	hello(t, b, "alice", "alice")
 	hello(t, b, "bob", "bob")

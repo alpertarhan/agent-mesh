@@ -1,7 +1,9 @@
 package broker
 
 import (
+	"bytes"
 	"encoding/json"
+	"log"
 	"os"
 	"path/filepath"
 	"strings"
@@ -26,9 +28,16 @@ func TestJournalCorruptLineEndsReplay(t *testing.T) {
 	if err := os.WriteFile(logPath, []byte(content), 0o600); err != nil {
 		t.Fatal(err)
 	}
+	var logBuf bytes.Buffer
+	oldLog := log.Writer()
+	log.SetOutput(&logBuf)
+	defer log.SetOutput(oldLog)
 	b, err := New(DefaultLimits(), spool)
 	if err != nil {
 		t.Fatalf("a corrupt journal line kept the daemon from starting: %v", err)
+	}
+	if !strings.Contains(logBuf.String(), "dropping 1 record(s) after it") {
+		t.Fatalf("corrupt-line log does not say what was dropped: %q", logBuf.String())
 	}
 	rows := b.List()
 	if len(rows) != 1 || rows[0].ID != "one" {

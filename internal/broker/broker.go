@@ -110,7 +110,7 @@ type seenMsg struct {
 	Hop  int    `json:"hop"`
 }
 
-const seenCap = 4096
+var seenCap = 4096 // a variable so tests can shrink the ring
 
 type Broker struct {
 	mu          sync.Mutex

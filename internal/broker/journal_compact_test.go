@@ -7,6 +7,7 @@ import (
 	"os"
 	"path/filepath"
 	"testing"
+	"time"
 )
 
 func journalFiles(t *testing.T, spool string) (snapBytes, logBytes int64, seq int64) {
@@ -102,9 +103,15 @@ func TestJournalCrashBetweenSnapshotAndTruncate(t *testing.T) {
 // and a fresh broker loading the directory at random points, must always
 // reload to exactly the live state.
 func TestJournalEquivalenceRandomOps(t *testing.T) {
+	// Shrink the three ring caps so eviction (and the reset records and
+	// evidence deletion it drives) actually happens in a short run.
+	oldMax, oldBytes, oldSeen, oldKeys := HistoryMax, HistoryBytes, seenCap, sendKeyCap
+	HistoryMax, HistoryBytes, seenCap, sendKeyCap = 8, 64<<10, 8, 8
+	t.Cleanup(func() { HistoryMax, HistoryBytes, seenCap, sendKeyCap = oldMax, oldBytes, oldSeen, oldKeys })
 	spool := filepath.Join(t.TempDir(), "spool.json")
 	lim := DefaultLimits()
 	lim.SendBurst = 100000
+	lim.AskTimeout = time.Hour // no wall-clock expiry inside the random mix; the step-600 segment does that on purpose
 	b, err := New(lim, spool)
 	if err != nil {
 		t.Fatal(err)
@@ -125,10 +132,25 @@ func TestJournalEquivalenceRandomOps(t *testing.T) {
 		if got, want := canonicalState(t, reloaded), canonicalState(t, b); got != want {
 			t.Fatalf("step %d: reloaded state differs\ngot  %s\nwant %s", step, got, want)
 		}
+		// The reloaded broker stands in for a process that then exits: its ask
+		// timers die with it, or they would journal from a stale disk summary.
+		reloaded.mu.Lock()
+		for _, a := range reloaded.asks {
+			if a.timer != nil {
+				a.timer.Stop()
+			}
+		}
+		reloaded.mu.Unlock()
 	}
 	for i := 0; i < 1200; i++ {
+		if i == 600 { // one real timer expiry: the reaper drops the ask and journals the drop
+			b.lim.AskTimeout = time.Millisecond
+			_, _ = b.Send(ids[0], SendReq{To: ids[1], Text: "expires", ExpectsReply: true, NoWait: true}, nil)
+			b.lim.AskTimeout = time.Hour
+			time.Sleep(10 * time.Millisecond)
+		}
 		from, to := ids[rng.Intn(len(ids))], ids[rng.Intn(len(ids))]
-		switch rng.Intn(10) {
+		switch rng.Intn(14) {
 		case 0, 1, 2: // send (sometimes keyed, sometimes an async ask)
 			if from != to {
 				req := SendReq{To: to, Text: fmt.Sprintf("msg %d %s", i, string(rune('a'+rng.Intn(26))))}
@@ -164,6 +186,49 @@ func TestJournalEquivalenceRandomOps(t *testing.T) {
 			b.mu.Unlock()
 		case 9: // reload and compare
 			reload(i)
+		case 10: // track, role, report-to
+			if n := len(b.history); n > 0 {
+				m := b.history[rng.Intn(n)]
+				_, _ = b.Track(m.To, m.ID, true)
+			}
+			if rng.Intn(2) == 0 {
+				_ = b.SetRole(to, &RoleInfo{Name: "role", Description: "does things"})
+			} else {
+				_ = b.SetRole(to, &RoleInfo{})
+			}
+			if other := ids[rng.Intn(len(ids))]; other != to {
+				_ = b.SetReportsTo(to, other)
+			}
+		case 11: // a handoff, committed or released
+			if msgs, err := b.Inbox(to); err == nil && len(msgs) > 0 {
+				heldIDs := make([]string, len(msgs))
+				for j, m := range msgs {
+					heldIDs[j] = m.ID
+				}
+				if h, err := b.Hold(to, heldIDs...); err == nil {
+					if rng.Intn(2) == 0 {
+						_ = h.Commit()
+					} else {
+						h.Release()
+					}
+				}
+			}
+		case 12: // a blocking ask and its reply (either may be refused or late)
+			if from != to {
+				if q, err := b.Send(from, SendReq{To: to, Text: "blocking?", ExpectsReply: true}, nil); err == nil {
+					_, _ = b.Send(to, SendReq{ReplyTo: q.ID, Text: "answer"}, nil)
+				}
+			}
+		case 13: // uncommitted ring growth past the cap, then one commit: reset records
+			for j := 0; j < 10; j++ {
+				m := &Message{ID: fmt.Sprintf("burst%d-%d", i, j), From: from, To: to, Text: "burst"}
+				b.remember(m)
+				b.archive(m)
+				b.rememberSendKey(keyedSend{Key: fmt.Sprintf("bk%d-%d", i, j), Fingerprint: "x", Message: Message{ID: m.ID, From: from}})
+			}
+			b.mu.Lock() // one commit of the whole burst: the rings' disk tails are gone, so this must reset them
+			b.save()
+			b.mu.Unlock()
 		}
 	}
 	reload(1200)

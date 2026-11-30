@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"hash/fnv"
+	"io"
 	"log"
 	"maps"
 	"os"
@@ -248,7 +249,7 @@ func keyEntries(b *Broker, keys []string) []keyedSend {
 }
 
 // journalOpen opens the journal for appending; tests replace it to fail writes.
-var journalOpen = func(path string) (*os.File, error) {
+var journalOpen = func(path string) (io.WriteCloser, error) {
 	return os.OpenFile(path, os.O_CREATE|os.O_APPEND|os.O_WRONLY, 0o600)
 }
 
@@ -352,7 +353,8 @@ func (b *Broker) replayJournalLocked(seq int64) (int, error) {
 	maxSeq := seq
 	applied := 0
 	var offset int64
-	for _, line := range bytes.Split(complete, []byte{'\n'}) {
+	lines := bytes.Split(complete, []byte{'\n'})
+	for li, line := range lines {
 		if len(line) == 0 {
 			continue
 		}
@@ -362,7 +364,13 @@ func (b *Broker) replayJournalLocked(seq int64) (int, error) {
 			// A line that does not parse ends the replay: records are absolute
 			// or appends, so the state so far is consistent. Truncate the bad
 			// line and everything after it instead of refusing to start.
-			log.Printf("mesh: journal replay stopped at offset %d: %v; truncating there", offset, err)
+			dropped := 0
+			for _, rest := range lines[li+1:] {
+				if len(rest) > 0 {
+					dropped++
+				}
+			}
+			log.Printf("mesh: journal replay stopped at offset %d: %v; truncating there, dropping %d record(s) after it", offset, err, dropped)
 			if terr := os.Truncate(path, offset); terr != nil {
 				return applied, terr
 			}

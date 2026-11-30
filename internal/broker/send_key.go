@@ -12,7 +12,7 @@ import (
 // IdempotencySupport is negotiated separately so unkeyed protocol-2 clients keep working.
 const IdempotencySupport = 1
 
-const sendKeyCap = 4096
+var sendKeyCap = 4096 // a variable so tests can shrink the ring
 
 // Bodies are supplied by the identical retry, not duplicated in the durable ledger.
 type keyedSend struct {
