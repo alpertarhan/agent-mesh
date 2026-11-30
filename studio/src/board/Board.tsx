@@ -1,7 +1,7 @@
 import { useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type KeyboardEvent } from "react";
 import { createPortal } from "react-dom";
 import { CAPTION_W, CATCH_MS, GROUP_GAP, TAG_MIN, flight, hand, leads, nextChange, notes as liveNotes, place, sections, shelves, type Box, type Frame, type Note, type Plan, type Section, type View } from "../layout";
-import { HEAT, HEAT_MS, delivery, harnessOf, heatOf, needsYou, recent, stateOf, type Heat, type Selection, type Session, type Traffic } from "../model";
+import { HEAT, HEAT_MS, claim, delivery, harnessOf, heatOf, needsYou, recent, stateOf, workOf, type Heat, type Selection, type Session, type Traffic } from "../model";
 import { kitOf } from "./Buddy";
 import { Figure, type Act } from "./Figure";
 import { Peek } from "./Peek";
@@ -412,8 +412,11 @@ export function Board({ sessions, live, rows, flowing, selection, harness, need,
 					if (!plan || t.state === "flying" || t.state === "winding") return null;
 					const row = rows.find((r) => r.id === t.id) ?? null;
 					const said = row ? delivery(rows, row) : null;
-					const word = said === "replied" ? "Replied" : said === "awaiting reply" ? "Awaiting reply" : said === "seen" ? "Seen" : "Sent";
-					return <Paper key={t.id} t={t} plan={plan} word={word} pointed={pointed?.id === t.id} answered={answered.has(t.id)} names={names} onPick={(id) => onSelect({ type: "message", id })} />;
+					// Work linked to an unanswered ask says its own state on the tape: the taker's claim, in place of the wait.
+					const job = said === "awaiting reply" ? workOf(sessions, t.id) : null;
+					const word = (job && claim(job.task.state!)) || (said === "replied" ? "Replied" : said === "awaiting reply" ? "Awaiting reply" : said === "seen" ? "Seen" : "Sent");
+					const why = job?.task.state === "blocked" ? job.task.waiting_for || job.task.summary : "";
+					return <Paper key={t.id} t={t} plan={plan} word={word} why={why} pointed={pointed?.id === t.id} answered={answered.has(t.id)} names={names} onPick={(id) => onSelect({ type: "message", id })} />;
 				})}
 			</div>
 			<div className="air" aria-hidden="true">
@@ -433,14 +436,14 @@ export function Board({ sessions, live, rows, flowing, selection, harness, need,
 	);
 }
 
-type PaperProps = { t: Note; plan: Plan; word: string; pointed: boolean; answered: boolean; names: (id: string) => string; onPick: (id: string) => void };
+type PaperProps = { t: Note; plan: Plan; word: string; /** why the work is blocked, when it is */ why?: string; pointed: boolean; answered: boolean; names: (id: string) => string; onPick: (id: string) => void };
 
 /**
  * A note that has landed. The button sits where the note hangs, so that is where it is clicked and focused; the paper
  * inside unfolds from its tape. Caught, it first comes down from the figure's hand, still folded. The name on it is
  * the sender's: the figure above it is whom it is for.
  */
-function Paper({ t, plan, word, pointed, answered, names, onPick }: PaperProps) {
+function Paper({ t, plan, word, why, pointed, answered, names, onPick }: PaperProps) {
 	const el = useRef<HTMLButtonElement>(null);
 	const { w, end, carry } = plan;
 	useLayoutEffect(() => {
@@ -458,7 +461,7 @@ function Paper({ t, plan, word, pointed, answered, names, onPick }: PaperProps) 
 			data-gone={plan.gone || undefined}
 			data-answered={answered || undefined}
 			style={{ width: w, left: end[0], top: end[1] }}
-			aria-label={t.kind + ": " + names(t.from) + " to " + names(t.to) + ", " + word}
+			aria-label={t.kind + ": " + names(t.from) + " to " + names(t.to) + ", " + word + (why ? ", " + why : "")}
 			onClick={() => onPick(t.id)}
 		>
 			<span className="paper" data-word={word} data-kind={t.kind}>

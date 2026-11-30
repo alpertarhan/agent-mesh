@@ -7,6 +7,7 @@ import {
 	levelOf,
 	stateOf,
 	thread,
+	workOf,
 	type Message,
 	type Selection,
 	type Snapshot,
@@ -125,6 +126,8 @@ export function Inspector({ selection, snapshot, names, pinned, onPin, follow, o
 		const related = thread(traffic, selection.id);
 		// Any message of a followed thread offers the way out of following it.
 		const following = !!follow && !!traffic.some((t) => t.id === selection.id) && thread(traffic, follow).has(selection.id);
+		// The work its taker linked to this ask, while the reply is still owed.
+		const job = row?.expects_reply && !row.reply_to ? workOf(snapshot.sessions, row.id) : null;
 		body = !m ? (
 			<p className="insp-empty">This message is no longer retained. The daemon keeps the newest 200.</p>
 		) : (
@@ -144,6 +147,11 @@ export function Inspector({ selection, snapshot, names, pinned, onPin, follow, o
 						<dt>Delivery</dt>
 						<dd>{row.seen_at ? `Seen ${clock(row.seen_at)}` : "Not seen yet"}</dd>
 						{row.expects_reply && !row.reply_to && <><dt>Reply</dt><dd>{traffic.some((t) => t.reply_to === row.id) ? "Received" : "Awaited"}</dd></>}
+						{job && (
+							<><dt>Task</dt><dd>
+								{job.task.state}{job.task.waiting_for || job.task.summary ? " · " + (job.task.waiting_for || job.task.summary) : ""} <span className="dim">(agm task, {names(job.by)})</span>
+							</dd></>
+						)}
 					</dl>
 				)}
 				{row && <Cli lines={[`agm show ${row.id}`, `agm track ${row.id}`, ...(row.expects_reply && !row.reply_to ? [`agm reply ${row.id} '<answer>'`, `agm wait -reply-to ${row.id}`] : [])]} />}

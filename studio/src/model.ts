@@ -18,7 +18,7 @@ export type Session = {
 		/** What a waiting agent waits for: a short string such as "permission" or "prompt". Optional; the broker may not send it. */
 		waiting_for?: string;
 	};
-	task?: { summary: string; state?: string; waiting_for?: string };
+	task?: { summary: string; state?: string; waiting_for?: string; /** the message this work answers, set with agm task set -request */ request_id?: string };
 	role?: Role;
 	/** From the broker's presence, when the host has one. Not drawn yet. */
 	stale?: boolean;
@@ -127,6 +127,14 @@ export function delivery(
 	return m.seen_at ? "seen" : "unseen";
 }
 
+/** The work linked to a message: the task its taker reported with `agm task set -request`. The taker's own claim, not proof. */
+export function workOf(sessions: Session[], id: string): { by: string; task: NonNullable<Session["task"]> } | null {
+	for (const s of sessions) if (s.task?.request_id === id && s.task.state) return { by: s.id, task: s.task };
+	return null;
+}
+/** What the tape says of an unanswered ask with work linked to it: the state its taker claims. Null for any other state. */
+export const claim = (state: string): "Accepted" | "Working" | "Blocked" | "Done, no reply" | null =>
+		state === "done" ? "Done, no reply" : state === "blocked" ? "Blocked" : state === "working" ? "Working" : state === "accepted" ? "Accepted" : null;
 /** The mail of the last twenty seconds makes a figure glad, then buzzing, then on fire. */
 export const HEAT_MS = 20_000;
 export const HEAT = { glad: 2, buzzing: 5, fire: 9 } as const;

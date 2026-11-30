@@ -1414,6 +1414,46 @@ the figure's own 48px box. The halo reaches past the box. */
 .paper[data-word="Awaiting reply"] .word {
 	color: #7a4a05;
 }
+/* Work linked to an ask, as its taker claims it: taken, under way, or finished with the reply still owed, in the blue of mail
+ * in hand; stuck, in red. */
+.paper[data-word="Accepted"] .tape,
+.paper[data-word="Working"] .tape,
+.paper[data-word="Done, no reply"] .tape {
+	background: #315ccb;
+}
+.paper[data-word="Accepted"] .word,
+.paper[data-word="Working"] .word,
+.paper[data-word="Done, no reply"] .word {
+	color: #315ccb;
+}
+.paper[data-word="Blocked"] {
+	border-color: #b4232a;
+}
+.paper[data-word="Blocked"] .tape {
+	background: #b4232a;
+}
+.paper[data-word="Blocked"] .word {
+	color: #b4232a;
+}
+/* Work under way runs along the foot of the note. */
+.paper[data-word="Working"]::after {
+	content: "";
+	position: absolute;
+	left: 8px;
+	right: 8px;
+	bottom: 0;
+	height: 2px;
+	background: linear-gradient(90deg, transparent, #315ccb 45%, #315ccb 55%, transparent) 0 0 / 36% 2px no-repeat;
+	animation: toil 1.2s linear infinite;
+}
+@keyframes toil {
+	from {
+		background-position: -36% 0;
+	}
+	to {
+		background-position: 136% 0;
+	}
+}
 .prev {
 	display: -webkit-box;
 	-webkit-box-orient: vertical;
@@ -2317,6 +2357,7 @@ the figure's own 48px box. The halo reaches past the box. */
 	.paper .prev,
 	.puff,
 	.rally,
+	.paper[data-word="Working"]::after,
 	.note:not([data-answered]) .paper[data-kind="ask"] {
 		animation: none;
 	}

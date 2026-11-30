@@ -82,8 +82,10 @@ Agents stand as figures on shelves, a team together, arranged by **Team**, **Sta
 **Harness**; the three sit top right. A message is a paper plane, thrown by its sender and
 caught by its receiver, and hangs as a note under the receiver with its word on the tape.
 Notes to one figure lie in a pile, the newest on top. An ask is lobbed high and waits with an
-amber ring until its reply comes back along the way it went. A figure that mail keeps coming to
-glows in its own colour and jumps; one that waits for the user steps out of the line under
+amber ring until its reply comes back along the way it went. Work its taker links to the ask with `agm task set
+-request` is said on the tape: Accepted, Working, Blocked or Done, no reply, until the reply arrives. A figure that
+mail keeps coming to
+mail keeps coming to glows in its own colour and jumps; one that waits for the user steps out of the line under an
 an amber mark. With reduced motion on, a note starts where it lands and nothing moves.
 
 **Close Studio** or Ctrl+C ends only the local viewer. Closing its last tab
