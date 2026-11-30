@@ -2053,6 +2053,10 @@ func (b *Bridge) relayOne(p *bproxy, m *broker.Message) {
 				break
 			}
 		}
+		if errors.As(err, &be) && be.Code == broker.CodeKeyConflict {
+			b.ackOn(p, m.ID) // an earlier attempt landed with other fields
+			return
+		}
 		if errors.As(err, &be) && !bridgeTransient(be.Code) {
 			b.bounce(p, m, be.Code+": "+be.Message)
 			return
@@ -2153,6 +2157,7 @@ func (b *Bridge) relaySend(conn *bconn, p *bproxy, m *broker.Message, text strin
 			ReplyTo:      replyTo,
 			ExpectsReply: m.ExpectsReply,
 			NoWait:       m.ExpectsReply, // the bridge never blocks on an ask
+			RequestKey:   m.ID,           // a resend after a lost answer gets the original back
 		},
 	}, &created, b.reqBudget())
 	if err != nil {

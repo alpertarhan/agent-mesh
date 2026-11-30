@@ -658,8 +658,13 @@ mail both ways under the sender's proxy identity, and maps `reply_to` pairs acro
 restarts in `link-NAME.map`. Two behaviors a client of the bridge will observe:
 
 - **Delivery is at-least-once.** Sends are persisted before delivery; temporary
-  `persistence_failed` responses are retried rather than bounced. A crash between the far send and the map write can
-  resend a message once; a `reply_to` whose pair the restarted bridge no longer
+  `persistence_failed` responses are retried rather than bounced. Each relay
+  carries its source message id as `request_key`, so a resend after a lost answer
+  (a dropped tunnel, a crash between the far send and the map write) gets the
+  original back from a daemon with `idempotency >= 1`; an older daemon, or a resend
+  past the far daemon's key window, can still deliver a message twice. A resend the
+  far daemon refuses with `key_conflict` already landed and is acked, not bounced.
+  A `reply_to` whose pair the restarted bridge no longer
   knows is sent unlinked with a one-line note instead of dropped. And a relay over
   a link slower than roughly 16 KiB/s is not retried while bytes keep arriving
   (its deadline is progress-based), so a stalled-but-alive tunnel delays rather

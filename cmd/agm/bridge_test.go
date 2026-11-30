@@ -7,6 +7,8 @@ package main
 import (
 	"context"
 	"fmt"
+	"io"
+	"net"
 	"os"
 	"path/filepath"
 	"strings"
@@ -956,5 +958,143 @@ func TestBridgeReturnSkipsGateClaimedRow(t *testing.T) {
 	}
 	if !r.logs.has("row for srv/z exists") {
 		t.Errorf("missing the untracked-row skip; got %v", r.logs.all())
+	}
+}
+
+// dropForward stands in for ssh -L: it forwards path to target, can hold the
+// daemon's answers back, and drops every connection at once, as a dying ssh
+// does.
+type dropForward struct {
+	mu    sync.Mutex
+	conns []net.Conn
+	delay atomic.Int64 // added before each chunk from the daemon
+}
+
+func newDropForward(t *testing.T, path, target string) *dropForward {
+	t.Helper()
+	ln, err := net.Listen("unix", path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	f := &dropForward{}
+	t.Cleanup(func() { ln.Close(); f.drop() })
+	go func() {
+		for {
+			c, err := ln.Accept()
+			if err != nil {
+				return
+			}
+			d, err := net.Dial("unix", target)
+			if err != nil {
+				c.Close()
+				continue
+			}
+			f.mu.Lock()
+			f.conns = append(f.conns, c, d)
+			f.mu.Unlock()
+			go func() { _, _ = io.Copy(d, c); d.Close() }()
+			go func() {
+				buf := make([]byte, 64<<10)
+				for {
+					n, err := d.Read(buf)
+					if n > 0 {
+						time.Sleep(time.Duration(f.delay.Load()))
+						if _, werr := c.Write(buf[:n]); werr != nil {
+							break
+						}
+					}
+					if err != nil {
+						break
+					}
+				}
+				c.Close()
+			}()
+		}
+	}()
+	return f
+}
+
+func (f *dropForward) drop() {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	for _, c := range f.conns {
+		c.Close()
+	}
+	f.conns = nil
+}
+
+// The tunnel dies after the far daemon accepted a relay, before its answer
+// got back. The bridge retries the send; the far daemon must answer the retry
+// with the message it already has instead of delivering a second copy.
+func TestBridgeTunnelDropNoDuplicate(t *testing.T) {
+	dir := t.TempDir()
+	if err := os.Chmod(dir, 0o700); err != nil { // the daemon refuses a reachable socket dir
+		t.Fatal(err)
+	}
+	l, s, fwd := filepath.Join(dir, "l.sock"), filepath.Join(dir, "s.sock"), filepath.Join(dir, "f.sock")
+	brokerAt(t, l, broker.DefaultLimits())
+	brokerAt(t, s, broker.DefaultLimits())
+	f := newDropForward(t, fwd, s)
+	logs := &lockedStrings{}
+	b := NewBridge(l, fwd, "laptop/", "srv/", filepath.Join(dir, "link.map"), logs.logf)
+	b.tick = 50 * time.Millisecond
+	ctx, cancel := context.WithCancel(context.Background())
+	t.Cleanup(cancel)
+	go b.Run(ctx)
+	x := dialSession(t, l, "x", "x", "pi", true)
+	y := dialSession(t, s, "y", "y", "pi", true)
+	mirrored(t, l, "srv/y")
+	mirrored(t, s, "laptop/x")
+	f.delay.Store(int64(time.Second))
+	x.send(broker.SendReq{To: "srv/y", Text: "once"})
+	y.waitMsg(func(m *broker.Message) bool { return m.Text == "once" }, "the relay at y")
+	f.drop() // the answer to the relay is still in the tunnel
+	f.delay.Store(0)
+	waitFor(t, 10*time.Second, func() bool { return logs.has("landed after") }, "the retried relay")
+	time.Sleep(200 * time.Millisecond)
+	n := 0
+	for _, m := range y.msgsFrom("laptop/") {
+		if m.Text == "once" {
+			n++
+		}
+	}
+	if n != 1 {
+		t.Fatalf("the relay reached y %d times, want 1", n)
+	}
+}
+
+// An earlier attempt of a relay that the far daemon accepted with other
+// fields (a restart that lost the reply_to pair resends without it) comes
+// back as key_conflict: the message already landed, so the bridge acks it and
+// neither bounces it nor delivers it again.
+func TestBridgeRelayKeyConflictAcks(t *testing.T) {
+	r := newBridgeRigManual(t, broker.DefaultLimits())
+	x := dialSession(t, r.socks[0], "x", "x", "pi", true)
+	y := dialSession(t, r.socks[1], "y", "y", "pi", true)
+	r.b.rows.add(0, "x") // both proxy rows are ours, left by an earlier run
+	r.b.rows.add(1, "y")
+	row := dialSession(t, r.socks[0], "srv/y", "srv/y", "pi", false)
+	row.conn.close()
+	m := x.send(broker.SendReq{To: "srv/y", Text: "the relay"})
+	early := dialSession(t, r.socks[1], "laptop/x", "laptop/x", "pi", false)
+	if err := early.call("send", broker.Request{SendReq: broker.SendReq{To: "y", Text: "the relay, first attempt", RequestKey: m.ID}}, nil); err != nil {
+		t.Fatal(err)
+	}
+	early.conn.close()
+	waitFor(t, 10*time.Second, func() bool {
+		r.b.tickOnce()
+		s := findSession(listOn(t, r.socks[0]), func(s broker.SessionInfo) bool { return s.ID == "srv/y" })
+		return s != nil && s.Queued == 0
+	}, "the relay acked at srv/y")
+	time.Sleep(200 * time.Millisecond)
+	for _, b := range x.msgsFrom("") {
+		if strings.Contains(b.Text, "not delivered") {
+			t.Fatalf("the landed relay bounced: %q", b.Text)
+		}
+	}
+	for _, c := range y.msgsFrom("laptop/") {
+		if c.Text == "the relay" {
+			t.Fatal("the landed relay was delivered a second time")
+		}
 	}
 }
