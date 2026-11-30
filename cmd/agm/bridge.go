@@ -376,7 +376,10 @@ func loadBridgeMap(path string, logf func(string, ...any)) *bridgeMap {
 	if jerr := json.Unmarshal(b, &pairs); jerr != nil {
 		// A corrupt map must not silently become an empty one: move it aside
 		// and say so. Dedupe is lost, but the operator can see why.
-		os.Rename(path, path+".bad")
+		if rerr := os.Rename(path, path+".bad"); rerr != nil {
+			logf("bridge: id map %s is corrupt (%v) and could not be moved aside: %v; it is read again at the next start", path, jerr, rerr)
+			return m
+		}
 		logf("bridge: id map %s is corrupt (%v); moved aside, starting empty", path, jerr)
 		return m
 	}
@@ -467,8 +470,11 @@ func loadRowSet(path string, logf func(string, ...any)) *rowSet {
 	var sides [2][]string
 	if b, err := os.ReadFile(path); err == nil {
 		if jerr := json.Unmarshal(b, &sides); jerr != nil {
-			os.Rename(path, path+".bad")
-			logf("bridge: row set %s is corrupt (%v); moved aside, starting empty", path, jerr)
+			if rerr := os.Rename(path, path+".bad"); rerr != nil {
+				logf("bridge: row set %s is corrupt (%v) and could not be moved aside: %v; it is read again at the next start", path, jerr, rerr)
+			} else {
+				logf("bridge: row set %s is corrupt (%v); moved aside, starting empty", path, jerr)
+			}
 			sides = [2][]string{}
 		}
 	}
@@ -672,7 +678,7 @@ func (p *bproxy) openConn(subscribe bool) error {
 		// would ever track this connection (C4). The hello already created
 		// the far row, so bye it - a close would leave the row orphaned.
 		p.mu.Unlock()
-		conn.callDL(p.b.ctx, broker.Request{Op: "bye"}, nil, p.b.reqBudget())
+		_ = conn.callDL(p.b.ctx, broker.Request{Op: "bye"}, nil, p.b.reqBudget())
 		p.b.stampRow(p.home, p.realID)
 		conn.retire()
 		return fmt.Errorf("proxy removed")
@@ -817,9 +823,9 @@ func (p *bproxy) drainAndBye() bool {
 	if !gone {
 		return false // the session came back while we finished (C5): keep it
 	}
-	conn.callDL(b.ctx, broker.Request{Op: "bye"}, nil, b.reqBudget()) // bye closes the caller's sub
-	b.stampRow(p.home, p.realID)                                      // the id leaves the set only by observation (H1)
-	conn.retire()                                                     // in-flight sends from other workers may still ride it
+	_ = conn.callDL(b.ctx, broker.Request{Op: "bye"}, nil, b.reqBudget()) // bye closes the caller's sub
+	b.stampRow(p.home, p.realID)                                          // the id leaves the set only by observation (H1)
+	conn.retire()                                                         // in-flight sends from other workers may still ride it
 	b.removeProxy(p)
 	return true
 }
@@ -1101,7 +1107,10 @@ func (b *Bridge) drainRowBye(conn *bconn, home int, id string) {
 		for _, m := range msgs {
 			ids = append(ids, m.ID)
 		}
-		conn.callDL(b.ctx, broker.Request{Op: "ack", IDs: ids}, nil, b.reqBudget())
+		if err := conn.callDL(b.ctx, broker.Request{Op: "ack", IDs: ids}, nil, b.reqBudget()); err != nil {
+			b.logf("bridge: %s: %d message(s) bounced but not acked: %v; the reaper returns", id, len(ids), err)
+			break
+		}
 	}
 	b.mu.Lock()
 	_, hasProxy := b.proxies[home][id]
@@ -1845,7 +1854,7 @@ func (b *Bridge) removeProxy(p *bproxy) {
 	id := p.realID
 	p.mu.Unlock()
 	if conn != nil {
-		conn.callDL(b.ctx, broker.Request{Op: "bye"}, nil, b.reqBudget())
+		_ = conn.callDL(b.ctx, broker.Request{Op: "bye"}, nil, b.reqBudget())
 		b.stampRow(p.home, p.realID)
 		conn.retire()
 	}
@@ -2074,7 +2083,6 @@ func (b *Bridge) relayOne(p *bproxy, m *broker.Message) {
 		if tref != nil {
 			senderConn = tref.conn
 		} else {
-			senderConn = nil
 			var unm string
 			senderConn, unm = b.senderConn(p, m)
 			if unm != "" {
