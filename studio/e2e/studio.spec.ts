@@ -107,23 +107,26 @@ test("watch a live mesh, read a thread in full and exit only Studio", async ({ p
 		const faults: string[] = [];
 		page.on("pageerror", (e) => faults.push(e.message));
 		await page.goto(await urlOf(studio));
-		const tag = (name: string) => page.locator(".tag").filter({ has: page.getByText(name, { exact: true }) });
-		// Eight labels on the rails, three rows on the tape, and history rides nothing.
-		await expect(page.locator(".tag")).toHaveCount(8);
+		const figure = (name: string) => page.locator(".figure").filter({ has: page.getByText(name, { exact: true }) });
+		// Eight figures on the shelves, three rows on the tape, and history flies nothing.
+		await expect(page.locator(".figure")).toHaveCount(8);
 		await expect(page.locator(".row")).toHaveCount(3);
-		await expect(page.locator(".ticket")).toHaveCount(0);
-		// A lead is set large; the three that report to it hang under it and say so.
-		await expect(page.locator(".tag .name.big")).toHaveText("Release lead");
-		await expect(page.locator(".tag .under")).toHaveText(["under Release lead", "under Release lead", "under Release lead"]);
-		// Under a task the first tool in use joins the small print; the title lists all of them.
-		await expect(tag("Compiler").locator(".meta")).toHaveText("codex · bash +2");
-		await expect(tag("Compiler").locator(".line")).toHaveText("fix the build");
-		await expect(tag("Compiler")).toHaveAttribute("title", /tools in use: bash, read, edit/);
-		await expect(tag("Studio UI").locator(".meta")).toHaveText("droid · edit +1");
-		await expect(tag("Studio UI").locator(".line")).toHaveCount(0);
-		await expect(tag("Compiler").locator(".stamp")).toHaveText("Busy");
-		// A harness that reported nothing, like the lead here, shows no word in particular.
-		await expect(tag("Release lead").locator(".stamp")).toHaveText("No signal");
+		await expect(page.locator(".note")).toHaveCount(0);
+		// Two crews, each on a plank in its lead's colour: the lead and the three that report to it, then the four with no lead.
+		await expect(page.locator(".shelf")).toHaveCount(1);
+		await expect(page.locator(".crew")).toHaveCount(2);
+		await expect(page.locator(".crew:not([data-solo]) .slot")).toHaveCount(4);
+		await expect(page.locator(".figure[data-lead] .name")).toHaveText("Release lead");
+		await expect(page.locator(".figure[title*='under Release lead']")).toHaveCount(3);
+		// The nameplate carries the task; the title says the harness, the state and every tool in use.
+		await expect(figure("Compiler")).toHaveAttribute("data-state", "busy");
+		await expect(figure("Compiler").locator(".line")).toHaveText("fix the build");
+		await expect(figure("Compiler")).toHaveAttribute("title", /^Compiler, dev, busy, codex, .*tools in use: bash, read, edit/);
+		await expect(figure("Compiler").locator("svg")).toHaveAttribute("data-mood", "busy");
+		await expect(figure("Studio UI")).toHaveAttribute("title", /droid, .*tools in use: edit, grep/);
+		await expect(figure("Studio UI").locator(".line")).toHaveCount(0);
+		// A harness that reported nothing, like the lead here, shows no state in particular.
+		await expect(figure("Release lead")).toHaveAttribute("data-state", "unknown");
 		// The pass is clear: the one ask has its reply.
 		await expect(page.locator(".pass")).toContainText("Nothing waits for you.");
 		await expect(page.getByRole("button", { name: /needs? you/ })).toBeDisabled();
@@ -138,44 +141,56 @@ test("watch a live mesh, read a thread in full and exit only Studio", async ({ p
 		await page.getByRole("button", { name: /Show every message/ }).click();
 		await expect(page.locator(".row")).toHaveCount(3);
 		await page.getByRole("button", { name: "Close details" }).click();
-		// Enter on a focused label opens its tray; Escape closes it and hands focus back.
-		await tag("Release lead").focus();
+		// Enter on a focused figure opens its tray; Escape closes it and hands focus back.
+		await figure("Release lead").focus();
 		await page.keyboard.press("Enter");
 		await expect(inspector.getByRole("heading", { name: "Release lead", exact: true })).toBeVisible();
 		await expect(inspector.locator("dt", { hasText: "Reports" }).locator("+ dd")).toHaveText("Compiler (busy), Test lab (no signal), Reviewer (no signal)");
-		await expect(tag("Release lead")).toHaveAttribute("aria-pressed", "true");
+		await expect(figure("Release lead")).toHaveAttribute("aria-pressed", "true");
 		await page.keyboard.press("Escape");
 		await expect(inspector).toBeHidden();
-		await expect(tag("Release lead")).toBeFocused();
-		// A message accepted while the page is open rides the rail to its receiver, hangs there, then joins the tape.
+		await expect(figure("Release lead")).toBeFocused();
+		// A message accepted while the page is open flies to its receiver, lands there as a note, then joins the tape.
 		await lead("send", { to: "docs", text: "live one" });
-		const ticket = page.locator(".ticket");
-		await expect(ticket).toHaveCount(1);
-		await expect(ticket).toHaveAttribute("data-state", "hanging", { timeout: 6000 });
-		await expect(ticket.locator(".who")).toHaveText(/^Release lead\s+Docs$/);
-		await expect(ticket.locator(".prev")).toHaveText("live one");
-		await expect(ticket.locator(".word")).toHaveText("Sent");
+		const note = page.locator(".note");
+		await expect(note).toHaveCount(1);
+		await expect(note).toHaveAttribute("data-state", "hanging", { timeout: 6000 });
+		await expect(note.locator(".who")).toHaveText("Release leadSent");
+		await expect(note.locator(".prev")).toHaveText("live one");
+		// The note hangs under the figure it is for, clear of its nameplate, and inside the board.
+		const place = await page.evaluate(() => {
+			const n = document.querySelector(".note")!.getBoundingClientRect();
+			const d = document.querySelector<HTMLElement>(".board")!.getBoundingClientRect();
+			const f = [...document.querySelectorAll<HTMLElement>(".figure")].find((e) => e.querySelector(".name")!.textContent === "Docs")!.getBoundingClientRect();
+			return { dx: Math.abs((n.left + n.right) / 2 - (f.left + f.right) / 2), below: n.top - f.bottom, over: n.bottom - d.bottom };
+		});
+		expect(place.dx).toBeLessThan(160);
+		expect(place.below).toBeGreaterThan(0);
+		expect(place.over).toBeLessThan(0);
 		await expect(page.locator(".row")).toHaveCount(4);
 		await expect(page.locator(".row").first()).toContainText("live one");
-		// Freeze holds the tape and the rails; Resume applies what arrived meanwhile.
+		// Freeze holds the tape and the notes in the air; Resume applies what arrived meanwhile.
 		await page.getByRole("button", { name: "Freeze", exact: true }).click();
 		await lead("send", { to: "ops", text: "held one" });
 		await expect(page.locator(".status")).toContainText("Frozen · 1 new since");
 		await expect(page.locator(".row")).toHaveCount(4);
-		await expect(ticket).toHaveCount(1);
+		await expect(note).toHaveCount(1);
 		await page.getByRole("button", { name: "Freeze", exact: true }).click();
 		await expect(page.locator(".row")).toHaveCount(5);
-		await expect(ticket.filter({ hasText: "held one" })).toHaveCount(1);
+		await expect(note.filter({ hasText: "held one" })).toHaveCount(1);
 		// An agent that reports it is waiting comes to the pass, with its reason, and can be shown alone.
 		await rest.ui("observe", { presence: { state: "waiting", waiting_for: "a prompt" } });
 		await expect(page.locator(".pass")).toContainText("Studio UI is waiting for a prompt");
-		await expect(tag("Studio UI").locator(".stamp")).toHaveText("Waiting");
-		await expect(tag("Studio UI").locator(".line")).toHaveText("a prompt");
+		// It steps out of the line under an amber mark, and its nameplate says why.
+		await expect(figure("Studio UI")).toHaveAttribute("data-state", "waiting");
+		await expect(figure("Studio UI")).toHaveAttribute("data-out", "true");
+		// The amber line also says for how long.
+		await expect(figure("Studio UI").locator(".line")).toHaveText(/^a prompt · \d+s$/);
 		await page.getByRole("button", { name: "1 needs you" }).click();
-		await expect(page.locator(".tag[data-dim]")).toHaveCount(7);
+		await expect(page.locator(".figure[data-dim]")).toHaveCount(7);
 		await page.keyboard.press("Escape");
-		await expect(page.locator(".tag[data-dim]")).toHaveCount(0);
-		await tag("Compiler").click();
+		await expect(page.locator(".figure[data-dim]")).toHaveCount(0);
+		await figure("Compiler").click();
 		await expect(inspector.getByRole("heading", { name: "Compiler", exact: true })).toBeVisible();
 		await expect(inspector).toContainText("codex");
 		// The tray fades in; let it land before the capture.
@@ -183,33 +198,35 @@ test("watch a live mesh, read a thread in full and exit only Studio", async ({ p
 		await page.screenshot({ path: info.outputPath("live-tray.png") });
 		await page.getByRole("button", { name: "Close details" }).click();
 		await page.screenshot({ path: info.outputPath("live-desktop.png") });
-		// Night darkens the steel and the labels; the tickets stay white.
+		// Night darkens the shelves and the nameplates; the notes stay white.
 		await page.emulateMedia({ colorScheme: "dark" });
 		await page.waitForTimeout(600);
 		await page.screenshot({ path: info.outputPath("live-night.png") });
-		// Without motion a ticket starts where it lands.
+		// Without motion a note starts where it lands.
 		await page.emulateMedia({ colorScheme: "light", reducedMotion: "reduce" });
 		await lead("send", { to: "bridge", text: "calm one" });
-		await expect(ticket.filter({ hasText: "calm one" })).toHaveAttribute("data-state", "hanging");
+		await expect(note.filter({ hasText: "calm one" })).toHaveAttribute("data-state", "hanging");
 		await expect(page.locator(".row")).toHaveCount(6);
-		// An ask nobody has answered is outlined in amber, says so, and comes to the pass beside the waiting agent.
+		// An ask nobody has answered is taped in amber, says so, and comes to the pass beside the waiting agent.
 		await rest.bridge("send", { to: "docs", text: "open ask", expects_reply: true, no_wait: true });
-		await expect(page.locator('.slip[data-word="Awaiting reply"]')).toHaveCount(1);
+		await expect(page.locator('.note .paper[data-word="Awaiting reply"]')).toHaveCount(1);
+		// It lands beside the note for Bridge, over it: the newer note takes the place and the older one gives way.
+		await expect(note).toHaveCount(1);
 		await expect(page.locator(".pass")).toContainText("Docs has 1 ask unanswered");
 		await expect(page.getByRole("button", { name: "2 need you" })).toBeEnabled();
 		await page.waitForTimeout(1800);
 		await page.screenshot({ path: info.outputPath("live-ask.png") });
 		await expect(page.locator(".row")).toHaveCount(7);
-		// A narrow window stacks the labels two to a rail and loses none of them.
+		// A narrow window stands three figures to a shelf and loses none of them.
 		await page.setViewportSize({ width: 390, height: 844 });
 		await expect
 			.poll(() => page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth))
 			.toBe(true);
-		await expect(page.locator(".railrow")).toHaveCount(4);
-		await expect(page.locator(".tag")).toHaveCount(8);
+		await expect(page.locator(".shelf")).toHaveCount(3);
+		await expect(page.locator(".figure")).toHaveCount(8);
 		await page.screenshot({ path: info.outputPath("live-mobile.png"), fullPage: true });
-		// The key opens from the bar and says what each stamp means.
-		await page.getByLabel("What the stamps mean").click();
+		// The key opens from the bar and says what each mark means.
+		await page.getByLabel("What the board means").click();
 		await expect(page.locator(".key-body")).toContainText("agm track");
 		const exited = once(studio, "exit");
 		await page.getByRole("button", { name: "Close Studio" }).click();
@@ -230,7 +247,7 @@ test("an offline mesh stays asleep and closing the last tab exits Studio", async
 	try {
 		await page.goto(await urlOf(studio));
 		await expect(page.getByRole("heading", { name: "Mesh offline." })).toBeVisible();
-		await expect(page.locator(".tag")).toHaveCount(0);
+		await expect(page.locator(".figure")).toHaveCount(0);
 		// Reload reconnects within the grace period, even after the fragment was scrubbed.
 		await page.reload();
 		await expect(page.getByRole("heading", { name: "Mesh offline." })).toBeVisible();

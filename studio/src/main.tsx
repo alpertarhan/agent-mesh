@@ -78,7 +78,7 @@ function App() {
 	/** the tape shows only the messages between these two agents */
 	const [pair, setPair] = useState<[string, string] | null>(null);
 	const [needOnly, setNeedOnly] = useState(false);
-	// Ages on the labels and at the pass move with the clock, five seconds at a time.
+	// Ages on the nameplates and at the pass move with the clock, five seconds at a time.
 	const [, tick] = useState(0);
 	useEffect(() => {
 		if (status !== "live" || studio.held) return;
@@ -129,7 +129,7 @@ function App() {
 	}, [live, snapshot]);
 	const awaiting = useMemo(() => unanswered(snapshot?.traffic ?? NO_TRAFFIC).length, [snapshot]);
 	// The agents that need someone: an unanswered ask waits at them, their task is blocked, or they report that they
-	// are waiting (for the user). A label that is linked but reports nothing shows neither, so it counts for its asks only.
+	// are waiting (for the user). A figure that is linked but reports nothing shows neither, so it counts for its asks only.
 	const need = useMemo(() => {
 		const known = new Set((snapshot?.sessions ?? []).map((s) => s.id));
 		const out = new Set<string>();
@@ -138,7 +138,31 @@ function App() {
 		return out;
 	}, [snapshot]);
 	const pass = useMemo(() => passItems(snapshot), [snapshot]);
-	// The tape row under the pointer or the keyboard: it lights both labels and its own ticket.
+	// The pass is one line. The chips past its end keep their place in the DOM, out of sight, so that they can be
+	// counted again when the window changes; the rest sits behind a count until asked for.
+	const passList = useRef<HTMLUListElement>(null);
+	const [passFit, setPassFit] = useState(Infinity);
+	const [passOpen, setPassOpen] = useState(false);
+	const measurePass = useCallback(() => {
+		const ul = passList.current;
+		if (!ul) return;
+		// 88px: the place of the count that ends the line.
+		const room = ul.clientWidth - 88;
+		let used = 0,
+			n = 0;
+		for (const chip of ul.querySelectorAll<HTMLButtonElement>("li > button:not(.more)")) {
+			used += chip.offsetWidth + 6;
+			if (used > room) break;
+			n++;
+		}
+		setPassFit(Math.max(1, n));
+	}, []);
+	useLayoutEffect(() => {
+		measurePass();
+		window.addEventListener("resize", measurePass);
+		return () => window.removeEventListener("resize", measurePass);
+	}, [pass, passOpen, measurePass]);
+	// The tape row under the pointer or the keyboard: it lights both figures and its own note.
 	const [pointedId, point] = useState<string | null>(null);
 	const pointed = useMemo(() => snapshot?.traffic.find((t) => t.id === pointedId) ?? null, [snapshot, pointedId]);
 	const needing = needOnly && need.size > 0;
@@ -147,10 +171,10 @@ function App() {
 		window.addEventListener("keydown", off);
 		return () => window.removeEventListener("keydown", off);
 	}, []);
-	// A label chosen from the search box or the pass comes into view.
+	// A figure chosen from the search box or the pass comes into view.
 	const selectedId = selection?.type === "agent" ? selection.id : null;
 	useLayoutEffect(() => {
-		if (selectedId) document.querySelector<HTMLElement>(`.slot[data-id="${CSS.escape(selectedId)}"] .tag`)?.scrollIntoView({ block: "nearest", inline: "nearest" });
+		if (selectedId) document.querySelector<HTMLElement>(`.slot[data-id="${CSS.escape(selectedId)}"] .figure`)?.scrollIntoView({ block: "nearest", inline: "nearest" });
 	}, [selectedId]);
 	// Escape returns focus to the selected tape row, else to what had it before the tray opened.
 	const opener = useRef<Element | null>(null);
@@ -193,34 +217,34 @@ function App() {
 	let hint = "";
 	if (waiting)
 		note = (
-			<div className="note">
+			<div className="notice">
 				<h1>This view is private.</h1>
 				<p>{error}</p>
 			</div>
 		);
 	else if (!snapshot)
 		note = (
-			<div className="note">
+			<div className="notice">
 				<h1>Connecting…</h1>
 				<p>Reading the mesh from the Studio host.</p>
 			</div>
 		);
 	else if (status === "offline")
 		note = (
-			<div className="note">
+			<div className="notice">
 				<h1>Mesh offline.</h1>
 				<p>No mesh is running on this socket. Studio never starts one: run agm daemon, and the board returns.</p>
 			</div>
 		);
 	else if (!sessions.length)
 		note = (
-			<div className="note">
+			<div className="notice">
 				<h1>No agents yet.</h1>
 				<p>Agents appear here when they register with the daemon.</p>
 			</div>
 		);
 	else if (!snapshot.traffic_supported) hint = "This daemon version has no message feed. Restart agm daemon from the current build to see traffic.";
-	else if (!total) hint = "Tickets ride the rails with the first message.";
+	else if (!total) hint = "Notes fly with the first message.";
 	const empty =
 		status === "offline"
 			? "No mesh is running on this socket. Start one with: agm daemon"
@@ -260,7 +284,7 @@ function App() {
 						value={query}
 						onChange={(e) => setQuery(e.target.value)}
 						onKeyDown={(e) => {
-							// Enter picks the best match by name: its label is selected and brought into view.
+							// Enter picks the best match by name: its figure is selected and brought into view.
 							if (e.key !== "Enter" || !q) return;
 							const hit = sessions
 								.filter((s) => (s.name ?? s.id).toLowerCase().includes(q) || s.id.toLowerCase().includes(q))
@@ -328,18 +352,30 @@ function App() {
 				</p>
 			)}
 			{!waiting && snapshot && status === "live" && (
-				<section className="pass" data-wait={pass.length > 0 || undefined} aria-label="The pass">
+				<section className="pass" data-wait={pass.length > 0 || undefined} data-open={passOpen || undefined} aria-label="The pass">
 					<h2>The pass</h2>
 					{pass.length ? (
-						<ul>
-							{pass.map((p) => (
-								<li key={p.id}>
+						<ul ref={passList}>
+							{pass.map((p, i) => (
+								<li key={p.id} data-over={!passOpen && i >= passFit ? "" : undefined}>
 									<button type="button" onClick={() => select({ type: "agent", id: p.id })} title="Open this agent">
 										<b>{p.name}</b> {p.why}
 										{p.age ? <> · <span className="age">{p.age}</span></> : null}
-									</button>
-								</li>
-							))}
+								</button>
+							</li>
+						))}
+						{pass.length > passFit ? (
+							<li>
+								<button
+									type="button"
+									className="more"
+									aria-expanded={passOpen}
+									onClick={() => setPassOpen(!passOpen)}
+								>
+									{passOpen ? "Less" : `+${pass.length - passFit} more`}
+								</button>
+							</li>
+						) : null}
 						</ul>
 					) : (
 						<p className="clear">Nothing waits for you.</p>
@@ -350,7 +386,7 @@ function App() {
 				{!waiting && (
 					<Board
 						sessions={sessions}
-						// Offline drops the tickets: nothing is in the air when nobody is attached.
+						// Offline empties the air: no note is in flight when nobody is attached.
 						live={live && status !== "offline" ? live.traffic : null}
 						rows={live?.traffic ?? []}
 						flowing={status === "live" && !studio.held}

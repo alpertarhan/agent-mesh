@@ -1,4 +1,4 @@
-/** What the rails need to know about a session. */
+/** What the shelf needs to know about a session. */
 export type LayoutSession = { id: string; name?: string; parent?: string; reports_to?: string };
 export type LayoutTraffic = { id: string; from: string; to: string; at: string; reply_to?: string; expects_reply?: boolean; preview?: string };
 export type Kind = "ask" | "reply" | "send";
@@ -36,13 +36,18 @@ export function leads(sessions: LayoutSession[]): Map<string, string> {
 	return out;
 }
 
-/** One group of labels on a rail: a lead and the agents that report to it, or agents with no lead at all. */
-export type Section<T extends LayoutSession = LayoutSession> = { lead?: string; members: T[] };
+/** One crew on a shelf: a lead and the agents that report to it, or agents with no lead at all. */
+export type Section<T extends LayoutSession = LayoutSession> = {
+	lead?: string;
+	members: T[];
+	/** A team too wide for one shelf goes on under this name; its lead stands only on the first. */
+	cont?: string;
+};
 
 const byName = (a: LayoutSession, b: LayoutSession) => (a.name ?? a.id).localeCompare(b.name ?? b.id) || (a.id < b.id ? -1 : 1);
 
 /**
- * The order of the rails: every agent that has reports leads its own group, by name, with the reports that lead
+ * The order of the crews: every agent that has reports leads its own crew, by name, with the reports that lead
  * nobody after it; an agent that has reports of its own stands as a lead and says whom it is under. Agents with no
  * lead and no reports close the line together.
  */
@@ -60,65 +65,76 @@ export function sections<T extends LayoutSession>(sessions: T[]): Section<T>[] {
 	return out;
 }
 
-/** The narrowest a label, the room between labels and the room between groups, in px. */
-export const TAG_MIN = 136;
-export const TAG_GAP = 5;
-export const GROUP_GAP = 24;
+/** The narrowest a figure with its nameplate, the room between figures and between crews, in px. */
+export const TAG_MIN = 92;
+export const TAG_GAP = 4;
+export const GROUP_GAP = 28;
 
-/** The width a rail of n labels in g groups needs. */
-export const railWidth = (n: number, g: number) => n * TAG_MIN + (n - 1) * TAG_GAP + (g - 1) * GROUP_GAP;
+/** The width a shelf of n figures in g crews needs. */
+export const shelfWidth = (n: number, g: number) => n * TAG_MIN + (n - 1) * TAG_GAP + (g - 1) * GROUP_GAP;
 
-/** How many labels fit side by side on a rail of this width, one group or more. */
-export const perRail = (width: number) => Math.max(1, Math.floor((width + TAG_GAP) / (TAG_MIN + TAG_GAP)));
+/** How many figures fit side by side on a shelf of this width, one crew or more. */
+export const perShelf = (width: number) => Math.max(1, Math.floor((width + TAG_GAP) / (TAG_MIN + TAG_GAP)));
 
-/** A group too wide for an empty rail is cut into pieces that fit; its lead stays on the first. */
+/** A crew too wide for an empty shelf is cut into pieces that fit; its lead stands on the first. */
 function cut<T extends LayoutSession>(sec: Section<T>, fit: number): Section<T>[] {
 	if (sec.members.length <= fit) return [sec];
 	const out: Section<T>[] = [];
-	for (let i = 0; i < sec.members.length; i += fit)
-		out.push({ lead: i === 0 ? sec.lead : undefined, members: sec.members.slice(i, i + fit) });
+	for (let i = 0; i < sec.members.length; i += fit) out.push(i === 0 ? { ...sec, members: sec.members.slice(0, fit) } : { cont: sec.lead, members: sec.members.slice(i, i + fit) });
 	return out;
 }
 
-/** The groups on their rails: each rail fills from the left and a group never splits unless it is alone wider than the rail. */
-export function rails<T extends LayoutSession>(sections: Section<T>[], width: number): Section<T>[][] {
-	const fit = perRail(width);
+/**
+ * The crews on their shelves. Each shelf fills from the left and a crew never splits unless it is alone wider
+ * than the shelf; a crew that does not fit the free end waits for a later shelf, and a later one that fits whole
+ * takes that end, so a shelf of ten and a shelf of eight never leave four and six places empty.
+ */
+export function shelves<T extends LayoutSession>(sections: Section<T>[], width: number): Section<T>[][] {
+	const fit = perShelf(width);
+	const rest: Section<T>[] = [];
+	for (const sec of sections) rest.push(...cut(sec, fit));
 	const out: Section<T>[][] = [];
-	let rail: Section<T>[] = [];
-	for (const sec of sections)
-		for (const part of cut(sec, fit)) {
-			if (rail.length && railWidth(rail.reduce((n, s) => n + s.members.length, 0) + part.members.length, rail.length + 1) > width) {
-				out.push(rail);
-				rail = [];
+	while (rest.length) {
+		const shelf: Section<T>[] = [];
+		let n = 0;
+		for (let i = 0; i < rest.length && n < fit; ) {
+			const p = rest[i]!;
+			if (shelf.length && shelfWidth(n + p.members.length, shelf.length + 1) > width) {
+				i++;
+				continue;
 			}
-			rail.push(part);
+			shelf.push(p);
+			n += p.members.length;
+			rest.splice(i, 1);
+			i = 0;
 		}
-	if (rail.length) out.push(rail);
+		out.push(shelf);
+	}
 	return out;
 }
 
-/** A message on the rails: it rides from the label that sent it to the label that receives it, hangs there, and leaves. */
-export type TicketState = "riding" | "hanging" | "leaving";
-export type Ticket = { id: string; from: string; to: string; kind: Kind; preview?: string; state: TicketState; age: number };
+/** A message in the air: it flies from the figure that sent it, lands as a note at the figure it is for, and leaves. */
+export type NoteState = "flying" | "hanging" | "leaving";
+export type Note = { id: string; from: string; to: string; kind: Kind; preview?: string; state: NoteState; age: number };
 
-/** A ticket rides as long as its row takes to reach the tape, hangs for a while, then fades. */
-export const RIDE_MS = 1400;
+/** A note flies for as long as its row takes to reach the tape, hangs for a while, then fades. */
+export const FLY_MS = 1400;
 export const HANG_MS = 20000;
 export const LEAVE_MS = 400;
 
-/** The tickets for traffic that arrived live, oldest first whatever order the snapshot lists them in. ride is 0 under reduced motion: the ticket starts where it lands. */
-export function tickets(live: LayoutTraffic[], now: number, ride: number): Ticket[] {
-	const out: Ticket[] = [];
+/** The notes for traffic that arrived live, oldest first whatever order the snapshot lists them in. fly is 0 under reduced motion: the note starts where it lands. */
+export function notes(live: LayoutTraffic[], now: number, fly: number): Note[] {
+	const out: Note[] = [];
 	for (const m of live) {
 		const age = now - Date.parse(m.at);
-		if (age < 0 || age >= ride + HANG_MS + LEAVE_MS) continue;
+		if (age < 0 || age >= fly + HANG_MS + LEAVE_MS) continue;
 		out.push({
 			id: m.id,
 			from: m.from,
 			to: m.to,
 			kind: kindOf(m),
 			preview: m.preview,
-			state: age < ride ? "riding" : age < ride + HANG_MS ? "hanging" : "leaving",
+			state: age < fly ? "flying" : age < fly + HANG_MS ? "hanging" : "leaving",
 			age,
 		});
 	}

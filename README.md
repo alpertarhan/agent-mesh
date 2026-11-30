@@ -23,7 +23,7 @@ macOS and Linux, on both Apple Silicon/ARM64 and x86-64.
 ## v0.8.0
 
 Open `agm studio` for a read-only, live board of your mesh: what each agent is
-doing, and the messages travelling between them as tickets on a kitchen pass. Claude Code,
+doing, and the messages travelling between them as notes that land under their receiver. Claude Code,
 Codex, Droid, Muse Code, Crush, Antigravity, Grok Build and OpenCode now report what
 an agent is doing. See the [release notes and upgrade steps](docs/releases/v0.8.0.md).
 
@@ -70,10 +70,10 @@ archives are also available from
 ## Mesh Studio
 
 Run `agm studio` to open a read-only, live board of sessions and their messages:
-each message rides the rails from its sender to its receiver as a ticket, with a short
-preview on the ticket and in the tape below. Select an agent, ticket or message to
-read the full text and its thread. A ticket is not a read receipt; its stamp says
-only what the broker confirmed. Closing Studio stops the viewer, not the mesh.
+each message flies from its sender and lands as a note under its receiver, with a short
+preview on the note and in the tape below. Teams stand together, on a shelf in the
+colour of their lead. Select an agent, note or message to read the full text and its
+thread. A note is not a read receipt; its word says only what the broker confirmed. Closing Studio stops the viewer, not the mesh.
 Studio runs on demand; there is no Node runtime or additional installation.
 Agents can declare who they report to with `agm report-to <lead>`; `agm list -tree` prints that tree. It is a label, not routing or permission.
 

@@ -1,15 +1,17 @@
 import { useEffect, useRef } from "react";
 
-/** The key to the board: what each stamp and number means, in the words of the agm commands that say the same. */
+/** The key to the board: what each figure, mark and number means, in the words of the agm commands that say the same. */
 const KEY: [string, string][] = [
-	["Busy, Idle", "The state its harness reported, and for how long (agm list)."],
-	["Waiting", "It waits for someone: the line under the stamp says for what. Amber, and listed at the pass."],
+	["The figures", "One figure for each agent, standing on its team's shelf. Its colour and its chest mark name its harness (agm list)."],
+	["Busy, Idle", "How its harness says it is. The line under its name is its task (agm task)."],
+	["Amber line", "It waits for you, or its task is blocked: it steps out of the line under an amber mark, and the line says for what and for how long. It is at the pass too (agm needsyou)."],
 	["No signal", "Reachable, but reporting nothing (agm list: connected)."],
-	["Offline", "Nothing is attached to it; only its mailbox is known."],
-	["Red number", "Messages waiting in its inbox (agm inbox)."],
-	["under …", "The lead it reports to (agm report-to, or the agent that spawned it)."],
-	["Ask, Reply, Send", "The three kinds of message. A ticket rides the rail from the sender to the receiver, then hangs there."],
-	["Sent, Seen, Awaiting reply, Replied", "What the broker confirmed about a ticket; a dash in the tape means no seen mark yet (agm track)."],
+	["Offline", "Nothing is attached to it: only its outline and its name are left."],
+	["Pennant", "A lead. The agents on the same plank report to it, and the plank takes its colour (agm report-to, or the agent that spawned them)."],
+	["Blue number", "Messages waiting in its inbox (agm inbox)."],
+	["Hairline under the name", "How full its context window is (agm observe). Amber near the top."],
+	["Ask, Reply, Send", "The three kinds of message. A paper plane flies from the sender and lands as a note at the receiver's feet."],
+	["Sent, Seen, Awaiting reply, Replied", "What the broker confirmed about a message: the word on its note, the last column on the tape. A dash means no seen mark yet (agm track)."],
 ];
 
 /** A native disclosure in the top bar: closed until asked for, keyboard and screen-reader ready as it is. */
@@ -34,10 +36,10 @@ export function Key() {
 	}, []);
 	return (
 		<details className="key" ref={ref}>
-			<summary className="c" aria-label="What the stamps mean">
+			<summary className="c" aria-label="What the board means">
 				Key
 			</summary>
-			<dl className="key-body">
+<dl className="key-body">
 				{KEY.map(([word, meaning]) => (
 					<div key={word}>
 						<dt>{word}</dt>

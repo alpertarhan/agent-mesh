@@ -1,9 +1,9 @@
 /*
-	Mesh Studio, the pass. Agents are labels hung by a ring on steel rods; a message is a ticket that rides the rod from
-	the sender to the receiver and hangs on its clip. The retained messages are a roll of tape at the foot.
+	Mesh Studio, the crew shelf. Every agent is a small figure standing on its team's shelf; a message is a paper note
+	that flies from its sender and lands at its receiver's feet. The retained messages are a roll of tape at the foot.
 
 	Palette, radii and easing are those of alpertarhan.dev: pale grounds, navy ink, royal blue for what is live and
-	chosen, amber only for what needs someone. By night the same hues go dark, and the tickets alone stay white.
+	chosen, amber only for what needs someone. By night the same hues go dark, and the notes alone stay white.
 	Geist and Geist Mono travel with the binary (SIL Open Font License 1.1, see /licenses/geist-OFL.txt); only the
 	latin and latin-ext cuts do, so other scripts fall back to the system font.
 */
@@ -60,10 +60,9 @@
 	--amber-soft: #fbf3e2;
 	--danger: #b4232a;
 	--danger-soft: #fdecea;
-	--rod: #cbd7e8;
-	--rod-hi: #ffffff;
-	--rod-lo: #9fb2ca;
-	--rod-shade: rgb(23 49 75 / 16%);
+	--plank: #cbd7e8;
+	--plank-hi: #ffffff;
+	--plank-lo: #9fb2ca;
 	--fresh: #eff3fc;
 	--shade: 23 49 75;
 	--lift-1: 0 1px 2px rgb(var(--shade) / 8%), 0 8px 16px -12px rgb(var(--shade) / 28%);
@@ -77,9 +76,9 @@
 	/* The one motion law: 0.4s, easing out fast and landing soft, the site's own curve. */
 	--move: 400ms;
 	--ease: cubic-bezier(0.16, 1, 0.3, 1);
-	/* The same numbers as TAG_GAP and GROUP_GAP in layout.ts, which counts how many labels fit a rod. */
-	--tag-gap: 5px;
-	--group-gap: 24px;
+	/* The same numbers as TAG_GAP and GROUP_GAP in layout.ts, which counts how many figures fit a shelf. */
+	--tag-gap: 4px;
+	--group-gap: 28px;
 }
 @media (prefers-color-scheme: dark) {
 	:root {
@@ -99,10 +98,9 @@
 		--amber-soft: #3a2f16;
 		--danger: #ffb4b0;
 		--danger-soft: #3a1c20;
-		--rod: #4a5f80;
-		--rod-hi: #8ea1bd;
-		--rod-lo: #2c3b55;
-		--rod-shade: rgb(0 0 0 / 40%);
+		--plank: #4a5f80;
+		--plank-hi: #8ea1bd;
+		--plank-lo: #2c3b55;
 		--fresh: #213252;
 		--shade: 0 0 0;
 		--lift-1: 0 1px 2px rgb(var(--shade) / 30%), 0 8px 16px -12px rgb(var(--shade) / 60%);
@@ -167,9 +165,11 @@ svg {
 }
 
 .app {
-	min-height: 100dvh;
+	/* The window is the room: the shelves and the tape share its height, and each scrolls inside itself. */
+	height: 100dvh;
 	display: flex;
 	flex-direction: column;
+	overflow: hidden;
 }
 .skip {
 	position: absolute;
@@ -193,7 +193,7 @@ svg {
 	display: flex;
 	flex-wrap: wrap;
 	align-items: center;
-	gap: 8px;
+	gap: 6px;
 	min-height: 56px;
 	padding: 10px 24px;
 	background: var(--ground);
@@ -230,7 +230,7 @@ svg {
 	align-items: center;
 	gap: 6px;
 	height: 34px;
-	padding: 0 12px;
+	padding: 0 10px;
 	background: var(--sheet);
 	border: 1px solid var(--edge);
 	border-radius: var(--r-s);
@@ -260,8 +260,9 @@ svg {
 	color: var(--blue-deep);
 }
 .search {
-	flex: 0 1 240px;
-	min-width: 160px;
+	flex: 1 1 150px;
+	min-width: 0;
+	max-width: 240px;
 	padding: 0 10px 0 11px;
 	gap: 8px;
 	color: var(--ink);
@@ -501,38 +502,58 @@ svg {
 	font-weight: 500;
 }
 
-/* The pass: what waits for someone, with its reason and its age. */
+/* The pass: what waits for someone, with its reason and its age. One line; the rest sits behind a count until asked for. */
 .pass {
 	display: flex;
-	flex-wrap: wrap;
 	align-items: center;
-	gap: 6px 8px;
-	min-height: 48px;
-	padding: 8px 24px;
+	gap: 8px;
+	min-height: 44px;
+	padding: 7px 24px;
 	border-bottom: 1px solid var(--rule);
 }
 .pass[data-wait] {
 	border-top: 4px solid var(--amber);
 }
 .pass h2 {
-	margin-right: 6px;
+	flex: none;
+	margin-right: 4px;
 	font-size: 13px;
 	font-weight: 600;
 	color: var(--ink-2);
 }
-.pass ul {
+	/* Past the end of the line a chip stands out of sight, but keeps its width to be counted again. */
+	.pass ul {
+		position: relative;
+	flex: 1 1 0;
 	display: flex;
-	flex-wrap: wrap;
+	flex-wrap: nowrap;
 	gap: 6px;
+	min-width: 0;
 	padding: 0;
+	overflow: hidden;
 	list-style: none;
+}
+.pass[data-open] ul {
+	flex-wrap: wrap;
+	overflow: visible;
+}
+.pass li {
+	flex: none;
+}
+.pass li[data-over] {
+	position: absolute;
+	top: 0;
+	left: 0;
+	visibility: hidden;
+	pointer-events: none;
 }
 .pass button {
 	display: inline-flex;
 	align-items: center;
 	gap: 5px;
-	height: 30px;
+	height: 28px;
 	padding: 0 12px;
+	white-space: nowrap;
 	background: var(--amber-soft);
 	border: 1px solid var(--amber);
 	border-radius: var(--r-s);
@@ -543,8 +564,18 @@ svg {
 		background var(--move) var(--ease),
 		color var(--move) var(--ease);
 }
+.pass button.more,
+.pass button.more:hover {
+	background: var(--ground-2);
+	border-color: var(--edge);
+	color: var(--ink);
+}
 .pass b {
 	font-weight: 650;
+}
+.age {
+	font: 12px/1 var(--mono);
+	color: var(--ink-2);
 }
 .pass .age {
 	color: inherit;
@@ -560,472 +591,422 @@ svg {
 	color: var(--ink-2);
 }
 
-/* The board: steel rods, labels on them. */
+/* The shelves: figures stand on a plank, their nameplates hang on its front, notes land under them. */
 .board {
 	position: relative;
-	/* Room above the top rod: a ticket tilts as it rides, and its ring stands above the line it rides on. */
-	padding: 12px 24px 0;
+	/* The last shelf's notes hang 2px into the padding below them. */
+	padding: 10px 24px 6px;
 }
-.railrow {
-	position: relative;
+.shelf {
 	display: flex;
 	gap: var(--group-gap);
-	align-items: flex-start;
-	padding: 14px 0 68px;
+	align-items: stretch;
+	/* Room for a head that is a little larger, and for the amber mark of what waits. */
+	padding-top: 8px;
 }
-.railrow::before {
-	content: "";
-	position: absolute;
-	left: 0;
-	right: 0;
-	top: 0;
-	height: 6px;
-	border-radius: 3px;
-	background: var(--rod);
-	box-shadow:
-		inset 0 1px 0 var(--rod-hi),
-		inset 0 -1px 0 var(--rod-lo),
-		0 2px 3px -1px var(--rod-shade);
-}
-.railrow::after {
-	content: "";
-	position: absolute;
-	left: 0;
-	right: 0;
-	top: -4px;
-	height: 14px;
-	border-left: 5px solid var(--rod-lo);
-	border-right: 5px solid var(--rod-lo);
-	border-radius: 3px;
-}
-.group {
+.crew {
+	position: relative;
 	display: flex;
+	flex: 1 1 0;
 	gap: var(--tag-gap);
 	min-width: 0;
 	margin: 0;
-	padding: 0;
+	/* A note hangs 52px below a nameplate; the next shelf's padding keeps its figures clear of it. */
+	padding: 0 0 50px;
 	list-style: none;
+}
+/* The plank: a lit top edge, a front in the colour of the lead this crew stands under, the shadow it casts. */
+.crew::after {
+	content: "";
+	position: absolute;
+	left: -9px;
+	right: -9px;
+	/* Just under the feet: the figure's shadow falls on the plank. */
+	top: 55px;
+	height: 7px;
+	border-radius: 2px;
+	background: linear-gradient(180deg, var(--plank-hi), var(--plank) 45%, var(--plank-lo));
+	box-shadow:
+		inset 1px 0 0 rgb(255 255 255 / 45%),
+		inset -1px 0 0 rgb(0 0 0 / 22%),
+		0 7px 10px -5px rgb(var(--shade) / 32%);
+}
+.crew:not([data-solo])::after {
+	background: linear-gradient(
+		180deg,
+		color-mix(in srgb, var(--team) 50%, var(--plank-hi)),
+		color-mix(in srgb, var(--team) 80%, var(--plank)) 45%,
+		color-mix(in srgb, var(--team) 60%, var(--plank-lo))
+	);
 }
 .slot {
 	display: flex;
 	flex: 1 1 0;
 	min-width: 0;
 }
-.tag {
+.figure {
+	position: relative;
+	display: flex;
+	flex: 1 1 0;
+	flex-direction: column;
+	align-items: stretch;
+	min-width: 0;
+	margin: 0;
+	padding: 0;
+	border: 0;
+	background: none;
+	color: var(--ink);
+	text-align: center;
+	appearance: none;
+	transition: opacity var(--move) var(--ease);
+}
+.stand {
 	position: relative;
 	z-index: 1;
-	display: block;
-	/* One length of tag for the whole rod: every label on a rod stretches to the tallest among them. */
-	flex: 1;
-	min-height: 112px;
-	padding: 10px 12px 8px;
-	background: var(--sheet);
-	color: var(--ink);
-	border: 0;
-	border-radius: var(--r-m);
-	appearance: none;
-	text-align: left;
-	/* Elevation is declared once: the edge is the first ring of the shadow the label casts off the wall. */
-	box-shadow: 0 0 0 1px var(--edge), var(--lift-1);
-	transition:
-		opacity var(--move) var(--ease),
-		box-shadow var(--move) var(--ease);
-}
-.tag:hover,
-.tag:focus-visible {
-	box-shadow: 0 0 0 1px var(--edge), var(--lift-2);
-}
-.face {
-	display: flex;
-	flex-direction: column;
-	min-height: 94px;
+	display: grid;
+	place-items: end center;
+	height: 56px;
 	transition: transform var(--move) var(--ease);
 }
-.tag:hover .face,
-.tag:focus-visible .face {
-	transform: translateY(2px);
+.figure:hover .stand,
+.figure:focus-visible .stand {
+	transform: translateY(-3px);
 }
-/* The ring the label hangs by: its hole shows the rod through it, and a patch of sheet hides the label's edge inside it. */
-.tag .ring {
+/* What waits for the user steps out of the line. */
+.figure[data-out] .stand {
+	z-index: 2;
+	transform: translateY(-4px) scale(1.1);
+}
+.figure[data-out] .buddy {
+	filter: drop-shadow(0 6px 6px rgb(var(--shade) / 30%));
+}
+.ping {
 	position: absolute;
-	left: 12px;
-	top: -17px;
-	width: 12px;
-	height: 24px;
-	border: 2px solid var(--navy);
-	border-radius: 7px;
+	top: 1px;
+	left: calc(50% + 11px);
+	display: grid;
+	place-items: center;
+	width: 17px;
+	height: 17px;
+	border-radius: 50%;
+	background: var(--amber);
+	box-shadow: 0 0 0 2px var(--ground);
+	color: var(--ink);
+	font-size: 12px;
+	font-weight: 800;
+	line-height: 1;
+	animation: ping 1.4s ease-in-out infinite;
 }
-.tag .ring::after {
+/* The ring on the shelf under the figure that is chosen. */
+.figure[aria-pressed="true"] .stand::after {
 	content: "";
 	position: absolute;
-	left: 0;
-	right: 0;
-	bottom: 0;
+	z-index: -1;
+	left: 50%;
+	bottom: -2px;
+	width: 42px;
 	height: 8px;
-	background: var(--sheet);
-	border-radius: 0 0 4px 4px;
+	transform: translateX(-50%);
+	border: 2px solid var(--blue);
+	border-radius: 50%;
 }
-/* The clip at the foot, where a ticket lands. */
-/* The loop under the label: a ticket hooks its own ring through it. */
-.tag .clip {
-	position: absolute;
-	left: 12px;
-	bottom: -10px;
-	width: 12px;
-	height: 13px;
-	border: 2px solid var(--navy);
-	border-top: 0;
-	border-radius: 0 0 7px 7px;
-	opacity: 0.45;
+.plate {
+	position: relative;
+	display: flex;
+	flex-direction: column;
+	align-items: stretch;
+	/* Two lines of name and one of task, then a hairline of room for the gauge. */
+	height: 43px;
+	/* It hangs over the front of the plank, which stays lit above it. */
+	z-index: 1;
+	margin-top: 3px;
+	padding: 3px 4px;
+	border-radius: 0 0 var(--r-s) var(--r-s);
+	background: var(--sheet);
+	box-shadow: 0 1px 1px rgb(var(--shade) / 10%), 0 5px 9px -5px rgb(var(--shade) / 35%);
 }
 .name {
 	display: -webkit-box;
 	-webkit-box-orient: vertical;
 	-webkit-line-clamp: 2;
 	overflow: hidden;
-	padding-right: 4px;
-	font-size: 15px;
-	font-weight: 600;
-	line-height: 1.3;
-	letter-spacing: -0.015em;
-}
-.name.big {
-	font-size: 19px;
-	font-weight: 650;
-	line-height: 1.05;
-	letter-spacing: -0.02em;
-}
-.stamps {
-	display: flex;
-	align-items: center;
-	gap: 6px;
-	height: 18px;
-	margin-top: 2px;
-}
-.stamp {
-	display: inline-block;
-	padding: 0 6px;
-	border: 1px solid var(--ink-2);
-	border-radius: 5px;
+	min-height: 25px;
 	font-size: 12px;
 	font-weight: 600;
-	line-height: 16px;
-	letter-spacing: 0.01em;
+	line-height: 12.5px;
+	letter-spacing: -0.01em;
+	overflow-wrap: anywhere;
 }
-/* A blip before the word: filled while busy, hollow when idle, broken where nothing is heard. */
-.stamp::before {
-	content: "";
-	display: inline-block;
-	width: 6px;
-	height: 6px;
-	margin-right: 5px;
-	border-radius: 50%;
-	vertical-align: 1px;
+.figure[data-lead] .name {
+	font-weight: 650;
 }
-
-.stamp[data-word="Busy"]::before {
-	background: var(--amber);
-}
-
-.stamp[data-word="Idle"]::before {
-	box-shadow: inset 0 0 0 1.5px var(--ink-3);
-}
-
-.stamp[data-word="Waiting"]::before {
-	display: none;
-}
-
-.stamp[data-word="No signal"]::before {
-	width: 5px;
-	height: 5px;
-	border: 1.5px dashed var(--ink-3);
-	vertical-align: 0.5px;
-}
-
-.stamp[data-word="Offline"]::before {
-	background: var(--ink-3);
-}
-
-.stamp[data-word="Idle"] {
-	border-color: var(--edge);
-	color: var(--ink-2);
-}
-.stamp[data-word="Waiting"] {
-	background: var(--amber);
-	border-color: var(--amber);
-}
-/* An agent that reports nothing gets quiet words, not a box: a board of dashed boxes reads as broken. */
-.stamp[data-word="No signal"],
-.stamp[data-word="Offline"] {
-	padding: 0;
-	border: 0;
-	color: var(--ink-2);
-	font-weight: 500;
-}
-.age {
-	font: 12px/1 var(--mono);
-	color: var(--ink-2);
-}
-.line,
-.under,
-.meta {
+.line {
 	display: block;
-	margin-top: 3px;
 	overflow: hidden;
 	white-space: nowrap;
 	text-overflow: ellipsis;
-	font-size: 12px;
+	font-size: 11.5px;
 	font-weight: 500;
-	line-height: 1.35;
+	line-height: 12px;
 	color: var(--ink-2);
-}
-.under {
-	margin-top: 2px;
-}
-.meta {
-	margin-top: 5px;
-	padding-bottom: 6px;
 }
 .line.amber {
 	color: var(--amber-ink);
 	font-weight: 600;
 }
+/* How full the agent's context window is (agm observe): a hairline under its task, blue until it nears the top. */
 .gauge {
 	position: absolute;
-	left: 12px;
-	bottom: 4px;
-	max-width: calc(100% - 24px);
+	left: 8%;
+	right: 8%;
+	bottom: 0;
 	height: 2px;
 	border-radius: 1px;
-	background: var(--blue);
-	opacity: 0.45;
+	background: rgb(var(--shade) / 12%);
 }
-.gauge[data-high] {
-	background: var(--amber);
-	opacity: 1;
-}
-/* A bead strung on the rod above the label's right end: the name keeps its whole width. */
-.queue {
-	position: absolute;
-	top: -21px;
-	right: -10px;
-	box-shadow: 0 1px 2px rgb(var(--shade) / 30%);
-	min-width: 20px;
-	height: 20px;
-	padding: 0 6px;
-	border-radius: 10px;
-	background: var(--blue);
-	color: #fff;
-	font-size: 12px;
-	font-weight: 600;
-	line-height: 20px;
-	text-align: center;
-}
-.tag[data-dim] {
-	opacity: 0.45;
-}
-.tag[data-state="offline"] {
-	opacity: 0.55;
-}
-.tag[data-state="offline"] .ring {
-	border-color: var(--ink-3);
-}
-.tag[data-point] {
-	outline: 1px solid var(--blue);
-	outline-offset: 1px;
-}
-.tag[aria-pressed="true"] {
-	outline: 2px solid var(--blue);
-	outline-offset: 2px;
-}
-
-.tickets {
+.gauge::after {
+	content: "";
 	position: absolute;
 	inset: 0;
-	z-index: 2;
+	border-radius: inherit;
+	background: var(--blue);
+	transform: scaleX(var(--used));
+	transform-origin: 0 50%;
+}
+.gauge[data-high]::after {
+	background: var(--amber);
+}
+/* A bead on the plank at the figure's right foot: mail waiting in its inbox. The name keeps its whole width. */
+.queue {
+	position: absolute;
+	top: -10px;
+	right: 0;
+	min-width: 18px;
+	height: 18px;
+	padding: 0 5px;
+	border-radius: 9px;
+	background: var(--blue);
+	box-shadow: 0 0 0 2px var(--ground);
+	color: #fff;
+	font-size: 11px;
+	font-weight: 600;
+	font-style: normal;
+	line-height: 18px;
+	text-align: center;
+}
+.figure[data-dim] {
+	opacity: 0.42;
+}
+/* An agent that is gone keeps its name and its place; only its outline is left. */
+.figure[data-state="offline"] {
+	opacity: 0.7;
+}
+.figure[data-point] .plate,
+.figure[aria-pressed="true"] .plate {
+	box-shadow: 0 0 0 2px var(--blue), 0 5px 9px -5px rgb(var(--shade) / 35%);
+}
+
+/* Figures. */
+.buddy {
+	overflow: visible;
+	transition: filter var(--move) var(--ease);
+}
+.buddy .cast {
+	fill: rgb(var(--shade) / 22%);
+}
+.buddy .flag {
+	fill: var(--navy);
+}
+/* Each figure blinks in its own time; one at work bobs over its laptop and shows its thought in three dots. */
+.buddy .eyes {
+	transform-box: view-box;
+	transform-origin: 24px 16px;
+	animation: blink 6.4s var(--blink, 0s) infinite;
+}
+.buddy .torso {
+	transform-box: view-box;
+	transform-origin: 24px 44px;
+}
+.buddy[data-mood="busy"] .torso {
+	animation: bob 1.7s ease-in-out infinite;
+}
+.buddy .dots circle {
+	transform-box: fill-box;
+	transform-origin: center;
+	animation: type 1s ease-in-out infinite;
+}
+.buddy .dots circle:nth-child(2) {
+	animation-delay: 150ms;
+}
+.buddy .dots circle:nth-child(3) {
+	animation-delay: 300ms;
+}
+/* A kit close to the night ground keeps a thin lit edge. */
+@media (prefers-color-scheme: dark) {
+	.buddy[data-dark] :is(.head, .body, .foot, .arm) {
+		stroke: var(--edge);
+		stroke-width: 1;
+	}
+}
+.buddy[data-mood="offline"] :is(.head, .body, .foot, .arm, .hand, .chest) {
+	fill: none;
+	stroke: var(--ink-3);
+	stroke-width: 1.4;
+}
+.buddy[data-mood="offline"] .mark,
+.buddy[data-mood="offline"] .mark circle {
+	fill: none;
+	stroke: var(--ink-3);
+	stroke-width: 1.1;
+}
+.buddy[data-mood="offline"] .cast {
+	fill: none;
+	stroke: var(--ink-3);
+	stroke-width: 1;
+	stroke-dasharray: 2 2;
+}
+
+.notes,
+.air {
+	position: absolute;
+	inset: 0;
 	pointer-events: none;
 }
-/* A ticket's button sits where it lands, so that is where it is clicked and focused; it slides when its neighbours re-stack. */
-.ticket {
+.notes {
+	z-index: 3;
+}
+.air {
+	z-index: 4;
+}
+.plane {
+	position: absolute;
+	left: 0;
+	top: 0;
+	filter: drop-shadow(0 2px 2px rgb(var(--shade) / 28%));
+}
+/* A note that has landed. The button sits where the note hangs, so that is where it is clicked and focused. */
+.note {
 	position: absolute;
 	margin: 0;
 	padding: 0;
 	border: 0;
 	background: none;
+	appearance: none;
 	text-align: left;
-	pointer-events: none;
-	transition:
-		opacity var(--move) var(--ease),
-		transform var(--move) var(--ease),
-		left var(--move) var(--ease),
-		top var(--move) var(--ease);
-}
-
-.ticket:focus-visible {
-	outline: none;
-}
-
-.ticket:focus-visible .slip {
-	outline: 2px solid var(--blue);
-	outline-offset: 3px;
-}
-
-.ticket[data-state="hanging"] {
 	pointer-events: auto;
+	transition: opacity 320ms var(--ease);
 }
-.ticket[data-state="leaving"] {
+.note[data-state="leaving"] {
 	opacity: 0;
-	transform: translateY(6px);
+	pointer-events: none;
 }
-/* Tickets are paper whatever the hour: white, navy print. The slip swings on its ring; the button around it only fades. */
-.slip {
+/* The paper stays white by day and by night, and unfolds from its tape. */
+.paper {
 	position: relative;
 	display: block;
-	height: 68px;
-	padding: 5px 12px 4px;
+	height: 46px;
+	padding: 4px 9px 2px;
 	background: #fff;
 	color: #17314b;
 	border: 1px solid #c3d0e3;
-	border-radius: 10px;
+	border-radius: 6px;
 	box-shadow:
-		0 1px 2px rgb(23 49 75 / 10%),
-		0 12px 22px -10px rgb(23 49 75 / 35%);
-	text-align: left;
-	transform-origin: 17px 0;
-	transition: box-shadow var(--move) var(--ease);
+		0 1px 2px rgb(23 49 75 / 12%),
+		0 9px 14px -9px rgb(23 49 75 / 50%);
+	transform-origin: 50% 0;
+	animation: unfold 300ms var(--ease) both;
 }
-.slip[data-word="Awaiting reply"] {
+.note[data-state="leaving"] .paper {
+	animation: none;
+}
+.paper[data-word="Awaiting reply"] {
 	border-color: #e3a94f;
 }
-.slip .ring {
-	position: absolute;
-	left: 12px;
-	top: -10px;
-	width: 11px;
-	height: 22px;
-	border: 2px solid #17314b;
-	border-radius: 6px;
-}
-.slip .ring::after {
-	content: "";
-	position: absolute;
-	left: 0;
-	right: 0;
-	bottom: 0;
-	height: 11px;
-	background: #fff;
-}
-.ticket[data-state="hanging"]:hover .slip {
+.note:hover .paper,
+.note:focus-visible .paper {
 	box-shadow:
-		0 2px 4px rgb(23 49 75 / 12%),
-		0 18px 30px -12px rgb(23 49 75 / 45%);
+		0 2px 4px rgb(23 49 75 / 14%),
+		0 14px 22px -10px rgb(23 49 75 / 55%);
 }
-.ticket[data-point] .slip {
+.note[data-point] .paper {
 	outline: 2px solid var(--blue);
 	outline-offset: 2px;
+}
+/* A strip of masking tape holds the note to the wall; its colour is what the broker said of the message. */
+.tape {
+	position: absolute;
+	left: 50%;
+	top: -6px;
+	width: 54px;
+	height: 12px;
+	transform: translateX(-50%) rotate(-1.5deg);
+	border-radius: 1px;
+	background: #b9c8de;
+}
+.paper[data-word="Seen"] .tape,
+.paper[data-word="Replied"] .tape {
+	background: #315ccb;
+}
+.paper[data-word="Awaiting reply"] .tape {
+	background: #e3a94f;
+}
+.dot {
+	flex: none;
+	width: 7px;
+	height: 7px;
+	border-radius: 50%;
+	background: #a9b6c9;
+}
+.dot[data-kind="ask"] {
+	background: #e3a94f;
+}
+.dot[data-kind="reply"] {
+	background: #315ccb;
 }
 .who {
 	display: flex;
 	align-items: center;
-	gap: 8px;
-	height: 18px;
-	padding: 0 0 3px 16px;
-	border-bottom: 1px dashed #d8e0ec;
-}
-.who .names {
-	flex: 1 1 0;
-	display: flex;
-	align-items: center;
 	gap: 5px;
-	min-width: 0;
-	overflow: hidden;
-	white-space: nowrap;
-	text-overflow: ellipsis;
-	font-size: 13px;
-	font-weight: 600;
-}
-.who .arrow {
-	display: inline-block;
-	width: 14px;
-	height: 10px;
-	vertical-align: -1px;
-	color: #8593aa;
-}
-/* The kind is a dot before the names, as on the tape; the stamp says what became of it. */
-.who .pair {
-	min-width: 0;
-	overflow: hidden;
-	white-space: nowrap;
-	text-overflow: ellipsis;
-}
-.who .dot {
-	flex: none;
-}
-.dot {
-	width: 7px;
-	height: 7px;
-	border-radius: 50%;
-	background: var(--ink-3);
-}
-.dot[data-kind="ask"] {
-	background: var(--amber);
-}
-.dot[data-kind="reply"] {
-	background: var(--blue);
-}
-.slip .dot[data-kind="send"] {
-	background: #a9b6c9;
-}
-.slip .dot[data-kind="reply"] {
-	background: #315ccb;
-}
-/* The stamp takes its room before it is read, so the preview never reflows when it lands. */
-.word {
-	float: right;
-	margin: 6px 0 0 10px;
-	padding: 1px 6px;
-	border: 1.5px solid #566583;
-	border-radius: 4px;
-	background: #fff;
+	height: 14px;
 	font-size: 12px;
-	font-weight: 700;
-	line-height: 1.15;
-	letter-spacing: 0.04em;
-	text-transform: uppercase;
-	text-align: center;
-	shape-outside: inset(0 round 6px);
-	transform: rotate(-5deg);
-	animation: stamp 240ms var(--ease);
+	font-weight: 600;
+	line-height: 14px;
+	white-space: nowrap;
 }
-.slip[data-word="Seen"] .word,
-.slip[data-word="Replied"] .word {
-	border-color: #315ccb;
+.who .from {
+	flex: 1 1 0;
+	min-width: 0;
+	overflow: hidden;
+	text-overflow: ellipsis;
+}
+/* The word takes its room before it is read, so the name never reflows when it changes. */
+.word {
+	flex: none;
+	margin-left: 6px;
+	font-size: 10px;
+	font-weight: 700;
+	line-height: 1;
+	letter-spacing: 0.05em;
+	text-transform: uppercase;
+	color: #566583;
+	animation: word 240ms var(--ease);
+}
+.paper[data-word="Seen"] .word,
+.paper[data-word="Replied"] .word {
 	color: #315ccb;
 }
-.slip[data-word="Awaiting reply"] .word {
-	border-color: #7a4a05;
+.paper[data-word="Awaiting reply"] .word {
 	color: #7a4a05;
-}
-/* A riding ticket is a slim strip that only says whom it is for: the rest is printed when it lands. */
-.ticket[data-state="riding"] .word,
-.ticket[data-state="riding"] .prev {
-	visibility: hidden;
-	animation: none;
-}
-
-.ticket[data-state="hanging"] .who,
-.ticket[data-state="hanging"] .prev {
-	animation: print 320ms var(--ease) both;
 }
 .prev {
 	display: -webkit-box;
 	-webkit-box-orient: vertical;
 	-webkit-line-clamp: 2;
 	overflow: hidden;
-	margin-top: 3px;
-	font-size: 13px;
+	margin-top: 1px;
+	font-size: 11.5px;
 	font-weight: 500;
-	line-height: 1.32;
+	line-height: 12.5px;
 	color: #566583;
 }
 .hint {
@@ -1036,10 +1017,31 @@ svg {
 }
 
 /* The tape: every retained message, newest first, with sprocket holes down the left margin. */
+/*
+ * The tape fills what the room leaves, from its heading and one row up to a few rows, and scrolls inside itself.
+ * Tall claims a little under half the window and leaves the shelves to scroll; collapsed is the heading alone.
+ */
 .feed {
-	margin: 12px 24px 24px;
-	/* Short boards leave the room to the rods: the tape stays at the foot of the window. */
-	margin-top: auto;
+	display: flex;
+	flex: 1 1 0;
+	flex-direction: column;
+	min-height: 96px;
+	max-height: 308px;
+	margin: 12px 24px 16px;
+}
+.feed[data-height="collapsed"] {
+	flex: 0 0 auto;
+	min-height: 0;
+}
+.feed[data-height="tall"] {
+	flex: 0 1 46vh;
+	max-height: none;
+}
+.feed-body {
+	display: flex;
+	flex: 0 1 auto;
+	flex-direction: column;
+	min-height: 0;
 }
 .feed-head {
 	display: flex;
@@ -1104,16 +1106,15 @@ svg {
 	height: 16px;
 }
 .rows {
-	max-height: 220px;
+	flex: 0 1 auto;
+	min-height: 0;
+	max-height: 236px;
 	padding: 0;
 	margin: 0;
 	list-style: none;
 	overflow: auto;
 	overscroll-behavior: contain;
 	border-radius: 0 0 var(--r-m) var(--r-m);
-}
-.feed[data-height="tall"] .rows {
-	max-height: 46vh;
 }
 /* Each row owns its edge, so no text sits on the tape's border; the holes show the ground behind the roll. */
 .row {
@@ -1142,6 +1143,9 @@ svg {
 .rows li:last-child .row {
 	border-bottom: 1px solid var(--edge);
 	border-radius: 0 0 var(--r-m) var(--r-m);
+}
+.feed[data-height="tall"] .rows {
+	max-height: none;
 }
 .row:hover,
 .mini-row:hover {
@@ -1212,7 +1216,7 @@ svg {
 	color: var(--ink-2);
 }
 
-/* The tray: what a label or a ticket says in full, and the agm commands that say the same. */
+/* The tray: what a figure or a note says in full, and the agm commands that say the same. */
 .inspector {
 	position: fixed;
 	right: 24px;
@@ -1409,24 +1413,27 @@ svg {
 }
 
 /* Full-page states. */
-/* Few rods leave the room to them: they stand centred between the pass and the tape. */
-.stage {
-	position: relative;
-	flex: 1 0 auto;
-	display: flex;
-	flex-direction: column;
-	justify-content: center;
-}
-.note,
+.notice,
 .closed {
 	padding: 56px 24px;
 	text-align: center;
 }
-.note {
+.notice {
 	max-width: 560px;
 	margin: 0 auto;
 }
-.note h1,
+/* Few shelves leave the room to them: they stand centred between the pass and the tape. Many shelves scroll inside. */
+.stage {
+	position: relative;
+	/* The room keeps the height its shelves need and shares spare room with the tape; short of room, it scrolls inside. */
+	flex: 1 1 auto;
+	min-height: 120px;
+	display: flex;
+	flex-direction: column;
+	justify-content: safe center;
+	overflow: auto;
+}
+.notice h1,
 .closed h1 {
 	font-size: 28px;
 	font-weight: 650;
@@ -1440,7 +1447,7 @@ svg {
 .closed h1 {
 	font-size: 32px;
 }
-.note p,
+.notice p,
 .closed p {
 	margin-top: 8px;
 	font-size: 14px;
@@ -1448,15 +1455,15 @@ svg {
 	color: var(--ink-2);
 }
 .closed p code,
-.note p code {
+.notice p code {
 	font: 500 13px var(--mono);
 	color: var(--ink);
 }
 
-@keyframes print {
+@keyframes unfold {
 	from {
 		opacity: 0;
-		transform: translateY(2px);
+		transform: translateY(-10px) scaleY(0.3);
 	}
 	to {
 		opacity: 1;
@@ -1464,14 +1471,58 @@ svg {
 	}
 }
 
-@keyframes stamp {
+@keyframes word {
 	from {
-		transform: rotate(-14deg) scale(1.45);
+		transform: scale(1.35);
 		opacity: 0;
 	}
 	to {
-		transform: rotate(-5deg) scale(1);
+		transform: none;
 		opacity: 1;
+	}
+}
+
+@keyframes blink {
+	0%,
+	93%,
+	100% {
+		transform: scaleY(1);
+	}
+	95.5%,
+	97% {
+		transform: scaleY(0.12);
+	}
+}
+
+@keyframes type {
+	0%,
+	100% {
+		opacity: 0.3;
+		transform: translateY(0);
+	}
+	40% {
+		opacity: 1;
+		transform: translateY(-1.4px);
+	}
+}
+
+@keyframes bob {
+	0%,
+	100% {
+		transform: translateY(0);
+	}
+	50% {
+		transform: translateY(-0.7px);
+	}
+}
+
+@keyframes ping {
+	0%,
+	100% {
+		transform: translateY(0);
+	}
+	50% {
+		transform: translateY(-3px);
 	}
 }
 @keyframes tray {
@@ -1481,6 +1532,12 @@ svg {
 	}
 }
 
+/* On a laptop window the brand drops its second word, so that the bar keeps one row. */
+@media (max-width: 1320px) {
+	.brand span {
+		display: none;
+	}
+}
 @media (max-width: 900px) {
 	/* The bar scrolls away on a phone instead of eating a third of the window. */
 	.bar {
@@ -1512,10 +1569,27 @@ svg {
 		padding-right: 8px;
 	}
 	.pass {
-		padding: 8px 16px;
+		padding: 7px 16px;
+	}
+	.app {
+		height: auto;
+		min-height: 100dvh;
+		overflow: visible;
+	}
+	.stage {
+		flex: none;
+		overflow: visible;
+	}
+	.feed,
+	.feed[data-height] {
+		flex: none;
+		min-height: 0;
+	}
+	.rows {
+		max-height: 46vh;
 	}
 	.board {
-		padding: 0 16px;
+		padding: 0 16px 18px;
 	}
 	.hint {
 		padding: 0 16px 16px;
@@ -1553,10 +1627,10 @@ svg {
 	}
 }
 @media (prefers-reduced-motion: reduce) {
-	.face,
-	.tag,
-	.slip,
-	.ticket,
+	.figure,
+	.stand,
+	.buddy,
+	.note,
 	.row,
 	.mini-row,
 	.c,
@@ -1564,7 +1638,12 @@ svg {
 		transition: none;
 	}
 	.word,
-	.inspector {
+	.inspector,
+	.buddy .eyes,
+	.buddy .torso,
+	.buddy .dots circle,
+	.ping,
+	.paper {
 		animation: none;
 	}
 }

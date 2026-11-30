@@ -5,75 +5,86 @@ Recorded from the build: `src/style.css` (tokens and every component style), `sr
 
 Mode: Operate. One screen, read by an engineer who runs many agents at once and returns to it between other work.
 
-## World: the pass
+## World: the crew shelf
 
-A kitchen in prep. Agents are paper labels hung by a ring on steel rods; a message is a ticket that rides the rod from
-the label that sent it to the label that receives it, hooks onto the loop under that label and hangs there until it
-leaves. The retained messages are a till roll at the foot of the window. By day the ground is pale and the labels are
-white; at night the steel and the labels go dark navy, and only the tickets stay white.
+A workshop shelf. Every agent is a small figure standing on its team's shelf, on a plank in the colour of the team's
+lead, with its name hanging on the plank's front. A message is a paper plane that leaves the sender and lands as a note
+under the receiver's feet. The retained messages are a roll of tape at the foot of the window. By day the ground is
+pale and the nameplates are white; at night the shelves and the nameplates go dark navy, and only the notes stay white.
 
 The first world (housings, cables and racks, 2026-11-27) was replaced on 2026-11-30: with 8 to 20 agents its cables
 crossed, everything read as interleaved, and the React Flow canvas was more than half the script, spent to pan and zoom a
-board that never needed either. The palette, the radii and the easing curve are those of alpertarhan.dev.
+board that never needed either. The second (labels on rails and riding tickets, 2026-11-30) read as a rail timetable at
+45 agents: each label shrank to 92px and hid its state in a stamp, and the board looked like a form. The palette, the
+radii and the easing curve are those of alpertarhan.dev.
 
 ## The room
 
-Document flow, one column, no pan, no zoom. The window is the room.
+Document flow, one column, no pan, no zoom. The window is the room: its height is shared between the shelves and the
+tape, and each scrolls inside itself. Below 900px the page scrolls again.
 
-- **Bar** (sticky, 56px): brand mark; find (an agent or a message; Enter selects the best-named agent and scrolls to its
-  label); the kind keys (All, Asks with the count awaiting a reply, Replies, Sends); the harness listbox; the status
-  lamp and text ("Live · 8 agents", "
-  Frozen · 3 new since", "Mesh offline"); Needs you, with a count; Key; Freeze; Close Studio.
-  Below 900px the bar scrolls away with the page instead of eating a third of the window.
-- **The pass** (48px, a 4px amber top edge when something waits): one chip per agent that needs someone, its reason and
-  age: "Studio UI is waiting for a prompt · 1s", "Docs has 2 asks unanswered · 4m". A chip selects that agent.
-- **Rails**: labels fill each rod from the left, 136px at the narrowest, 5px between labels, 24px between groups. Every
-  agent that has reports leads a group with the agents that report to it and lead nobody; an agent that has reports of
-  its own leads its own group and says whom it is under; agents with no lead and no reports close the line together.
-  A group splits only when it is alone wider than the rod. The rods run 14px above the labels and 68px below them: a
-  hanging ticket is 68px tall and hangs 9px up under its label. The top rod has 12px of room above it, because a ticket
-  tilts as it rides.
-- **Tape** (till roll): header 48px (title, count, the note, the height key); three heights, collapsed, normal (five rows
-  of 44px) and tall (46% of the window). It stays at the foot of the window when the rails are short.
-- **Tray**: 424px wide, over the tape at the lower right, at most 72% of the window high; a sheet across the foot on a
-  phone. Closed by Escape and by its close button; Escape hands focus back to the tape row, else to what opened it.
+- **Bar** (sticky, 56px, one row from 1260px): brand mark; find (an agent or a message; Enter selects the best-named
+  agent and scrolls to its figure); the kind keys (All, Asks with the count awaiting a reply, Replies, Sends); the
+  harness listbox; the status lamp and text ("Live · 8 agents", "Frozen · 3 new since", "Mesh offline"); Needs you,
+  with a count; Key; Freeze; Close Studio. Below 900px the bar scrolls away with the page instead of eating a third of
+  the window.
+- **The pass** (44px, a 4px amber top edge when something waits): one line, one chip per agent that needs someone, its
+  reason and age: "Studio UI is waiting for a prompt · 1s", "Docs has 2 asks unanswered · 4m". What does not fit
+  sits behind a count ("+18 more") that opens the rest; a chip selects that agent.
+- **Shelves**: figures fill each shelf from the left, 92px at the narrowest, 4px between figures, 28px between crews.
+  Every agent that has reports leads a crew with the agents that report to it and lead nobody; an agent that has
+  reports of its own leads its own crew and says whom it is under; agents with no lead and no reports close the line
+  together. A crew splits only when it is alone wider than the shelf, and its lead stands only on the first piece.
+  One shelf is 160px: 8px of room, a figure 50px tall (56px for a lead), a plank 7px thick, a nameplate 43px, and
+  50px below it where a note hangs.
+- **Tape** (till roll): header 48px (title, count, the note, the height key); rows of 44px. Three heights: collapsed,
+  the heading alone; normal, which fills what the room leaves, from the heading and one row up to five; tall, 46% of
+  the window. Spare room is shared equally between the room and the tape; short of room, the room keeps its shelves
+  and the tape its heading and one row, then each scrolls inside itself.
+- **Tray**: 424px wide, 24px from the right and bottom edges, at most 72% of the window high; a sheet across the foot on
+  a phone. Closed by Escape and by its close button; Escape hands focus back to the tape row, else to what opened it.
+## Figure
 
-## Label
+Each agent is a small figure, 48 by 50px, standing on the plank; a lead is 54 by 56px and carries a pennant. Its colour
+and the mark on its chest name its harness: Claude Code orange with claws and a crab, Codex near black with a square
+head and a knot, pi teal with a round head, OpenCode green and wide, Crush pink with a heart, Grok dark behind a visor,
+Muse purple with a star, Droid blue-grey and twin-headed, Antigravity blue with an antenna; any other harness is
+grey-blue with a prompt mark.
 
-White paper, 12px corners, a 1px edge that is the first ring of its shadow. One length of tag for the whole rod: every
-label on a rod is as tall as the tallest among them, and no shorter than 112px, so a label with a name, a state and a
-harness leaves room at the foot. A ring at the top left reaches over the rod; a wire loop at the bottom left is where
-a ticket hooks on. Reading down:
+How it stands is how it is. **Busy**: at a laptop, arms forward, three thoughts rising. **Idle**: arms down, blinking.
+**Waiting**: one arm raised. **No signal**: standing as idle, though it has said nothing. **Offline**: an outline only,
+with z's above it, and its name stays.
 
-1. **Name**, 15px at 600, two lines at most; 19px at 650 on a lead's own label.
-2. **Stamp**, with a blip before the word: Busy (an amber blip in a 1px box) with its age in monospace ("48s", "4m",
-   "1h 20m"); Idle (a hollow blip in a light box); Waiting (an amber box with dark print). **No signal**, a broken
-   dashed blip and plain text, for an agent that is reachable but reports nothing; **Offline**, a grey blip, and the
-   whole label at 55%.
-3. **The line**: the task it declared, or amber with the reason when blocked or waiting.
-4. **Under**: the lead it reports to ("under Release lead").
-5. **Small print**: harness, model, the first tool in use and how many more ("codex · bash +2").
-6. **Gauge**: context in use, a 2px blue line at the foot, amber from 80%.
-7. **Queue**: messages waiting in its inbox, a blue bead strung on the rod at the label's right end; none, no bead.
+The nameplate hangs over the front of the plank. Reading down:
 
-Hover: the face of the label dips 2px on its ring; the pointer target does not move. A pointed tape row rims its two
-labels in blue. Selected: a 2px blue outline 2px out. Filtered out (needs-you, harness, a pointed row): 45% opacity.
+1. **Name**, 12px at 600, two lines at most, broken at its hyphens; 650 on a lead.
+2. **The line**: the task it declared, or amber with what it waits for, or why it is blocked, and for how long.
+3. **Gauge**: context in use, a 2px hairline at the foot, blue, amber from 80%.
+4. **Queue**: mail waiting in its inbox, a blue bead at the top right, 99 at most.
 
-## Ticket
+The title of a figure says all of it in words: name, id, state, harness, model, whom it is under, tools in use, context,
+and the agm command that tells the same.
 
-White paper, 68px tall, 320px wide, 10px corners, a ring at the top left through the label's loop. Line 1: the kind as
-a dot (grey send, blue reply, amber ask), the sender, an arrow, the receiver, over a dotted rule. Line 2: the preview,
-two lines at most. The stamp at the right, tilted, in capitals, says what the broker confirmed: Sent, Seen, Awaiting
-reply, Replied. Seen and Replied print in blue; Awaiting reply prints in dark amber and outlines the ticket in amber.
+What waits for the user steps out of the line: a tenth larger, 4px up, with a drop shadow and an amber "!" at its head.
+Hover: the figure rises 3px; the pointer target does not move. A pointed tape row rims its two nameplates in blue.
+Selected: a blue ring on the plank under the figure, and a 2px blue outline on its nameplate. Filtered out (needs-you,
+harness, a pointed row): 42% opacity.
+## Note
 
-On the move a ticket is a slim strip, 200 by 30px at 80%, that names only whom it is for ("→ Docs"): the ride itself
-shows where it left. It rises from the sender's loop onto the rod, rides the rod tilted 5 degrees, turns down the rod's
-right end to the receiver's rod when it must, drops onto the loop and opens to full size. What it says is printed in
-0.32s as it lands, and the label dips on its ring.
+White paper, 46px tall, 6px corners, held to the wall by a strip of masking tape 54 by 12px; as wide as its receiver's
+place, never under 260px nor over 300px. Line 1: the kind as a dot (grey send, blue reply, amber ask), the sender's
+name (12px at 600), and at the right the word in capitals (10px at 700) saying what the broker confirmed: Sent, Seen,
+Awaiting reply, Replied. Lines 2 and 3: the preview, 200 code points at most. Seen and Replied print in blue on blue
+tape; Awaiting reply in dark amber on amber tape, with an amber edge. The name on a note is the sender's: the figure
+above it is whom it is for.
 
-Tickets under neighbouring labels fan out 148px apart, so each shows whom it is for, and slide aside when a new one
-lands. The newest lies on top. At most 12 are on the rails at once.
+On the move it is a paper plane, 18 by 12px. It leaves the sender's head, arcs over the shelf and comes down on the
+tape of the note it becomes: 1.4s, fourteen points of one curve, each with the plane's heading. The paper unfolds from
+its tape in 0.3s, and the receiver hops once.
 
+A note sits centred under its receiver and inside the board. Notes are placed newest first, and one that would lie
+under a newer note at a neighbour is not placed: nothing overlaps, so every note can be read whole. At most 12 hang
+at once.
 ## Palette
 
 Navy ink on pale grounds, royal blue for what is live and chosen, amber only for what needs someone, red for errors.
@@ -84,54 +95,57 @@ night).
 |---|---|---|---|
 | `--ground` | #f7f9fc | #0e1727 | Ground |
 | `--ground-2` | #eef3fa | #17233a | Hovered and selected tape rows |
-| `--sheet` | #ffffff | #1a2942 | Labels, controls, tape, tray |
-| `--navy` | #1c3a60 | #dfe8f6 | Rings, loops, the brand mark |
+| `--sheet` | #ffffff | #1a2942 | Nameplates, controls, tape, tray |
+| `--navy` | #1c3a60 | #dfe8f6 | A lead's pennant, the brand mark |
 | `--ink` | #17314b | #e8eef8 | Text |
-| `--ink-2` | #566583 | #a9b7ce | Secondary text, stamps |
+| `--ink-2` | #566583 | #a9b7ce | Secondary text |
 | `--ink-3` | #8593aa | #718099 | Blips and glyphs only: text in it would fall under 4.5:1 |
 | `--rule` | #d8e0ec | #273752 | Hairlines |
-| `--edge` | #c3d0e3 | #344764 | Label and control edges |
+| `--edge` | #c3d0e3 | #344764 | Nameplate and control edges, a dark kit's edge at night |
 | `--blue` | #315ccb | #7da2f4 | Live, selected, focus ring, queue beads, reply dots |
 | `--blue-deep` | #24479f | #a3c0f8 | A selected tape route |
 | `--blue-soft` | #e9effb | #1c2c4c | The active kind key |
-| `--amber` | #e3a94f | #e3a94f | Needs you: the Waiting stamp, the pass's top edge and chips, asks |
+| `--amber` | #e3a94f | #e3a94f | Needs you: the waiting figure's mark and line, the pass's top edge and chips, asks |
 | `--amber-ink` | #7a4a05 | #f2c979 | Amber text on paper |
 | `--amber-soft` | #fbf3e2 | #3a2f16 | The needs-you button |
 | `--danger` | #b4232a | #ffb4b0 | Errors |
-| `--rod` | #cbd7e8 | #4a5f80 | The rods, with a light top and a dark bottom line |
+| `--plank` | #cbd7e8 | #4a5f80 | A plain plank, with a light top and a dark bottom line; a crew's plank is mixed with its lead's colour |
 | `--fresh` | #eff3fc | #213252 | A tape row new to the screen |
 
-Elevation is declared once, as three shadows (`--lift-1` for labels and controls, `-2` on hover, `-3` for the tray),
-whose first ring is the edge. Tickets are white with navy print in both hours. Body text meets 4.5:1 on its surface in
+Elevation is declared once, as three shadows (`--lift-1` for nameplates and controls, `-2` on hover, `-3` for the tray),
+whose first ring is the edge. Notes are white with navy print in both hours. Body text meets 4.5:1 on its surface in
 both hours; nothing is drawn in grey alone.
 
 ## Type
 
 Geist and Geist Mono travel inside the binary (SIL Open Font License 1.1, `licenses/geist-OFL.txt`), in the latin and
 latin-ext cuts only, so other scripts fall back to the system font. Nothing is fetched at runtime. 14px body, 13px
-controls, tape rows and ticket lines, 12px stamps, state, age and small print, 15px names, 19px a lead's name, 22px
-the tape's title and the tray's heading. Geist Mono for times, ids and commands only. Tracking no tighter than -0.02em.
+controls and tape rows, 12px names and a note's sender, 11.5px a nameplate's line and a note's preview, 10px a
+note's word, 22px the tape's title and the tray's heading. Geist Mono for times, ids and commands only. Tracking no tighter than -0.02em.
 Tabular numerals everywhere a number sits in a column.
 
 ## Motion
 
-One law: 0.4s, `cubic-bezier(0.16, 1, 0.3, 1)`, from the state already on screen. The authored moment is the ride of a
-ticket, 1.4s in all: a tenth lifting onto the rod, gliding until 72%, dropped by 84%, settled by the end. It hangs
-20s, then fades in 0.4s. The first snapshot is history and rides nothing. Frozen or reconnecting, the clock stops:
-tickets hold where they are and nothing new rides; Resume restarts it. Offline clears them. A row new to the tape is
-tinted for 3s. The tray rises into place.
+One law: 0.4s, `cubic-bezier(0.16, 1, 0.3, 1)`, from the state already on screen. The authored moment is the flight of
+a note, 1.4s in all. It hangs 20s, then fades in 0.32s. The first snapshot is history and flies nothing. Frozen or
+reconnecting, the clock stops: notes hold where they are and nothing new flies; Resume restarts it. Offline empties
+the air. A row new to the tape is tinted for 3s. The tray rises into place.
 
-Under `prefers-reduced-motion` a ticket starts where it lands, nothing swings, and no transition runs.
+The room is alive at rest, in CSS on transforms only: a figure blinks every 6.4s, each out of step with its neighbours
+(the id decides when); a busy figure bobs 0.7px every 1.7s and its three thoughts rise in turn; the amber mark of
+what waits bounces 3px every 1.4s.
 
+Under `prefers-reduced-motion` a note starts where it lands, nobody blinks, bobs or bounces, and no transition runs.
 ## States
 
 Empty and waiting states say what is known and what to do: "Mesh offline. … run agm daemon, and the board returns.",
-"No agents yet.", "Tickets ride the rails with the first message.", "Nothing waits for you." An older daemon shows
+"No agents yet.", "Notes fly with the first message.", "Nothing waits for you." An older daemon shows
 that traffic needs a daemon from the current build. Errors sit in a red-tinted line under the bar and name the recovery.
 
 ## Keyboard and pointers
 
-Every label, ticket at rest, tape row, pass chip and control is a button, and a ticket's button sits where the ticket
-is seen. Arrow keys walk the tape rows; Escape closes the tray, the needs-you filter and the Key, each in turn. Focus is
+Every figure, note at rest, tape row, pass chip and control is a button, and a note's button sits where the note is
+seen. Tab lands on one figure; the arrow keys walk its shelf and step between shelves, Home and End go to the first
+and the last; Enter opens the tray. Arrow keys walk the tape rows; Escape closes the tray, the needs-you filter and the Key, each in turn. Focus is
 a 2px blue ring 2px out. Text selection, the caret, scrollbars and accents take the palette. Nothing on screen moves its
 own pointer target.
