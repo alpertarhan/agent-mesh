@@ -1254,3 +1254,17 @@ func TestLinkHomeMissingRemoteAgm(t *testing.T) {
 		t.Fatalf("home=%q sock=%q extErr=%v err=%v; want the dir and an extended error", got, sock, extErr, err)
 	}
 }
+
+// The bridge logs ids, names and errors that come from the far daemon: on a
+// terminal, their control characters must not reach it.
+func TestLinkLogfStripsControls(t *testing.T) {
+	var buf bytes.Buffer
+	oldW, oldTerm := log.Writer(), stderrTerm
+	log.SetOutput(&buf)
+	stderrTerm = true
+	t.Cleanup(func() { log.SetOutput(oldW); stderrTerm = oldTerm })
+	linkLogf("srv")("bridge: %s left", "x\x1b]52;c;cHduZWQ=\x07")
+	if out := buf.String(); strings.ContainsAny(out, "\x1b\x07") || !strings.Contains(out, "link srv: bridge: x") {
+		t.Fatalf("log line reaches the terminal raw: %q", out)
+	}
+}

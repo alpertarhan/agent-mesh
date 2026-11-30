@@ -255,9 +255,7 @@ func link(dest, nameFlag, remoteSocket string, opts linkOpts) error {
 		if err := checkSockPath(localRemote); err != nil {
 			return err
 		}
-		logf := func(format string, a ...any) {
-			log.Printf("link %s: "+format, append([]any{name}, a...)...)
-		}
+		logf := linkLogf(name)
 		logf("bridge: mirroring %s's sessions as %q here and this host's as %q there, over %s", dest, name+"/", local+"/", localRemote)
 		br = NewBridge(socketPath(), localRemote, local+"/", name+"/", filepath.Join(dir, "link-"+name+".map"), logf)
 	}
@@ -285,6 +283,14 @@ func link(dest, nameFlag, remoteSocket string, opts linkOpts) error {
 	runLinkSSH(ctx, dest, script, base, sock, localRemote, br != nil)
 	ln.Close()
 	return nil
+}
+
+// linkLogf is the bridge's log: ids, names and errors from the far daemon are
+// peer data, so a terminal gets them without control characters.
+func linkLogf(name string) func(string, ...any) {
+	return func(format string, a ...any) {
+		log.Print(peerErr(fmt.Sprintf("link %s: "+format, append([]any{name}, a...)...)))
+	}
 }
 
 // serveLink accepts remote connections until ln fails, forwarding each to the
