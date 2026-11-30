@@ -510,6 +510,9 @@ func run(as, cmd string, args []string) error {
 			return err
 		}
 		if *asJSON {
+			if h == nil {
+				h = []broker.Summary{}
+			}
 			return encodeOut(h)
 		}
 		return writeOut(func(w io.Writer) error { printHistory(w, os.Stderr, h); return nil })
@@ -643,6 +646,9 @@ func run(as, cmd string, args []string) error {
 			return err
 		}
 		if *asJSON {
+			if msgs == nil {
+				msgs = []*broker.Message{}
+			}
 			err = encodeOut(msgs)
 		} else {
 			err = writeOut(func(w io.Writer) error { printInbox(w, os.Stderr, msgs); return nil })

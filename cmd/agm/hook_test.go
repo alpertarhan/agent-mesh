@@ -596,3 +596,13 @@ func TestHookKeepsEventWhenToolCommandIsNotAString(t *testing.T) {
 		t.Fatal("an empty command must not be pre-approved")
 	}
 }
+
+func TestEmptyInboxAndHistoryPrintAnEmptyJSONList(t *testing.T) {
+	testBroker(t)
+	for _, verb := range []string{"inbox", "history"} {
+		stdout, stderr, code := agm(t, "c", verb, "-json")
+		if code != 0 || strings.TrimSpace(stdout) != "[]" {
+			t.Fatalf("%s -json = %q (code %d, %s), want []", verb, stdout, code, stderr)
+		}
+	}
+}
