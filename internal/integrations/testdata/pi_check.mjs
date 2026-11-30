@@ -168,6 +168,9 @@ for (const expanded of [false, true]) {
 	assert.ok(out.includes("\x1b[36m") && out.includes("hithere") && out.includes("\tok") && out.includes("badname"), JSON.stringify(out));
 }
 
+const bidi = renderer({ details: { ...evil, id: "e2", from_name: "a\u202Eb", text: "a\u2066b" } }, { expanded: true }, theme).render(80).join("\n");
+assert.ok(!/[\u202A-\u202E\u2066-\u2069]/.test(bidi), JSON.stringify(bidi));
+assert.ok(bidi.includes("ab"), JSON.stringify(bidi));
 assert.match(renderer({ details: { batch: [null] } }, {}, theme).render(40).join("\n"), /unavailable/);
 
 // The same collapsed card adapts when the host supplies a different render width.

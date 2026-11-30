@@ -83,7 +83,7 @@ const clip = (s: string, n: number) => {
 // safe: peer text for the terminal. Escape sequences (e.g. OSC 52 clipboard writes) and
 // other C0/C1 controls are removed; newlines and tabs stay. Model text is not changed.
 const safe = (s: any) =>
-	stripVTControlCharacters(String(s ?? "")).replace(/[\u0000-\u0008\u000b-\u001f\u007f-\u009f]/g, "");
+	stripVTControlCharacters(String(s ?? "")).replace(/[\u0000-\u0008\u000b-\u001f\u007f-\u009f\u202A-\u202E\u2066-\u2069]/g, "");
 const shq = (s: string) => "'" + String(s).replaceAll("'", "'\\''") + "'";
 const kindOf = (m: any) => (m.expects_reply ? "ASK" : m.reply_to ? "REPLY" : "MESSAGE");
 const fromOf = (m: any) => (m.from_name ? `${m.from_name} (${m.from})` : m.from);
