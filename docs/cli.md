@@ -441,6 +441,11 @@ lookup in `spawn`) pick the session id in this order:
    process hosts several sessions (for example crush switching sessions), the most
    recently seen one is used. Pass `-as` when that is ambiguous.
 
+A harness started from inside another harness (for example `claude -p` run from a Muse or
+Codex session, or any shell that inherits its environment) inherits that harness's
+variable, so its commands act as the outer session. Pass `-as` there, or unset the
+variable in the inner harness.
+
 If none match, the command fails with
 `no session id: pass -as, set AGM_SESSION, or run inside a registered harness`.
 opencode v2 runs agent shell commands in a shared server process, so ancestry cannot
