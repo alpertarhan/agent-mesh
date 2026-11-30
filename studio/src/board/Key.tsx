@@ -12,6 +12,7 @@ const KEY: [string, string][] = [
 	["– and +3 on a plank", "A crew folds behind one figure; the number says how many stand behind it."],
 	["Small clock", "Idle with a task on its plate for twenty minutes or more: it may be finished without saying so (agm inspect)."],
 	["Blue number", "Messages waiting in its inbox (agm inbox)."],
+		["Asleep", "Idle in a harness that nothing wakes (Grok Build, Droid, Muse; crush and agy outside herdr). Nothing catches its mail: it drops into the inbox under the name and waits for a prompt (agm inspect: delivery)."],
 	["Hairline under the name", "How full its context window is (agm observe). Amber and pulsing near the top."],
 	["Ask, Reply, Send", "The three kinds of message. A paper plane flies from the sender and lands as a note at the receiver's feet."],
 	["Sent, Seen, Awaiting reply, Replied", "What the broker confirmed about a message: the word on its note, the last column on the tape. A dash means no seen mark yet (agm track)."],

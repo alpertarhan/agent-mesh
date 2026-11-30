@@ -908,6 +908,24 @@ over the empty margin of the last figure's stand, and shows when the crew is poi
 	background: var(--amber);
 	animation: pulse 1.6s ease-in-out infinite;
 }
+/* Mail to a figure that nothing wakes is not caught: the plane drops under its nameplate and the note slides out of
+ * the inbox; an idle one sleeps, with a small z over its head and a letterbox in its nameplate. */
+/* A figure that sleeps has a letterbox in its nameplate: mail drops in and waits there for a prompt. */
+.figure[data-asleep] .plate::after {
+	content: "";
+	position: absolute;
+	left: 50%;
+	bottom: 3px;
+	width: 30px;
+	height: 3px;
+	transform: translateX(-50%);
+	border-radius: 2px;
+	background: var(--ink-3);
+}
+.buddy .zzz {
+	animation: bob 2.4s ease-in-out infinite;
+}
+
 /* A phone has no room beside the pass: the arrangement keys take a line of their own there. */
 @media (max-width: 900px) {
 	.pass {
@@ -2357,6 +2375,7 @@ the figure's own 48px box. The halo reaches past the box. */
 	.paper .prev,
 	.puff,
 	.rally,
+		.buddy .zzz,
 	.paper[data-word="Working"]::after,
 	.note:not([data-answered]) .paper[data-kind="ask"] {
 		animation: none;

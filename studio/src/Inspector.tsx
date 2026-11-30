@@ -201,6 +201,7 @@ export function Inspector({ selection, snapshot, names, pinned, onPin, follow, o
 					{s.presence?.waiting_for?.trim() && (<><dt>Waiting for</dt><dd>{s.presence.waiting_for}</dd></>)}
 					<dt>Queue</dt>
 					<dd>{s.queued} waiting</dd>
+										{s.mail && s.mail !== "push" ? (<><dt>Mail</dt><dd>{s.mail === "inbox" ? "Read only when it runs agm inbox; nothing wakes it" : "Read at its next prompt; nothing wakes it when idle"} <span className="dim">(harness behaviour, agm inspect)</span></dd></>) : null}
 					{s.role && (<><dt>Role</dt><dd>{s.role.name}{s.role.description ? ` · ${s.role.description}` : ""}</dd></>)}
 					{s.task?.summary && (<><dt>Task</dt><dd>{s.task.summary}</dd></>)}
 					{s.reports_to && (<><dt>Reports to</dt><dd>{who(s.reports_to)}</dd></>)}

@@ -48,6 +48,9 @@ type SessionView struct {
 	UpdatedAt   *time.Time       `json:"updated_at,omitempty"`
 	ActiveTools []string         `json:"active_tools,omitempty"`
 	WaitingFor  string           `json:"waiting_for,omitempty"`
+	// How its harness takes in mail, when known: push, prompt or inbox (broker.MailMode).
+	// Documented harness behaviour, not a receipt.
+	Mail string `json:"mail,omitempty"`
 }
 
 const maxActiveTools = 8
@@ -58,7 +61,7 @@ func ViewSessions(in []broker.SessionInfo) []SessionView {
 	for _, s := range in {
 		v := SessionView{ID: s.ID, Name: s.Name, Harness: s.Harness, Parent: s.Parent, ReportsTo: s.ReportsTo, Depth: s.Depth,
 			Live: s.Live, Connected: s.Connected, Queued: s.Queued, Activity: s.Activity,
-			Presence: s.Presence, Task: s.Task, Role: s.Role}
+			Presence: s.Presence, Task: s.Task, Role: s.Role, Mail: broker.MailMode(s.Harness, s.Pane != "")}
 		if p := s.Presence; p != nil {
 			v.Stale = p.Stale
 			if !p.StateSince.IsZero() {

@@ -20,6 +20,8 @@ export type Session = {
 	};
 	task?: { summary: string; state?: string; waiting_for?: string; /** the message this work answers, set with agm task set -request */ request_id?: string };
 	role?: Role;
+		/** How its harness takes in mail, when known: pushed to it, read at its next prompt, or read only when it runs agm inbox. Documented harness behaviour, not a receipt. */
+		mail?: "push" | "prompt" | "inbox";
 	/** From the broker's presence, when the host has one. Not drawn yet. */
 	stale?: boolean;
 	state_since?: string;

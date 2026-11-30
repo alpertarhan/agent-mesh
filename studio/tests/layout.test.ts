@@ -174,4 +174,17 @@ test("notes pile up under their figure, newest on top; one under a neighbour's n
 	// A note in flight has its path: seventeen points from one hand to the other.
 	const f = place([at("5", "far", 10, "flying")], boxes, 1000).get("5")!.frames!;
 	assert.deepEqual([f.length, f[0]!.at, f.at(-1)!.at], [17, 0, 1]);
+	});
+	
+	test("mail to a figure nothing wakes is not caught: it drops under the nameplate, with nothing to carry", () => {
+		const box = (x: number): Box => ({ x, w: 100, head: 50, foot: 110, under: 110, shelf: 0 }),
+			boxes = new Map([["a", box(40)], ["b", box(160)]]),
+			note = (state: Note["state"]): Note => ({ id: "5", from: "a", to: "b", kind: "send", state, age: 10, wind: 220, air: 1150 });
+		const caught = place([note("flying")], boxes, 1000).get("5")!,
+			dropped = place([note("flying")], boxes, 1000, new Map(), new Set(["b"])).get("5")!;
+		// Awake, the plane ends in b's left hand and the note is carried down from there.
+		assert.deepEqual([caught.slot, Math.round(caught.frames!.at(-1)!.x), caught.frames!.at(-1)!.y, !!caught.carry], [undefined, 190, 70, true]);
+		// Asleep, it ends where the note hangs, eight points under the nameplate, and nothing carries it.
+		const last = dropped.frames!.at(-1)!;
+			assert.deepEqual([dropped.slot, dropped.carry, last.at, last.x, last.y], [true, null, 1, 210, 124]);
 });

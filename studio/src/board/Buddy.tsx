@@ -161,6 +161,8 @@ type Props = {
 	expr?: "glad" | "joy";
 	/** the side its eyes go to: toward the figure it throws to or catches from, or the busiest on its shelf */
 	look?: "l" | "r";
+		/** idle in a harness nothing wakes: eyes closed, a small z over its head */
+		sleep?: boolean;
 	/** mail keeps coming: a halo in its own colour, then paper planes circling its head and notes piling at its feet */
 	heat?: "buzzing" | "fire";
 };
@@ -169,7 +171,7 @@ type Props = {
 /** True when the system asks for less motion: then nothing circles a figure's head. */
 const calm = () => matchMedia("(prefers-reduced-motion: reduce)").matches;
 
-export function Buddy({ harness, mood, lead = false, blink, expr, look, heat }: Props) {
+export function Buddy({ harness, mood, lead = false, blink, expr, look, heat, sleep = false }: Props) {
 	const k = kitOf(harness);
 	// A figure makes its own gradient: ids are unique in a page, and a shelf holds many figures.
 	const uid = useId().replace(/[^a-zA-Z0-9]/g, "");
@@ -297,7 +299,7 @@ export function Buddy({ harness, mood, lead = false, blink, expr, look, heat }: 
 			{/* The gaze turns as a whole, under the eyes that blink on their own. */}
 			<g className="gaze">
 				<g className="eyes">
-					{!here ? (
+					{!here || sleep ? (
 						<>
 							<path {...stroke} d="M16.6 16.4q2.4 2.3 4.8 0" />
 							<path {...stroke} d="M26.6 16.4q2.4 2.3 4.8 0" />
@@ -333,7 +335,8 @@ export function Buddy({ harness, mood, lead = false, blink, expr, look, heat }: 
 					)}
 				</g>
 			</g>
-			{!glad && here && mood === "busy" ? (
+			{sleep ? <text className="zzz" x="35" y="7.5" fontSize="8" fontWeight="700" fill="var(--ink-2)">z</text> : null}
+						{!glad && here && mood === "busy" ? (
 				<>
 					<path {...stroke} d="M16.3 11.4l4.6 1.1" />
 					<path {...stroke} d="M31.7 11.4l-4.6 1.1" />

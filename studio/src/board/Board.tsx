@@ -59,6 +59,8 @@ export function Board({ sessions, live, rows, flowing, selection, harness, need,
 	if (!history.current && live) history.current = new Set(live.map((t) => t.id));
 	const move = !calm();
 	const byId = useMemo(() => new Map(sessions.map((s) => [s.id, s])), [sessions]);
+		// Figures of a harness that nothing wakes: nothing reaches for their mail. It drops into the inbox to wait for a prompt.
+		const dozing = useMemo(() => new Set(sessions.filter((s) => s.mail && s.mail !== "push").map((s) => s.id)), [sessions]);
 	
 		// Pointing at a figure raises a card with what its agent is doing; it leaves with the pointer, and stands aside
 		// for the tray. It goes by the figure's place on screen, so it follows a figure that is walking.
@@ -148,11 +150,11 @@ export function Board({ sessions, live, rows, flowing, selection, harness, need,
 	useEffect(() => {
 		let bump: Record<string, { at: number; kind: Note["kind"] }> | null = null;
 		for (const t of notes) {
-			if (seen.current.get(t.id) === "flying" && t.state === "catching") (bump ??= {})[t.to] = { at: Date.now(), kind: t.kind };
+			if (seen.current.get(t.id) === "flying" && t.state === "catching" && !dozing.has(t.to)) (bump ??= {})[t.to] = { at: Date.now(), kind: t.kind };
 			seen.current.set(t.id, t.state);
 		}
 		if (bump) setHits((h) => ({ ...h, ...bump }));
-	}, [notes]);
+	}, [notes, dozing]);
 
 	useLayoutEffect(() => {
 		const el = root.current;
@@ -284,11 +286,13 @@ export function Board({ sessions, live, rows, flowing, selection, harness, need,
 			if (t.state === "winding" || (t.state === "flying" && t.age - t.wind < FOLLOW_MS)) {
 				if (!out.has(t.from)) out.set(t.from, { kind: "throw", key: t.id, side: toward(t.from, t.to), note: t.kind });
 			}
-			if (t.state === "flying" && t.age - t.wind > t.air * 0.55) out.set(t.to, { kind: "reach", key: t.id, side: toward(t.to, t.from), note: t.kind });
+			// Nothing reaches out of a figure that nothing wakes: its mail drops into the inbox instead.
+						if (dozing.has(t.to)) continue;
+						if (t.state === "flying" && t.age - t.wind > t.air * 0.55) out.set(t.to, { kind: "reach", key: t.id, side: toward(t.to, t.from), note: t.kind });
 			else if (t.state === "catching") out.set(t.to, { kind: "catch", key: t.id, side: toward(t.to, t.from), note: t.kind });
 		}
 		return out;
-	}, [notes, boxes]); // eslint-disable-line react-hooks/exhaustive-deps -- middle reads boxes
+	}, [notes, boxes, dozing]); // eslint-disable-line react-hooks/exhaustive-deps -- middle reads boxes
 	// A shelf glances at the figure that mail keeps coming to; whoever asked watches the one who owes the answer.
 	const looks = useMemo(() => {
 		const out = new Map<string, "l" | "r">();
@@ -320,7 +324,7 @@ export function Board({ sessions, live, rows, flowing, selection, harness, need,
 	const selectedId = selection?.type === "agent" ? selection.id : null;
 	const dim = (s: Session) =>
 		(needOnly && need.size > 0 && !need.has(s.id)) || (!!harness && harnessOf(s) !== harness) || (!!pointed && pointed.from !== s.id && pointed.to !== s.id);
-	const plans = useMemo(() => place(notes, boxes, width, asked.current), [notes, boxes, width]);
+	const plans = useMemo(() => place(notes, boxes, width, asked.current, dozing), [notes, boxes, width, dozing]);
 	// A reply leaves its path drawn in the air for a moment: the thread shows as a line going back.
 	const [rallies, setRallies] = useState<{ id: string; d: string; at: number }[]>([]);
 	const drawn = useRef(new Set<string>());
@@ -481,8 +485,12 @@ function Paper({ t, plan, word, why, pointed, answered, names, onPick }: PaperPr
 	const el = useRef<HTMLButtonElement>(null);
 	const { w, end, carry } = plan;
 	useLayoutEffect(() => {
-		// A note mounts as it is caught, and is carried once.
-		if (t.state !== "catching" || !carry || !el.current || calm()) return;
+		// A note mounts as it is caught, and is carried once; one that nothing caught slides out of the inbox instead.
+		if (t.state !== "catching" || !el.current || calm()) return;
+				if (!carry) {
+					el.current.animate([{ transform: "scale(0.6, 0.12)", opacity: 0.3 }, { transform: "none" }], { duration: CATCH_MS, easing: "ease-out" });
+					return;
+				}
 		const held = "translate(" + carry[0].toFixed(1) + "px, " + carry[1].toFixed(1) + "px) scale(0.3, 0.5)";
 		el.current.animate([{ transform: held }, { transform: held, offset: 0.16 }, { transform: "none" }], { duration: CATCH_MS, easing: "ease-in-out" });
 	}, []); // eslint-disable-line react-hooks/exhaustive-deps -- once, where the note mounts
@@ -493,6 +501,7 @@ function Paper({ t, plan, word, why, pointed, answered, names, onPick }: PaperPr
 			data-state={t.state}
 			data-point={pointed || undefined}
 			data-gone={plan.gone || undefined}
+						data-slot={plan.slot || undefined}
 			data-answered={answered || undefined}
 			style={{ width: w, left: end[0], top: end[1] }}
 			aria-label={t.kind + ": " + names(t.from) + " to " + names(t.to) + ", " + word + (why ? ", " + why : "")}

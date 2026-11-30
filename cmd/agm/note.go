@@ -8,8 +8,8 @@ import (
 	"github.com/alpertarhan/agent-mesh/internal/broker"
 )
 
-// mailArrival is when a harness that nothing wakes takes in its mail. Pi, omp, opencode, Claude Code and
-// Codex are woken by the daemon and are not listed.
+// mailArrival is when a harness that nothing wakes takes in its mail. Which harnesses those are is
+// broker.MailMode's, so the two cannot disagree.
 var mailArrival = map[string]string{
 	"grok":  "only when it runs `agm inbox`",
 	"droid": "at its next user prompt",
@@ -21,12 +21,9 @@ var mailArrival = map[string]string{
 // mailNote is the line a sender gets after sending to a session that nothing will wake, or nothing. It is
 // the harness's documented behaviour, not a receipt; crush and agy are nudged when they run in herdr.
 func mailNote(s broker.SessionInfo) string {
-	if strings.Contains(s.ID, "/") {
-		return "" // a linked identity: this host does not deliver to it
-	}
 	h := strings.ToLower(s.Harness)
-	if (h == "crush" || h == "agy") && s.Pane != "" {
-		return ""
+	if strings.Contains(s.ID, "/") || broker.MailMode(h, s.Pane != "") != "prompt" && broker.MailMode(h, s.Pane != "") != "inbox" {
+		return "" // woken by the daemon, unknown, or a linked identity this host does not deliver to
 	}
 	when, ok := mailArrival[h]
 	if !ok {

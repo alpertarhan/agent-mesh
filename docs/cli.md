@@ -83,12 +83,15 @@ Agents stand as figures on shelves, a team together, arranged by **Team**, **Sta
 **Harness**; the three sit top right. A message is a paper plane, thrown by its sender and
 caught by its receiver, and hangs as a note under the receiver with its word on the tape.
 Notes to one figure lie in a pile, the newest on top. An ask is lobbed high and waits with an
-amber ring until its reply comes back along the way it went. Work its taker links to the ask with `agm task set
--request` is said on the tape: Accepted, Working, Blocked or Done, no reply, until the reply arrives. A figure that
-mail keeps coming to
-mail keeps coming to glows in its own colour and jumps; one that waits for the user steps out of the line under an
-an amber mark. An agent that `agm spawn` starts is set down from the hand of the one that spawned it, when
-that one stands on the board. With reduced motion on, a note starts where it lands and nothing moves.
+amber ring until its reply comes back along the way it went. Work its taker links to the ask with
+`agm task set -request` is said on the tape: Accepted, Working, Blocked or Done, no reply, until the
+reply arrives. A figure that mail keeps coming to glows in its own colour and jumps; one that
+waits for the user steps out of the line under an amber mark. An agent that `agm spawn` starts is
+set down from the hand of the one that spawned it, when that one stands on the board. A figure
+idle in a harness that nothing wakes (Grok Build, Droid, Muse; crush and agy outside herdr)
+sleeps, with a letterbox in its nameplate: its mail is not caught, the plane drops under the
+name and the note waits there for a prompt. With reduced motion on, a note starts where it
+lands and nothing moves.
 
 **Close Studio** or Ctrl+C ends only the local viewer. Closing its last tab
 also releases the viewer after a short reconnection grace period.

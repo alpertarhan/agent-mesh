@@ -207,7 +207,7 @@ export function notes(live: LayoutTraffic[], now: number, move: boolean): Note[]
 export type Box = { x: number; w: number; head: number; foot: number; under: number; shelf: number };
 export type Frame = { at: number; x: number; y: number; r: number };
 /** Where one note sits, its plane's path and, once, how far it is carried from the figure's hand to where it hangs. */
-export type Plan = { w: number; end: [number, number]; frames: Frame[] | null; carry: [number, number] | null; gone?: boolean };
+export type Plan = { w: number; end: [number, number]; frames: Frame[] | null; carry: [number, number] | null; gone?: boolean; /** set when nothing caught it: it dropped into the inbox under the nameplate */ slot?: boolean };
 /** A note is never wider than this. */
 export const NOTE_W = 300;
 /** Where a figure's hand is when it lets a plane go or takes one: beside its head, toward the other figure. */
@@ -222,9 +222,16 @@ const PILE = 3,
  * Where every note sits: centred under its receiver and kept inside the board, so that each figure stands over
  * its own mail, as wide as its place. Notes are placed newest first, and one that would lie under a newer note
  * at a neighbour is put away: what hangs never overlaps a neighbour's, so the newest can be read whole. A reply flies back
- * along the way its ask went: asked holds the paths of the asks that flew.
+ * along the way its ask went: asked holds the paths of the asks that flew. Mail to a figure that nothing wakes (dozing)
+  * is not caught: it drops under the nameplate, where its note hangs.
  */
-export function place(notes: Note[], boxes: Map<string, Box>, width: number, asked: Map<string, Frame[]> = new Map()): Map<string, Plan> {
+export function place(
+	notes: Note[],
+	boxes: Map<string, Box>,
+	width: number,
+	asked: Map<string, Frame[]> = new Map(),
+	dozing: Set<string> = new Set(),
+): Map<string, Plan> {
 	const kept: [number, number, string][] = [],
 		pile = new Map<string, number>(),
 		out = new Map<string, Plan>();
@@ -238,10 +245,10 @@ export function place(notes: Note[], boxes: Map<string, Box>, width: number, ask
 			end: [number, number] = [x, b.under + 6 + Math.min(n, PILE - 1) * STEP];
 		// The plane leaves the sender's hand and is taken in the receiver's, each on the side that faces the other.
 		const side = a && hand(a, 0)[0] > hand(b, 0)[0] ? -1 : 1,
-			till: [number, number] = hand(b, -side),
-			carry: [number, number] | null = a ? [till[0] - (end[0] + w / 2), till[1] - end[1]] : null;
+			till: [number, number] = dozing.has(t.to) ? [end[0] + w / 2, end[1] + 8] : hand(b, -side),
+			carry: [number, number] | null = a && !dozing.has(t.to) ? [till[0] - (end[0] + w / 2), till[1] - end[1]] : null;
 		if (kept.some(([kx, kw, to]) => to !== t.to && x < kx + kw - 2 && kx < x + w - 2)) {
-			out.set(t.id, { w, end, frames: null, carry, gone: true });
+			out.set(t.id, { w, end, frames: null, carry, gone: true, slot: dozing.has(t.to) || undefined });
 			continue;
 		}
 		pile.set(t.to, n + 1);
@@ -249,7 +256,7 @@ export function place(notes: Note[], boxes: Map<string, Box>, width: number, ask
 		// In flight. A reply goes back the way its ask came, when the ask flew from where its sender stands now.
 		const from: [number, number] | undefined = a ? hand(a, side) : undefined,
 			again = from && t.replyTo ? asked.get(t.replyTo) : undefined;
-		out.set(t.id, { w, end, frames: !from || t.state !== "flying" ? null : ((again && back(again, from)) ?? flight(from, till, t.kind)), carry });
+		out.set(t.id, { w, end, frames: !from || t.state !== "flying" ? null : ((again && back(again, from)) ?? flight(from, till, t.kind)), carry, slot: dozing.has(t.to) || undefined });
 	}
 	return out;
 }
