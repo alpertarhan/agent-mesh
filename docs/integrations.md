@@ -34,7 +34,9 @@ harness runs inside a herdr pane (`HERDR_ENV=1`), its pane id is recorded and sh
 ## How an agent learns that agent-mesh is installed
 
 Every target has one place where its agent meets the intro: the standing text that says agent-mesh
-is installed and how to use it. `agm status` prints the same list as its `TOLD` table (`told` with
+is installed and how to use it. What each row means for an agent's attention over a session,
+and what the user adds to it, is in [Agents on the mesh](agents.md#attention-how-the-mesh-stays-in-an-agents-mind).
+`agm status` prints the same list as its `TOLD` table (`told` with
 `-json`).
 
 | Target | Where the agent meets the intro |
@@ -54,6 +56,7 @@ is installed and how to use it. `agm status` prints the same list as its `TOLD` 
 crush has no session-start event. Its `PreToolUse` hook asks the daemon whether anything has told the
 session about the mesh (`new` in the `hello` answer, see [protocol.md](protocol.md#session-binding)) and
 adds the intro to the context of the first tool call only. The `TurnStart` before it only reports presence.
+Grok's hooks cannot tell the agent anything, so `agm install grok`
 writes the block into `~/.grok/AGENTS.md` and creates that file when it does not exist.
 
 ## What `agm install` touches

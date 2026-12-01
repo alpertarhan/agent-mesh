@@ -75,6 +75,7 @@ internal/integrations/    install targets per harness and the embedded adapters
 docs/cli.md               commands, identity, state and limits
 docs/protocol.md          the daemon socket protocol, for adapter and tool authors
 docs/integrations.md      harness setup, delivery and permissions
+docs/agents.md            how a team uses the mesh: names, leads, workers, attention per harness
 docs/coordination.md      observation/task semantics and isolated SDK verification
 docs/releases/            user-facing stable release notes and upgrade steps
 docs/assets/              README artwork
