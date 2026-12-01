@@ -1196,7 +1196,12 @@ func remotePreStepSSH(t *testing.T, dir, home string) string {
 // after the first poll gets ENOENT.
 func TestLinkGateOnlyPollKeepsSocket(t *testing.T) {
 	slowTiming(t)
-	dir := t.TempDir()
+	// Short like every dir a link socket is bound in: macOS allows a socket path 104 bytes at most.
+	dir, err := os.MkdirTemp("/tmp", "agm")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { os.RemoveAll(dir) })
 	home := filepath.Join(dir, "h")
 	if err := os.MkdirAll(home, 0o755); err != nil {
 		t.Fatal(err)

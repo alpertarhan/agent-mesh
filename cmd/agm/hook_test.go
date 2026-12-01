@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
+	"os/exec"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -611,10 +612,14 @@ func TestDaemonStartErrorNamesTheLog(t *testing.T) {
 	slowTiming(t)
 	sock := filepath.Join(t.TempDir(), "m.sock")
 	t.Setenv("AGM_SOCKET", sock)
+	trueBin, err := exec.LookPath("true") // /usr/bin/true on macOS: there is no /bin/true
+	if err != nil {
+		t.Fatal(err)
+	}
 	oldExe := executable
-	executable = func() (string, error) { return "/bin/true", nil } // a "daemon" that exits at once
+	executable = func() (string, error) { return trueBin, nil } // a "daemon" that exits at once
 	t.Cleanup(func() { executable = oldExe })
-	_, err := dialDaemon()
+	_, err = dialDaemon()
 	if err == nil || !strings.HasSuffix(err.Error(), filepath.Join(filepath.Dir(sock), "daemon.log")) {
 		t.Fatalf("want the error to end with the daemon.log path, got %v", err)
 	}
