@@ -27,10 +27,13 @@ func TestHookStopsWaitingWhenTheDaemonDoesNotAnswer(t *testing.T) {
 	}
 	t.Cleanup(func() { silent.Close() })
 	go func() {
-		var held []net.Conn // accepted, never answered, never closed
+		var held []net.Conn // accepted and never answered
 		for {
 			c, err := silent.Accept()
 			if err != nil {
+				for _, c := range held {
+					c.Close()
+				}
 				return
 			}
 			held = append(held, c)
