@@ -382,6 +382,8 @@ with the same values in `GROK_HOOK_EVENT`, `GROK_SESSION_ID` and `GROK_WORKSPACE
   instructions and mail; `UserPromptSubmit`: mail) and ends the session at `SessionEnd`. The
   plain text opens with a word: Muse parses stdout that starts with `[` or `{` as a JSON answer
   and fails the hook when it does not parse, so the `[agent-mesh]` tag is left off.
+  To stay below Muse's 16 KiB hook output ceiling, `agm` limits each answer to 16,000 bytes,
+  leaves messages that do not fit queued for the next prompt, and cuts oversized message previews.
 - Mail is delivered at prompts only. `Stop` reports presence and nothing else: no continuation
   and no block. There is no `PostToolUse` hook (Muse passes nothing on from it) and no
   `--wait` waiter (Muse skips a handler with a field outside its closed set, and `asyncRewake`

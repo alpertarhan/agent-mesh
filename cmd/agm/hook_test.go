@@ -575,6 +575,108 @@ func TestMuseHook(t *testing.T) {
 	}
 }
 
+func TestMuseHookOutputBudget(t *testing.T) {
+	const stdoutLimit = 16000
+	const target = "acme-muse"
+	tests := []struct {
+		name, event     string
+		messages, bytes int
+		firstBatch      int
+		expectsReply    bool
+		longBinaryPath  bool
+	}{
+		{name: "prompt burst", event: "UserPromptSubmit", messages: 8, bytes: 2000, firstBatch: 7},
+		{name: "session start", event: "SessionStart", messages: 3, bytes: 2000, firstBatch: 3},
+		{name: "session start burst", event: "SessionStart", messages: 7, bytes: 2000, firstBatch: 6},
+		{name: "long setup instructions", event: "SessionStart", messages: 1, bytes: 2000, firstBatch: 1, longBinaryPath: true},
+		{name: "oversize question", event: "UserPromptSubmit", messages: 1, bytes: 30000, firstBatch: 1, expectsReply: true},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			b, _ := testBroker(t)
+			if tc.longBinaryPath {
+				old := executable
+				t.Cleanup(func() { executable = old })
+				executable = func() (string, error) { return strings.Repeat("/tools", 250) + "/agm", nil }
+			}
+			for _, id := range []string{"acme-sender", target} {
+				if err := b.Hello(broker.SessionInfo{ID: id}, nil, false, false); err != nil {
+					t.Fatal(err)
+				}
+			}
+			ids := make([]string, 0, tc.messages)
+			for range tc.messages {
+				req := broker.SendReq{To: target, Text: strings.Repeat("x", tc.bytes),
+					ExpectsReply: tc.expectsReply, NoWait: tc.expectsReply}
+				msg, err := b.Send("acme-sender", req, nil)
+				if err != nil {
+					t.Fatal(err)
+				}
+				ids = append(ids, msg.ID)
+			}
+			checkBatch := func(event string, delivered, remaining []string) string {
+				t.Helper()
+				stdin := fmt.Sprintf(`{"hook_event_name":%q,"session_id":%q,"cwd":"/repo"}`, event, target)
+				var out strings.Builder
+				if err := hook("muse", nil, strings.NewReader(stdin), &out, io.Discard); err != nil {
+					t.Fatal(err)
+				}
+				if out.Len() > stdoutLimit {
+					t.Errorf("%s wrote %d bytes, want at most %d", event, out.Len(), stdoutLimit)
+				}
+				body := out.String()
+				header := fmt.Sprintf("%d message(s) from other agents.", len(delivered))
+				if !strings.Contains(body, header) {
+					t.Errorf("%s output missing %q", event, header)
+				}
+				for _, id := range delivered {
+					if !strings.Contains(body, " "+id+"]") {
+						t.Errorf("%s did not include message %s", event, id)
+					}
+				}
+				for _, id := range remaining {
+					if strings.Contains(body, " "+id+"]") {
+						t.Errorf("%s included deferred message %s", event, id)
+					}
+				}
+				hasMore := strings.Contains(body, "More mail remains queued for a later delivery.")
+				if hasMore != (len(remaining) > 0) {
+					t.Errorf("%s deferred-mail notice = %t, remaining messages = %d", event, hasMore, len(remaining))
+				}
+				inbox, err := b.Inbox(target)
+				if err != nil {
+					t.Fatal(err)
+				}
+				queued := make([]string, 0, len(inbox))
+				for _, msg := range inbox {
+					queued = append(queued, msg.ID)
+				}
+				if !slices.Equal(queued, remaining) {
+					t.Errorf("queued after %s = %v, want %v", event, queued, remaining)
+				}
+				return body
+			}
+			body := checkBatch(tc.event, ids[:tc.firstBatch], ids[tc.firstBatch:])
+			if tc.event == "SessionStart" && !strings.Contains(body, "as session "+target) {
+				t.Error("session start lost the intro")
+			}
+			if tc.longBinaryPath && !strings.Contains(body, "The full setup instructions did not fit.") {
+				t.Error("long setup instructions were not shortened")
+			}
+			if tc.expectsReply {
+				for _, required := range []string{"(truncated)", "show " + ids[0], "reply " + ids[0]} {
+					if !strings.Contains(body, required) {
+						t.Errorf("oversize question output missing %q", required)
+					}
+				}
+			}
+			if tc.firstBatch < len(ids) {
+				checkBatch("UserPromptSubmit", ids[tc.firstBatch:], nil)
+			}
+		})
+	}
+}
+
 func TestHookKeepsEventWhenToolCommandIsNotAString(t *testing.T) {
 	testBroker(t)
 	fire := func(event string) string {
