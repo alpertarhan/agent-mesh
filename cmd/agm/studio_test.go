@@ -73,6 +73,16 @@ func TestOpenBrowserGivesEachLaunchItsOwnFile(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	// The stub openers append in the background: a write that lands in TempDir's cleanup fails it ("directory not empty").
+	for i := 0; ; i++ {
+		if b, _ := os.ReadFile(log); strings.Count(string(b), "\n") == 2 {
+			break
+		}
+		if i == 500 {
+			t.Fatalf("the opener stubs did not run: %s", log)
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
 	files, _ := filepath.Glob(filepath.Join(filepath.Dir(socketPath()), "studio-open*"))
 	if len(files) != 2 {
 		t.Fatalf("want one opener file per launch, got %v", files)
