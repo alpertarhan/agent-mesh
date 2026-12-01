@@ -76,7 +76,7 @@ your `PATH` if it is the running binary, otherwise the binary's absolute path.
 | `codex` | `.codex` | `.codex/rules/agent-mesh.rules` | `.codex/hooks.json`: the same five hook events (`<bin> hook codex`) |
 | `crush` | `.config/crush` | none | `.config/crush/crushrc`: `hook add PreToolUse --command "<bin> hook crush" --name agm` |
 | `grok` | `.grok` | none | `.grok/hooks/agent-mesh.json`: hooks `SessionStart`, `UserPromptSubmit`, `SessionEnd` (`<bin> hook grok`); uninstall removes the file when it holds nothing but mesh hooks. `.grok/AGENTS.md`: one marked block that tells the agent the mesh is installed; the rest of the file is kept as written, and uninstall removes the file when the block was all it held |
-| `muse` | `.config/muse` | none | `.config/muse/settings.json`: hooks `SessionStart`, `UserPromptSubmit`, `SessionEnd` (`<bin> hook muse`); the file is never created and must already hold `schema_version` |
+| `muse` | `.config/muse` | none | `.config/muse/settings.json`: hooks `SessionStart`, `UserPromptSubmit`, `Stop`, `SessionEnd` (`<bin> hook muse`); the file is never created and must already hold `schema_version` |
 | `agy` | `.gemini/antigravity-cli` | none | `.gemini/config/hooks.json`: top-level key `agent-mesh` with `PreInvocation` and `Stop` (`<bin> hook agy <event>`, timeout 10 s); `.gemini/antigravity-cli/settings.json`: one anchored `permissions.allow` regex rule |
 | `droid` | `.factory` | none | `.factory/hooks.json`: top-level `SessionStart`, `UserPromptSubmit`, `SessionEnd` (`<bin> hook droid`) |
 | `skill` | `.agents/skills` | `.agents/skills/agent-mesh/SKILL.md` | none |
@@ -375,17 +375,17 @@ with the same values in `GROK_HOOK_EVENT`, `GROK_SESSION_ID` and `GROK_WORKSPACE
   The path is taken from `$HOME`; `XDG_CONFIG_HOME` is not honored.
 - The target only edits a settings file Muse already wrote. It refuses to create one, or to
   touch a file without `schema_version`, because Muse does not start without its own keys.
-- Hooks: `SessionStart`, `UserPromptSubmit` and `SessionEnd` running `<bin> hook muse`. stdin
-  is Claude Code's shape. The answers are not: on 1.4.25 a
+- Hooks: `SessionStart`, `UserPromptSubmit`, `Stop` and `SessionEnd` running `<bin> hook muse`.
+  stdin is Claude Code's shape. The answers are not: on 1.4.25 a
   `hookSpecificOutput.additionalContext` answer was accepted but did not reach the model, so `agm`
   speaks plainly where Muse documents plain text as context (`SessionStart`: the standing
-  instructions and mail; `UserPromptSubmit`: mail) and ends the session at `SessionEnd`.
-- Mail is delivered at prompts only. There is no `Stop` hook and no continuation, no
-  `PostToolUse` hook (Muse passes nothing on from it) and no `--wait` waiter (Muse skips a
-  handler with a field outside its closed set, and `asyncRewake` is not in it). A `Stop`
-  handler that an earlier version left in the settings file takes no mail and blocks nothing:
-  `agm status muse` reports that install as outdated, and the next `agm install muse` or
-  `agm uninstall muse` removes the handler.
+  instructions and mail; `UserPromptSubmit`: mail) and ends the session at `SessionEnd`. The
+  plain text opens with a word: Muse parses stdout that starts with `[` or `{` as a JSON answer
+  and fails the hook when it does not parse, so the `[agent-mesh]` tag is left off.
+- Mail is delivered at prompts only. `Stop` reports presence and nothing else: no continuation
+  and no block. There is no `PostToolUse` hook (Muse passes nothing on from it) and no
+  `--wait` waiter (Muse skips a handler with a field outside its closed set, and `asyncRewake`
+  is not in it).
 - Identity: the commands the model runs carry `MUSE_SESSION_ID`, which `agm` uses, so `-as` is
   not needed. Hook processes get a cleared environment, so `AGM_SOCKET` does not reach them:
   a non-default socket is not supported for this target.
@@ -396,8 +396,10 @@ with the same values in `GROK_HOOK_EVENT`, `GROK_SESSION_ID` and `GROK_WORKSPACE
   runs get it is the user's choice; agent-mesh passes no such flag and changes no sandbox or
   approval setting. Muse's approvals apply to the `agm` commands the model runs.
 - **Verification.** Muse Code 1.4.25. With the echo provider (no model cost): `agm install`
-  `muse` into a settings file Muse accepts, every hook dispatched, and a leftover `Stop`
-  handler called with empty output and no continuation. With mail queued during a run: still
+  `muse` into a settings file Muse accepts, every hook dispatched, and `Stop` called with empty
+  output and no continuation. On 1.4.25-R9361.1 a plain-text answer that opened with the
+  `[agent-mesh]` tag failed as `malformed_output`; with the tag left off the hook ran clean.
+  With mail queued during a run: still
   queued at `Stop`, spoken once at the next prompt (its payload replayed through the built
   binary), and `SessionEnd` left no session. Two concurrent sessions in one workspace
   listed as two sessions with their own mail. With `muse-spark-1.3` in isolated HOME, XDG dirs
