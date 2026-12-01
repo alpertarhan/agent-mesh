@@ -206,14 +206,17 @@ func TestDaemonAutoSleepsWithUnloadedCodexThreadAndRetriesAfterRestart(t *testin
 	}
 }
 
-// A final save that fails keeps the daemon up until it works.
+// A final save that fails keeps the daemon up until it works. The save is an
+// append to spool.log now (the daemon opens it per append), so the failure is
+// injected there: the journal path as a directory.
 func TestDaemonAutoStaysWhenTheFinalSaveFails(t *testing.T) {
 	slowTiming(t)
 	shortIdle(t)
 	sock := filepath.Join(daemonDir(t), "s.sock")
 	done := daemonStartMode(t, sock, true)
 	daemonUp(t, sock)
-	blocker := filepath.Join(filepath.Dir(sock), "spool.json.tmp")
+	blocker := filepath.Join(filepath.Dir(sock), "spool.log")
+	_ = os.Remove(blocker)
 	if err := os.Mkdir(blocker, 0o700); err != nil {
 		t.Fatal(err)
 	}
