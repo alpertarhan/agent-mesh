@@ -514,6 +514,9 @@ func TestMuseHook(t *testing.T) {
 		}
 		return out.String()
 	}
+	// Muse parses stdout that opens with "{" or "[" as a JSON hook answer and fails the hook
+	// when it does not parse.
+	opensPlain := func(s string) bool { return !strings.HasPrefix(s, "{") && !strings.HasPrefix(s, "[") }
 	peer := dialSession(t, sock, "peer", "peer", "pi", false)
 	send := func(text string) {
 		t.Helper()
@@ -523,12 +526,12 @@ func TestMuseHook(t *testing.T) {
 	}
 	const rest = `"cwd":"/repo","transcript_path":null,"model":"unknown","permission_mode":"default"`
 
-	// Registration, and the intro as plain text: Muse 1.4.25 passes no hookSpecificOutput on.
+	// Registration, and the intro as plain text: Muse passes no hookSpecificOutput on.
 	out := fire(`{"hook_event_name": "SessionStart", "source": "startup", "session_id": "m-1", ` + rest + `}`)
 	if s := byID("m-1"); s == nil || s.Harness != "muse" || s.Cwd != "/repo" {
 		t.Fatalf("session = %+v", s)
 	}
-	if strings.HasPrefix(out, "{") || !strings.Contains(out, "as session m-1") {
+	if !opensPlain(out) || !strings.Contains(out, "as session m-1") {
 		t.Fatalf("SessionStart answered %q", out)
 	}
 
@@ -539,7 +542,7 @@ func TestMuseHook(t *testing.T) {
 	}
 	send("first")
 	send("second")
-	if out = fire(prompt); strings.HasPrefix(out, "{") || !strings.Contains(out, "first") || !strings.Contains(out, "second") || strings.Contains(out, "as session") {
+	if out = fire(prompt); !opensPlain(out) || !strings.Contains(out, "first") || !strings.Contains(out, "second") || strings.Contains(out, "as session") {
 		t.Fatalf("UserPromptSubmit answered %q", out)
 	}
 	if queued() != 0 {
