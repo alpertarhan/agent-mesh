@@ -40,8 +40,8 @@ type Target struct {
 }
 
 // Edit rewrites one shared config file: it drops the mesh-owned entries from prev
-// (nil = missing file) and, if add, appends the current ones. had reports whether
-// prev held any mesh entries.
+// (nil = missing file) and, if add, puts the current ones back where the old ones
+// stood, or last. had reports whether prev held any mesh entries.
 type Edit interface {
 	file() string
 	edit(prev []byte, bin string, add bool) (next []byte, had bool, err error)
@@ -524,12 +524,25 @@ func (l *listEdit) edit(prev []byte, bin string, add bool) ([]byte, bool, error)
 	if err != nil {
 		return nil, false, err
 	}
-	n := len(list)
-	list = slices.DeleteFunc(list, func(v any) bool { s, ok := v.(string); return ok && l.Ours(s) })
-	had := len(list) < n
-	if add {
-		list = append(list, l.Value(bin))
+	// Ours is replaced where it stands, so an entry the user added after it stays
+	// after it and status stays current; without one, ours goes last.
+	value := l.Value(bin)
+	var kept []any
+	had, placed := false, false
+	for _, v := range list {
+		if s, ok := v.(string); ok && l.Ours(s) {
+			had = true
+			if add && !placed {
+				kept, placed = append(kept, value), true
+			}
+			continue
+		}
+		kept = append(kept, v)
 	}
+	if add && !placed {
+		kept = append(kept, value)
+	}
+	list = kept
 	if parent == nil {
 		d.set(l.Path[0], list, len(list) == 0)
 	} else {
