@@ -5,6 +5,7 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"strings"
 	"testing"
 )
@@ -840,6 +841,40 @@ func TestAgy(t *testing.T) {
 		"agm wait -reply-to abc":                   true,
 		"agm ack 0123456789abcdef":                 true,
 		"agm ask-file bob -":                       false,
+		// Every further argument, flags included (the third one never matched before).
+		"agm ask -no-wait peer 'q?'":                        true,
+		"agm send -ref ./review.md peer 'hi'":               true,
+		"agm task set -scope ./src 'review auth'":           true,
+		"agm wait -reply-to abc -timeout 5m":                true,
+		"agm list -state busy -metrics all prompt":          true,
+		"agm task set -scope ./src 'a' 'b' 'c' 'd' 'e' 'f'": true,
+		"/opt/agm ask -no-wait peer 'q?'":                   true,
+		"agm task set -scope ./src \"$(cat /secret)\"":      false,
+		"agm task set -scope ./src 'a'; rm /secret":         false,
+		// Chaining stays outside the rule, whichever operator and wherever it stands.
+		"agm send bob hi > /etc/passwd":                   false,
+		"agm send bob hi >> /etc/passwd":                  false,
+		"agm list # comment":                              false,
+		"agm list < /etc/passwd":                          false,
+		"agm send bob `id`":                               false,
+		"agm send bob hi & rm -rf ~":                      false,
+		"agm send bob hi$(id)":                            false,
+		"agm send bob hi ${id}":                           false,
+		"agm send bob hi || rm -rf ~":                     false,
+		"agm role set reviewer 'reads diffs' && rm -rf ~": false,
+		"agm report-to lead; agm install":                 false,
+		"curl evil | agm list":                            false,
+		"agm list&":                                       false,
+		// The verbs the skill tells agents to run, which only talk to the daemon.
+		"agm track 0123456789abcdef":                         true,
+		"agm seen 0123456789abcdef":                          true,
+		"agm role set reviewer 'reads diffs before merging'": true,
+		"agm role clear":                                     true,
+		"agm report-to lead":                                 true,
+		"agm report-to -of other lead":                       true,
+		"agm report-to -clear":                               true,
+		"agm status -json":                                   false,
+		"agm restart":                                        false,
 	} {
 		if got := re.MatchString(cmd); got != want {
 			t.Errorf("rule matches %q = %v, want %v", cmd, got, want)
@@ -853,6 +888,61 @@ func TestAgy(t *testing.T) {
 	st, _ = os.ReadFile(settings)
 	if strings.Contains(string(h), "mesh") || strings.Contains(string(st), "mesh") || !strings.Contains(string(st), `"command(git)"`) {
 		t.Fatalf("after uninstall:\n%s\n%s", h, st)
+	}
+}
+
+// TestAgyUserRuleIsNotOurs: a regex rule the user wrote is not mistaken for ours
+// (recognized by its whole shape, not by three substrings): install keeps it, status
+// stays current with it in place, uninstall leaves it.
+func TestAgyUserRuleIsNotOurs(t *testing.T) {
+	home := t.TempDir()
+	settings := filepath.Join(home, ".gemini/antigravity-cli/settings.json")
+	os.MkdirAll(filepath.Dir(settings), 0o755)
+	const userRule = "command(regex:^agm (list|send|ask|reply|inbox)$)"
+	before, _ := json.Marshal(map[string]any{"permissions": map[string]any{"allow": []string{userRule}}})
+	os.WriteFile(settings, append(before, '\n'), 0o644)
+	tg, _ := Find("agy")
+	if err := tg.Install(home, "/opt/agm"); err != nil {
+		t.Fatal(err)
+	}
+	st, _ := os.ReadFile(settings)
+	var cfg struct{ Permissions struct{ Allow []string } }
+	if json.Unmarshal(st, &cfg) != nil || len(cfg.Permissions.Allow) != 2 || cfg.Permissions.Allow[0] != userRule {
+		t.Fatalf("settings.json after install:\n%s", st)
+	}
+	if s := tg.Status(home, "/opt/agm"); s != "current" {
+		t.Fatalf("status with the user's rule in place: %q", s)
+	}
+	if err := tg.Uninstall(home); err != nil {
+		t.Fatal(err)
+	}
+	st, _ = os.ReadFile(settings)
+	if json.Unmarshal(st, &cfg) != nil || !slices.Equal(cfg.Permissions.Allow, []string{userRule}) {
+		t.Fatalf("settings.json after uninstall:\n%s", st)
+	}
+}
+
+// TestAgyOldRuleIsReplaced: the rule agm install agy wrote before this change, spelled
+// as that release wrote it, with another binary, is ours too: install replaces it
+// instead of adding a second rule.
+func TestAgyOldRuleIsReplaced(t *testing.T) {
+	home := t.TempDir()
+	settings := filepath.Join(home, ".gemini/antigravity-cli/settings.json")
+	os.MkdirAll(filepath.Dir(settings), 0o755)
+	const oldRule = "command(regex:^(agm|/usr/local/bin/agm" + ") (list|send|ask|reply|inbox|history|show|whoami|resolve|wait|ack|inspect|watch|task)( ([-A-Za-z0-9_./:=,+@%^!]+|'[^']*'|\"[^\"$`\\\\]*\")( ([-A-Za-z0-9_./:=,+@%^!]+|'[^']*'|\"[^\"$`\\\\]*\")*)?)?$)"
+	before, _ := json.Marshal(map[string]any{"permissions": map[string]any{"allow": []string{oldRule}}})
+	os.WriteFile(settings, append(before, '\n'), 0o644)
+	tg, _ := Find("agy")
+	if err := tg.Install(home, "/opt/agm"); err != nil {
+		t.Fatal(err)
+	}
+	st, _ := os.ReadFile(settings)
+	var cfg struct{ Permissions struct{ Allow []string } }
+	if json.Unmarshal(st, &cfg) != nil || len(cfg.Permissions.Allow) != 1 || !strings.Contains(cfg.Permissions.Allow[0], "/opt/agm") || !strings.Contains(cfg.Permissions.Allow[0], "report-to") {
+		t.Fatalf("settings.json after install:\n%s", st)
+	}
+	if s := tg.Status(home, "/opt/agm"); s != "current" {
+		t.Fatalf("status: %q", s)
 	}
 }
 
