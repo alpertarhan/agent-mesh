@@ -1,9 +1,7 @@
 package broker
 
 import (
-	"encoding/json"
 	"os"
-	"path/filepath"
 	"testing"
 )
 
@@ -18,26 +16,7 @@ func TestJournalLegacySnapshotSurvivesUpgradeRestart(t *testing.T) {
 		t.Fatal(err)
 	}
 	b.mu.Unlock()
-	// Make the directory legacy: strip journal_seq, take the journal away.
-	data, err := os.ReadFile(spool)
-	if err != nil {
-		t.Fatal(err)
-	}
-	var snap map[string]any
-	if err := json.Unmarshal(data, &snap); err != nil {
-		t.Fatal(err)
-	}
-	delete(snap, "journal_seq")
-	legacy, err := json.Marshal(snap)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if err := os.WriteFile(spool, legacy, 0o600); err != nil {
-		t.Fatal(err)
-	}
-	if err := os.Remove(filepath.Join(filepath.Dir(spool), "spool.log")); err != nil {
-		t.Fatal(err)
-	}
+	makeLegacy(t, spool)
 	upgraded, err := New(DefaultLimits(), spool)
 	if err != nil {
 		t.Fatal(err)
@@ -67,25 +46,7 @@ func TestJournalLegacyCompactionFailureFailsStart(t *testing.T) {
 		t.Fatal(err)
 	}
 	b.mu.Unlock()
-	data, err := os.ReadFile(spool)
-	if err != nil {
-		t.Fatal(err)
-	}
-	var snap map[string]any
-	if err := json.Unmarshal(data, &snap); err != nil {
-		t.Fatal(err)
-	}
-	delete(snap, "journal_seq")
-	legacy, err := json.Marshal(snap)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if err := os.WriteFile(spool, legacy, 0o600); err != nil {
-		t.Fatal(err)
-	}
-	if err := os.Remove(filepath.Join(filepath.Dir(spool), "spool.log")); err != nil {
-		t.Fatal(err)
-	}
+	makeLegacy(t, spool)
 	if err := os.Mkdir(spool+".tmp", 0o700); err != nil {
 		t.Fatal(err)
 	}

@@ -103,6 +103,48 @@ func journalOps(t *testing.T, b *Broker) {
 	}
 }
 
+// writeJournal puts records into spool.log as the daemon writes them, for a load.
+func writeJournal(t *testing.T, spool string, recs ...journalRecord) {
+	t.Helper()
+	var log []byte
+	for _, r := range recs {
+		data, err := json.Marshal(r)
+		if err != nil {
+			t.Fatal(err)
+		}
+		log = append(log, data...)
+		log = append(log, '\n')
+	}
+	if err := os.WriteFile(filepath.Join(filepath.Dir(spool), "spool.log"), log, 0o600); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// makeLegacy turns a compacted directory into what an older daemon leaves
+// behind: a snapshot without journal_seq and no journal.
+func makeLegacy(t *testing.T, spool string) {
+	t.Helper()
+	data, err := os.ReadFile(spool)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var snap map[string]any
+	if err := json.Unmarshal(data, &snap); err != nil {
+		t.Fatal(err)
+	}
+	delete(snap, "journal_seq")
+	legacy, err := json.Marshal(snap)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(spool, legacy, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Remove(filepath.Join(filepath.Dir(spool), "spool.log")); err != nil {
+		t.Fatal(err)
+	}
+}
+
 // journalOnly makes the journal the only record of the state: commits still
 // write the snapshot at this step, so the disk summary is rewound to the
 // empty load-time one and both spool files are removed before the commit.
