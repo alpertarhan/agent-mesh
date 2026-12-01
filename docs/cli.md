@@ -16,18 +16,22 @@ agm [-as SESSION] <command> [args]
 
 | Command | Purpose |
 |---|---|
-| `list [-state STATE] [-metrics] [-json]` | Discover known sessions and current work. Activity filter: `idle`, `busy`, `waiting`, `error`, `unknown`. `-metrics` adds last-request TPS/TTFT, context usage and metric age. No identity needed. |
+| `list [-state STATE] [-role NAME] [-harness H] [-metrics] [-tree] [-json]` | Discover known sessions and current work. Activity filter: `idle`, `busy`, `waiting`, `error`, `unknown`. `-role` and `-harness` keep the sessions whose role name, or harness, matches either way round in case. A filter nothing matches prints `no sessions match the filter` (`-json`: `[]`). `-metrics` adds last-request TPS/TTFT, context usage and metric age. `-tree` prints the reporting tree instead of the table (see [report-to](#report-to)); it cannot be combined with `-metrics`, and with `-json` the plain list is printed. No identity needed. |
 | `inspect [-json] <target>` | Full identity, task/scope/blocker, selected model, observed activity/freshness, context and last-request metrics. Read-only; no identity needed. |
 | `watch [-json]` | Initial snapshot, then changed snapshots (one read-only poll/second). Ctrl+C stops it. JSON mode is an NDJSON stream of `{event:"snapshot",at,sessions}`; replace the previous snapshot rather than merging it. Exits on a transport error; rerun to reconnect. |
 | `task set [-json] [-request MSG] [-state STATE] [-scope PATH]... [-waiting-for TEXT] <summary...>` | Publish this session's current work. Scope is a declaration, not a lock; paths become absolute, but files are not read. Up to eight paths. Persists across daemon restarts. |
 | `task clear [-json]` | Clear this session's published task. Does not finish, cancel or ACK a peer's request. |
+| `report-to [-of SESSION] [-json] <lead>` | Declare which session this one reports to; `<lead>` is an id, name or unique prefix, resolved like a `send` recipient. Prints `<name> reports to <lead name>`. Display only: routes no mail and grants nothing. |
+| `report-to -of SESSION [-json] <lead>` | The same for another session: `SESSION` is an id, name or unique prefix, resolved like the lead. |
+| `report-to [-of SESSION] -clear [-json]` | Report to no one. |
 | `role set [-json] NAME 'DESCRIPTION'` | Publish this session's recurring responsibility. Name and description are required clean single lines, at most 64 and 256 bytes. Display only; not access, address, availability, mailbox, task or wake state. |
 | `role clear [-json]` | Clear this session's published role. New session IDs start roleless. |
-| `whoami [-json]` | The session this command acts as and where that came from (`flag -as`, `env AGM_SESSION`, `env CODEX_THREAD_ID`, `env ANTIGRAVITY_CONVERSATION_ID`, `env GROK_SESSION_ID`, `env MUSE_SESSION_ID`, `process ancestry (harness pid N)`), plus its record if registered. Read-only: never registers or refreshes a session. |
+| `whoami [-json]` | The session this command acts as and where that came from (`flag -as`, `env AGM_SESSION`, `env CODEX_THREAD_ID`, `env ANTIGRAVITY_CONVERSATION_ID`, `env GROK_SESSION_ID`, `env MUSE_SESSION_ID`, `env PI_SESSION_ID`, `process ancestry (harness pid N)`), plus its record if registered. Read-only: never registers or refreshes a session. |
 | `resolve [-json] <target>` | The session a message to `<target>` would reach (full id and details), by the daemon's own rules (see Targets), or the same `unknown_target`/`ambiguous_target` error. Read-only; needs no identity. |
 | `send [-json] [-receipt] [-key TOKEN] [-ref PATH]... <to> [text...]` | Queue a message for `<to>` and print its message id (`-json`: the queued message). |
 | `ask [-json] [-no-wait] [-receipt] [-key TOKEN] [-timeout 120s] [-ref PATH]... <to> [text...]` | By default, wait for a reply and print its text (`-json`: the complete reply, references included). With `-no-wait`, return immediately with the question id (`-json`: the queued question). Without `-json`, reply attachments and interactive waiting progress go to stderr. Successful JSON mode writes nothing to stderr. |
 | `wait [-json] [-timeout 120s] -reply-to <question-id>` | The reply to a question you sent (usually with `ask -no-wait`): printed at once if it already arrived, even if an adapter already acked it, else when it arrives. Output like `ask`. Acks and removes nothing. |
+| `wait [-json] [-timeout 120s] -until idle\|busy\|waiting\|unknown\|offline\|done <target>` | Block until `<target>` shows that state, or until its linked task is `done`. Read-only: registers nothing. Prints `<name> <state>` (`-json`: the session). See [Waiting for a session](#waiting-for-a-session). |
 | `reply [-json] [-receipt] [-key TOKEN] [-ref PATH]... <msg-id> [text...]` | Answer a message. The target is the original sender. Prints the new message id (`-json`: the message). |
 | `send-file`, `ask-file`, `reply-file` `[-json] [-receipt] [-key TOKEN] [-ref PATH]... <to\|msg-id> <path\|->` | Same as `send`/`ask`/`reply`, with the text read from a file, or from stdin with `-`; `ask-file` also takes `-timeout D` and `-no-wait`. Separate verbs so harness allow lists never pre-approve file reads. |
 | `inbox [-ack] [-json]` | Show your queued messages in full. `-ack` removes the messages it just showed. |
@@ -41,7 +45,7 @@ agm [-as SESSION] <command> [args]
 | `install [harness...]` | Install adapters/hooks. With no arguments: every harness detected in `$HOME`. |
 | `refresh` | Refresh only outdated, already managed integrations. No daemon start or restart. The default daemon also does this once at startup; custom sockets skip it. |
 | `uninstall <harness...>` | Remove adapters/hooks. Needs at least one name. |
-| `status [-json] [harness...]` | Whether the daemon is running (never starts it), the adapter install state per target, and how each harness receives mail. Installed does not mean connected: `agm list` shows live sessions. |
+| `status [-json] [harness...]` | Whether the daemon is running (never starts it), the adapter install state per target, how each harness receives mail, and where each harness's agent is told that agent-mesh is installed (`TOLD`, `told` in JSON). Installed does not mean connected: `agm list` shows live sessions. |
 | `restart` | Stop the running daemon and start one from this binary. |
 | `studio [-no-open]` | Open the local read-only live board of sessions and message traffic. Use `-no-open` to print its private launch URL instead of opening the browser. |
 | `daemon [-auto]` | Run the broker in the foreground. Without flags it stays up; launchers pass `-auto` to allow idle exit. |
@@ -65,20 +69,32 @@ events as the broker accepts messages, with no polling; that connection keeps an
 automatic daemon awake while the viewer runs. When disconnected, the last
 snapshot is stale, not evidence that a session ended.
 
-The map distinguishes recorded spawn ancestry from directed message routes.
+A line on a plank marks who reports to whom; dotted, who spawned whom.
 The board and feed show a 200-code-point preview of each retained message, not
 transcripts; missing messages and private subagents are not reconstructed. The
 full text is fetched only for the selected message and never includes attachment
-paths. A message reaches the feed when its pulse docks at the receiver. Select an
+paths. A message reaches the feed once its plane has reached the receiver. Select an
 agent to see its traffic, or a message to follow retained replies. Freeze view
 holds the display without stopping delivery. Older daemons show sessions only, with a hint that
-traffic needs a restart. Local socket users can see traffic metadata; do not forward
-the HTTP port or share the private launch link.
+Local socket users can see traffic metadata; do not forward
+the HTTP port or share the private launch link. The browser is opened through a private file in the mesh's
+directory, so the link is never in a process's arguments.
 
-Three layouts sit top right: **Flow** (the busiest agent in the middle, partners beside it),
-**Teams** (who spawned whom) and **Harness** (one rack per harness, counting busy, waiting and not reporting). Housings glide between
-them, and a housing you drag is remembered per layout. An amber ring marks an ask that is still
-waiting for its reply.
+Agents stand as figures on shelves, a team together, arranged by **Team**, **Tree**, **State** or
+**Harness**; the four sit at the right end of the pass. Tree keeps a whole family on one plank
+(`agm list -tree`). A line on the plank joins a lead to each agent that reports to it (`agm report-to`;
+dotted, to the one it spawned, `agm spawn`); it is drawn only where both stand on the same shelf. A message is a paper plane, thrown by its sender and
+caught by its receiver, and hangs as a note under the receiver with its word on the tape.
+Notes to one figure lie in a pile, the newest on top. An ask is lobbed high and waits with an
+amber ring until its reply comes back along the way it went. Work its taker links to the ask with
+`agm task set -request` is said on the tape: Accepted, Working, Blocked or Done, no reply, until the
+reply arrives. A figure that mail keeps coming to glows in its own colour and jumps; one that
+waits for the user steps out of the line under an amber mark. An agent that `agm spawn` starts is
+set down from the hand of the one that spawned it, when that one stands on the board. A figure
+idle in a harness that nothing wakes (Grok Build, Droid, Muse; crush and agy outside herdr)
+sleeps, with a letterbox in its nameplate: its mail is not caught, the plane drops under the
+name and the note waits there for a prompt. With reduced motion on, a note starts where it
+lands and nothing moves.
 
 **Close Studio** or Ctrl+C ends only the local viewer. Closing its last tab
 also releases the viewer after a short reconnection grace period.
@@ -135,6 +151,39 @@ bridge proxies remain visible with unknown observations until they report them.
 Direct link clients can publish metadata for their own namespaced session. A remote
 scope path describes work on that host; it is not a local file reference.
 
+## report-to
+
+```sh
+agm report-to lead            # this session reports to the session named lead
+agm report-to -of worker lead   # set it for another session (id, name or unique prefix)
+agm -as worker-7 report-to lead   # the same, acting as that session
+agm report-to -clear
+agm list -tree
+```
+
+`reports_to` is a session id on the session row. Like a role it is a display label: it
+sends no message, routes no mail and grants nothing. A session cannot report to itself
+or to a session that already reports to it, directly or through others (`report_cycle`).
+The lead must be a registered session. When a session is removed, labels that pointed at
+it are cleared. The link gate refuses the op and the bridge does not copy the field onto
+mirrored rows.
+
+The lead of a session is its `reports_to` when that names a known session, else the
+`parent` that spawned it (`agm spawn`) when that is known, else none. `list -tree` prints
+sessions with no lead as roots; each direct report is indented under its lead with
+`├─ ` and `└─ ` connectors. Siblings are ordered by name (case-insensitive), then id. A
+line is `name  state  harness`, where state is the activity of a session that is live or
+connected, else `offline`:
+
+```
+Lead  busy  claude
+├─ Archie  idle  omp
+└─ worker  busy  pi
+   └─ child  idle  pi
+```
+
+`whoami` adds a `reports to <name> (<id>)` line when the session has a lead.
+
 ### Dynamic roles
 
 ```sh
@@ -149,8 +198,11 @@ message, does not ack mail, does not wake a model, and does not fulfill an ask. 
 not the session's address and must not be treated as access or availability. New
 session IDs start roleless. The link gate refuses role updates, and the bridge does
 not copy roles onto mirrored session rows. This is not a privacy boundary: a direct
-`list` or `inspect` of the publishing daemon can show the role. The installer does
-not pre-approve role commands; the harness's normal approval policy applies.
+`list` or `inspect` of the publishing daemon can show the role. The installer
+adds no role rule to the Claude Code, Codex or Antigravity allowances, so the harness's normal
+approval policy applies to `role` there. The crush hook does pre-approve `role` (it acts on
+the calling session only), together with `list`, `inspect`, `watch`, `task`, `send`, `ask`,
+`reply`, `inbox`, `history`, `show`, `whoami`, `resolve`, `wait` and `ack`.
 Use `task` for one-off work.
 
 ### Linked task states
@@ -198,7 +250,7 @@ retrievable. No files are read and scope is not a lock.
 ## JSON output and errors
 
 `-json` (on `list`, `inspect`, `whoami`, `resolve`, `send`, `ask`, `wait`, `reply`, `ack`, the `*-file` verbs,
-`inbox`, `history`, `show`, `task set/clear`, `role set/clear` and `status`) prints one JSON value on stdout.
+`inbox`, `history`, `show`, `task set/clear`, `role set/clear`, `report-to` and `status`) prints one JSON value on stdout.
 `watch -json` instead streams one snapshot per line. Session records have additive
 coordination fields; default messaging JSON shapes are unchanged (`-receipt` opts
 into the compact acceptance shape). Like every flag, it goes **before** the positional arguments:
@@ -235,6 +287,13 @@ prints:
 ```json
 {"id":"alice-1","source":"flag -as","registered":false}
 ```
+
+`send` and `ask` say at once, on stderr, when nothing will wake the recipient: its harness takes in mail only
+at its next prompt or tool call (Droid, Muse, crush and agy outside herdr) or only when the agent runs
+`agm inbox` (Grok Build). The line names the session and when it reads, for example
+`note: bob (grok) takes in mail only when it runs \`agm inbox\`; nothing wakes it when idle`. It is the
+harness's documented behaviour, not a receipt. Such an `ask` may wait until its whole `-timeout`, so
+there prefer `-no-wait` and let the reply arrive as mail.
 
 `whoami` and `resolve` start the daemon if needed, like other commands, but change no session.
 
@@ -378,10 +437,17 @@ lookup in `spawn`) pick the session id in this order:
 3. `$ANTIGRAVITY_CONVERSATION_ID` (set by Antigravity CLI for shell commands).
 4. `$GROK_SESSION_ID` (documented by Grok Build for its hooks; used when a shell command has it).
 5. `$MUSE_SESSION_ID` (set by Muse Code for its hooks and for the commands the model runs).
-6. Process ancestry: up to 8 ancestor PIDs of the `agm` process are matched against the
+6. `$PI_SESSION_ID` (set by pi for every tool process; each subagent has its own value,
+   although it shares its parent's process).
+7. Process ancestry: up to 8 ancestor PIDs of the `agm` process are matched against the
    harness PIDs that adapters and hooks registered. The nearest match wins; if one
    process hosts several sessions (for example crush switching sessions), the most
    recently seen one is used. Pass `-as` when that is ambiguous.
+
+A harness started from inside another harness (for example `claude -p` run from a Muse or
+Codex session, or any shell that inherits its environment) inherits that harness's
+variable, so its commands act as the outer session. Pass `-as` there, or unset the
+variable in the inner harness.
 
 If none match, the command fails with
 `no session id: pass -as, set AGM_SESSION, or run inside a registered harness`.
@@ -464,6 +530,22 @@ returns the reply.
   question id is too old). On timeout it fails with `timeout` and changes nothing; run it
   again. Several `wait`s for the same question all get the reply.
 
+### Waiting for a session
+
+```sh
+agm wait -until idle reviewer        # returns at once if it is idle now
+agm wait -until done reviewer        # until the task it took with `task set -request` is marked done
+agm wait -json -timeout 10m -until offline worker-7
+```
+
+`-until` takes `idle`, `busy`, `waiting`, `unknown`, `offline` or `done`, and one target, resolved like a
+`send` recipient. It looks once a second, as `watch` does, and registers nothing. It prints `<name> <state>`,
+or `<name> done · <summary>` (`-json`: the session). Ctrl+C stops it; a timeout fails with `timeout`, so run
+A target that has not said hello yet is waited for like any other (`agm spawn` returns before the new session is up); one that leaves the mesh fails with `unknown_target`.
+
+The state is what the target's harness reported, and `done` is the target's own claim. Neither proves the work
+is right or finished: read the reply. `offline` means the daemon cannot reach the session now; its mail stays queued.
+
 ## Limits
 
 Defaults compiled into the daemon (`broker.DefaultLimits`). None of them can be configured.
@@ -471,6 +553,8 @@ Defaults compiled into the daemon (`broker.DefaultLimits`). None of them can be 
 | Limit | Value | Error |
 |---|---|---|
 | Queued messages per session | 256 (answers to a pending ask are still accepted) | `mailbox_full` |
+| Queued mail bytes per session | 8 MiB of text plus inline attachment content (a `ref` counts none; answers to a pending ask are still accepted) | `mailbox_full` |
+| Queued mail bytes, all sessions | 64 MiB together (same exception) | `mailbox_full` |
 | Send rate per sender | 20/min, burst 10 | `rate_limited` |
 | Reply chain depth | 8 hops | `hop_limit` |
 | Ask lifetime | 120 s | reply falls back to the mailbox |
@@ -481,6 +565,8 @@ Defaults compiled into the daemon (`broker.DefaultLimits`). None of them can be 
 | History | last 500 messages and at most 4 MiB in total, full bodies | oldest dropped; `show` then fails with `unknown_message` |
 | Spawned agents | 8 live or pending at once | `spawn_limit` |
 | Spawn depth | 2 (user-started agents are depth 0) | `spawn_limit` |
+| Session cwd | at most 4096 bytes | longer values are cut at hello |
+| Task scope paths | up to 8 paths, 4096 bytes each and summed | `bad_request` |
 
 Hook/Codex deliveries use at most **8000 UTF-8 bytes per message** and **24000 bytes
 per batch**, including headers, attachment previews, reference notes and retrieval/
@@ -524,7 +610,8 @@ is specified in [protocol.md](protocol.md).
 | Path | Content |
 |---|---|
 | `$AGM_SOCKET` (default `~/.agent-mesh/mesh.sock`) | Unix socket, mode `0600`; its directory is created `0700` when missing and must be private already when it exists |
-| `<socket dir>/spool.json` | Persisted state: sessions, queued mail, pending asks, recent message ids, message history |
+| `<socket dir>/spool.json` | Snapshot of the persisted state: sessions, queued mail, pending asks, recent message ids, message history, and the `journal_seq` it includes |
+| `<socket dir>/spool.log` | Append-only journal in front of the snapshot: one record per change since the snapshot; replayed at startup, then compacted away |
 | `<socket dir>/daemon.log` | Output of auto-started daemons (appended) |
 | `<socket>.lock` | `flock` held by the running daemon, so only one daemon runs per socket |
 | `<socket dir>/spool.json.lock` | `flock` held by the running daemon, so only one daemon uses a directory's state |
@@ -558,9 +645,20 @@ is specified in [protocol.md](protocol.md).
   take it: after upgrading, let the old daemon exit (it does within 30 s of its binary
   changing) or run `agm restart` before starting a daemon on another socket in the
   same directory.
-- **Persistence.** Mailbox changes are saved synchronously on send, ack and take. Repeated
+- **Persistence.** Mailbox changes are saved synchronously on send, ack and take: each change is
+  appended as a small record to `spool.log` instead of rewriting `spool.json`. Repeated
   identity binds can defer a freshness-only checkpoint for up to 30 seconds. Queued messages and unexpired
-  asks survive `agm restart`, crashes and upgrades.
+  asks survive `agm restart`, crashes and upgrades. If an older daemon ran on the directory in
+  between, its snapshot has no `journal_seq`: the next start of this daemon discards `spool.log`
+  (one log line says so) and continues from that snapshot, rather than replaying the stale
+  records on top of it. A journal line that does not parse ends the replay there: the journal is
+  truncated at that line (one log line names the offset) and the daemon starts with what replayed.
+  The journal is compacted into `spool.json`
+  (which then carries the `journal_seq` it includes, and the journal is truncated) once it passes
+  the larger of 1 MiB and twice the snapshot size, or 10000 records, and once at startup after a
+  replay that had records. An older daemon started on the same directory reads only `spool.json`,
+  so it loses everything still only in `spool.log`: downgrade only right after a restart, when the
+  startup compaction has just folded the journal into the snapshot.
 - **Upgrades.** Every 30 s the daemon checks whether its binary was replaced or
   removed, and exits if so. The next client starts the new binary. `agm install`
   also restarts a running daemon.

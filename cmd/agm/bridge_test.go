@@ -7,6 +7,8 @@ package main
 import (
 	"context"
 	"fmt"
+	"io"
+	"net"
 	"os"
 	"path/filepath"
 	"strings"
@@ -606,6 +608,7 @@ func TestBridgeRestartNoDuplicate(t *testing.T) {
 // T7: transient errors retry in order; permanent errors bounce (an ask's
 // bounce is a reply); an unmapped reply_to goes out with the unlinked note.
 func TestBridgeErrors(t *testing.T) {
+	slowTiming(t)
 	// A stricter far daemon: alice's six sends fit her local budget, but the
 	// laptop/alice proxy's sends on the far side exceed its burst, rate_limit
 	// and are retried in order (the realistic case: a replay burst after a
@@ -730,6 +733,7 @@ func TestBridgeStopTearsDown(t *testing.T) {
 // M12: mailbox_full on the target is retried in place, in order, and lands
 // once the mailbox drains (the far side caps mailboxes at 2).
 func TestBridgeMailboxFullRetried(t *testing.T) {
+	slowTiming(t)
 	near := broker.DefaultLimits()
 	far := broker.DefaultLimits()
 	far.MailboxCap = 2
@@ -899,4 +903,285 @@ func waitFor(t *testing.T, d time.Duration, cond func() bool, what string) {
 		time.Sleep(20 * time.Millisecond)
 	}
 	t.Fatalf("timed out: %s", what)
+}
+
+// slowTiming keeps t out of go test -short, the fast local loop: t waits on
+// real time for 1.5 s or more. make check runs without -short, so CI runs it.
+func slowTiming(t *testing.T) {
+	t.Helper()
+	if testing.Short() {
+		t.Skip("skipped under -short: waits 1.5 s or more of real time; run go test without -short to include it")
+	}
+}
+
+// A reply to a departed session's last message makes the far daemon recreate
+// the session's proxy row as an offline mailbox, after the bridge stopped
+// tracking it. The bridge byed that row itself, so when the session comes
+// back with the same id, the row is still its own: the reply and new mail
+// must reach the session.
+func TestBridgeReturnAfterLateReply(t *testing.T) {
+	r := newBridgeRig(t, broker.DefaultLimits())
+	x := dialSession(t, r.socks[0], "x", "x", "pi", true)
+	y := dialSession(t, r.socks[1], "y", "y", "pi", true)
+	mirrored(t, r.socks[0], "srv/y")
+	mirrored(t, r.socks[1], "laptop/x")
+	x.send(broker.SendReq{To: "srv/y", Text: "q1"})
+	q1 := y.waitMsg(func(m *broker.Message) bool { return m.Text == "q1" }, "q1 at y")
+	_ = x.call("bye", broker.Request{}, nil) // bye closes x's own subscription before it answers
+	waitFor(t, 10*time.Second, func() bool {
+		gone := findSession(listOn(t, r.socks[1]), func(s broker.SessionInfo) bool { return s.ID == "laptop/x" }) == nil
+		return gone && !r.b.rows.has(0, "x")
+	}, "laptop/x byed and no longer tracked")
+	y.send(broker.SendReq{ReplyTo: q1.ID, Text: "a1"}) // recreates laptop/x on the far daemon
+	x2 := dialSession(t, r.socks[0], "x", "x", "pi", true)
+	x2.waitMsg(func(m *broker.Message) bool { return m.Text == "a1" }, "the late reply at the returned x")
+	y.send(broker.SendReq{To: "laptop/x", Text: "m2"})
+	x2.waitMsg(func(m *broker.Message) bool { return m.Text == "m2" }, "new mail at the returned x")
+}
+
+// The same revival does not cover a row a gate session took after the bye:
+// that row and its mail belong to the gate session, so a returning session
+// must not be mirrored over it.
+func TestBridgeReturnSkipsGateClaimedRow(t *testing.T) {
+	r := newBridgeRig(t, broker.DefaultLimits())
+	z := dialSession(t, r.socks[1], "z", "z", "pi", true)
+	w := dialSession(t, r.socks[0], "w", "w", "pi", true)
+	mirrored(t, r.socks[0], "srv/z")
+	mirrored(t, r.socks[1], "laptop/w")
+	_ = z.call("bye", broker.Request{}, nil)
+	waitFor(t, 10*time.Second, func() bool {
+		gone := findSession(listOn(t, r.socks[0]), func(s broker.SessionInfo) bool { return s.ID == "srv/z" }) == nil
+		return gone && !r.b.rows.has(1, "z")
+	}, "srv/z byed and no longer tracked")
+	if _, _, rerr := checkLinkRequest("srv", helloReq("srv/z", "srv/z", "pi"), r.b, ""); rerr != nil {
+		t.Fatalf("gate hello for the free id: %v", rerr)
+	}
+	g := dialSession(t, r.socks[0], "srv/z", "srv/z", "pi", false)
+	w.send(broker.SendReq{To: "srv/z", Text: "for the gate session"})
+	g.conn.close()
+	r.b.gateRelease(1, "z")
+	z2 := dialSession(t, r.socks[1], "z", "z", "pi", true)
+	time.Sleep(500 * time.Millisecond) // ten ticks of the rig
+	for _, m := range z2.msgsFrom("") {
+		if m.Text == "for the gate session" {
+			t.Fatal("the bridge drained the gate session's row into the returning session")
+		}
+	}
+	if !r.logs.has("row for srv/z exists") {
+		t.Errorf("missing the untracked-row skip; got %v", r.logs.all())
+	}
+}
+
+// dropForward stands in for ssh -L: it forwards path to target, can hold the
+// daemon's answers back, and drops every connection at once, as a dying ssh
+// does.
+type dropForward struct {
+	mu    sync.Mutex
+	conns []net.Conn
+	delay atomic.Int64 // added before each chunk from the daemon
+}
+
+func newDropForward(t *testing.T, path, target string) *dropForward {
+	t.Helper()
+	ln, err := net.Listen("unix", path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	f := &dropForward{}
+	t.Cleanup(func() { ln.Close(); f.drop() })
+	go func() {
+		for {
+			c, err := ln.Accept()
+			if err != nil {
+				return
+			}
+			d, err := net.Dial("unix", target)
+			if err != nil {
+				c.Close()
+				continue
+			}
+			f.mu.Lock()
+			f.conns = append(f.conns, c, d)
+			f.mu.Unlock()
+			go func() { _, _ = io.Copy(d, c); d.Close() }()
+			go func() {
+				buf := make([]byte, 64<<10)
+				for {
+					n, err := d.Read(buf)
+					if n > 0 {
+						time.Sleep(time.Duration(f.delay.Load()))
+						if _, werr := c.Write(buf[:n]); werr != nil {
+							break
+						}
+					}
+					if err != nil {
+						break
+					}
+				}
+				c.Close()
+			}()
+		}
+	}()
+	return f
+}
+
+func (f *dropForward) drop() {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	for _, c := range f.conns {
+		c.Close()
+	}
+	f.conns = nil
+}
+
+// The tunnel dies after the far daemon accepted a relay, before its answer
+// got back. The bridge retries the send; the far daemon must answer the retry
+// with the message it already has instead of delivering a second copy.
+func TestBridgeTunnelDropNoDuplicate(t *testing.T) {
+	slowTiming(t)
+	dir := t.TempDir()
+	if err := os.Chmod(dir, 0o700); err != nil { // the daemon refuses a reachable socket dir
+		t.Fatal(err)
+	}
+	l, s, fwd := filepath.Join(dir, "l.sock"), filepath.Join(dir, "s.sock"), filepath.Join(dir, "f.sock")
+	brokerAt(t, l, broker.DefaultLimits())
+	brokerAt(t, s, broker.DefaultLimits())
+	f := newDropForward(t, fwd, s)
+	logs := &lockedStrings{}
+	b := NewBridge(l, fwd, "laptop/", "srv/", filepath.Join(dir, "link.map"), logs.logf)
+	b.tick = 50 * time.Millisecond
+	ctx, cancel := context.WithCancel(context.Background())
+	t.Cleanup(cancel)
+	go b.Run(ctx)
+	x := dialSession(t, l, "x", "x", "pi", true)
+	y := dialSession(t, s, "y", "y", "pi", true)
+	mirrored(t, l, "srv/y")
+	mirrored(t, s, "laptop/x")
+	f.delay.Store(int64(time.Second))
+	x.send(broker.SendReq{To: "srv/y", Text: "once"})
+	y.waitMsg(func(m *broker.Message) bool { return m.Text == "once" }, "the relay at y")
+	f.drop() // the answer to the relay is still in the tunnel
+	f.delay.Store(0)
+	waitFor(t, 10*time.Second, func() bool { return logs.has("landed after") }, "the retried relay")
+	time.Sleep(200 * time.Millisecond)
+	n := 0
+	for _, m := range y.msgsFrom("laptop/") {
+		if m.Text == "once" {
+			n++
+		}
+	}
+	if n != 1 {
+		t.Fatalf("the relay reached y %d times, want 1", n)
+	}
+}
+
+// An earlier attempt of a relay that the far daemon accepted with other
+// fields (a restart that lost the reply_to pair resends without it) comes
+// back as key_conflict: the message already landed, so the bridge acks it and
+// neither bounces it nor delivers it again.
+func TestBridgeRelayKeyConflictAcks(t *testing.T) {
+	r := newBridgeRigManual(t, broker.DefaultLimits())
+	x := dialSession(t, r.socks[0], "x", "x", "pi", true)
+	y := dialSession(t, r.socks[1], "y", "y", "pi", true)
+	r.b.rows.add(0, "x") // both proxy rows are ours, left by an earlier run
+	r.b.rows.add(1, "y")
+	row := dialSession(t, r.socks[0], "srv/y", "srv/y", "pi", false)
+	row.conn.close()
+	m := x.send(broker.SendReq{To: "srv/y", Text: "the relay"})
+	early := dialSession(t, r.socks[1], "laptop/x", "laptop/x", "pi", false)
+	if err := early.call("send", broker.Request{SendReq: broker.SendReq{To: "y", Text: "the relay, first attempt", RequestKey: m.ID}}, nil); err != nil {
+		t.Fatal(err)
+	}
+	early.conn.close()
+	waitFor(t, 10*time.Second, func() bool {
+		r.b.tickOnce()
+		s := findSession(listOn(t, r.socks[0]), func(s broker.SessionInfo) bool { return s.ID == "srv/y" })
+		return s != nil && s.Queued == 0
+	}, "the relay acked at srv/y")
+	time.Sleep(200 * time.Millisecond)
+	for _, b := range x.msgsFrom("") {
+		if strings.Contains(b.Text, "not delivered") {
+			t.Fatalf("the landed relay bounced: %q", b.Text)
+		}
+	}
+	for _, c := range y.msgsFrom("laptop/") {
+		if c.Text == "the relay" {
+			t.Fatal("the landed relay was delivered a second time")
+		}
+	}
+}
+
+// A finished row bounces every queued message from its own id, so past the
+// send burst the far daemon refuses the bounces for a while. The mail whose
+// bounce was refused must stay queued for the next reap instead of being
+// acked away: every sender hears back.
+func TestBridgeReapBouncesPastTheBurst(t *testing.T) {
+	lim := broker.DefaultLimits()
+	lim.SendPerMin = 120 // the burst stays 10; the budget refills in seconds
+	r := newBridgeRigManual(t, lim)
+	row := dialSession(t, r.socks[1], "laptop/x", "laptop/x", "pi", false)
+	r.b.rows.add(0, "x") // our row; its session x is gone
+	var senders []*bsession
+	for i := 0; i < 3; i++ {
+		s := dialSession(t, r.socks[1], fmt.Sprintf("y%d", i), fmt.Sprintf("y%d", i), "pi", true)
+		senders = append(senders, s)
+		for k := 0; k < 4; k++ {
+			s.send(broker.SendReq{To: "laptop/x", Text: fmt.Sprintf("m%d-%d", i, k)})
+		}
+	}
+	row.conn.close()
+	bounced := func() int {
+		n := 0
+		for _, s := range senders {
+			for _, m := range s.msgsFrom("laptop/x") {
+				if strings.Contains(m.Text, "not delivered") {
+					n++
+				}
+			}
+		}
+		return n
+	}
+	waitFor(t, 15*time.Second, func() bool {
+		r.b.tickOnce()
+		return bounced() == 12
+	}, "a bounce for each of the 12 queued messages")
+	waitFor(t, 5*time.Second, func() bool {
+		r.b.tickOnce()
+		return findSession(listOn(t, r.socks[1]), func(s broker.SessionInfo) bool { return s.ID == "laptop/x" }) == nil
+	}, "the finished row byed")
+	if n := bounced(); n != 12 {
+		t.Fatalf("%d bounces, want 12", n)
+	}
+}
+
+// A transient's last release finishes the departed sender's row: it bounces
+// and acks the row's mail, then byes it. A proxy created for the returning
+// session in that window would relay the same mail the release bounces, so
+// the session gets a message its sender was told did not land. Creation
+// waits until the release is done, as it does for a reap.
+func TestBridgeCreationWaitsOutAClosingTransient(t *testing.T) {
+	r := newBridgeRigManual(t, broker.DefaultLimits())
+	closing := &btransient{b: r.b, home: 0, id: "x", ready: make(chan struct{}), closing: make(chan struct{})}
+	r.b.mu.Lock()
+	r.b.transients[transientKey(0, "x")] = closing
+	r.b.mu.Unlock()
+	dialSession(t, r.socks[0], "x", "x", "pi", true)
+	dialSession(t, r.socks[1], "y", "y", "pi", true)
+	hasProxy := func() bool {
+		r.b.mu.Lock()
+		defer r.b.mu.Unlock()
+		return r.b.proxies[0]["x"] != nil
+	}
+	r.b.tickOnce()
+	if hasProxy() {
+		t.Fatal("a proxy for x was created while x's transient was finishing its row")
+	}
+	r.b.mu.Lock()
+	delete(r.b.transients, transientKey(0, "x"))
+	r.b.mu.Unlock()
+	close(closing.closing)
+	r.b.tickOnce()
+	if !hasProxy() {
+		t.Fatal("no proxy for x once the release was done")
+	}
 }

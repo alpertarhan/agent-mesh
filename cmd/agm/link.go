@@ -130,7 +130,8 @@ func linkPreStep(remoteSocket string, opts linkOpts) (script, base string) {
 		shellQuote(dir), shellQuote(remoteSocket), shellQuote(dir))
 	if opts.bridge {
 		agm := shellQuote(opts.remoteAgm)
-		script += fmt.Sprintf(" && %s list >/dev/null 2>&1; %s version 2>&1; %s status -json 2>&1", agm, agm, agm)
+		// the closing true keeps a missing agm (exit 127) from failing the dir the gate needs
+		script += fmt.Sprintf(" && %s list >/dev/null 2>&1; %s version 2>&1; %s status -json 2>&1; true", agm, agm, agm)
 	}
 	return script, base
 }
@@ -254,9 +255,7 @@ func link(dest, nameFlag, remoteSocket string, opts linkOpts) error {
 		if err := checkSockPath(localRemote); err != nil {
 			return err
 		}
-		logf := func(format string, a ...any) {
-			log.Printf("link %s: "+format, append([]any{name}, a...)...)
-		}
+		logf := linkLogf(name)
 		logf("bridge: mirroring %s's sessions as %q here and this host's as %q there, over %s", dest, name+"/", local+"/", localRemote)
 		br = NewBridge(socketPath(), localRemote, local+"/", name+"/", filepath.Join(dir, "link-"+name+".map"), logf)
 	}
@@ -267,7 +266,7 @@ func link(dest, nameFlag, remoteSocket string, opts linkOpts) error {
 		}
 		return err
 	}
-	defer os.Remove(sock)
+	defer func() { _ = os.Remove(sock) }()
 	fmt.Printf("link %s: serving %s; remote sessions need ids and names starting with %q\n", dest, remoteSocket, name+"/")
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
@@ -284,6 +283,14 @@ func link(dest, nameFlag, remoteSocket string, opts linkOpts) error {
 	runLinkSSH(ctx, dest, script, base, sock, localRemote, br != nil)
 	ln.Close()
 	return nil
+}
+
+// linkLogf is the bridge's log: ids, names and errors from the far daemon are
+// peer data, so a terminal gets them without control characters.
+func linkLogf(name string) func(string, ...any) {
+	return func(format string, a ...any) {
+		log.Print(peerErr(fmt.Sprintf("link %s: "+format, append([]any{name}, a...)...)))
+	}
 }
 
 // serveLink accepts remote connections until ln fails, forwarding each to the
@@ -560,9 +567,11 @@ func linkSession(ctx context.Context, dest, script, base, localSock, localRemote
 	start := time.Now()
 	if !bridgeUp {
 		// Gate-only mode must not strand the bridge: the -R session stays up,
-		// but the full pre-step keeps being retried beside it, and the moment
+		// but the pre-step keeps being retried beside it, and the moment
 		// DEST's agm answers again the -R-only session is torn down (a brief
 		// gate blip) so the outer loop can bring up BOTH forwards at once.
+		// The retry skips the socket removal: it would unlink the live -R listener.
+		probe := strings.Replace(script, "rm -f -- ", "true -- ", 1)
 		gctx, gcancel := context.WithCancel(ctx)
 		sshDone := make(chan error, 1)
 		go func() { sshDone <- linkRun(gctx, dest, remote, localSock, "", "", false) }()
@@ -572,7 +581,7 @@ func linkSession(ctx context.Context, dest, script, base, localSock, localRemote
 			select {
 			case <-ctx.Done():
 				gcancel()
-				<-sshDone
+				_ = <-sshDone
 				return 0
 			case rerr := <-sshDone:
 				// the -R session died: the gate is down, so let the outer loop
@@ -585,11 +594,11 @@ func linkSession(ctx context.Context, dest, script, base, localSock, localRemote
 				}
 				return time.Since(start)
 			case <-poll.C:
-				if _, sock2, _, ext2, err2 := linkHome(ctx, dest, script, true); err2 == nil && ext2 == nil {
+				if _, sock2, _, ext2, err2 := linkHome(ctx, dest, probe, true); err2 == nil && ext2 == nil {
 					_ = sock2
 					logLinkErr(dest, nil)
 					gcancel()
-					<-sshDone
+					_ = <-sshDone
 					return time.Since(start)
 				} else if ctx.Err() == nil {
 					if ext2 != nil {

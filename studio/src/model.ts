@@ -1,9 +1,11 @@
-export type Role = { name: string; description?: string };
+type Role = { name: string; description?: string };
 export type Session = {
 	id: string;
 	name?: string;
 	harness?: string;
 	parent?: string;
+	/** Self-declared lead (agm report-to): a display label that routes no mail. */
+	reports_to?: string;
 	depth?: number;
 	live: boolean;
 	connected?: boolean;
@@ -16,8 +18,10 @@ export type Session = {
 		/** What a waiting agent waits for: a short string such as "permission" or "prompt". Optional; the broker may not send it. */
 		waiting_for?: string;
 	};
-	task?: { summary: string; state?: string; waiting_for?: string };
+	task?: { summary: string; state?: string; waiting_for?: string; /** the message this work answers, set with agm task set -request */ request_id?: string };
 	role?: Role;
+		/** How its harness takes in mail, when known: pushed to it, read at its next prompt, or read only when it runs agm inbox. Documented harness behaviour, not a receipt. */
+		mail?: "push" | "prompt" | "inbox";
 	/** From the broker's presence, when the host has one. Not drawn yet. */
 	stale?: boolean;
 	state_since?: string;
@@ -58,7 +62,7 @@ export const kind = (m: { reply_to?: string | null; expects_reply?: boolean | nu
 export const stateOf = (s: Session) =>
 	s.live || s.connected ? s.activity || "unknown" : "offline";
 /** How far the daemon reaches the session: mailbox only, linked (live or connected, no fresh presence) or observed. */
-export type Level = "mailbox" | "linked" | "observed";
+type Level = "mailbox" | "linked" | "observed";
 export const levelOf = (s: Session): Level =>
 	!(s.live || s.connected) ? "mailbox" : s.presence && !s.stale ? "observed" : "linked";
 /**
@@ -72,12 +76,37 @@ export function secondLine(s: Session): { text: string; amber: boolean; title: s
 		return { text: `blocked · ${why}`, amber: true, title: `${task.summary}${task.waiting_for ? ` — waiting for ${task.waiting_for}` : ""} (agm task)` };
 	}
 	const reason = s.presence?.waiting_for?.trim();
-	if (stateOf(s) === "waiting" && reason) return { text: reason, amber: true, title: `Waiting for ${reason} (agm observe)` };
+	if (stateOf(s) === "waiting" && reason) return { text: reason, amber: true, title: `Waiting for ${reason} (agm inspect)` };
 	return task ? { text: task.summary, amber: false, title: `${task.summary}${task.waiting_for ? ` — waiting for ${task.waiting_for}` : ""} (agm task)` } : null;
 }
 /** An agent that waits for the user: its reported state is waiting, or its task is blocked. Only a housing that reports can say so. */
 export const needsYou = (s: Session) => levelOf(s) === "observed" && (stateOf(s) === "waiting" || s.task?.state === "blocked");
 export const harnessOf = (s: Session) => s.harness || "unknown";
+
+/** Broker ids are free-form claims; quote them before pasting into a shell. */
+export const shq = (s: string) => "'" + s.replace(/'/g, "'\\''") + "'";
+
+/** A browser-stored id set is hostile input: impossible state resets to empty. */
+export function readStringSet(raw: string | null | undefined): Set<string> {
+	if (!raw) return new Set();
+	try {
+		const value = JSON.parse(raw);
+		return Array.isArray(value) ? new Set(value.filter((v): v is string => typeof v === "string")) : new Set();
+	} catch {
+		return new Set();
+	}
+}
+
+/** Keep only retained message ids so long sessions do not grow the set forever. */
+export function pruneFresh(known: Set<string>, rows: string[]): void {
+	const retained = new Set(rows);
+	for (const id of known) if (!retained.has(id)) known.delete(id);
+}
+
+/** An agent idle with a task on its plate for this long gets a clock: it may be finished without saying so. */
+const QUIET_MS = 20 * 60_000;
+export const isQuiet = (s: Session, now = Date.now()) =>
+	levelOf(s) === "observed" && stateOf(s) === "idle" && !!s.task?.summary && now - Date.parse(s.state_since ?? "") >= QUIET_MS;
 export const clock = (v: string | undefined) =>
 	v
 		? new Date(v).toLocaleTimeString(undefined, {
@@ -120,6 +149,33 @@ export function delivery(
 	return m.seen_at ? "seen" : "unseen";
 }
 
+/** The work linked to a message: the task its taker reported with `agm task set -request`. The taker's own claim, not proof. */
+export function workOf(sessions: Session[], id: string): { by: string; task: NonNullable<Session["task"]> } | null {
+	for (const s of sessions) if (s.task?.request_id === id && s.task.state) return { by: s.id, task: s.task };
+	return null;
+}
+/** What the tape says of an unanswered ask with work linked to it: the state its taker claims. Null for any other state. */
+export const claim = (state: string): "Accepted" | "Working" | "Blocked" | "Done, no reply" | null =>
+		state === "done" ? "Done, no reply" : state === "blocked" ? "Blocked" : state === "working" ? "Working" : state === "accepted" ? "Accepted" : null;
+/** The mail of the last twenty seconds makes a figure glad, then buzzing, then on fire. */
+export const HEAT_MS = 20_000;
+export const HEAT = { glad: 2, buzzing: 5, fire: 9 } as const;
+export type Heat = keyof typeof HEAT;
+/** When each row of that window reached its receiver, oldest first, per receiver. */
+export function recent(rows: Traffic[], now: number): Map<string, number[]> {
+	const out = new Map<string, number[]>();
+	for (const t of rows) {
+		const at = Date.parse(t.at);
+		if (!(at > now - HEAT_MS && at <= now + 1000)) continue;
+		const times = out.get(t.to);
+		if (times) times.push(at);
+		else out.set(t.to, [at]);
+	}
+	for (const times of out.values()) times.sort((a, b) => a - b);
+	return out;
+}
+export const heatOf = (n: number): Heat | null => (n >= HEAT.fire ? "fire" : n >= HEAT.buzzing ? "buzzing" : n >= HEAT.glad ? "glad" : null);
+
 /** Asks no retained row answers (some row with reply_to equal to its id). */
 export function unanswered(rows: Traffic[]): Traffic[] {
 	const answered = new Set(rows.map((r) => r.reply_to));
@@ -129,5 +185,4 @@ export function unanswered(rows: Traffic[]): Traffic[] {
 export type Selection =
 	| { type: "agent"; id: string }
 	| { type: "message"; id: string }
-	| { type: "cable"; key: string }
 	| null;

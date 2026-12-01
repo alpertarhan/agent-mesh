@@ -45,6 +45,17 @@ func (c *client) needRole() error {
 	return nil
 }
 
+func (c *client) needReportTo() error {
+	if err := c.needProtocol("agm report-to"); err != nil {
+		return err
+	}
+	if c.reportTo < broker.ReportToSupport {
+		exe, _ := os.Executable()
+		return coded(codeOutdated, fmt.Errorf("the running daemon lacks agm report-to; restart it with this binary: %s restart", shellQuote(cmp(exe, "agm"))))
+	}
+	return nil
+}
+
 func roleCommand(as string, args []string) error {
 	const usage = "role set [-json] NAME DESCRIPTION | role clear [-json]"
 	if len(args) == 0 || (args[0] != "set" && args[0] != "clear") {
@@ -88,6 +99,64 @@ func roleCommand(as string, args []string) error {
 		return printlnOut("role cleared")
 	}
 	return printlnOut("role updated")
+}
+
+func reportToCommand(as string, args []string) error {
+	const usage = "report-to [-of SESSION] [-json] <lead> | report-to [-of SESSION] -clear [-json]"
+	fs := flag.NewFlagSet("report-to", flag.ContinueOnError)
+	asJSON := jsonFlag(fs)
+	clear := fs.Bool("clear", false, "report to no one")
+	of := fs.String("of", "", "set it for this session (id, name or unique prefix) instead of the caller")
+	if err := parse(fs, args); err != nil {
+		return err
+	}
+	if *clear && fs.NArg() != 0 || !*clear && fs.NArg() != 1 {
+		return usageErr(usage)
+	}
+	rpcDeadline = time.Now().Add(10 * time.Second)
+	if *of != "" {
+		// The subject resolves like the lead, so an agent can say who reports to whom by name.
+		u, err := dial()
+		if err != nil {
+			return err
+		}
+		var who broker.SessionInfo
+		err = u.call(broker.Request{Op: "resolve", SendReq: broker.SendReq{To: *of}}, &who)
+		u.nc.Close()
+		if err != nil {
+			return err
+		}
+		as = who.ID
+	}
+	c, err := session(as, broker.SessionInfo{})
+	if err != nil {
+		return err
+	}
+	defer c.nc.Close()
+	if err := c.needReportTo(); err != nil {
+		return err
+	}
+	// The lead resolves exactly as a send recipient does: id, name or unique prefix.
+	var lead broker.SessionInfo
+	if !*clear {
+		if err := c.call(broker.Request{Op: "resolve", SendReq: broker.SendReq{To: fs.Arg(0)}}, &lead); err != nil {
+			return err
+		}
+	}
+	if err := c.call(broker.Request{Op: "report_to", Lead: lead.ID}, nil); err != nil {
+		return err
+	}
+	var self broker.SessionInfo
+	if err := c.call(broker.Request{Op: "resolve", SendReq: broker.SendReq{To: c.id}}, &self); err != nil {
+		return err
+	}
+	if *asJSON {
+		return encodeOut(map[string]any{"session": c.id, "reports_to": lead.ID, "cleared": *clear})
+	}
+	if *clear {
+		return printlnOut(peer(self.Name) + " reports to no one")
+	}
+	return printlnOut(peer(self.Name) + " reports to " + peer(lead.Name))
 }
 
 func taskCommand(as string, args []string) error {

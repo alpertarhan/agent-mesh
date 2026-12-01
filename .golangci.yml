@@ -1,0 +1,43 @@
+# golangci-lint with this repository's rules: make lint, and review-local runs the same.
+# What is left out is deliberate, and why.
+version: "2"
+
+linters:
+  default: standard # errcheck, govet, ineffassign, staticcheck, unused
+  enable:
+    - gosec
+  settings:
+    errcheck:
+      exclude-functions:
+        # A CLI prints to stdout and stderr and closes what it is done with: a failed write or
+        # close there has nobody to tell. encodeOut and writeOut keep their error.
+        - fmt.Fprint
+        - fmt.Fprintf
+        - fmt.Fprintln
+        - (net.Conn).Close
+        - (net.Listener).Close
+        - (io.Closer).Close
+        - (*os.File).Close
+    staticcheck:
+      checks: ["all", "-QF*"] # quickfix suggestions are for editors, not for a lint run
+    gosec:
+      excludes:
+        - G104 # Write of a hash and the like: cannot fail where it is left, and checked where it can
+        - G204 # agm runs the programs it names, with arguments, never through a shell
+        - G304 # it opens the files the user names
+        - G702 # taint analysis: to it every flag and environment value is untrusted input,
+        - G703 # which is what a CLI is made of; the trust boundaries it would point at are
+        - G704 # validated where they are crossed (see docs/protocol.md)
+        - G705
+  exclusions:
+    rules:
+      # `_ = <-sshDone` waits for an ssh the link cancelled: errcheck wants its exit status read,
+      # S1005 wants the blank assignment gone. One of the two has to give.
+      - path: cmd/agm/link\.go
+        linters:
+          - staticcheck
+        text: "S1005: "
+      - path: _test\.go
+        linters:
+          - errcheck # a setup call that fails fails the test on its own
+          - gosec # temporary directories and stand-in binaries

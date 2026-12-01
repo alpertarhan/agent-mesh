@@ -99,9 +99,7 @@ func TestPresenceEphemeralAndTaskDurable(t *testing.T) {
 	if info.Activity != "unknown" || info.Presence != nil || info.Task.Summary != "review" || info.Task.Scope[0] != "/work/auth" {
 		t.Fatalf("bad restart state: %+v", info)
 	}
-	if err := os.Mkdir(spool+".tmp", 0o700); err != nil {
-		t.Fatal(err)
-	}
+	unblock := failJournalAppends(t)
 	if err := b.SetTask("a", &TaskInfo{Summary: "failed update"}); code(err) != CodePersistence {
 		t.Fatalf("want persistence failure, got %v", err)
 	}
@@ -109,9 +107,7 @@ func TestPresenceEphemeralAndTaskDurable(t *testing.T) {
 	if info.Task.Summary != "review" {
 		t.Fatal("failed task update was not rolled back")
 	}
-	if err := os.Remove(spool + ".tmp"); err != nil {
-		t.Fatal(err)
-	}
+	unblock()
 	if err := b.SetTask("a", &TaskInfo{}); err != nil {
 		t.Fatal(err)
 	}

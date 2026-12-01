@@ -103,6 +103,7 @@ func TestDaemonAutoExitsWhenIdleAndRestarts(t *testing.T) {
 
 // An open connection is work, whether it said nothing or only watches.
 func TestDaemonAutoStaysForOpenConnections(t *testing.T) {
+	slowTiming(t)
 	shortIdle(t)
 	sock := filepath.Join(daemonDir(t), "s.sock")
 	done := daemonStartMode(t, sock, true)
@@ -121,6 +122,7 @@ func TestDaemonAutoStaysForOpenConnections(t *testing.T) {
 
 // A delivery in flight holds the daemon; the grace starts again when it is done.
 func TestDaemonAutoStaysForAWakeInFlight(t *testing.T) {
+	slowTiming(t)
 	shortIdle(t)
 	sock := filepath.Join(daemonDir(t), "s.sock")
 	old := codexDeliver
@@ -143,6 +145,7 @@ func TestDaemonAutoStaysForAWakeInFlight(t *testing.T) {
 // A retry in flight holds the daemon even when its queue is already settled: the
 // first, refused wake settled it, only the running second one keeps the daemon up.
 func TestDaemonAutoStaysWhileARetryIsInFlight(t *testing.T) {
+	slowTiming(t)
 	shortIdle(t)
 	sock := filepath.Join(daemonDir(t), "s.sock")
 	old := codexDeliver
@@ -203,13 +206,17 @@ func TestDaemonAutoSleepsWithUnloadedCodexThreadAndRetriesAfterRestart(t *testin
 	}
 }
 
-// A final save that fails keeps the daemon up until it works.
+// A final save that fails keeps the daemon up until it works. The save is an
+// append to spool.log now (the daemon opens it per append), so the failure is
+// injected there: the journal path as a directory.
 func TestDaemonAutoStaysWhenTheFinalSaveFails(t *testing.T) {
+	slowTiming(t)
 	shortIdle(t)
 	sock := filepath.Join(daemonDir(t), "s.sock")
 	done := daemonStartMode(t, sock, true)
 	daemonUp(t, sock)
-	blocker := filepath.Join(filepath.Dir(sock), "spool.json.tmp")
+	blocker := filepath.Join(filepath.Dir(sock), "spool.log")
+	_ = os.Remove(blocker)
 	if err := os.Mkdir(blocker, 0o700); err != nil {
 		t.Fatal(err)
 	}
@@ -221,6 +228,7 @@ func TestDaemonAutoStaysWhenTheFinalSaveFails(t *testing.T) {
 }
 
 func TestDaemonManualNeverExitsOnIdle(t *testing.T) {
+	slowTiming(t)
 	shortIdle(t)
 	sock := filepath.Join(daemonDir(t), "s.sock")
 	done := daemonStartMode(t, sock, false)
@@ -232,6 +240,7 @@ func TestDaemonManualNeverExitsOnIdle(t *testing.T) {
 // Around the exit moment a visit is served whole or not at all: its send is in the
 // spool exactly when it got its answers, and the daemon still goes away.
 func TestDaemonAutoBoundaryVisitsAreWhole(t *testing.T) {
+	slowTiming(t)
 	shortIdle(t)
 	sock := filepath.Join(daemonDir(t), "s.sock")
 	done := daemonStartMode(t, sock, true)

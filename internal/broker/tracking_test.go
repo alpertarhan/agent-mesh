@@ -1,7 +1,6 @@
 package broker
 
 import (
-	"os"
 	"path/filepath"
 	"testing"
 )
@@ -34,9 +33,7 @@ func TestTrackFollowsCommittedEvidence(t *testing.T) {
 	if _, err := b.Track("stranger", id, false); code(err) != CodeUnknownMsg {
 		t.Fatalf("foreign track: %v", err)
 	}
-	if err := os.Mkdir(spool+".tmp", 0700); err != nil {
-		t.Fatal(err)
-	}
+	unblock := failJournalAppends(t)
 	if _, err := b.Track("bob", id, true); code(err) != CodePersistence {
 		t.Fatal(err)
 	}
@@ -44,9 +41,7 @@ func TestTrackFollowsCommittedEvidence(t *testing.T) {
 		t.Fatal(err)
 	}
 	check(id, "unknown", true, false)
-	if err := os.Remove(spool + ".tmp"); err != nil {
-		t.Fatal(err)
-	}
+	unblock()
 	r, err := b.Track("bob", id, true)
 	if err != nil {
 		t.Fatal(err)

@@ -697,3 +697,25 @@ func TestFailedReplyLeavesNoEmptySession(t *testing.T) {
 		t.Fatalf("retry after rollback: %+v", in)
 	}
 }
+
+// A harness is kept in lower case, and a hello that only reports presence does not use up the one
+// introduction a hook has for a session.
+func TestUntoldAndHarnessCase(t *testing.T) {
+	b := newBroker(t, nil)
+	if !b.Untold("m") {
+		t.Fatal("an unknown session is untold")
+	}
+	if err := b.Hello(SessionInfo{ID: "m", Harness: "Muse"}, nil, false, false); err != nil {
+		t.Fatal(err)
+	}
+	if !b.Untold("m") {
+		t.Fatal("a hello alone does not say agent-mesh to the agent: the session stays untold")
+	}
+	b.Tell("m")
+	if b.Untold("m") {
+		t.Fatal("once told, a session stays told")
+	}
+	if list := b.List(); len(list) != 1 || list[0].Harness != "muse" {
+		t.Fatalf("harness is kept in lower case: %+v", list)
+	}
+}

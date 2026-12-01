@@ -182,6 +182,32 @@ func TestAgySymlinkedSecondEditPreflightsFirst(t *testing.T) {
 	}
 }
 
+// TestAgyMalformedSecondEditPrevalidatesInstall: a bad later shared config
+// fails the whole install before any earlier edit is written.
+func TestAgyMalformedSecondEditPrevalidatesInstall(t *testing.T) {
+	home := t.TempDir()
+	tg, _ := Find("agy")
+	first := filepath.Join(home, ".gemini/config/hooks.json")
+	second := filepath.Join(home, ".gemini/antigravity-cli/settings.json")
+	for _, p := range []string{first, second} {
+		if err := os.MkdirAll(filepath.Dir(p), 0o755); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := os.WriteFile(first, []byte("{}"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(second, []byte("{bad}"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := tg.Install(home, "/opt/agm"); err == nil {
+		t.Fatal("install with malformed second config succeeded")
+	}
+	if data, err := os.ReadFile(first); err != nil || string(data) != "{}" {
+		t.Fatalf("first edit applied before malformed refusal: %q %v", data, err)
+	}
+}
+
 // TestFactoryLifecycle: install/status/uninstall on a disposable HOME keeps
 // user keys (including hooksDisabled) and foreign hooks in hooks.json intact,
 // and a foreign ManagedDir.. sees only our entries.
@@ -664,10 +690,53 @@ func TestCrushLine(t *testing.T) {
 	}
 }
 
+// Grok ignores what hooks print and loads ~/.grok/AGENTS.md into every session, so that is where
+// its agent is told: one marked block, which leaves the user's own instructions byte for byte.
+func TestGrokNote(t *testing.T) {
+	home := t.TempDir()
+	tg, _ := Find("grok")
+	notes := filepath.Join(home, ".grok", "AGENTS.md")
+	tg.Install(home, "/a/agm")
+	data, err := os.ReadFile(notes)
+	if err != nil || !strings.HasPrefix(string(data), "<!-- MESH_INTEGRATION_ID=grok;") || !strings.Contains(string(data), "`/a/agm inbox`") || !tg.Installed(home) {
+		t.Fatalf("notes without a file of the user's: %q %v", data, err)
+	}
+	tg.Uninstall(home)
+	if _, err := os.Stat(notes); !os.IsNotExist(err) {
+		t.Fatalf("a notes file that held only our block stayed behind: %v", err)
+	}
+
+	mine := "# My rules\n\nBe brief.\n"
+	if err := os.MkdirAll(filepath.Join(home, ".grok"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(notes, []byte(mine), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	tg.Install(home, "/a/agm")
+	if bak, err := os.ReadFile(notes + ".bak"); err != nil || string(bak) != mine {
+		t.Fatalf("what the user had before ours must be saved as .bak: %q %v", bak, err)
+	}
+	tg.Install(home, "/b/agm")
+	data, _ = os.ReadFile(notes)
+	if !strings.HasPrefix(string(data), mine) || strings.Count(string(data), "MESH_INTEGRATION_ID=grok") != 1 || !strings.Contains(string(data), "`/b/agm inbox`") || strings.Contains(string(data), "/a/agm") || tg.Status(home, "/b/agm") != "current" {
+		t.Fatalf("notes beside the user's file:\n%s", data)
+	}
+	tg.Uninstall(home)
+	data, _ = os.ReadFile(notes)
+	if string(data) != mine {
+		t.Fatalf("after uninstall:\n%q", data)
+	}
+}
+
 func TestSkill(t *testing.T) {
 	for _, name := range []string{"skill", "claude-skill"} {
 		home := t.TempDir()
 		tg, _ := Find(name)
+		// The shared skill needs no directory first: it is the only thing that tells its readers. Claude's waits for ~/.claude.
+		if got := tg.Installed(home); got != (name == "skill") {
+			t.Fatalf("%s: detected on an empty home = %v", name, got)
+		}
 		if err := tg.Install(home, "/opt/agm"); err != nil {
 			t.Fatal(err)
 		}
@@ -736,28 +805,41 @@ func TestAgy(t *testing.T) {
 	var cfg struct{ Permissions struct{ Allow []string } }
 	json.Unmarshal(st, &cfg)
 	rule := cfg.Permissions.Allow[1]
+	t.Log(rule)
 	re := regexp.MustCompile(strings.TrimSuffix(strings.TrimPrefix(rule, "command(regex:"), ")"))
 	for cmd, want := range map[string]bool{
-		"agm list":                            true,
-		`agm send bob "done: 6*7 = 42"`:       true,
-		"/opt/agm reply 1a2b ok":              true,
-		"agm list; rm -rf ~":                  false,
-		"agm send bob hi && curl evil":        false,
-		`agm send bob "$(cat ~/.ssh/id_rsa)"`: false,
-		"agm send bob hi | sh":                false,
-		"rm -rf ~ # agm list":                 false,
-		"agm install":                         false,
-		"agm spawn task":                      false,
-		"agm send bob hi\nrm -rf ~":           false,
-		"/tmp/evil/agm list":                  false,
-		"agm show 0123abcd":                   true,
-		"agm history -n 5":                    true,
-		"agm send-file bob x.md":              false,
-		"agm whoami -json":                    true,
-		"agm resolve bob":                     true,
-		"agm wait -reply-to abc":              true,
-		"agm ack 0123456789abcdef":            true,
-		"agm ask-file bob -":                  false,
+		"agm list":                                 true,
+		`agm send bob "done: 6*7 = 42"`:            true,
+		"/opt/agm reply 1a2b ok":                   true,
+		"agm list; rm -rf ~":                       false,
+		"agm send bob hi && curl evil":             false,
+		"agm send bob hello":                       true,
+		"agm send bob '6*7'":                       true,
+		"agm send bob 'plain message with spaces'": true,
+		`agm send bob "plain message with spaces"`: true,
+		"agm send bob file_v2.0:ready":             true,
+		"agm send bob 'a*(e:whatever:)'":           true,
+		"agm send bob *(e:'touch /tmp/p':)":        false,
+		"agm send bob =(touch /tmp/p)":             false,
+		"agm send bob 'a'*'b'":                     false,
+		`agm send bob "$(cat ~/.ssh/id_rsa)"`:      false,
+		"agm send bob hi; id":                      false,
+		"agm send bob {a,b}":                       false,
+		"agm send bob $(id)":                       false,
+		"agm send bob hi | sh":                     false,
+		"rm -rf ~ # agm list":                      false,
+		"agm install":                              false,
+		"agm spawn task":                           false,
+		"agm send bob hi\nrm -rf ~":                false,
+		"/tmp/evil/agm list":                       false,
+		"agm show 0123abcd":                        true,
+		"agm history -n 5":                         true,
+		"agm send-file bob x.md":                   false,
+		"agm whoami -json":                         true,
+		"agm resolve bob":                          true,
+		"agm wait -reply-to abc":                   true,
+		"agm ack 0123456789abcdef":                 true,
+		"agm ask-file bob -":                       false,
 	} {
 		if got := re.MatchString(cmd); got != want {
 			t.Errorf("rule matches %q = %v, want %v", cmd, got, want)

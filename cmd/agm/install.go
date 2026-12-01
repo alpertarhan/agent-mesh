@@ -61,6 +61,7 @@ func manage(cmd string, args []string) error {
 		fmt.Printf("%-12s %-34s %s\n", "HARNESS", "ADAPTER", "DELIVERY WHEN INSTALLED")
 	}
 	var errs []error
+	var toldLines []string
 	for _, t := range targets {
 		switch cmd {
 		case "status":
@@ -69,6 +70,7 @@ func manage(cmd string, args []string) error {
 				state += " (harness not found)"
 			}
 			fmt.Printf("%-12s %-34s %s\n", t.Name, state, delivery[t.Name])
+			toldLines = append(toldLines, fmt.Sprintf("%-12s %s", t.Name, told[t.Name]))
 			continue
 		case "uninstall":
 			err = t.Uninstall(home)
@@ -95,6 +97,12 @@ func manage(cmd string, args []string) error {
 			fmt.Printf("%-10s refreshed\n", t.Name)
 		} else {
 			fmt.Printf("%-10s %sed\n", t.Name, cmd)
+		}
+	}
+	if cmd == "status" {
+		fmt.Printf("\n%-12s %s\n", "TOLD", "HOW THE AGENT LEARNS THAT AGENT-MESH IS INSTALLED")
+		for _, line := range toldLines {
+			fmt.Println(line)
 		}
 	}
 	if cmd == "install" && daemonRunning() {
@@ -131,6 +139,23 @@ var delivery = map[string]string{
 	"claude-skill": "instructions only",
 }
 
+// told says where each harness's agent meets the intro: the standing text that says agent-mesh is
+// installed and how to use it.
+var told = map[string]string{
+	"pi":           "system prompt note, every turn",
+	"omp":          "system prompt note, every turn",
+	"opencode":     "session instruction, set when the session opens",
+	"claude":       "SessionStart hook; skill in ~/.claude/skills",
+	"codex":        "SessionStart hook, once its hooks are trusted in /hooks; skill in ~/.agents/skills",
+	"crush":        "first tool call of the session; skill in ~/.agents/skills",
+	"agy":          "before every model call",
+	"grok":         "a block in ~/.grok/AGENTS.md, read every session; skill in ~/.agents/skills",
+	"droid":        "SessionStart hook",
+	"muse":         "SessionStart hook, as plain text",
+	"skill":        "the skill itself, for harnesses that read ~/.agents/skills",
+	"claude-skill": "the skill itself, for Claude Code",
+}
+
 type statusJSON struct {
 	Daemon struct {
 		Running bool   `json:"running"`
@@ -144,6 +169,7 @@ type targetStatus struct {
 	Adapter      string `json:"adapter"` // current | outdated | not installed | ...
 	HarnessFound bool   `json:"harness_found"`
 	Delivery     string `json:"delivery"`
+	Told         string `json:"told"` // where the agent meets the intro that says agent-mesh is installed
 }
 
 // statusOf is `status -json`: install state per target and whether the daemon
@@ -153,7 +179,7 @@ func statusOf(home, bin string, targets []*integrations.Target) statusJSON {
 	st.Daemon.Running, st.Daemon.Socket = daemonRunning(), socketPath()
 	st.Targets = []targetStatus{}
 	for _, t := range targets {
-		st.Targets = append(st.Targets, targetStatus{t.Name, t.Status(home, bin), t.Installed(home), delivery[t.Name]})
+		st.Targets = append(st.Targets, targetStatus{t.Name, t.Status(home, bin), t.Installed(home), delivery[t.Name], told[t.Name]})
 	}
 	return st
 }

@@ -76,7 +76,10 @@ func dial() (*client, error) {
 	if err != nil {
 		return nil, err
 	}
-	nc.SetDeadline(time.Now().Add(timeout))
+	if err := nc.SetDeadline(time.Now().Add(timeout)); err != nil {
+		nc.Close()
+		return nil, err
+	}
 	c := &client{nc: nc, r: bufio.NewReader(nc)}
 	if err := c.handshake(); err != nil {
 		nc.Close()

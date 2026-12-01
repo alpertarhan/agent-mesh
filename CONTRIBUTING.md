@@ -16,9 +16,11 @@ small fix, open an issue first so the change can be discussed before you write i
 ```bash
 make build    # ./agm
 make test     # go test -race ./...
+make test-short  # go test -short ./...: the fast local loop, about a minute; tests that wait on real time are skipped
 make fmt      # gofmt -w .
 make vet      # go vet ./...
-make check    # gofmt check, go vet, go test -race: what CI runs
+make lint     # golangci-lint with .golangci.yml (errcheck, govet, gosec, staticcheck, unused); a separate binary
+make check    # gofmt check, go vet, go test -race; CI then runs the Studio steps below, make build and the browser check
 make clean    # remove ./agm
 ```
 
@@ -33,6 +35,10 @@ source, and run `make build`. CI checks that the bundle matches the source.
 For the browser smoke test use Node 24+, run `npx playwright install chromium`
 inside `studio/`, then `npx playwright test e2e/studio.spec.ts` there with the
 freshly built `../agm`. The spec uses a disposable home, socket and daemon.
+
+The README's images, the header and the Studio screenshots in `docs/assets/`, are
+rendered from a demo mesh by `AGM_ASSETS=1 npx playwright test e2e/assets.spec.ts`.
+Without the variable that spec only writes under `test-results/`.
 
 Optional installed-SDK checks use `AGM_PI_SDK` and `AGM_OMP_SDK` package-directory
 paths. Pi runs with Node, OMP with Bun. These exercise real SDK lifecycles with a
@@ -104,7 +110,9 @@ Harness integrations live in `internal/integrations`, with hook handling in
   time real round-trip windows on purpose), so `make check` and CI pass
   `-timeout 30m`. A plain `go test ./cmd/agm/` panics at Go's default 10-minute
   cap: pass `-timeout 25m` (or more, as the package grows) when running it
-  yourself.
+  yourself. While iterating, `make test-short` skips the tests that wait on
+  real time (they call `slowTiming`) and takes about a minute; the adapter
+  checks are most of it.
 - Add or update tests for behavior changes.
 - Document shipped behavior in the relevant guide. Use `README.md` for getting
   started, `docs/cli.md` for commands, `docs/integrations.md` for host behavior and

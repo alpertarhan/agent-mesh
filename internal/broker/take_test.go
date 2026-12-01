@@ -72,7 +72,8 @@ func TestLegacyTakeRemovesRequeuedDuplicateEntries(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	b.Requeue("bob", []*Message{m})
+	// A spool written by an older daemon can hold the same message twice.
+	b.sessions["bob"].mailbox = append(b.sessions["bob"].mailbox, m)
 	taken, err := b.Take("bob")
 	if err != nil || len(taken) != 2 {
 		t.Fatalf("legacy take changed: %+v, %v", taken, err)

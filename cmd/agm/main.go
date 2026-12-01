@@ -26,13 +26,20 @@ const usage = `usage: agm [-as SESSION] <command> [args]
                                   -auto: exit after two idle minutes; the next
                                   client starts it again
   hello [-name N] [-harness H]    register/rename this session
-  list [-state STATE] [-metrics] [-json]   discover sessions and current work
+  list [-state STATE] [-role NAME] [-harness H] [-metrics] [-tree] [-json]
+                                  discover sessions and current work
+                                  -tree: the reporting tree (lead, else spawner) instead of the table
   inspect [-json] <target>         identity, presence, task and last-request metrics
   watch [-json]                   changed snapshots every second (Ctrl+C to stop)
   task set [-request MSG] [-state STATE] [-scope PATH]... [-waiting-for TEXT] <summary...>
   task clear                      publish/clear this session's current task
   role set [-json] NAME DESCRIPTION | role clear [-json]
                                   publish/clear this session's ongoing responsibility
+  report-to [-of SESSION] [-json] <lead> | report-to -of SESSION -clear [-json] | report-to -clear [-json]
+                                  declare who this session reports to (id, name or prefix);
+                                  a display label: routes no mail, grants nothing
+                                  (-of SESSION sets it for another session by id, name or prefix;
+                                  so does agm -as SESSION report-to ...)
   whoami [-json]                  the session this command acts as, and why
   resolve [-json] <target>        the session a message to <target> would reach
   send [-ref PATH]... <to> <text...>   fire-and-forget message (prints its id)
@@ -41,6 +48,9 @@ const usage = `usage: agm [-as SESSION] <command> [args]
                                   -no-wait prints the question id instead
   wait [-timeout 120s] -reply-to <question-id>
                                   the reply to your question (now, or when it arrives)
+  wait [-timeout 120s] -until idle|busy|waiting|unknown|offline|done <target>
+                                  block until that session reports the state, or its task is done;
+                                  what its harness reported, not proof the work is finished
   reply [-ref PATH]... <msg-id> <text...>  answer a message
   send-file|ask-file|reply-file [-timeout D] [-ref PATH]... <to|msg-id> <path|->
                                   same, text read from a file or stdin (-)
@@ -113,20 +123,11 @@ func main() {
 func run(as, cmd string, args []string) error {
 	jsonOut = nil // set by the command's -json flag
 	rpcDeadline = time.Time{}
-	fs := flag.NewFlagSet(cmd, flag.ContinueOnError)
 	switch cmd {
 	case "help":
-		if len(args) != 0 {
-			return usageErr("agm help takes no arguments; run agm help for commands and workflows")
-		}
-		return writeOut(func(w io.Writer) error { _, err := io.WriteString(w, usage); return err })
+		return cmdHelp(args)
 	case "daemon":
-		auto := len(args) == 1 && args[0] == "-auto"
-		if len(args) > 0 && !auto {
-			return usageErr("daemon [-auto]")
-		}
-		return daemonMode(auto)
-
+		return cmdDaemon(args)
 	case "install", "refresh", "uninstall", "status":
 		return manage(cmd, args)
 
@@ -146,476 +147,584 @@ func run(as, cmd string, args []string) error {
 		return roleCommand(as, args)
 	case "task":
 		return taskCommand(as, args)
+	case "report-to":
+		return reportToCommand(as, args)
 
 	case "watch":
 		return watchCommand(args)
 
 	case "hook":
-		if len(args) < 1 {
-			return usageErr("hook <harness> [--wait]")
-		}
-		return hook(args[0], args[1:], os.Stdin, os.Stdout, os.Stderr)
-
+		return cmdHook(args)
 	case "link":
-		name := fs.String("name", "", "session prefix for the linked host (default DEST when it fits)")
-		remoteSocket := fs.String("remote-socket", linkRemoteSock, "remote socket path (relative to the remote home)")
-		bridge := fs.Bool("bridge", false, "also mirror sessions between the two daemons")
-		localName := fs.String("local-name", "", "prefix for this host's sessions on DEST (default: the short hostname)")
-		remoteAgm := fs.String("remote-agm", "agm", "the agm binary on DEST (with -bridge)")
-		if err := parse(fs, args); err != nil {
-			return err
-		}
-		if fs.NArg() != 1 {
-			return usageErr("link [-name NAME] [-remote-socket PATH] [-bridge [-local-name LOCAL] [-remote-agm PATH]] DEST")
-		}
-		return link(fs.Arg(0), *name, *remoteSocket, linkOpts{bridge: *bridge, localName: *localName, remoteAgm: *remoteAgm})
-
+		return cmdLink(args)
 	case "list":
-		asJSON := jsonFlag(fs)
-		activity := fs.String("state", "", "activity: idle, busy, waiting, error, unknown")
-		metrics := fs.Bool("metrics", false, "show last-request TPS, TTFT, context usage and metric age")
-		if err := parse(fs, args); err != nil {
-			return err
-		}
-		if fs.NArg() != 0 {
-			return usageErr("%s takes no arguments, got %q (flags go before arguments)", cmd, fs.Args())
-		}
-		if *activity != "" && !broker.ValidActivity(*activity) {
-			return usageErr("invalid -state %q: idle, busy, waiting, error, unknown", *activity)
-		}
-		rpcDeadline = time.Now().Add(10 * time.Second)
-		c, err := dial()
-		if err != nil {
-			return err
-		}
-		defer c.nc.Close()
-		if *activity != "" || *metrics {
-			if err := c.needCoordination(); err != nil {
-				return err
-			}
-		}
-		var list []broker.SessionInfo
-		if err := c.call(broker.Request{Op: "list"}, &list); err != nil {
-			return err
-		}
-		if *activity != "" {
-			list = slices.DeleteFunc(list, func(s broker.SessionInfo) bool { return cmp(s.Activity, "unknown") != *activity })
-		}
-		if *asJSON {
-			return encodeOut(list)
-		}
-		return writeOut(func(w io.Writer) error { printList(w, os.Stderr, list, *metrics); return nil })
-
+		return cmdList(cmd, args)
 	case "whoami":
-		// Read-only: no hello, so nothing is registered or refreshed.
-		asJSON := jsonFlag(fs)
-		if err := parse(fs, args); err != nil {
-			return err
-		}
-		if fs.NArg() != 0 {
-			return usageErr("whoami [-json]")
-		}
-		c, err := dial()
-		if err != nil {
-			return err
-		}
-		defer c.nc.Close()
-		id, source, err := c.identify(as)
-		if err != nil {
-			return err
-		}
-		var list []broker.SessionInfo
-		if err := c.call(broker.Request{Op: "list"}, &list); err != nil {
-			return err
-		}
-		who := whoami{ID: id, Source: source}
-		for i := range list {
-			if list[i].ID == id {
-				who.Registered, who.Session = true, &list[i]
-			}
-		}
-		if *asJSON {
-			return encodeOut(who)
-		}
-		return writeOut(func(w io.Writer) error { printWhoami(w, who); return nil })
-
+		return cmdWhoami(as, args)
 	case "resolve", "inspect":
-		asJSON := jsonFlag(fs)
-		if err := parse(fs, args); err != nil {
-			return err
-		}
-		if fs.NArg() != 1 {
-			return usageErr("%s [-json] <target>", cmd)
-		}
-		rpcDeadline = time.Now().Add(10 * time.Second)
-		c, err := dial()
-		if err != nil {
-			return err
-		}
-		defer c.nc.Close()
-		if err := c.needProtocol(cmd); err != nil {
-			return err
-		}
-		if cmd == "inspect" {
-			if err := c.needCoordination(); err != nil {
-				return err
-			}
-		}
-		var info broker.SessionInfo
-		if err := c.call(broker.Request{Op: "resolve", SendReq: broker.SendReq{To: fs.Arg(0)}}, &info); err != nil {
-			return err
-		}
-		mode := ""
-		if cmd == "inspect" {
-			mode = delivery[info.Harness]
-			if strings.Contains(info.ID, "/") {
-				mode = "linked identity; final host delivery is not observed here"
-			}
-		}
-		if *asJSON {
-			return encodeOut(struct {
-				broker.SessionInfo
-				DeliveryHint string `json:"delivery_hint,omitempty"`
-			}{info, mode})
-		}
-		return writeOut(func(w io.Writer) error {
-			printSession(w, info)
-			if mode != "" {
-				fmt.Fprintf(w, "delivery %s (harness behavior, not a receipt)\n", mode)
-			}
-			return nil
-		})
-
+		return cmdResolve(cmd, args)
 	case "hello":
-		name := fs.String("name", os.Getenv("AGM_NAME"), "display name (default $AGM_NAME)")
-		harness := fs.String("harness", "", "harness (pi, omp, opencode, claude, ...)")
-		if err := parse(fs, args); err != nil {
-			return err
-		}
-		if fs.NArg() != 0 {
-			return usageErr("%s takes no arguments, got %q (flags go before arguments)", cmd, fs.Args())
-		}
-		cwd, _ := os.Getwd()
-		c, err := session(as, broker.SessionInfo{Name: *name, Harness: *harness, Cwd: cwd})
-		if err == nil {
-			c.nc.Close()
-		}
-		return err
-
+		return cmdHello(cmd, as, args)
 	case "send", "ask", "reply", "send-file", "ask-file", "reply-file":
-		// *-file verbs read a file (or stdin) into the body: separate verbs so harness
-		// allowlists can pre-approve plain messaging without granting file reads.
-		verb, fromFile := strings.CutSuffix(cmd, "-file")
-		timeout := 120 * time.Second
-		noWait := new(bool)
-		if verb == "ask" {
-			fs.DurationVar(&timeout, "timeout", timeout, "ask timeout")
-			noWait = fs.Bool("no-wait", false, "print the question id and return; get the answer later with `wait -reply-to ID`")
-		}
-		refs := refFlag(fs)
-		receipt := fs.Bool("receipt", false, "compact broker acceptance receipt, not a read/completion receipt")
-		var requestKey string
-		fs.Func("key", "sender-scoped retry key; reuse only for the identical message", func(value string) error {
-			if value == "" {
-				return errors.New("must not be empty")
-			}
-			requestKey = value
-			return nil
-		})
-		asJSON := jsonFlag(fs)
-		if err := parse(fs, args); err != nil {
-			return err
-		}
-		if timeout <= 0 {
-			return usageErr("-timeout must be positive, got %s", timeout)
-		}
-		if verb == "ask" && !*noWait && (requestKey != "" || *receipt) {
-			return usageErr("-key and -receipt require -no-wait for asks; use wait -reply-to ID separately")
-		}
-		target := "<to>"
-		if verb == "reply" {
-			target = "<msg-id>"
-		}
-		var text string
-		var atts []broker.Attachment
-		var err error
-		if fromFile {
-			if fs.NArg() != 2 {
-				return usageErr("%s [-json] [-ref PATH]... %s <path|-> (flags go before %s)", cmd, target, target)
-			}
-			text, atts, err = messageBody(nil, fs.Arg(1), *refs, os.Stdin)
-		} else {
-			if fs.NArg() < 1 {
-				return usageErr("%s [-json] [-ref PATH]... %s [text...]", cmd, target)
-			}
-			if err := trailingFlag(cmd, fs, args); err != nil {
-				return err
-			}
-			text, atts, err = messageBody(fs.Args()[1:], "", *refs, os.Stdin)
-		}
-		if err != nil {
-			return coded(codeInput, err)
-		}
-		c, err := session(as, broker.SessionInfo{})
-		if err != nil {
-			return err
-		}
-		defer c.nc.Close()
-		req := broker.SendReq{Text: text, Attachments: atts, ExpectsReply: verb == "ask", NoWait: *noWait, RequestKey: requestKey}
-		if verb == "reply" {
-			req.ReplyTo = fs.Arg(0)
-		} else {
-			req.To = fs.Arg(0)
-		}
-		if len(atts) > 0 || req.NoWait {
-			if err := c.needProtocol("-ref / -no-wait"); err != nil {
-				return err
-			}
-		}
-		if requestKey != "" {
-			if err := c.needIdempotency(); err != nil {
-				return err
-			}
-		}
-		var m broker.Message
-		if err := c.call(broker.Request{Op: "send", SendReq: req}, &m); err != nil {
-			return err
-		}
-		if verb != "ask" || *noWait {
-			var err error
-			switch {
-			case *receipt:
-				err = printSendReceipt(m, requestKey, *asJSON)
-			case *asJSON:
-				err = encodeOut(m)
-			default:
-				err = printlnOut(m.ID)
-			}
-			if err != nil { // the message is queued: do not resend
-				return coded(codeOutput, fmt.Errorf("message %s was sent, but printing the result failed: %w", m.ID, err))
-			}
-			return nil
-		}
-		if isTTY(os.Stderr) && !*asJSON {
-			fmt.Fprintf(os.Stderr, "asked %s (message %s); waiting up to %s for the reply...\n", fs.Arg(0), m.ID, timeout)
-		}
-		reply, err := c.waitReply(m.ID, timeout)
-		if err != nil {
-			return err
-		}
-		return printReply(reply, *asJSON)
-
+		return cmdSend(cmd, as, args)
 	case "wait":
-		qid := fs.String("reply-to", "", "id of a question you sent (ask -no-wait)")
-		timeout := fs.Duration("timeout", 120*time.Second, "how long to wait")
-		asJSON := jsonFlag(fs)
-		if err := parse(fs, args); err != nil {
-			return err
-		}
-		if *qid == "" || fs.NArg() != 0 {
-			return usageErr("wait [-json] [-timeout 120s] -reply-to <question-id>")
-		}
-		if *timeout <= 0 {
-			return usageErr("-timeout must be positive, got %s", *timeout)
-		}
-		deadline := time.Now().Add(*timeout) // one budget: identity, hello, lookup and the wait
-		rpcDeadline = deadline
-		c, err := session(as, broker.SessionInfo{})
-		if err != nil {
-			return err
-		}
-		defer c.nc.Close()
-		// The daemon returns an existing reply, or registers this connection and pushes
-		// the reply when it arrives. Nothing is acked or removed from the mailbox.
-		if err := c.needProtocol("wait"); err != nil {
-			return err
-		}
-		var reply *broker.Message
-		if err := c.call(broker.Request{Op: "wait", IDs: []string{*qid}}, &reply); err != nil {
-			return err
-		}
-		if reply == nil {
-			if isTTY(os.Stderr) && !*asJSON {
-				fmt.Fprintf(os.Stderr, "waiting up to %s for a reply to %s...\n", *timeout, *qid)
-			}
-			if reply, err = c.waitReplyUntil(*qid, deadline, *timeout); err != nil {
-				return err
-			}
-		}
-		return printReply(reply, *asJSON)
-
+		return cmdWait(as, args)
 	case "history":
-		n := fs.Int("n", 20, "number of messages (max 200)")
-		with := fs.String("with", "", "only messages between you and this peer")
-		thread := fs.String("thread", "", "only the reply thread of this message")
-		asJSON := jsonFlag(fs)
-		if err := parse(fs, args); err != nil {
-			return err
-		}
-		if fs.NArg() != 0 {
-			return usageErr("%s takes no arguments, got %q (flags go before arguments)", cmd, fs.Args())
-		}
-		c, err := session(as, broker.SessionInfo{})
-		if err != nil {
-			return err
-		}
-		defer c.nc.Close()
-		if err := c.needProtocol("history"); err != nil {
-			return err
-		}
-		var h []broker.Summary
-		if err := c.call(broker.Request{Op: "history", Limit: *n, With: *with, Thread: *thread}, &h); err != nil {
-			return err
-		}
-		if *asJSON {
-			return encodeOut(h)
-		}
-		return writeOut(func(w io.Writer) error { printHistory(w, os.Stderr, h); return nil })
-
+		return cmdHistory(cmd, as, args)
 	case "track", "seen":
-		asJSON := jsonFlag(fs)
-		if err := parse(fs, args); err != nil {
-			return err
-		}
-		if fs.NArg() != 1 || !isMsgID(fs.Arg(0)) {
-			return usageErr("%s [-json] <full-message-id>; find the id with agm history", cmd)
-		}
-		c, err := session(as, broker.SessionInfo{})
-		if err != nil {
-			return err
-		}
-		defer c.nc.Close()
-		if err := c.needProtocol(cmd); err != nil {
-			return err
-		}
-		if c.deliveryTracking < 1 {
-			return coded(codeOutdated, errors.New("the daemon lacks delivery tracking; upgrade and restart it"))
-		}
-		var r broker.MessageStatus
-		if err := c.call(broker.Request{Op: cmd, IDs: []string{fs.Arg(0)}}, &r); err != nil {
-			return err
-		}
-		if *asJSON {
-			return encodeOut(r)
-		}
-		return writeOut(func(w io.Writer) error {
-			seen := "not confirmed"
-			if r.SeenAt != nil {
-				seen = r.SeenAt.Format(time.RFC3339)
-			}
-			fmt.Fprintf(w, "%s  %s → %s\nqueued: %t   delivery: %s\nseen: %s   reply: %s\n", peer(r.ID), peer(r.From), peer(r.To), r.Queued, peer(r.Delivery), seen, cmp(peer(r.ReplyID), "none retained"))
-			return nil
-		})
-
+		return cmdTrack(cmd, as, args)
 	case "show":
-		asJSON := jsonFlag(fs)
-		if err := parse(fs, args); err != nil {
-			return err
-		}
-		if fs.NArg() != 1 {
-			return usageErr("show [-json] <msg-id>")
-		}
-		c, err := session(as, broker.SessionInfo{})
-		if err != nil {
-			return err
-		}
-		defer c.nc.Close()
-		if err := c.needProtocol("show"); err != nil {
-			return err
-		}
-		var m broker.Message
-		if err := c.call(broker.Request{Op: "show", IDs: []string{fs.Arg(0)}}, &m); err != nil {
-			return err
-		}
-		if *asJSON {
-			return encodeOut(m)
-		}
-		return writeOut(func(w io.Writer) error { printMessage(w, &m); return nil })
-
+		return cmdShow(as, args)
 	case "ack":
-		asJSON := jsonFlag(fs)
-		if err := parse(fs, args); err != nil {
-			return err
-		}
-		if fs.NArg() == 0 {
-			return usageErr("ack [-json] <msg-id>...")
-		}
-		var ids []string
-		for _, id := range fs.Args() {
-			if !isMsgID(id) {
-				return usageErr("ack needs full 16-character message ids, got %q", id)
-			}
-			if !slices.Contains(ids, id) {
-				ids = append(ids, id)
-			}
-		}
-		c, err := session(as, broker.SessionInfo{})
-		if err != nil {
-			return err
-		}
-		defer c.nc.Close()
-		if err := c.needProtocol("ack receipts"); err != nil {
-			return err
-		}
-		acked := []string{}
-		if err := c.call(broker.Request{Op: "ack", IDs: ids}, &acked); err != nil {
-			return err
-		}
-		res := ackResult{Acked: acked, NotQueued: []string{}}
-		for _, id := range ids {
-			if !slices.Contains(acked, id) {
-				res.NotQueued = append(res.NotQueued, id)
-			}
-		}
-		if *asJSON {
-			return encodeOut(res)
-		}
-		for _, id := range res.NotQueued {
-			fmt.Fprintf(os.Stderr, "not queued: %s\n", id)
-		}
-		return writeOut(func(w io.Writer) error {
-			for _, id := range res.Acked {
-				if _, err := fmt.Fprintln(w, id); err != nil {
-					return err
-				}
-			}
-			return nil
-		})
-
+		return cmdAck(as, args)
 	case "inbox":
-		ack := fs.Bool("ack", false, "acknowledge (remove) shown messages")
-		asJSON := jsonFlag(fs)
-		if err := parse(fs, args); err != nil {
-			return err
-		}
-		if fs.NArg() != 0 {
-			return usageErr("%s takes no arguments, got %q (flags go before arguments)", cmd, fs.Args())
-		}
-		c, err := session(as, broker.SessionInfo{})
-		if err != nil {
-			return err
-		}
-		defer c.nc.Close()
-		var msgs []*broker.Message
-		if err := c.call(broker.Request{Op: "inbox"}, &msgs); err != nil {
-			return err
-		}
-		if *asJSON {
-			err = encodeOut(msgs)
-		} else {
-			err = writeOut(func(w io.Writer) error { printInbox(w, os.Stderr, msgs); return nil })
-		}
-		if err != nil || !*ack || len(msgs) == 0 {
-			return err // not acked unless the messages were really written
-		}
-		ids := make([]string, len(msgs))
-		for i, m := range msgs {
-			ids[i] = m.ID
-		}
-		return c.call(broker.Request{Op: "ack", IDs: ids}, nil)
+		return cmdInbox(cmd, as, args)
 	}
 	flag.Usage()
 	return usageErr("unknown command %q", cmd)
+}
+
+func cmdHelp(args []string) error {
+	if len(args) != 0 {
+		return usageErr("agm help takes no arguments; run agm help for commands and workflows")
+	}
+	return writeOut(func(w io.Writer) error { _, err := io.WriteString(w, usage); return err })
+}
+
+func cmdDaemon(args []string) error {
+	auto := len(args) == 1 && args[0] == "-auto"
+	if len(args) > 0 && !auto {
+		return usageErr("daemon [-auto]")
+	}
+	return daemonMode(auto)
+}
+
+func cmdHook(args []string) error {
+	if len(args) < 1 {
+		return usageErr("hook <harness> [--wait]")
+	}
+	return hook(args[0], args[1:], os.Stdin, os.Stdout, os.Stderr)
+}
+
+func cmdLink(args []string) error {
+	fs := flag.NewFlagSet("link", flag.ContinueOnError)
+	name := fs.String("name", "", "session prefix for the linked host (default DEST when it fits)")
+	remoteSocket := fs.String("remote-socket", linkRemoteSock, "remote socket path (relative to the remote home)")
+	bridge := fs.Bool("bridge", false, "also mirror sessions between the two daemons")
+	localName := fs.String("local-name", "", "prefix for this host's sessions on DEST (default: the short hostname)")
+	remoteAgm := fs.String("remote-agm", "agm", "the agm binary on DEST (with -bridge)")
+	if err := parse(fs, args); err != nil {
+		return err
+	}
+	if fs.NArg() != 1 {
+		return usageErr("link [-name NAME] [-remote-socket PATH] [-bridge [-local-name LOCAL] [-remote-agm PATH]] DEST")
+	}
+	return link(fs.Arg(0), *name, *remoteSocket, linkOpts{bridge: *bridge, localName: *localName, remoteAgm: *remoteAgm})
+}
+
+func cmdList(cmd string, args []string) error {
+	fs := flag.NewFlagSet(cmd, flag.ContinueOnError)
+	asJSON := jsonFlag(fs)
+	activity := fs.String("state", "", "activity: idle, busy, waiting, error, unknown")
+	metrics := fs.Bool("metrics", false, "show last-request TPS, TTFT, context usage and metric age")
+	tree := fs.Bool("tree", false, "print the reporting tree (reports_to, else the spawning parent) instead of the table")
+	role := fs.String("role", "", "only sessions whose role name is this (case-insensitive)")
+	byHarness := fs.String("harness", "", "only sessions of this harness (case-insensitive)")
+	if err := parse(fs, args); err != nil {
+		return err
+	}
+	if fs.NArg() != 0 {
+		return usageErr("%s takes no arguments, got %q (flags go before arguments)", cmd, fs.Args())
+	}
+	if *tree && *metrics {
+		return usageErr("list -tree cannot be combined with -metrics")
+	}
+	if *activity != "" && !broker.ValidActivity(*activity) {
+		return usageErr("invalid -state %q: idle, busy, waiting, error, unknown", *activity)
+	}
+	rpcDeadline = time.Now().Add(10 * time.Second)
+	c, err := dial()
+	if err != nil {
+		return err
+	}
+	defer c.nc.Close()
+	if *activity != "" || *metrics {
+		if err := c.needCoordination(); err != nil {
+			return err
+		}
+	}
+	var list []broker.SessionInfo
+	if err := c.call(broker.Request{Op: "list"}, &list); err != nil {
+		return err
+	}
+	if *activity != "" {
+		list = slices.DeleteFunc(list, func(s broker.SessionInfo) bool { return cmp(s.Activity, "unknown") != *activity })
+	}
+	if *role != "" || *byHarness != "" {
+		list = slices.DeleteFunc(list, func(s broker.SessionInfo) bool {
+			return (*role != "" && (s.Role == nil || !strings.EqualFold(s.Role.Name, *role))) || (*byHarness != "" && !strings.EqualFold(s.Harness, *byHarness))
+		})
+	}
+	if len(list) == 0 && (*activity != "" || *role != "" || *byHarness != "") {
+		return writeOut(func(w io.Writer) error {
+			_, err := fmt.Fprintln(w, "no sessions match the filter")
+			return err
+		})
+	}
+	if *asJSON {
+		return encodeOut(list)
+	}
+	if *tree {
+		return writeOut(func(w io.Writer) error { printTree(w, os.Stderr, list); return nil })
+	}
+	return writeOut(func(w io.Writer) error { printList(w, os.Stderr, list, *metrics); return nil })
+}
+
+func cmdWhoami(as string, args []string) error {
+	fs := flag.NewFlagSet("whoami", flag.ContinueOnError)
+	// Read-only: no hello, so nothing is registered or refreshed.
+	asJSON := jsonFlag(fs)
+	if err := parse(fs, args); err != nil {
+		return err
+	}
+	if fs.NArg() != 0 {
+		return usageErr("whoami [-json]")
+	}
+	c, err := dial()
+	if err != nil {
+		return err
+	}
+	defer c.nc.Close()
+	id, source, err := c.identify(as)
+	if err != nil {
+		return err
+	}
+	var list []broker.SessionInfo
+	if err := c.call(broker.Request{Op: "list"}, &list); err != nil {
+		return err
+	}
+	who := whoami{ID: id, Source: source}
+	for i := range list {
+		if list[i].ID == id {
+			who.Registered, who.Session = true, &list[i]
+		}
+	}
+	if *asJSON {
+		return encodeOut(who)
+	}
+	return writeOut(func(w io.Writer) error { printWhoami(w, who, list); return nil })
+}
+
+// cmdResolve is resolve and inspect, which share everything but the delivery hint.
+func cmdResolve(cmd string, args []string) error {
+	fs := flag.NewFlagSet(cmd, flag.ContinueOnError)
+	asJSON := jsonFlag(fs)
+	if err := parse(fs, args); err != nil {
+		return err
+	}
+	if fs.NArg() != 1 {
+		return usageErr("%s [-json] <target>", cmd)
+	}
+	rpcDeadline = time.Now().Add(10 * time.Second)
+	c, err := dial()
+	if err != nil {
+		return err
+	}
+	defer c.nc.Close()
+	if err := c.needProtocol(cmd); err != nil {
+		return err
+	}
+	if cmd == "inspect" {
+		if err := c.needCoordination(); err != nil {
+			return err
+		}
+	}
+	var info broker.SessionInfo
+	if err := c.call(broker.Request{Op: "resolve", SendReq: broker.SendReq{To: fs.Arg(0)}}, &info); err != nil {
+		return err
+	}
+	mode := ""
+	if cmd == "inspect" {
+		mode = delivery[info.Harness]
+		if strings.Contains(info.ID, "/") {
+			mode = "linked identity; final host delivery is not observed here"
+		}
+	}
+	if *asJSON {
+		return encodeOut(struct {
+			broker.SessionInfo
+			DeliveryHint string `json:"delivery_hint,omitempty"`
+		}{info, mode})
+	}
+	return writeOut(func(w io.Writer) error {
+		printSession(w, info)
+		if mode != "" {
+			fmt.Fprintf(w, "delivery %s (harness behavior, not a receipt)\n", mode)
+		}
+		return nil
+	})
+}
+
+func cmdHello(cmd, as string, args []string) error {
+	fs := flag.NewFlagSet(cmd, flag.ContinueOnError)
+	name := fs.String("name", os.Getenv("AGM_NAME"), "display name (default $AGM_NAME)")
+	harness := fs.String("harness", "", "harness (pi, omp, opencode, claude, ...)")
+	if err := parse(fs, args); err != nil {
+		return err
+	}
+	if fs.NArg() != 0 {
+		return usageErr("%s takes no arguments, got %q (flags go before arguments)", cmd, fs.Args())
+	}
+	cwd, _ := os.Getwd()
+	c, err := session(as, broker.SessionInfo{Name: *name, Harness: *harness, Cwd: cwd})
+	if err == nil {
+		c.nc.Close()
+	}
+	return err
+}
+
+// cmdSend is send, ask and reply, each also as -file.
+func cmdSend(cmd, as string, args []string) error {
+	fs := flag.NewFlagSet(cmd, flag.ContinueOnError)
+	// *-file verbs read a file (or stdin) into the body: separate verbs so harness
+	// allowlists can pre-approve plain messaging without granting file reads.
+	verb, fromFile := strings.CutSuffix(cmd, "-file")
+	timeout := 120 * time.Second
+	noWait := new(bool)
+	if verb == "ask" {
+		fs.DurationVar(&timeout, "timeout", timeout, "ask timeout")
+		noWait = fs.Bool("no-wait", false, "print the question id and return; get the answer later with `wait -reply-to ID`")
+	}
+	refs := refFlag(fs)
+	receipt := fs.Bool("receipt", false, "compact broker acceptance receipt, not a read/completion receipt")
+	var requestKey string
+	fs.Func("key", "sender-scoped retry key; reuse only for the identical message", func(value string) error {
+		if value == "" {
+			return errors.New("must not be empty")
+		}
+		requestKey = value
+		return nil
+	})
+	asJSON := jsonFlag(fs)
+	if err := parse(fs, args); err != nil {
+		return err
+	}
+	if timeout <= 0 {
+		return usageErr("-timeout must be positive, got %s", timeout)
+	}
+	if verb == "ask" && !*noWait && (requestKey != "" || *receipt) {
+		return usageErr("-key and -receipt require -no-wait for asks; use wait -reply-to ID separately")
+	}
+	target := "<to>"
+	if verb == "reply" {
+		target = "<msg-id>"
+	}
+	var text string
+	var atts []broker.Attachment
+	var err error
+	if fromFile {
+		if fs.NArg() != 2 {
+			return usageErr("%s [-json] [-ref PATH]... %s <path|-> (flags go before %s)", cmd, target, target)
+		}
+		text, atts, err = messageBody(nil, fs.Arg(1), *refs, os.Stdin)
+	} else {
+		if fs.NArg() < 1 {
+			return usageErr("%s [-json] [-ref PATH]... %s [text...]", cmd, target)
+		}
+		if err := trailingFlag(cmd, fs, args); err != nil {
+			return err
+		}
+		text, atts, err = messageBody(fs.Args()[1:], "", *refs, os.Stdin)
+	}
+	if err != nil {
+		return coded(codeInput, err)
+	}
+	c, err := session(as, broker.SessionInfo{})
+	if err != nil {
+		return err
+	}
+	defer c.nc.Close()
+	req := broker.SendReq{Text: text, Attachments: atts, ExpectsReply: verb == "ask", NoWait: *noWait, RequestKey: requestKey}
+	if verb == "reply" {
+		req.ReplyTo = fs.Arg(0)
+	} else {
+		req.To = fs.Arg(0)
+	}
+	if len(atts) > 0 || req.NoWait {
+		if err := c.needProtocol("-ref / -no-wait"); err != nil {
+			return err
+		}
+	}
+	if requestKey != "" {
+		if err := c.needIdempotency(); err != nil {
+			return err
+		}
+	}
+	var m broker.Message
+	if verb != "reply" {
+		noteMail(c, fs.Arg(0))
+	}
+	if err := c.call(broker.Request{Op: "send", SendReq: req}, &m); err != nil {
+		return err
+	}
+	if verb != "ask" || *noWait {
+		var err error
+		switch {
+		case *receipt:
+			err = printSendReceipt(m, requestKey, *asJSON)
+		case *asJSON:
+			err = encodeOut(m)
+		default:
+			err = printlnOut(m.ID)
+		}
+		if err != nil { // the message is queued: do not resend
+			return coded(codeOutput, fmt.Errorf("message %s was sent, but printing the result failed: %w", m.ID, err))
+		}
+		return nil
+	}
+	if isTTY(os.Stderr) && !*asJSON {
+		fmt.Fprintf(os.Stderr, "asked %s (message %s); waiting up to %s for the reply...\n", fs.Arg(0), m.ID, timeout)
+	}
+	reply, err := c.waitReply(m.ID, timeout)
+	if err != nil {
+		return err
+	}
+	return printReply(reply, *asJSON)
+}
+
+func cmdWait(as string, args []string) error {
+	fs := flag.NewFlagSet("wait", flag.ContinueOnError)
+	qid := fs.String("reply-to", "", "id of a question you sent (ask -no-wait)")
+	until := fs.String("until", "", "block until TARGET reports this state: idle, busy, waiting, unknown, offline, or done (its linked task)")
+	timeout := fs.Duration("timeout", 120*time.Second, "how long to wait")
+	asJSON := jsonFlag(fs)
+	if err := parse(fs, args); err != nil {
+		return err
+	}
+	if *until != "" {
+		if *qid != "" || fs.NArg() != 1 {
+			return usageErr("wait [-json] [-timeout 120s] -until idle|busy|waiting|unknown|offline|done <target>")
+		}
+		return waitUntil(*until, fs.Arg(0), *timeout, *asJSON)
+	}
+	if *qid == "" || fs.NArg() != 0 {
+		return usageErr("wait [-json] [-timeout 120s] -reply-to <question-id>")
+	}
+	if *timeout <= 0 {
+		return usageErr("-timeout must be positive, got %s", *timeout)
+	}
+	deadline := time.Now().Add(*timeout) // one budget: identity, hello, lookup and the wait
+	rpcDeadline = deadline
+	c, err := session(as, broker.SessionInfo{})
+	if err != nil {
+		return err
+	}
+	defer c.nc.Close()
+	// The daemon returns an existing reply, or registers this connection and pushes
+	// the reply when it arrives. Nothing is acked or removed from the mailbox.
+	if err := c.needProtocol("wait"); err != nil {
+		return err
+	}
+	var reply *broker.Message
+	if err := c.call(broker.Request{Op: "wait", IDs: []string{*qid}}, &reply); err != nil {
+		return err
+	}
+	if reply == nil {
+		if isTTY(os.Stderr) && !*asJSON {
+			fmt.Fprintf(os.Stderr, "waiting up to %s for a reply to %s...\n", *timeout, *qid)
+		}
+		if reply, err = c.waitReplyUntil(*qid, deadline, *timeout); err != nil {
+			return err
+		}
+	}
+	return printReply(reply, *asJSON)
+}
+
+func cmdHistory(cmd, as string, args []string) error {
+	fs := flag.NewFlagSet(cmd, flag.ContinueOnError)
+	n := fs.Int("n", 20, "number of messages (max 200)")
+	with := fs.String("with", "", "only messages between you and this peer")
+	thread := fs.String("thread", "", "only the reply thread of this message")
+	asJSON := jsonFlag(fs)
+	if err := parse(fs, args); err != nil {
+		return err
+	}
+	if fs.NArg() != 0 {
+		return usageErr("%s takes no arguments, got %q (flags go before arguments)", cmd, fs.Args())
+	}
+	c, err := session(as, broker.SessionInfo{})
+	if err != nil {
+		return err
+	}
+	defer c.nc.Close()
+	if err := c.needProtocol("history"); err != nil {
+		return err
+	}
+	var h []broker.Summary
+	if err := c.call(broker.Request{Op: "history", Limit: *n, With: *with, Thread: *thread}, &h); err != nil {
+		return err
+	}
+	if *asJSON {
+		if h == nil {
+			h = []broker.Summary{}
+		}
+		return encodeOut(h)
+	}
+	return writeOut(func(w io.Writer) error { printHistory(w, os.Stderr, h); return nil })
+}
+
+// cmdTrack is track and seen, which differ only in the operation sent.
+func cmdTrack(cmd, as string, args []string) error {
+	fs := flag.NewFlagSet(cmd, flag.ContinueOnError)
+	asJSON := jsonFlag(fs)
+	if err := parse(fs, args); err != nil {
+		return err
+	}
+	if fs.NArg() != 1 || !isMsgID(fs.Arg(0)) {
+		return usageErr("%s [-json] <full-message-id>; find the id with agm history", cmd)
+	}
+	c, err := session(as, broker.SessionInfo{})
+	if err != nil {
+		return err
+	}
+	defer c.nc.Close()
+	if err := c.needProtocol(cmd); err != nil {
+		return err
+	}
+	if c.deliveryTracking < 1 {
+		return coded(codeOutdated, errors.New("the daemon lacks delivery tracking; upgrade and restart it"))
+	}
+	var r broker.MessageStatus
+	if err := c.call(broker.Request{Op: cmd, IDs: []string{fs.Arg(0)}}, &r); err != nil {
+		return err
+	}
+	if *asJSON {
+		return encodeOut(r)
+	}
+	return writeOut(func(w io.Writer) error {
+		seen := "not confirmed"
+		if r.SeenAt != nil {
+			seen = r.SeenAt.Format(time.RFC3339)
+		}
+		fmt.Fprintf(w, "%s  %s → %s\nqueued: %t   delivery: %s\nseen: %s   reply: %s\n", peer(r.ID), peer(r.From), peer(r.To), r.Queued, peer(r.Delivery), seen, cmp(peer(r.ReplyID), "none retained"))
+		return nil
+	})
+}
+
+func cmdShow(as string, args []string) error {
+	fs := flag.NewFlagSet("show", flag.ContinueOnError)
+	asJSON := jsonFlag(fs)
+	if err := parse(fs, args); err != nil {
+		return err
+	}
+	if fs.NArg() != 1 {
+		return usageErr("show [-json] <msg-id>")
+	}
+	c, err := session(as, broker.SessionInfo{})
+	if err != nil {
+		return err
+	}
+	defer c.nc.Close()
+	if err := c.needProtocol("show"); err != nil {
+		return err
+	}
+	var m broker.Message
+	if err := c.call(broker.Request{Op: "show", IDs: []string{fs.Arg(0)}}, &m); err != nil {
+		return err
+	}
+	if *asJSON {
+		return encodeOut(m)
+	}
+	return writeOut(func(w io.Writer) error { printMessage(w, &m); return nil })
+}
+
+func cmdAck(as string, args []string) error {
+	fs := flag.NewFlagSet("ack", flag.ContinueOnError)
+	asJSON := jsonFlag(fs)
+	if err := parse(fs, args); err != nil {
+		return err
+	}
+	if fs.NArg() == 0 {
+		return usageErr("ack [-json] <msg-id>...")
+	}
+	var ids []string
+	for _, id := range fs.Args() {
+		if !isMsgID(id) {
+			return usageErr("ack needs full 16-character message ids, got %q", id)
+		}
+		if !slices.Contains(ids, id) {
+			ids = append(ids, id)
+		}
+	}
+	c, err := session(as, broker.SessionInfo{})
+	if err != nil {
+		return err
+	}
+	defer c.nc.Close()
+	if err := c.needProtocol("ack receipts"); err != nil {
+		return err
+	}
+	acked := []string{}
+	if err := c.call(broker.Request{Op: "ack", IDs: ids}, &acked); err != nil {
+		return err
+	}
+	res := ackResult{Acked: acked, NotQueued: []string{}}
+	for _, id := range ids {
+		if !slices.Contains(acked, id) {
+			res.NotQueued = append(res.NotQueued, id)
+		}
+	}
+	if *asJSON {
+		return encodeOut(res)
+	}
+	for _, id := range res.NotQueued {
+		fmt.Fprintf(os.Stderr, "not queued: %s\n", id)
+	}
+	return writeOut(func(w io.Writer) error {
+		for _, id := range res.Acked {
+			if _, err := fmt.Fprintln(w, id); err != nil {
+				return err
+			}
+		}
+		return nil
+	})
+}
+
+func cmdInbox(cmd, as string, args []string) error {
+	fs := flag.NewFlagSet(cmd, flag.ContinueOnError)
+	ack := fs.Bool("ack", false, "acknowledge (remove) shown messages")
+	asJSON := jsonFlag(fs)
+	if err := parse(fs, args); err != nil {
+		return err
+	}
+	if fs.NArg() != 0 {
+		return usageErr("%s takes no arguments, got %q (flags go before arguments)", cmd, fs.Args())
+	}
+	c, err := session(as, broker.SessionInfo{})
+	if err != nil {
+		return err
+	}
+	defer c.nc.Close()
+	var msgs []*broker.Message
+	if err := c.call(broker.Request{Op: "inbox"}, &msgs); err != nil {
+		return err
+	}
+	if *asJSON {
+		if msgs == nil {
+			msgs = []*broker.Message{}
+		}
+		err = encodeOut(msgs)
+	} else {
+		err = writeOut(func(w io.Writer) error { printInbox(w, os.Stderr, msgs); return nil })
+	}
+	if err != nil || !*ack || len(msgs) == 0 {
+		return err // not acked unless the messages were really written
+	}
+	ids := make([]string, len(msgs))
+	for i, m := range msgs {
+		ids[i] = m.ID
+	}
+	return c.call(broker.Request{Op: "ack", IDs: ids}, nil)
 }
 
 // printReply prints a reply like `ask`: the text on stdout and attachments on stderr,

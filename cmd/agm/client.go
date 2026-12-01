@@ -2,6 +2,7 @@ package main
 
 import (
 	"bufio"
+	"bytes"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -30,12 +31,18 @@ type client struct {
 	takeIDs          int               // atomic bounded hook delivery
 	deliveryTracking int
 	roleSupport      int
-	taskLifecycle    int // linked, explicitly declared task states
+	reportTo         int
+	taskLifecycle    int  // linked, explicitly declared task states
+	fresh            bool // session() created the session: nothing has told this agent about the mesh yet
 }
 
 // rpcDeadline, if set (by `wait -timeout`), bounds all I/O on connections dialed
-// afterwards. Connecting and starting the daemon are not covered.
+// afterwards. Connecting and starting the daemon are not covered. A command that sets
+// none gets idleDeadline, so a daemon that stops answering cannot hang it or a hook.
 var rpcDeadline time.Time
+
+// idleDeadline is the I/O deadline of a connection whose command sets none.
+var idleDeadline = 30 * time.Second
 
 // dial connects to the daemon, starting it if the socket is not answering.
 func dial() (*client, error) {
@@ -43,8 +50,13 @@ func dial() (*client, error) {
 	if err != nil {
 		return nil, coded(codeUnavailable, err)
 	}
-	if !rpcDeadline.IsZero() { // every RPC on this connection, identity lookup and hello included
-		nc.SetDeadline(rpcDeadline)
+	deadline := rpcDeadline // every RPC on this connection, identity lookup and hello included
+	if deadline.IsZero() {
+		deadline = time.Now().Add(idleDeadline)
+	}
+	if err := nc.SetDeadline(deadline); err != nil {
+		nc.Close()
+		return nil, coded(codeUnavailable, err)
 	}
 	sc := bufio.NewScanner(nc)
 	sc.Buffer(make([]byte, 64<<10), broker.MaxFrame)
@@ -66,13 +78,15 @@ func dialDaemon() (net.Conn, error) {
 		nc, err = net.Dial("unix", sock)
 	}
 	if err != nil {
-		return nil, fmt.Errorf("daemon did not come up on %s: %w", sock, err)
+		return nil, fmt.Errorf("daemon did not come up on %s: %w; see %s", sock, err, filepath.Join(filepath.Dir(sock), "daemon.log"))
 	}
 	return nc, nil
 }
 
+var executable = os.Executable // a test seam: the daemon is this binary
+
 func startDaemon(sock string) error {
-	exe, err := os.Executable()
+	exe, err := executable()
 	if err != nil {
 		return err
 	}
@@ -98,9 +112,9 @@ func startDaemon(sock string) error {
 func restart() error {
 	sock := socketPath()
 	if nc, err := net.Dial("unix", sock); err == nil {
-		nc.Write([]byte(`{"id":1,"op":"shutdown"}` + "\n"))
-		nc.SetReadDeadline(time.Now().Add(3 * time.Second))
-		io.Copy(io.Discard, nc) // returns when the daemon closes the connection
+		_, _ = nc.Write([]byte(`{"id":1,"op":"shutdown"}` + "\n")) // best effort: the daemon may be gone already
+		_ = nc.SetReadDeadline(time.Now().Add(3 * time.Second))
+		_, _ = io.Copy(io.Discard, nc) // returns when the daemon closes the connection
 		nc.Close()
 		stopped := false
 		for i := 0; i < 40 && !stopped; i++ { // wait for the listener to go away
@@ -111,7 +125,7 @@ func restart() error {
 			}
 		}
 		if !stopped {
-			return errors.New("daemon did not stop (older version?); stop it with: pkill -f 'agm daemon'")
+			return fmt.Errorf("daemon did not stop (older version?); stop the process listening on %s by its pid (ss -xlp on Linux, lsof on macOS)", sock)
 		}
 	}
 	c, err := dial()
@@ -119,6 +133,36 @@ func restart() error {
 		return err
 	}
 	c.nc.Close()
+	return nil
+}
+
+// requireID refuses a typed id that names a listed session without being its id: a
+// name or a prefix would otherwise register a second session that takes that mail. It asks
+// the daemon's own resolution, so it follows the same rules as a send target.
+func (c *client) requireID(id string) error {
+	var caps struct{ Protocol int }
+	if err := c.call(broker.Request{Op: "protocol"}, &caps); err != nil {
+		var be *broker.Error
+		if !errors.As(err, &be) || be.Code != broker.CodeBadRequest && be.Code != broker.CodeNotRegistered {
+			return err // a timeout or a lost connection is not an answer
+		}
+		caps.Protocol = 1 // a daemon from before the protocol op
+	}
+	if caps.Protocol < 2 {
+		return nil // no resolve before protocol 2; the verb's own check reports an old daemon
+	}
+	var who broker.SessionInfo
+	err := c.call(broker.Request{Op: "resolve", SendReq: broker.SendReq{To: id}}, &who)
+	var e *broker.Error
+	if errors.As(err, &e) && e.Code == broker.CodeUnknownTarget {
+		return nil // not listed: a new session, which hello registers
+	}
+	if err != nil {
+		return err // ambiguous, or the daemon did not answer
+	}
+	if who.ID != id {
+		return &broker.Error{Code: broker.CodeAmbiguous, Message: fmt.Sprintf("%q is the name or prefix of session %s, not an id; pass its id", id, who.ID)}
+	}
 	return nil
 }
 
@@ -136,8 +180,9 @@ func (c *client) identify(as string) (string, string, error) {
 	// cannot tell its sessions apart; it exports the thread id (= hook session_id).
 	// Antigravity exports its conversation id the same way, and Grok Build its session
 	// id (it documents the variable for hooks; when the shell tool inherits it, sessions
-	// of one process are still told apart).
-	for _, env := range []string{"CODEX_THREAD_ID", "ANTIGRAVITY_CONVERSATION_ID", "GROK_SESSION_ID", "MUSE_SESSION_ID"} {
+	// of one process are still told apart), and pi PI_SESSION_ID: every tool process has it,
+	// each subagent its own value, although they share one process.
+	for _, env := range []string{"CODEX_THREAD_ID", "ANTIGRAVITY_CONVERSATION_ID", "GROK_SESSION_ID", "MUSE_SESSION_ID", "PI_SESSION_ID"} {
 		if id := os.Getenv(env); id != "" {
 			return id, "env " + env, nil
 		}
@@ -149,22 +194,42 @@ func (c *client) identify(as string) (string, string, error) {
 	return id, fmt.Sprintf("process ancestry (harness pid %d)", pid), nil
 }
 
-// session dials and says hello as the identified session.
+// session dials and says hello as the identified session: a command, or a hook on an event that can
+// carry context. It counts as having told the agent about the mesh.
 func session(id string, info broker.SessionInfo) (*client, error) {
+	return helloAs(id, info, false, true)
+}
+
+// helloAs is session for a hook on an event that cannot carry context when presenceOnly is set: the
+// daemon then keeps the session untold, and the first hello that can carry context still gets new.
+// given: id was typed (-as or $AGM_SESSION) and may not be the name or prefix of a listed
+// session; a hook's id is the one its harness chose.
+func helloAs(id string, info broker.SessionInfo, presenceOnly, given bool) (*client, error) {
 	c, err := dial()
 	if err != nil {
 		return nil, err
 	}
+	typed := id != "" // the -as or $AGM_SESSION value itself, not an env or ancestry id
 	if id, _, err = c.identify(id); err != nil {
 		c.nc.Close()
 		return nil, err
 	}
+	if given && typed {
+		if err := c.requireID(id); err != nil {
+			c.nc.Close()
+			return nil, err
+		}
+	}
 	info.ID = id
-	if err := c.call(broker.Request{Op: "hello", Session: &info}, nil); err != nil {
+	var res struct {
+		ID  string `json:"id"`
+		New bool   `json:"new"` // absent from a daemon that predates it: then false
+	}
+	if err := c.call(broker.Request{Op: "hello", Session: &info, PresenceOnly: presenceOnly}, &res); err != nil {
 		c.nc.Close()
 		return nil, err
 	}
-	c.id = id
+	c.id, c.fresh = id, res.New
 	return c, nil
 }
 
@@ -180,6 +245,7 @@ func (c *client) needProtocol(feature string) error {
 		TakeIDs                                   int `json:"take_ids"`
 		TaskLifecycle                             int `json:"task_lifecycle"`
 		DeliveryTracking                          int `json:"delivery_tracking"`
+		ReportTo                                  int `json:"report_to"`
 	}
 	err := c.call(broker.Request{Op: "protocol"}, &r)
 	var be *broker.Error
@@ -193,7 +259,7 @@ func (c *client) needProtocol(feature string) error {
 		return err
 	}
 	c.coordination, c.idempotency, c.takeIDs = r.Coordination, r.Idempotency, r.TakeIDs
-	c.taskLifecycle, c.roleSupport = r.TaskLifecycle, r.Role
+	c.taskLifecycle, c.roleSupport, c.reportTo = r.TaskLifecycle, r.Role, r.ReportTo
 	c.deliveryTracking = r.DeliveryTracking
 	if c.proto = r.Protocol; c.proto < broker.Protocol {
 		exe, _ := os.Executable()
@@ -220,17 +286,23 @@ func (c *client) selfID() (string, int, error) {
 	if err := c.call(broker.Request{Op: "list"}, &list); err != nil {
 		return "", 0, err
 	}
-	for _, p := range ancestors() {
-		pid := p.pid
+	var id string
+	pidOf := 0
+	eachAncestor(func(p proc) bool {
 		var best *broker.SessionInfo
 		for i := range list {
-			if s := &list[i]; s.PID == pid && (best == nil || s.LastSeen.After(best.LastSeen)) {
+			if s := &list[i]; s.PID == p.pid && (best == nil || s.LastSeen.After(best.LastSeen)) {
 				best = s
 			}
 		}
-		if best != nil {
-			return best.ID, pid, nil
+		if best == nil {
+			return false
 		}
+		id, pidOf = best.ID, p.pid
+		return true
+	})
+	if id != "" {
+		return id, pidOf, nil
 	}
 	return "", 0, coded(codeNoIdentity, errors.New("no session id: pass -as, set AGM_SESSION, or run inside a registered harness"))
 }
@@ -240,38 +312,73 @@ type proc struct {
 	comm string
 }
 
-// ancestors returns parent, grandparent, ... (up to 8), via ps for macOS/Linux portability.
-func ancestors() []proc {
-	var out []proc
+// eachAncestor visits the parent, then the grandparent, and so on up to 8 levels,
+// until visit returns true. It stops at the first match: a level costs a process
+// start wherever there is no /proc, which is more than the rest of the command.
+func eachAncestor(visit func(proc) bool) {
 	pid := os.Getppid()
 	for range 8 {
 		if pid <= 1 {
-			break
+			return
 		}
-		b, err := exec.Command("ps", "-o", "ppid=,comm=", "-p", strconv.Itoa(pid)).Output()
-		f := strings.Fields(string(b))
-		if err != nil || len(f) < 2 {
-			break
+		p, ppid, ok := parentOf(pid)
+		if !ok || visit(p) {
+			return
 		}
-		out = append(out, proc{pid, filepath.Base(strings.Join(f[1:], " "))})
-		if pid, err = strconv.Atoi(f[0]); err != nil {
-			break
+		pid = ppid
+	}
+}
+
+// parentOf names the process pid as ps does and gives its parent. /proc is read
+// first: on Linux ps reports the same name from there, without a process start.
+func parentOf(pid int) (p proc, ppid int, ok bool) {
+	if data, err := os.ReadFile("/proc/" + strconv.Itoa(pid) + "/stat"); err == nil {
+		if comm, parent, ok := parseStat(data); ok {
+			return proc{pid, comm}, parent, true
 		}
 	}
-	return out
+	b, err := exec.Command("ps", "-o", "ppid=,comm=", "-p", strconv.Itoa(pid)).Output()
+	f := strings.Fields(string(b))
+	if err != nil || len(f) < 2 {
+		return proc{}, 0, false
+	}
+	ppid, err = strconv.Atoi(f[0])
+	if err != nil {
+		return proc{}, 0, false
+	}
+	return proc{pid, filepath.Base(strings.Join(f[1:], " "))}, ppid, true
+}
+
+// parseStat reads "pid (comm) state ppid ...": comm may hold spaces and parentheses.
+func parseStat(data []byte) (comm string, ppid int, ok bool) {
+	open, shut := bytes.IndexByte(data, '('), bytes.LastIndexByte(data, ')')
+	if open < 0 || shut < open {
+		return "", 0, false
+	}
+	f := strings.Fields(string(data[shut+1:])) // state ppid ...
+	if len(f) < 2 {
+		return "", 0, false
+	}
+	ppid, err := strconv.Atoi(f[1])
+	if err != nil {
+		return "", 0, false
+	}
+	return filepath.Base(string(data[open+1 : shut])), ppid, true
 }
 
 // harnessPID is the nearest non-shell ancestor: hooks run as `sh -c ...` under Claude
 // Code and Codex, but directly under crush.
 func harnessPID() int {
-	for _, p := range ancestors() {
+	pid := 0
+	eachAncestor(func(p proc) bool {
 		switch strings.TrimPrefix(p.comm, "-") {
 		case "sh", "bash", "zsh", "dash", "fish", "env":
-			continue
+			return false
 		}
-		return p.pid
-	}
-	return 0
+		pid = p.pid
+		return true
+	})
+	return pid
 }
 
 func (c *client) call(req broker.Request, out any) error {
@@ -321,7 +428,9 @@ func (c *client) waitReply(msgID string, timeout time.Duration) (*broker.Message
 
 // waitReplyUntil is waitReply with an absolute deadline (timeout is for the message).
 func (c *client) waitReplyUntil(msgID string, deadline time.Time, timeout time.Duration) (*broker.Message, error) {
-	c.nc.SetReadDeadline(deadline)
+	if err := c.nc.SetReadDeadline(deadline); err != nil {
+		return nil, coded(codeTransport, err)
+	}
 	for {
 		for _, m := range c.events {
 			if m.ReplyTo == msgID {

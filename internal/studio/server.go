@@ -12,7 +12,7 @@ import (
 	"io/fs"
 	"net"
 	"net/http"
-
+	"os"
 	"path"
 	"strconv"
 	"strings"
@@ -40,6 +40,8 @@ type Server struct {
 	timer          *time.Timer
 	launchTimeout  time.Duration
 	graceTimeout   time.Duration
+	launch         *time.Timer // the timer armed at Serve, for the launch link
+	stderr         io.Writer
 }
 
 // NewServer returns a Studio host for socketPath. A nil fetch uses the
@@ -58,6 +60,7 @@ func NewServer(socketPath, secret string, fetch func(context.Context) (Snapshot,
 		subs:           map[chan struct{}]struct{}{},
 		shutdownCtx:    ctx,
 		shutdownCancel: cancel,
+		stderr:         os.Stderr,
 		launchTimeout:  30 * time.Second,
 		graceTimeout:   5 * time.Second,
 	}
@@ -88,6 +91,7 @@ func (s *Server) Serve(listener net.Listener) error {
 	s.listener = listener
 	s.mu.Lock()
 	s.armTimeout(s.launchTimeout)
+	s.launch = s.timer
 	s.mu.Unlock()
 	defer func() { s.mu.Lock(); s.disarmTimeout(); s.mu.Unlock() }()
 	err := s.server.Serve(listener)
@@ -107,7 +111,11 @@ func (s *Server) armTimeout(d time.Duration) {
 		if expired {
 			s.shutdownCancel()
 		}
+		unopened := expired && timer == s.launch
 		s.mu.Unlock()
+		if unopened {
+			fmt.Fprintln(s.stderr, "agm studio: the launch link expired unopened")
+		}
 		if expired {
 			_ = s.Close()
 		}
@@ -301,7 +309,7 @@ func (s *Server) handleClose(w http.ResponseWriter, r *http.Request) {
 	if f, ok := w.(http.Flusher); ok {
 		f.Flush()
 	}
-	go s.Close()
+	go func() { _ = s.Close() }()
 }
 
 func (s *Server) handleLease(w http.ResponseWriter, r *http.Request) {
@@ -385,6 +393,11 @@ func contentType(name string) string {
 		return "image/png"
 	case ".ico":
 		return "image/x-icon"
+	case ".woff2":
+		// A browser refuses a font served as anything else while nosniff is set.
+		return "font/woff2"
+	case ".txt", ".md":
+		return "text/plain; charset=utf-8"
 	default:
 		return "application/octet-stream"
 	}

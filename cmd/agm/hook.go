@@ -2,6 +2,7 @@ package main
 
 import (
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"os"
@@ -67,7 +68,9 @@ func hook(harness string, args []string, in io.Reader, out, errOut io.Writer) er
 		return nil
 	}
 	var ev hookEvent
-	if err := json.NewDecoder(in).Decode(&ev); err != nil && (harness != "grok" || err != io.EOF) { // Grok also passes its values in the environment
+	var typeErr *json.UnmarshalTypeError
+	// A mistyped field (an MCP tool's non-string command) leaves the rest of the event decoded.
+	if err := json.NewDecoder(in).Decode(&ev); err != nil && !errors.As(err, &typeErr) && (harness != "grok" || err != io.EOF) { // Grok also passes its values in the environment
 		return nil
 	}
 	if harness == "agy" {
@@ -103,12 +106,14 @@ func hook(harness string, args []string, in io.Reader, out, errOut io.Writer) er
 		return wait(ev.SessionID, info, errOut)
 	}
 	if ev.Event == "SessionEnd" {
-		if c, err := session(ev.SessionID, broker.SessionInfo{}); err == nil {
-			c.call(broker.Request{Op: "bye"}, nil)
+		if c, err := helloAs(ev.SessionID, broker.SessionInfo{}, true, false); err == nil { // it only says bye
+			_ = c.call(broker.Request{Op: "bye"}, nil)
 		}
 		return nil
 	}
-	c, err := session(ev.SessionID, info)
+	// A hook on an event that cannot carry context says hello for presence only: it does not count as
+	// having told the agent, so a crush turn that starts before the first tool call changes nothing.
+	c, err := helloAs(ev.SessionID, info, presenceOnly(harness, ev.Event), false)
 	if err != nil {
 		return nil
 	}
@@ -130,15 +135,25 @@ func hook(harness string, args []string, in io.Reader, out, errOut io.Writer) er
 	}
 	mail, msgs := take(c)
 	intro := "[agent-mesh] " + integrations.Instruction(meshCmd(), ev.SessionID) + "\n"
+	// crush has no session-start event: the tool call that first registers the session is where its
+	// agent is told, once.
+	first := harness == "crush" && c.fresh
+	// The hierarchy is told where context can be injected each turn, never on other events
+	// (a Stop with context would block the agent).
+	var note string
+	if ev.Event == "SessionStart" || ev.Event == "UserPromptSubmit" || harness == "agy" && ev.Event == "PreInvocation" || first {
+		note = hierarchyNote(c, ev.SessionID)
+	}
 	if harness == "agy" {
+		intro += note
 		return requeueOnErr(c, msgs, agyOutput(out, ev.Event, intro, mail))
 	}
-	ctx := mail
-	if ev.Event == "SessionStart" {
-		ctx = intro + mail
+	ctx := note + mail
+	if ev.Event == "SessionStart" || first {
+		ctx = intro + note + mail
 	}
 	// crush has no command-level allow list: pre-approve plain mesh messaging commands.
-	allow := harness == "crush" && ev.ToolName == "bash" && isMeshMessaging(ev.ToolInput.Command)
+	allow := harness == "crush" && ev.ToolName == "bash" && isMeshMessaging(ev.ToolInput.Command, ev.SessionID)
 	if ctx == "" && !allow {
 		return nil
 	}
@@ -168,6 +183,44 @@ func hook(harness string, args []string, in io.Reader, out, errOut io.Writer) er
 	return requeueOnErr(c, msgs, enc.Encode(resp))
 }
 
+const hierarchyNames = 8 // reports named in the note; the rest is "+N more"
+
+// hierarchyNote is the lead and reports sentences for one session, one line, or ""
+// when nothing is set or the daemon cannot say.
+func hierarchyNote(c *client, id string) string {
+	var list []broker.SessionInfo
+	if c.call(broker.Request{Op: "list"}, &list) != nil {
+		return ""
+	}
+	byID := indexByID(list)
+	// A name is another agent's text: quoted, without quote marks of its own.
+	label := func(s broker.SessionInfo) string {
+		name := strings.Join(strings.Fields(strings.ReplaceAll(termSafe(s.Name), `"`, "")), " ")
+		return fmt.Sprintf("%q (%s)", name, stateOf(s))
+	}
+	var parts []string
+	if me, ok := byID[id]; ok {
+		if lead, ok := leadOf(me, byID); ok {
+			parts = append(parts, integrations.LeadNote(label(lead)))
+		}
+	}
+	if rs := reportsOf(id, list, byID); len(rs) > 0 {
+		var names []string
+		for i, s := range rs {
+			if i == hierarchyNames {
+				names = append(names, fmt.Sprintf("+%d more", len(rs)-i))
+				break
+			}
+			names = append(names, label(s))
+		}
+		parts = append(parts, integrations.ReportsNote(strings.Join(names, ", ")))
+	}
+	if len(parts) == 0 {
+		return ""
+	}
+	return "[agent-mesh] " + strings.Join(parts, " ") + " " + integrations.LabelNote() + "\n"
+}
+
 // presenceOnly lists the events we install only to learn state: their output cannot
 // carry mail, so taking it there would lose it.
 func presenceOnly(harness, event string) bool {
@@ -189,7 +242,7 @@ func presenceOnly(harness, event string) bool {
 // hooks have no ack channel.
 func requeueOnErr(c *client, msgs []*broker.Message, err error) error {
 	if err != nil && len(msgs) > 0 {
-		c.call(broker.Request{Op: "requeue", Messages: msgs}, nil)
+		_ = c.call(broker.Request{Op: "requeue", Messages: msgs}, nil)
 	}
 	return nil // never fail the harness
 }
@@ -245,6 +298,7 @@ func wait(id string, info broker.SessionInfo, errOut io.Writer) error {
 	if c.call(broker.Request{Op: "hello", Session: &info, Wait: true}, nil) != nil {
 		return nil
 	}
+	_ = c.nc.SetDeadline(time.Time{}) // it listens for as long as the harness runs
 	// This connection only listens; takes go over a fresh connection. Closed channel =
 	// replaced by a newer waiter, or daemon gone.
 	mail := make(chan struct{}, 1)
@@ -275,14 +329,14 @@ func wait(id string, info broker.SessionInfo, errOut io.Writer) error {
 			if !ok {
 				return nil
 			}
-			t, err := session(id, broker.SessionInfo{})
+			t, err := helloAs(id, broker.SessionInfo{}, false, false)
 			if err != nil {
 				return nil
 			}
 			ctx, msgs := take(t)
 			if ctx != "" { // empty: another hook took it first
 				_, err := fmt.Fprint(errOut, ctx)
-				requeueOnErr(t, msgs, err)
+				_ = requeueOnErr(t, msgs, err)
 				t.nc.Close()
 				return exitCode(2)
 			}
@@ -309,7 +363,7 @@ func herdrPane() string {
 // it is the `agm` on PATH. The PATH entry (brew/AUR symlink, curl or npm install
 // location) survives upgrades; the resolved versioned path (e.g. brew's Cellar) does not.
 func binPath() (string, bool) {
-	exe, err := os.Executable()
+	exe, err := executable()
 	if err != nil {
 		return "agm", true
 	}
@@ -327,10 +381,11 @@ func sameFile(a, b string) bool {
 	return err1 == nil && err2 == nil && os.SameFile(x, y)
 }
 
-// meshCmd is how agents should invoke us: "agm" if that is this binary, else its path.
+// meshCmd is how agents should invoke us: "agm" if that is this binary, else its path,
+// quoted for a shell. Callers use it as it is.
 func meshCmd() string {
 	if p, onPath := binPath(); !onPath {
-		return p
+		return shellQuote(p)
 	}
 	return "agm"
 }
@@ -418,7 +473,7 @@ func formatMailMessage(m *broker.Message, budget int) string {
 	if left < 32 {
 		return "Message preview omitted: metadata exceeds the budget. Inspect inbox/history for the full message before acting.\n"
 	}
-	body := m.Text
+	body := indentBody(m.Text)
 	bodyCut := len(body) > min(hookBodyMax, left)
 	cut := bodyCut || metadataCut
 	if bodyCut {
@@ -456,8 +511,9 @@ func formatMailMessage(m *broker.Message, budget int) string {
 
 // isMeshMessaging reports whether cmd is one messaging, discovery, or task-metadata command
 // invocation: no chaining, pipes, redirects, substitution, or other programs. Quoted
-// text may contain anything except substitution inside double quotes.
-func isMeshMessaging(cmd string) bool {
+// text may contain anything except substitution inside double quotes. -as is accepted only
+// when it names self, the session whose hook this is: any other id reads or sends as someone else.
+func isMeshMessaging(cmd, self string) bool {
 	var words []string
 	var cur strings.Builder
 	inWord := false
@@ -506,8 +562,11 @@ func isMeshMessaging(cmd string) bool {
 	}
 	args := words[1:]
 	if len(args) >= 2 && args[0] == "-as" {
+		if args[1] != self {
+			return false
+		}
 		args = args[2:]
 	}
 	// Not the *-file verbs: they read local files and need normal approval.
-	return len(args) > 0 && slices.Contains([]string{"list", "inspect", "watch", "task", "send", "ask", "reply", "inbox", "history", "show", "whoami", "resolve", "wait", "ack"}, args[0])
+	return len(args) > 0 && slices.Contains([]string{"list", "inspect", "watch", "task", "send", "ask", "reply", "inbox", "history", "show", "whoami", "resolve", "wait", "ack", "role"}, args[0])
 }

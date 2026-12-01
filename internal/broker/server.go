@@ -14,9 +14,12 @@ import (
 	"sync"
 	"sync/atomic"
 	"syscall"
+	"time"
 )
 
-const outQueue = 256 // per-connection write buffer; overflow disconnects the slow client
+const outQueue = 256                  // per-connection write buffer; overflow disconnects the slow client
+const outBytes = 32 << 20             // at most this many queued bytes: four times the per-session mailbox cap, so a mailbox replay whose frames outgrow the counted bytes cannot close a healthy connection
+const writeTimeout = 30 * time.Second // a write that stalls this long closes the connection
 
 // lockedListener owns its lock files: an unreachable os.File is closed by Go's GC.
 type lockedListener struct {
@@ -141,13 +144,19 @@ func Serve(ctx context.Context, ln net.Listener, b *Broker) error {
 }
 
 type conn struct {
-	nc   net.Conn
-	out  chan []byte
-	done chan struct{}
-	once sync.Once
+	nc      net.Conn
+	out     chan []byte
+	done    chan struct{}
+	once    sync.Once
+	queued  atomic.Int64  // bytes sitting in out, written or not yet
+	timeout time.Duration // write deadline; zero means writeTimeout
 }
 
 func (c *conn) Push(m *Message) bool { return c.write(Event{Event: "message", Message: m}) }
+
+// PushBytes queues an already framed event line (see framedSink in broker.go);
+// the bytes are shared between connections and never mutated after framing.
+func (c *conn) PushBytes(data []byte) bool { return c.enqueue(data) }
 
 // write never blocks: a full queue closes the connection.
 func (c *conn) write(v any) bool {
@@ -155,14 +164,66 @@ func (c *conn) write(v any) bool {
 	if err != nil {
 		return false
 	}
+	return c.enqueue(append(data, '\n'))
+}
+
+func (c *conn) enqueue(data []byte) bool {
+	// A closed connection must not report success when its queue has room:
+	// with done closed and room free, the select below would pick at random.
 	select {
 	case <-c.done:
 		return false
-	case c.out <- append(data, '\n'):
-		return true
 	default:
+	}
+	if c.queued.Add(int64(len(data))) > outBytes {
+		c.queued.Add(-int64(len(data)))
 		c.Close()
 		return false
+	}
+	select {
+	case <-c.done:
+		c.queued.Add(-int64(len(data)))
+		return false
+	case c.out <- data:
+		// done may have closed while the send raced it: do not report success
+		// to a connection that is already gone.
+		select {
+		case <-c.done:
+			return false
+		default:
+			return true
+		}
+	default:
+		c.queued.Add(-int64(len(data)))
+		c.Close()
+		return false
+	}
+}
+
+// writeLoop drains the output queue to the socket. A write stalled past the
+// deadline closes the connection: a reader that stopped reading pins neither
+// the queue nor this goroutine.
+func (c *conn) writeLoop(ctx context.Context) {
+	defer c.nc.Close() // unblocks the reader
+	timeout := c.timeout
+	if timeout <= 0 {
+		timeout = writeTimeout
+	}
+	for {
+		select {
+		case <-ctx.Done():
+			return
+		case <-c.done:
+			return
+		case data := <-c.out:
+			_ = c.nc.SetWriteDeadline(time.Now().Add(timeout))
+			_, err := c.nc.Write(data)
+			c.queued.Add(-int64(len(data)))
+			if err != nil {
+				c.Close()
+				return
+			}
+		}
 	}
 }
 
@@ -180,22 +241,7 @@ func handle(ctx context.Context, nc net.Conn, b *Broker) {
 	stopClose := context.AfterFunc(ctx, c.Close)
 	defer stopClose()
 	defer nc.Close()
-	go func() {
-		defer nc.Close() // unblocks the reader
-		for {
-			select {
-			case <-ctx.Done():
-				return
-			case <-c.done:
-				return
-			case data := <-c.out:
-				if _, err := nc.Write(data); err != nil {
-					c.Close()
-					return
-				}
-			}
-		}
-	}()
+	go c.writeLoop(ctx)
 
 	var self string
 	defer func() {
@@ -257,6 +303,7 @@ func dispatch(b *Broker, c *conn, self *string, req *Request) (any, error) {
 			"coordination": CoordinationSupport, "idempotency": IdempotencySupport,
 			"take_ids": TakeIDsSupport, "task_lifecycle": TaskLifecycleSupport, "role": RoleSupport, "delivery_tracking": 1,
 			"studio_traffic": StudioTrafficSupport, "studio_watch": StudioWatchSupport,
+			"report_to": ReportToSupport,
 		}, nil
 	case "resolve": // read-only, like list
 		return b.Resolve(req.To)
@@ -291,11 +338,17 @@ func dispatch(b *Broker, c *conn, self *string, req *Request) (any, error) {
 		if *self != "" && *self != req.Session.ID {
 			return nil, errf(CodeBadRequest, "connection already bound to %q", *self)
 		}
+		// new: nothing has told this agent about the mesh yet. A hello that only reports presence
+		// creates the session without telling it, so the first hello that can carry context still gets true.
+		fresh := b.Untold(req.Session.ID)
 		if err := b.Hello(*req.Session, c, req.Subscribe || req.Wait, req.Wait); err != nil {
 			return nil, err
 		}
+		if !req.PresenceOnly {
+			b.Tell(req.Session.ID)
+		}
 		*self = req.Session.ID
-		return map[string]string{"id": *self}, nil
+		return map[string]any{"id": *self, "new": fresh}, nil
 	}
 	if *self == "" {
 		return nil, errf(CodeNotRegistered, "say hello first")
@@ -310,6 +363,8 @@ func dispatch(b *Broker, c *conn, self *string, req *Request) (any, error) {
 		return nil, b.SetTask(*self, req.Task)
 	case "role":
 		return nil, b.SetRole(*self, req.Role)
+	case "report_to":
+		return nil, b.SetReportsTo(*self, req.Lead)
 	case "send":
 		return b.Send(*self, req.SendReq, c)
 	case "inbox":
@@ -336,8 +391,7 @@ func dispatch(b *Broker, c *conn, self *string, req *Request) (any, error) {
 		}
 		return b.Show(*self, req.IDs[0])
 	case "requeue": // hook could not hand taken mail to its harness; own mailbox only
-		b.Requeue(*self, req.Messages)
-		return nil, nil
+		return nil, b.Requeue(*self, req.Messages)
 	case "bye":
 		log.Printf("bye %s", *self)
 		b.Bye(*self)

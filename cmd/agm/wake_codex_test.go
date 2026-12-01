@@ -121,18 +121,23 @@ func TestWakeCodexHandsOffWithoutRemovingFirst(t *testing.T) {
 	}
 
 	// The host accepted, but the removal could not be saved: the mail stays queued, free
-	// again, and is delivered once more.
+	// again, and is delivered once more. The removal is a journal append now, so the
+	// failure is injected there: the journal path as a directory.
 	second := send("second")
 	deliveries := 0
 	deliver = func(id, text string) error { deliveries++; return nil }
-	if err := os.Mkdir(spool+".tmp", 0o700); err != nil {
+	journalPath := filepath.Join(filepath.Dir(spool), "spool.log")
+	if err := os.Remove(journalPath); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Mkdir(journalPath, 0o700); err != nil {
 		t.Fatal(err)
 	}
 	w.wake(info)
 	if deliveries != 1 || !is(queued(b), second) {
 		t.Fatalf("after %d deliveries, queued: %v", deliveries, queued(b))
 	}
-	if err := os.Remove(spool + ".tmp"); err != nil {
+	if err := os.Remove(journalPath); err != nil {
 		t.Fatal(err)
 	}
 	w.wake(info)

@@ -29,7 +29,7 @@ func TestFailedSendDoesNotPublishOrMutateState(t *testing.T) {
 				from = "bob"
 				req = SendReq{ReplyTo: q.ID, Text: "answer"}
 			}
-			before, err := os.ReadFile(spool)
+			before, err := os.ReadFile(filepath.Join(filepath.Dir(spool), "spool.log"))
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -38,9 +38,7 @@ func TestFailedSendDoesNotPublishOrMutateState(t *testing.T) {
 			asks := len(b.asks)
 			tokens := b.sessions[from].tokens
 			a, z := alice.len(), bob.len()
-			if err := os.Mkdir(spool+".tmp", 0o700); err != nil {
-				t.Fatal(err)
-			}
+			unblock := failJournalAppends(t)
 			m, err := b.Send(from, req, nil)
 			if code(err) != CodePersistence || m != nil {
 				t.Fatalf("send = %v, %v; want persistence_failed without a message", m, err)
@@ -54,13 +52,11 @@ func TestFailedSendDoesNotPublishOrMutateState(t *testing.T) {
 			if b.sessions[from].tokens < tokens {
 				t.Fatal("failed send consumed rate allowance")
 			}
-			after, err := os.ReadFile(spool)
+			after, err := os.ReadFile(filepath.Join(filepath.Dir(spool), "spool.log"))
 			if err != nil || string(after) != string(before) {
 				t.Fatalf("failed send changed durable state: %v", err)
 			}
-			if err := os.Remove(spool + ".tmp"); err != nil {
-				t.Fatal(err)
-			}
+			unblock()
 			m, err = b.Send(from, req, nil)
 			if err != nil {
 				t.Fatalf("retry after recovery: %v", err)

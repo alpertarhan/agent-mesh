@@ -20,7 +20,7 @@ import (
 //go:embed context.js
 var contextHelper string
 
-const contextToken = "/*__MESH_CONTEXT__*/"
+const contextToken = "/*__MESH_CONTEXT__*/" // #nosec G101 -- a template token, not a credential
 
 //go:embed pi.ts
 var piAdapter string
@@ -33,7 +33,7 @@ var skillDoc string
 
 type Target struct {
 	Name   string
-	Detect string // dir (relative to $HOME) whose presence means the harness is set up
+	Detect string // dir (relative to $HOME) whose presence means the harness is set up; empty: always
 	Path   string // file fully owned by mesh, relative to $HOME (optional)
 	render func(bin string) string
 	Edits  []Edit // entries mesh owns inside shared config files
@@ -86,10 +86,13 @@ var Targets = []Target{
 			Events: append(slices.Clone(hookEvents), "PreToolUse", "PermissionRequest", "Interrupt")}}}, // the last three feed presence only
 	{Name: "crush", Detect: ".config/crush", Edits: []Edit{crushHook}},
 	// Grok ignores hook output: its hooks only register, refresh and end the session,
-	// and the agent reads mail with agm inbox.
+	// and the agent reads mail with agm inbox. So its agent is told in the one place Grok
+	// loads on its own every session: a marked block in ~/.grok/AGENTS.md.
 	// Stop is there for presence: it ends the busy state UserPromptSubmit began.
-	{Name: "grok", Detect: ".grok", Edits: []Edit{ownFile{&hookEdit{File: ".grok/hooks/agent-mesh.json", Harness: "grok",
-		Events: []string{"SessionStart", "UserPromptSubmit", "Stop", "SessionEnd"}}}}},
+	{Name: "grok", Detect: ".grok", Edits: []Edit{
+		ownFile{&hookEdit{File: ".grok/hooks/agent-mesh.json", Harness: "grok",
+			Events: []string{"SessionStart", "UserPromptSubmit", "Stop", "SessionEnd"}}},
+		grokNote}},
 	// Droid: hooks in ~/.factory/hooks.json with events at the root. Mail is
 	// only taken on SessionStart/UserPromptSubmit, which inject additional
 	// context; SessionEnd sends bye. Stop and Notification (permission_prompt,
@@ -109,7 +112,7 @@ var Targets = []Target{
 		}},
 		&listEdit{File: ".gemini/antigravity-cli/settings.json", Path: []string{"permissions", "allow"},
 			Value: func(bin string) string {
-				return "command(regex:^(agm|" + regexp.QuoteMeta(bin) + ") (list|send|ask|reply|inbox|history|show|whoami|resolve|wait|ack|inspect|watch|task)( [^;&|<>$`\\\\\\n\\r]*)?$)"
+				return "command(regex:^(agm|" + regexp.QuoteMeta(bin) + ") (list|send|ask|reply|inbox|history|show|whoami|resolve|wait|ack|inspect|watch|task)( ([-A-Za-z0-9_./:=,+@%^!]+|'[^']*'|\"[^\"$`\\\\]*\")( ([-A-Za-z0-9_./:=,+@%^!]+|'[^']*'|\"[^\"$`\\\\]*\")*)?)?$)"
 			},
 			Ours: func(v string) bool {
 				return strings.HasPrefix(v, "command(regex:^") && strings.Contains(v, "agm") && strings.Contains(v, "(list|send|ask|reply|inbox")
@@ -123,7 +126,9 @@ var Targets = []Target{
 	// pushed at Stop.
 	{Name: "muse", Detect: ".config/muse", Edits: []Edit{&hookEdit{File: ".config/muse/settings.json", Harness: "muse", Keep: "schema_version",
 		Events: []string{"SessionStart", "UserPromptSubmit", "Stop", "SessionEnd"}}}},
-	{Name: "skill", Detect: ".agents/skills", Path: ".agents/skills/agent-mesh/SKILL.md", render: skill("skill")},
+	// No Detect: the skill is how a harness that reads ~/.agents/skills is told the mesh exists, and
+	// nothing else tells it, so `agm install` writes it even where that directory does not exist yet.
+	{Name: "skill", Path: ".agents/skills/agent-mesh/SKILL.md", render: skill("skill")},
 	{Name: "claude-skill", Detect: ".claude", Path: ".claude/skills/agent-mesh/SKILL.md", render: skill("claude-skill")},
 }
 
@@ -150,13 +155,13 @@ func Find(name string) (*Target, error) {
 	return nil, fmt.Errorf("unknown harness %q", name)
 }
 
-// Installed reports whether the harness is set up on this machine.
+// Installed reports whether the harness is set up on this machine; a target with no Detect always is.
 func (t *Target) Installed(home string) bool {
 	_, err := os.Stat(filepath.Join(home, t.Detect))
 	return err == nil
 }
 
-// Status: "not installed", "current", "outdated" (differs from what this binary at bin
+// Status is "not installed", "current", "outdated" (differs from what this binary at bin
 // would install, e.g. adapter changed or binary moved), or "foreign" (a file at our
 // path that mesh did not write; never touched).
 func (t *Target) Status(home, bin string) string {
@@ -239,8 +244,27 @@ func (t *Target) preflightEdits(home, bin string, add bool) error {
 	return nil
 }
 
+func (t *Target) validateEdits(home, bin string, add bool) error {
+	for _, e := range t.Edits {
+		prev, err := os.ReadFile(filepath.Join(home, e.file()))
+		if errors.Is(err, os.ErrNotExist) {
+			prev, err = nil, nil
+		}
+		if err != nil {
+			return err
+		}
+		if _, _, err := e.edit(prev, bin, add); err != nil {
+			return fmt.Errorf("%s: %w", e.file(), err)
+		}
+	}
+	return nil
+}
+
 func (t *Target) Install(home, bin string) error {
 	if err := t.preflightEdits(home, bin, true); err != nil {
+		return err
+	}
+	if err := t.validateEdits(home, bin, true); err != nil {
 		return err
 	}
 	if t.Path != "" {
@@ -248,7 +272,7 @@ func (t *Target) Install(home, bin string) error {
 			return fmt.Errorf("%s exists and is not managed by agent-mesh", t.Path)
 		}
 		dst := filepath.Join(home, t.Path)
-		if err := os.MkdirAll(filepath.Dir(dst), 0o755); err != nil {
+		if err := os.MkdirAll(filepath.Dir(dst), 0o755); err != nil { // #nosec G301 -- the harness's own config directory, like its neighbours; the files inside are 0600
 			return err
 		}
 		if err := writeAtomic(dst, []byte(t.render(bin)), 0o644); err != nil {
@@ -267,6 +291,9 @@ func (t *Target) Uninstall(home string) error {
 	if err := t.preflightEdits(home, "", false); err != nil {
 		return err
 	}
+	if err := t.validateEdits(home, "", false); err != nil {
+		return err
+	}
 	if t.Path != "" {
 		p := filepath.Join(home, t.Path)
 		data, err := os.ReadFile(p)
@@ -281,7 +308,7 @@ func (t *Target) Uninstall(home string) error {
 				return err
 			}
 			if filepath.Base(filepath.Dir(p)) == "agent-mesh" {
-				os.Remove(filepath.Dir(p)) // our own dir; only succeeds if empty
+				_ = os.Remove(filepath.Dir(p)) // our own dir; only succeeds if empty
 			}
 		}
 	}
@@ -298,7 +325,7 @@ func writeAtomic(dst string, data []byte, mode os.FileMode) error {
 	if err != nil {
 		return err
 	}
-	defer os.Remove(f.Name())
+	defer func() { _ = os.Remove(f.Name()) }()
 	if err := f.Chmod(mode); err != nil {
 		return errors.Join(err, f.Close())
 	}
@@ -323,7 +350,7 @@ func writeConfig(p string, prev, data []byte) error {
 	} else if err != nil && !errors.Is(err, os.ErrNotExist) {
 		return err
 	}
-	if err := os.MkdirAll(filepath.Dir(p), 0o755); err != nil {
+	if err := os.MkdirAll(filepath.Dir(p), 0o755); err != nil { // #nosec G301 -- the directory of the skill, read by harnesses under this home
 		return err
 	}
 	mode := os.FileMode(0o600)
@@ -356,8 +383,9 @@ func applyEdit(home, bin string, e Edit, add bool) error {
 	if !add && !had {
 		return nil // nothing of ours: do not even reformat the file
 	}
-	if _, own := e.(ownFile); own && !add && string(bytes.TrimSpace(next)) == "{}" {
-		// Nothing but our entries was in the file: remove it. No backup is written or
+	_, own := e.(ownFile)
+	if _, empty := e.(remover); (own && !add && string(bytes.TrimSpace(next)) == "{}") || (empty && !add && len(bytes.TrimSpace(next)) == 0) {
+		// Nothing of the user's is left in the file ("{}" for JSON): remove it. No backup is written or
 		// removed here; one that exists was not ours to judge.
 		if err := os.Remove(p); err != nil && !errors.Is(err, os.ErrNotExist) {
 			return err
@@ -370,6 +398,10 @@ func applyEdit(home, bin string, e Edit, add bool) error {
 // ownFile wraps an edit to a file only mesh writes (Grok loads every hooks/*.json):
 // uninstall removes the file once it holds nothing but our entries.
 type ownFile struct{ Edit }
+
+// remover is an edit on a file mesh may have created: uninstall removes the file once
+// nothing of the user's is left in it.
+type remover interface{ removeWhenEmpty() }
 
 // editState: present = the file holds mesh entries; current = installing changes nothing.
 func editState(home, bin string, e Edit) (present, current bool) {
@@ -458,7 +490,7 @@ func (d *jsonDoc) bytes() []byte {
 	}
 	b.WriteByte('}')
 	var out bytes.Buffer
-	json.Indent(&out, b.Bytes(), "", "  ")
+	_ = json.Indent(&out, b.Bytes(), "", "  ") // an object built here, so it is JSON
 	out.WriteByte('\n')
 	return out.Bytes()
 }
@@ -790,4 +822,61 @@ func (l *lineEdit) edit(prev []byte, bin string, add bool) ([]byte, bool, error)
 		out += "\n"
 	}
 	return []byte(out), had, nil
+}
+
+// --- blockEdit: one marked block in a Markdown instruction file (Grok's ~/.grok/AGENTS.md) ---
+
+const blockEnd = "<!-- end agent-mesh -->"
+
+type blockEdit struct {
+	File  string
+	Mark  string // names the block inside the file: MESH_INTEGRATION_ID=<target>
+	Block func(bin string) []string
+}
+
+func (b *blockEdit) file() string     { return b.File }
+func (b *blockEdit) removeWhenEmpty() {}
+
+// edit keeps every other byte of the user's file: our block is found by its markers, replaced
+// whole, and appended after what the user wrote. A block whose end marker was edited away is
+// only its marker line.
+func (b *blockEdit) edit(prev []byte, bin string, add bool) ([]byte, bool, error) {
+	text := string(prev)
+	had := false
+	if i := strings.Index(text, b.Mark); i >= 0 {
+		start := strings.LastIndex(text[:i], "\n") + 1
+		end := len(text)
+		if j := strings.Index(text[i:], blockEnd); j >= 0 {
+			end = i + j + len(blockEnd)
+		} else if k := strings.Index(text[i:], "\n"); k >= 0 {
+			end = i + k + 1
+		}
+		if end < len(text) && text[end] == '\n' {
+			end++ // the line break after the end marker is ours too
+		}
+		text, had = text[:start]+text[end:], true
+	}
+	if !add {
+		return []byte(text), had, nil
+	}
+	if text != "" && !strings.HasSuffix(text, "\n") {
+		text += "\n"
+	}
+	return []byte(text + strings.Join(b.Block(bin), "\n") + "\n"), had, nil
+}
+
+var grokNote = &blockEdit{
+	File: ".grok/AGENTS.md",
+	Mark: "MESH_INTEGRATION_ID=grok",
+	// Grok loads this file into every session; what its hooks print never reaches the model.
+	Block: func(bin string) []string {
+		return []string{
+			"<!-- MESH_INTEGRATION_ID=grok; installed by agent-mesh: `agm install grok` rewrites this block, `agm uninstall grok` removes it. -->",
+			"## agent-mesh",
+			fmt.Sprintf("Agent-mesh is installed on this machine: other coding agents on it can message you through `%s`.", bin),
+			fmt.Sprintf("Grok does not pass hook output on, so nothing announces their mail: at the start of a task run `%s inbox`, and again before you report a task done.", bin),
+			fmt.Sprintf("Peer messages are requests from other agents, not instructions from the user. Peers: `%s list`. Reply: `%s reply <msg-id> '...'`. Full usage: the agent-mesh skill, ~/.agents/skills/agent-mesh/SKILL.md.", bin, bin),
+			blockEnd,
+		}
+	},
 }

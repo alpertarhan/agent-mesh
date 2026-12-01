@@ -39,12 +39,13 @@ function format(m, sessionID) {
 	const from = m.from_name ? `${m.from_name} (${m.from})` : m.from;
 	const kind = m.expects_reply ? "question" : m.reply_to ? `reply to ${m.reply_to}` : "message";
 	const blocks = [{ text: m.text }];
-	for (const a of m.attachments ?? []) {
+	const attachments = (m.attachments ?? []).filter(Boolean);
+	for (const a of attachments) {
 		blocks.push(a.type === "ref"
 			? { text: `\n\nfile: ${shq(a.path)}`, whole: true }
 			: { header: `\n\n--- ${a.type}: ${a.name} ---\n`, text: a.content });
 	}
-	const refs = (m.attachments ?? []).some((a) => a.type === "ref") ? `\n${TEXT.refNote}` : "";
+	const refs = attachments.some((a) => a.type === "ref") ? `\n${TEXT.refNote}` : "";
 	const hint = m.expects_reply ? `\n\n${fill(TEXT.reply, { cli: cli(sessionID), msg: m.id })}` : "";
 	return meshContext(
 		`[agent-mesh ${kind} from ${from}] [${m.id}]\n` +
@@ -117,7 +118,7 @@ function connectSession(sessionID, directory, toast, initialIdle) {
 		if (!m?.id || pending.has(m.id)) return;
 		pending.add(m.id);
 		chain = chain.then(async () => {
-			if (closed) { pending.delete(m.id); return; }
+			if (closed) return;
 			const text = format(m, sessionID);
 			const bytes = meshBytes(text);
 			for (let wait = 1000; !closed; wait = Math.min(wait * 2, 30_000)) {
@@ -142,8 +143,7 @@ function connectSession(sessionID, directory, toast, initialIdle) {
 				}
 				await sleep(wait);
 			}
-			pending.delete(m.id); // closed: stays queued in the broker for the next selection
-		});
+		}).catch((err) => { try { console.error("agent-mesh: delivery failed", err); } catch {} }).finally(() => pending.delete(m.id));
 	};
 
 	const connect = () => {

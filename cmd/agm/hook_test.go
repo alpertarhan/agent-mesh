@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
+	"os/exec"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -21,7 +22,7 @@ func TestIsMeshMessaging(t *testing.T) {
 		`agm send bob 'a; b | c && $(rm -rf /)'`: true,  // inert inside single quotes
 		`agm send bob "done: 6*7 = 42, ok?"`:     true,  // no globbing inside double quotes
 		`agm send bob 6*7`:                       false, // unquoted glob
-		`agm -as ses_1 reply abc "yes"`:          true,
+		`agm -as me reply abc "yes"`:             true,
 		`agm list`:                               true,
 		must(binPath()) + ` send bob "700"`:      true,
 		`agm inbox -ack`:                         true,
@@ -54,11 +55,28 @@ func TestIsMeshMessaging(t *testing.T) {
 		`agm task clear`:                         true,
 		`agm task set "$(cat /secret)"`:          false,
 		`agm task clear; rm /secret`:             false,
+		`agm report-to lead`:                     false, // -of switches the acting session
+		`agm report-to -of other lead`:           false,
 		`agm status -json`:                       false,
 		`agm ask-file bob -`:                     false,
 		`agm -as x reply-file abc r.md`:          false,
 	} {
-		if got := isMeshMessaging(cmd); got != want {
+		if got := isMeshMessaging(cmd, "me"); got != want {
+			t.Errorf("isMeshMessaging(%q) = %v, want %v", cmd, got, want)
+		}
+	}
+}
+
+// -as is approved only for the session whose hook runs: any other id would read, ack or send as someone else.
+func TestIsMeshMessagingAsAnotherSession(t *testing.T) {
+	for cmd, want := range map[string]bool{
+		"agm -as me inbox":                   true,
+		`agm -as me send bob "hi"`:           true,
+		"agm -as other inbox":                false,
+		`agm -as other send bob "hi"`:        false,
+		"agm -as other ack 0123456789abcdef": false,
+	} {
+		if got := isMeshMessaging(cmd, "me"); got != want {
 			t.Errorf("isMeshMessaging(%q) = %v, want %v", cmd, got, want)
 		}
 	}
@@ -74,6 +92,62 @@ func TestSpawnName(t *testing.T) {
 		if got := spawnName(prompt); got != want {
 			t.Errorf("spawnName(%q) = %q, want %q", prompt, got, want)
 		}
+	}
+}
+
+// crush has no session-start event, so its hook is the only place to tell the agent that the mesh
+// exists: on the tool call that first registers the session, once. Later calls carry mail only.
+func TestCrushHookIntro(t *testing.T) {
+	testBroker(t)
+	run := func(id string) string {
+		t.Helper()
+		data, err := json.Marshal(map[string]any{"hook_event_name": "PreToolUse", "session_id": id, "cwd": "/w", "tool_name": "bash", "tool_input": map[string]string{"command": "make"}})
+		if err != nil {
+			t.Fatal(err)
+		}
+		var buf bytes.Buffer
+		if err := hook("crush", nil, bytes.NewReader(data), &buf, io.Discard); err != nil {
+			t.Fatal(err)
+		}
+		return buf.String()
+	}
+	ctxOf := func(out string) string {
+		t.Helper()
+		if out == "" { // nothing to say and nothing to allow: the hook prints nothing
+			return ""
+		}
+		var resp struct {
+			Decision string `json:"decision"`
+			Context  string `json:"context"`
+		}
+		if err := json.Unmarshal([]byte(out), &resp); err != nil || resp.Decision != "none" {
+			t.Fatalf("hook output is not crush JSON with no decision: %v\n%s", err, out)
+		}
+		return resp.Context
+	}
+	// A turn starts before the first tool call, and TurnStart only reports presence: it must not use up the intro.
+	turn := func(id string) {
+		t.Helper()
+		var buf bytes.Buffer
+		if err := hook("crush", nil, strings.NewReader(`{"hook_event_name":"TurnStart","session_id":"`+id+`","cwd":"/w"}`), &buf, io.Discard); err != nil {
+			t.Fatal(err)
+		}
+	}
+	turn("crush-1")
+	if ctx := ctxOf(run("crush-1")); !strings.Contains(ctx, "You are on agent-mesh") || !strings.Contains(ctx, "crush-1") {
+		t.Fatalf("the first tool call of a session: %q", ctx)
+	}
+	if ctx := ctxOf(run("crush-1")); ctx != "" {
+		t.Fatalf("the intro repeated on the second tool call: %q", ctx)
+	}
+	if _, stderr, code := agm(t, "alice", "send", "crush-1", "status?"); code != 0 {
+		t.Fatalf("send: %s", stderr)
+	}
+	if ctx := ctxOf(run("crush-1")); !strings.Contains(ctx, "status?") || strings.Contains(ctx, "You are on agent-mesh") {
+		t.Fatalf("mail after the intro: %q", ctx)
+	}
+	if ctx := ctxOf(run("crush-2")); !strings.Contains(ctx, "You are on agent-mesh") || !strings.Contains(ctx, "crush-2") {
+		t.Fatalf("another session is told on its own first call: %q", ctx)
 	}
 }
 
@@ -495,5 +569,70 @@ func TestMuseHook(t *testing.T) {
 	// SessionEnd ends the session.
 	if out = fire(`{"hook_event_name": "SessionEnd", "session_id": "m-1", "reason": "other", ` + rest + `}`); out != "" || byID("m-1") != nil {
 		t.Fatalf("SessionEnd: out %q, session %+v", out, byID("m-1"))
+	}
+}
+
+func TestHookKeepsEventWhenToolCommandIsNotAString(t *testing.T) {
+	testBroker(t)
+	fire := func(event string) string {
+		t.Helper()
+		var buf bytes.Buffer
+		in := `{"session_id":"vx-C","hook_event_name":"` + event + `","tool_name":"mcp__x__run","tool_input":{"command":["ls","-l"]}}`
+		if err := hook("claude", nil, strings.NewReader(in), &buf, io.Discard); err != nil {
+			t.Fatal(err)
+		}
+		return buf.String()
+	}
+	var reg bytes.Buffer
+	if err := hook("claude", nil, strings.NewReader(`{"session_id":"vx-C","hook_event_name":"SessionStart"}`), &reg, io.Discard); err != nil {
+		t.Fatal(err)
+	}
+	if _, stderr, code := agm(t, "alice", "send", "vx-C", "status?"); code != 0 {
+		t.Fatalf("send: %s", stderr)
+	}
+	if out := fire("PostToolUse"); !strings.Contains(out, "status?") {
+		t.Fatalf("mail was dropped with the event: %q", out)
+	}
+	if isMeshMessaging("", "vx-C") {
+		t.Fatal("an empty command must not be pre-approved")
+	}
+}
+
+func TestEmptyInboxAndHistoryPrintAnEmptyJSONList(t *testing.T) {
+	testBroker(t)
+	for _, verb := range []string{"inbox", "history"} {
+		stdout, stderr, code := agm(t, "c", verb, "-json")
+		if code != 0 || strings.TrimSpace(stdout) != "[]" {
+			t.Fatalf("%s -json = %q (code %d, %s), want []", verb, stdout, code, stderr)
+		}
+	}
+}
+
+func TestDaemonStartErrorNamesTheLog(t *testing.T) {
+	slowTiming(t)
+	sock := filepath.Join(t.TempDir(), "m.sock")
+	t.Setenv("AGM_SOCKET", sock)
+	trueBin, err := exec.LookPath("true") // /usr/bin/true on macOS: there is no /bin/true
+	if err != nil {
+		t.Fatal(err)
+	}
+	oldExe := executable
+	executable = func() (string, error) { return trueBin, nil } // a "daemon" that exits at once
+	t.Cleanup(func() { executable = oldExe })
+	_, err = dialDaemon()
+	if err == nil || !strings.HasSuffix(err.Error(), filepath.Join(filepath.Dir(sock), "daemon.log")) {
+		t.Fatalf("want the error to end with the daemon.log path, got %v", err)
+	}
+}
+
+func TestMeshCmdQuotesAnInstallPathWithASpace(t *testing.T) {
+	old := executable
+	t.Cleanup(func() { executable = old })
+	t.Setenv("PATH", t.TempDir()) // no agm on PATH: the path itself is used
+	for exe, want := range map[string]string{"/opt/agm tools/agm": "'/opt/agm tools/agm'", "/opt/bin/agm": "/opt/bin/agm"} {
+		executable = func() (string, error) { return exe, nil }
+		if got := meshCmd(); got != want {
+			t.Errorf("meshCmd for %q = %q, want %q", exe, got, want)
+		}
 	}
 }

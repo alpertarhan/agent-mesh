@@ -93,6 +93,31 @@ function harness() {
   console.log('PASS: retry without reconnect; pending replay dedup; ACK only after success');
 }
 {
+  // A malformed message frame must not poison the delivery chain: the next
+  // valid message still reaches the API.
+  const h = harness();
+  h.sockets[0].emit('data', JSON.stringify({ event: 'message', message: { id: 'bad', from: 'peer', text: 'hello', attachments: [null] } }) + '\n');
+  h.send(h.sockets[0], 'good', 'hello');
+  await tick();
+  assert.equal(h.calls.length, 1, 'delivery chain stalled after a bad message');
+  h.calls[0].callback(null); await tick();
+  h.close();
+  console.log('PASS: a bad inbound message does not stall later delivery');
+}
+{
+  const h = harness();
+  h.send(h.sockets[0]); await tick();
+  const write = h.sockets[0].write;
+  h.sockets[0].write = () => { throw new Error('ACK write failed'); };
+  h.calls[0].callback(null); await tick();
+  h.sockets[0].write = write;
+  h.send(h.sockets[0], 'good-again', 'hello'); await tick();
+  assert.equal(h.calls.length, 2, 'delivery chain stalled after format error');
+  h.calls[1].callback(null); await tick();
+  h.close();
+  console.log('PASS: a formatting error does not stall later delivery');
+}
+{
   const h = harness();
   h.send(h.sockets[0]); await tick();
   h.sockets[0].emit('close');
