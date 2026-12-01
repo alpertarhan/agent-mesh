@@ -252,7 +252,9 @@ trust dialog. Start the harness there once yourself, accept the prompt, then spa
   Switching sessions disconnects the old one; its mail stays queued until a TUI selects
   it again.
 - Delivery: `opencode api session.synthetic` with `delivery: "steer"`. This steers a
-  busy session and starts an idle one. Mail is acked after the API call succeeds. A
+  busy session and starts an idle one. Each message goes under the stable id
+  `msg_agentmesh<message id>`, so opencode keeps one copy when a retry or a second TUI on
+  the session sends it again. Mail is acked after the API call succeeds. A
   failed call is retried in order (1 s doubling to 30 s) while the session stays
   selected, with one warning toast if the TUI supports it; switching away stops retrying
   and the mail stays queued.
