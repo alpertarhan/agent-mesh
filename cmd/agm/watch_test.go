@@ -24,6 +24,7 @@ func TestCoordinationWatchHelper(t *testing.T) {
 }
 
 func TestCoordinationWatch(t *testing.T) {
+	slowTiming(t)
 	b, _ := testBroker(t)
 	if err := b.Hello(broker.SessionInfo{ID: "alice"}, nil, false, false); err != nil {
 		t.Fatal(err)

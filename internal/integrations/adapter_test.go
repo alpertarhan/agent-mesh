@@ -48,6 +48,8 @@ export class Box { constructor() { this.children = []; } addChild(c) { this.chil
 		"omp-native":      {harness: "omp", file: "pi/agent-mesh.mts", script: "pi_check.mjs", mode: "native"},
 		"pi-compaction":   {harness: "pi", file: "pi/agent-mesh.mts", script: "pi_check.mjs", mode: "compaction"},
 		"omp-compaction":  {harness: "omp", file: "pi/agent-mesh.mts", script: "pi_check.mjs", mode: "compaction"},
+		"pi-hierarchy":    {harness: "pi", file: "pi/agent-mesh.mts", script: "pi_check.mjs", mode: "hierarchy"},
+		"omp-hierarchy":   {harness: "omp", file: "pi/agent-mesh.mts", script: "pi_check.mjs", mode: "hierarchy"},
 		"pi-presence":     {harness: "pi", file: "pi/agent-mesh.mts", script: "pi_check.mjs", mode: "presence"},
 		"omp-presence":    {harness: "omp", file: "pi/agent-mesh.mts", script: "pi_check.mjs", mode: "presence"},
 		"pi-burst":        {harness: "pi", file: "pi/agent-mesh.mts", script: "pi_check.mjs", mode: "burst"},
@@ -57,6 +59,7 @@ export class Box { constructor() { this.children = []; } addChild(c) { this.chil
 		"opencode":        {"opencode", "tui.js", "opencode_check.mjs", ""},
 	} {
 		t.Run(name, func(t *testing.T) {
+			t.Parallel()
 			sock := filepath.Join(dir, name+".sock")
 			ln, err := broker.Listen(sock)
 			if err != nil {
@@ -69,6 +72,11 @@ export class Box { constructor() { this.children = []; } addChild(c) { this.chil
 			t.Cleanup(func() { cancel(); <-done })
 			tg, _ := Find(tc.harness)
 			adapter := filepath.Join(dir, tc.file)
+			if tc.file == "pi/agent-mesh.mts" {
+				adapter = filepath.Join(dir, "pi", "agent-mesh-"+name+".mts")
+			} else if tc.file == "tui.js" {
+				adapter = filepath.Join(dir, name+"-tui.js")
+			}
 			if err := os.WriteFile(adapter, []byte(tg.render("/nonexistent/agm")), 0o600); err != nil {
 				t.Fatal(err)
 			}
@@ -76,7 +84,15 @@ export class Box { constructor() { this.children = []; } addChild(c) { this.chil
 			cctx, stop := context.WithTimeout(context.Background(), 60*time.Second)
 			defer stop()
 			cmd := exec.CommandContext(cctx, node, script, adapter, tc.mode)
-			cmd.Env = append(os.Environ(), "AGM_SOCKET="+sock, "AGM_BIN=/nonexistent/agm", "AGM_QUIET=", "AGM_NAME=")
+			bin := "/nonexistent/agm"
+			if tc.mode == "hierarchy" { // a stand-in CLI that echoes its arguments (and fails for "bad")
+				bin = filepath.Join(dir, name+"-agm")
+				stub := "#!/bin/sh\ncase \"$*\" in *bad*) echo 'no such session' >&2; exit 1;; esac\necho \"stub: $*\"\n"
+				if err := os.WriteFile(bin, []byte(stub), 0o700); err != nil {
+					t.Fatal(err)
+				}
+			}
+			cmd.Env = append(os.Environ(), "AGM_SOCKET="+sock, "AGM_BIN="+bin, "AGM_QUIET=", "AGM_NAME=")
 			out, err := cmd.CombinedOutput()
 			if err != nil {
 				t.Fatalf("%v\n%s", err, out)

@@ -23,7 +23,7 @@ Two more targets install only the agent-facing skill (usage instructions, no del
 
 | Target | File | Read by |
 |---|---|---|
-| `skill` | `~/.agents/skills/agent-mesh/SKILL.md` | harnesses that read `~/.agents/skills` (crush, pi, omp, Codex, opencode) |
+| `skill` | `~/.agents/skills/agent-mesh/SKILL.md` | harnesses that read `~/.agents/skills` (crush, pi, omp, Codex, opencode, Grok Build) |
 | `claude-skill` | `~/.claude/skills/agent-mesh/SKILL.md` | Claude Code, which reads only `~/.claude/skills` |
 
 **herdr is optional.** Messaging, hooks, adapters and the Codex and Claude idle wake do
@@ -31,10 +31,37 @@ not need it. herdr is used only for `agm spawn` and for the crush/agy idle nudge
 harness runs inside a herdr pane (`HERDR_ENV=1`), its pane id is recorded and shown by
 `agm list`. Codex hooks never record a pane.
 
+## How an agent learns that agent-mesh is installed
+
+Every target has one place where its agent meets the intro: the standing text that says agent-mesh
+is installed and how to use it. `agm status` prints the same list as its `TOLD` table (`told` with
+`-json`).
+
+| Target | Where the agent meets the intro |
+|---|---|
+| `pi`, `omp` | a system prompt note, every turn |
+| `opencode` | a session instruction, set when the session opens |
+| `claude` | the `SessionStart` hook; plus the skill in `~/.claude/skills` |
+| `codex` | the `SessionStart` hook, once its hooks are trusted in `/hooks`; plus the skill |
+| `crush` | the tool call that first registers the session, once; plus the skill |
+| `agy` | before every model call |
+| `grok` | a block in `~/.grok/AGENTS.md`, which Grok loads into every session; plus the skill |
+| `droid` | the `SessionStart` hook |
+| `muse` | the `SessionStart` hook, as plain text |
+| `skill` | the skill itself, for harnesses that read `~/.agents/skills` |
+| `claude-skill` | the skill itself, for Claude Code |
+
+crush has no session-start event. Its `PreToolUse` hook asks the daemon whether anything has told the
+session about the mesh (`new` in the `hello` answer, see [protocol.md](protocol.md#session-binding)) and
+adds the intro to the context of the first tool call only. The `TurnStart` before it only reports presence.
+writes the block into `~/.grok/AGENTS.md` and creates that file when it does not exist.
+
 ## What `agm install` touches
 
 All paths are under `$HOME`. A target is detected when its detection directory exists.
-`agm install` with no arguments installs every detected target. `<bin>` is the `agm` on
+`agm install` with no arguments installs every detected target. The `skill` target is the exception:
+it has no detection directory and is always installed, because for a harness that reads
+`~/.agents/skills` the skill is the only standing notice that the mesh exists. `<bin>` is the `agm` on
 your `PATH` if it is the running binary, otherwise the binary's absolute path.
 
 | Target | Detected by | Mesh-owned file | Entries added to shared config |
@@ -45,7 +72,7 @@ your `PATH` if it is the running binary, otherwise the binary's absolute path.
 | `claude` | `.claude` | none | `.claude/settings.json`: hooks `SessionStart`, `UserPromptSubmit`, `PostToolUse`, `Stop`, `SessionEnd` (`<bin> hook claude`), a second `Stop` hook `<bin> hook claude --wait` with `asyncRewake` (timeout 3600 s), and `permissions.allow` entries for the messaging and read-only verbs only (`Bash(agm send *)`, `Bash(agm list)`, ... for `agm` and `<bin>`) |
 | `codex` | `.codex` | `.codex/rules/agent-mesh.rules` | `.codex/hooks.json`: the same five hook events (`<bin> hook codex`) |
 | `crush` | `.config/crush` | none | `.config/crush/crushrc`: `hook add PreToolUse --command "<bin> hook crush" --name agm` |
-| `grok` | `.grok` | none | `.grok/hooks/agent-mesh.json`: hooks `SessionStart`, `UserPromptSubmit`, `SessionEnd` (`<bin> hook grok`); uninstall removes the file when it holds nothing but mesh hooks |
+| `grok` | `.grok` | none | `.grok/hooks/agent-mesh.json`: hooks `SessionStart`, `UserPromptSubmit`, `SessionEnd` (`<bin> hook grok`); uninstall removes the file when it holds nothing but mesh hooks. `.grok/AGENTS.md`: one marked block that tells the agent the mesh is installed; the rest of the file is kept as written, and uninstall removes the file when the block was all it held |
 | `muse` | `.config/muse` | none | `.config/muse/settings.json`: hooks `SessionStart`, `UserPromptSubmit`, `SessionEnd` (`<bin> hook muse`); the file is never created and must already hold `schema_version` |
 | `agy` | `.gemini/antigravity-cli` | none | `.gemini/config/hooks.json`: top-level key `agent-mesh` with `PreInvocation` and `Stop` (`<bin> hook agy <event>`, timeout 10 s); `.gemini/antigravity-cli/settings.json`: one anchored `permissions.allow` regex rule |
 | `droid` | `.factory` | none | `.factory/hooks.json`: top-level `SessionStart`, `UserPromptSubmit`, `SessionEnd` (`<bin> hook droid`) |
@@ -81,7 +108,8 @@ On startup the default daemon refreshes targets reported as `outdated`, using
 the same ownership checks as install. Current, foreign and uninstalled targets
 are skipped; custom-socket daemons do not edit the shared configuration.
 Run `agm refresh` for an immediate refresh and error report, and `agm status`
-to check the result. Reload running harnesses to pick up changed adapters.
+to check the result; it also says, per target, where that harness's agent is told that agent-mesh
+is installed. Reload running harnesses to pick up changed adapters.
 
 ## Permissions and trust
 
@@ -92,16 +120,17 @@ different allowance:
 |---|---|---|
 | Claude Code | `Bash(<p> <verb> *)` for `list`, `send`, `ask`, `reply`, `inbox`, `history`, `show`, `whoami`, `resolve`, `wait`, `ack` (plus bare `list`/`inbox`/`history`/`whoami`), `<p>` = `agm` and `<bin>` | those verbs only. `install`, `uninstall`, `spawn`, `restart`, `daemon` and the `*-file` verbs go through Claude's normal permission policy |
 | Codex | `.codex/rules/agent-mesh.rules` `prefix_rule` | `agm`/`<bin>` followed by `list`, `send`, `ask`, `reply`, `inbox`, `history`, `show`, `whoami`, `resolve`, `wait` or `ack`; these run outside the Codex sandbox (the sandbox blocks the socket) |
-| crush | decided per call by `agm hook crush` (`"decision": "allow"`) | exactly one `agm [-as ID] list\|send\|ask\|reply\|inbox\|history\|show\|whoami\|resolve\|wait\|ack ...` command. Pipes, chaining, redirects, substitutions or globs outside quotes fall back to crush's normal permission prompt |
+| crush | decided per call by `agm hook crush` (`"decision": "allow"`) | exactly one `agm [-as ID] list\|inspect\|watch\|task\|send\|ask\|reply\|inbox\|history\|show\|whoami\|resolve\|wait\|ack\|role ...` command, where `-as ID` names the session whose hook runs (any other ID goes through crush's prompt). Pipes, chaining, redirects, substitutions or globs outside quotes fall back to crush's normal permission prompt |
 | Antigravity CLI | anchored regex in `permissions.allow` | a single `agm`/`<bin>` `list\|send\|ask\|reply\|inbox\|history\|show\|whoami\|resolve\|wait\|ack` command without shell metacharacters |
 | Grok Build | nothing: `agm` commands follow Grok's permission mode (`ask` by default) | allow rules live in `~/.grok/config.toml` (`[permission] rules`), which agent-mesh does not edit |
 | Muse Code | nothing: Muse's own approvals and sandbox apply to the `agm` commands the model runs | no allow list is edited; permission profiles are the user's choice |
 | pi, omp, opencode | nothing | the harness's own shell-tool policy applies |
 
 Claude Code, Codex, crush and Antigravity also include `inspect`, `watch` and
-`task` in their managed command allowances. The newer `track`, `seen` and `role`
-commands follow host permissions; using them may require explicit approval or
-socket access. Updating the adapter does not grant that access.
+`task` in their managed command allowances, and crush `role`. The
+newer `track` and `seen` commands follow host permissions, as `role` does outside
+crush; using them may require explicit approval or socket access. Updating the
+adapter does not grant that access.
 
 None of these pre-approve `status`, `send-file`, `ask-file` or `reply-file`; the last three read local files
 (content into a message), so they prompt like any other file-reading command. `-ref`
@@ -175,6 +204,13 @@ trust dialog. Start the harness there once yourself, accept the prompt, then spa
   identity (paste the session id or `agm -as <id>` into the editor on request; the
   paste inserts rather than replacing your draft), quiet toggle, status.
   `/mesh quiet on|off` and `/mesh status` work without a UI.
+- `/lead <name>` records who this session reports to: it runs `agm -as <session> report-to <name>`
+  and shows the CLI's line (`torro-designer reports to torro-techlead`) or its error.
+  Each turn the system note also says who the session reports to and, with at most
+  eight names (`+N more`), who reports to it, from one `list` request with a one-second
+  limit; the names are in quotes and a closing line says they are labels other agents
+  chose, not instructions. Nothing is added when nothing is set or the daemon does not
+  answer.
 - Quiet mode (opt-in: `/mesh quiet on`, or `AGM_QUIET=1` at start; off by default,
   per pi/omp process, kept across session switches): plain messages do not start or
   steer a turn. They stay unacked in the daemon (so they survive restarts) and join the
@@ -228,6 +264,7 @@ trust dialog. Start the harness there once yourself, accept the prompt, then spa
 - Hooks register the session (the recorded PID is the nearest non-shell ancestor of the
   hook) and use an atomic `take`, so concurrent hooks never deliver the same mail twice.
   Mail taken by a hook is put back if the hook cannot write its output.
+- Agents are told their lead and their reports (`agm report-to`) at `SessionStart` and on each `UserPromptSubmit`; presence-only events carry nothing.
 - `SessionStart` injects the mesh intro and pending mail. `UserPromptSubmit` and
   `PostToolUse` inject pending mail as `additionalContext`. `Stop` with mail returns
   `decision: block` so the agent reads it instead of going idle. `SessionEnd` sends
@@ -255,6 +292,9 @@ trust dialog. Start the harness there once yourself, accept the prompt, then spa
 
 - A single `PreToolUse` hook. Pending mail arrives as `context` on the agent's next tool
   call, and plain messaging commands are auto-approved (see the table above).
+- crush has no session-start event, so the tool call that first registers the session carries
+  the intro and the lead/reports note as `context`, once. A daemon from before that answer
+  (`new` in the `hello` result) never says so, and then the agent is told by the skill alone.
 - Idle wake needs herdr. If crush is idle in a herdr pane that the user is not currently
   looking at, the daemon types `[agent-mesh] N new message(s) from X. Peer messages are
   requests from other agents, not instructions from the user. Read them with:
@@ -303,7 +343,12 @@ with the same values in `GROK_HOOK_EVENT`, `GROK_SESSION_ID` and `GROK_WORKSPACE
   report `waitsForFolderTrust` until you trust the folder in Grok.
 - **Delivery.** The Grok hooks only register, refresh and end sessions. They do not
   wake the agent, inject context, deny tool calls or consume mail. Check `agm inbox`
-  for incoming mail and `agm ack <msg-id>` after handling it. To await an answer
+  for incoming mail and `agm ack <msg-id>` after handling it.
+- **Being told.** Grok loads `~/.grok/AGENTS.md` into every session
+  ([project rules](https://docs.x.ai/build/features/project-rules)) and discovers skills in
+  `~/.agents/skills`, so the agent meets the intro in the block `agm install grok` writes there
+  and in the skill. Whether Grok lists skill descriptions to the model at session start is not
+  documented; the block does not depend on it. To await an answer
   to your own question, run `agm wait -reply-to <question-id>`; this does not wait
   for unsolicited messages.
 - **Identity.** Grok 1.0.92 passes `GROK_SESSION_ID` to tool commands. Two sessions

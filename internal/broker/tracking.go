@@ -5,7 +5,8 @@ import (
 	"time"
 )
 
-// Evidence is separate from immutable wire messages and follows history retention.
+// DeliveryEvidence is what the broker confirmed about one message's delivery and seen mark. It is
+// separate from the immutable wire message and follows history retention.
 type DeliveryEvidence struct {
 	Delivery string     `json:"delivery,omitempty"`
 	SeenAt   *time.Time `json:"seen_at,omitempty"`
@@ -44,12 +45,13 @@ func (b *Broker) Track(self, id string, markSeen bool) (MessageStatus, error) {
 		now := b.now()
 		r.SeenAt = &now
 		b.evidence[id] = r.DeliveryEvidence
-		if err := b.store(); err != nil {
+		if err := b.commit(func() {
 			if existed {
 				b.evidence[id] = prev
 			} else {
 				delete(b.evidence, id)
 			}
+		}); err != nil {
 			return MessageStatus{}, err
 		}
 	}

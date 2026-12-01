@@ -33,8 +33,18 @@ The protocol version is 2 (see [Versioning](#versioning)).
   for a few seconds. The daemon has no opinion about it.
 - `SIGINT`/`SIGTERM` stop the daemon and remove the socket file; any connection can
   request the same with `shutdown`. Queued mail and other state survive in
-  `<socket dir>/spool.json`. State files, restarts and the daemon's 30 s tick are
-  described in [cli.md](cli.md#socket-state-and-daemon-lifecycle).
+  `<socket dir>/spool.json` plus the append-only journal `<socket dir>/spool.log` in
+  front of it: each accepted change is appended as one small record, and at startup
+  the daemon replays the records newer than the snapshot's `journal_seq` (a torn
+  last line is ignored), then compacts them into the snapshot. A snapshot without
+  `journal_seq` was written by an older daemon and is newer than every record: the
+  journal behind it is discarded (one log line) instead of replayed. A journal line
+  that does not parse ends the replay: the file is truncated at that offset (one log
+  line) and startup continues with the records before it. The journal is also
+  compacted once it passes the larger of 1 MiB and twice the snapshot size, or
+  10000 records. An older daemon on the same directory reads only the snapshot and
+  loses what is still only in the journal. State files, restarts and the daemon's
+  30 s tick are described in [cli.md](cli.md#socket-state-and-daemon-lifecycle).
 
 For experiments, run an isolated daemon with `AGM_SOCKET` in a temp directory
 ([cli.md](cli.md#isolated-daemons-with-agm_socket)); never test against `~/.agent-mesh`.
@@ -111,12 +121,15 @@ not nested):
 | `detached` | `observe` | hook report: the observation outlives the connection (expires after 2 hours or when the harness exits) and an omitted `model` keeps the previous one |
 | `task` | `task` | self-declared task; an empty object clears it |
 | `role` | `role` | self-declared role; an empty object clears it |
+| `lead` | `report_to` | the session id to report to; empty clears |
 
 ## Session binding
 
 A connection starts anonymous. `hello` binds it to exactly one session id and creates
 or refreshes that session's record; non-empty `session` fields overwrite the stored
-ones, so a reconnecting adapter just says `hello` again.
+ones, so a reconnecting adapter just says `hello` again. The result is
+`{"id": "…", "new": true|false}`: `new` is true when this call created the record. A
+daemon from before the field omits it; read that as false.
 
 - Before `hello`, only `protocol`, `list`, `resolve`, `studio_traffic`, `studio_watch`, `studio_show`, `spawn` and `shutdown` work;
   everything else fails with `not_registered`.
@@ -153,13 +166,13 @@ ones, so a reconnecting adapter just says `hello` again.
 ## Operations
 
 State-changing: `hello`, `send`, `ack`, `take`, `requeue`, `bye`, `shutdown`, `spawn`,
-`observe` (ephemeral), and `task`/`role`/`seen` (durable).
+`observe` (ephemeral), and `task`/`role`/`report_to`/`seen` (durable).
 The rest only read (or, for `wait`, register a watcher).
 
 ### `protocol`
 
 The daemon's protocol version and capabilities. No request fields. Result:
-`{"protocol":2,"bridge":1,"coordination":1,"idempotency":1,"take_ids":1,"task_lifecycle":1,"role":1,"delivery_tracking":1,"studio_traffic":1,"studio_watch":1}`. Read-only and works before `hello`. Check it before
+`{"protocol":2,"bridge":1,"coordination":1,"idempotency":1,"take_ids":1,"task_lifecycle":1,"role":1,"report_to":1,"delivery_tracking":1,"studio_traffic":1,"studio_watch":1}`. Read-only and works before `hello`. Check it before
 relying on any field or op newer than protocol 1 (see [Versioning](#versioning)).
 `bridge` reports the daemon's bridge behaviors (rows with `/` in their id are kept
 until `MailTTL`, never `IdleTTL`, and are never woken locally); a daemon that does
@@ -170,7 +183,10 @@ result fields are ignorable: the number is the version, not the field count.
 ### `hello`
 
 Binds the connection and registers or refreshes the session. Request: `session`
-(`id` required), `subscribe`, `wait`. Result: `{"id":"<session id>"}`. Errors:
+(`id` required), `subscribe`, `wait`, `presence_only` (this hello only reports presence, as a hook does on an
+event that cannot carry context: it does not count as having told the agent about the mesh). Result:
+`{"id":"<session id>","new":true|false}` (`new` is true when nothing has told the agent about the mesh yet:
+the session is new, or every hello so far was `presence_only`). Errors:
 `bad_request` (no session, blank id, an id that is not one clean line of at most
 256 bytes, or the connection is already bound to another
 id). Effects: may replay the mailbox as events, and may close a previous exclusive
@@ -179,7 +195,7 @@ subscriber.
 ### `list`
 
 All sessions, sorted by id. Result: an array of [SessionInfo](#types) (with the
-output-only `live`, `queued`, `last_seen`). Read-only, works before `hello`.
+output-only `live`, `queued`, `last_seen`, `told`)
 
 ### `resolve`
 
@@ -223,6 +239,18 @@ Requires a bound session and `role >= 1`. Sets the caller's self-declared
 The broker persists it and rolls a failed write back. It changes no routing,
 mailbox, task, wake or skill state. New session IDs start with no role. Errors:
 `bad_request`, `not_registered`, `persistence_failed`. No response body.
+
+### `report_to`
+
+Requires `report_to >= 1` and a bound session. Sets the caller's `SessionInfo.reports_to` to the full id in
+`lead` (one clean line, at most 256 bytes); an empty `lead` clears it. The target must be a
+registered session other than the caller, and following `reports_to` from it, else the spawning
+`parent`, must not lead back to the caller.
+persists the change and rolls a failed write back. It is a display label: it changes no
+routing, mailbox, task or wake state. When a session is removed, labels that point at it
+are cleared. Errors: `bad_request` (self, or a malformed `to`), `not_registered` (the
+caller or the target), `report_cycle`, `persistence_failed`. No response body. Clients
+resolve names and prefixes with `resolve` first.
 
 ### `send`
 
@@ -280,8 +308,9 @@ receivers as inline attachments. Malformed refs fail with `bad_request`.
 Checks and errors, as a client must handle them: `bad_request` (blank text, sending to
 yourself, bad refs, `no_wait` without `expects_reply`), `unknown_message` (unknown
 `reply_to`), `unknown_target`/`ambiguous_target` (unresolvable `to`; several matches
-list `id (harness, cwd)`, live sessions preferred), `mailbox_full` (256 queued for
-the target; a reply to a question the target is still waiting on is still accepted),
+list `id (harness, cwd)`, live sessions preferred), `mailbox_full` (256 queued or
+8 MiB of text plus inline attachment content for the target, or 64 MiB across all
+mailboxes; a reply to a question the target is still waiting on is still accepted),
 `rate_limited` (20 messages/min per sender, burst 10), `too_many_asks` (4 questions
 pending, `no_wait` ones included), `would_deadlock` (a blocking ask that closes a wait
 cycle; `no_wait` asks never do), `too_large` (encoded message event over 1 MiB − 4 KiB
@@ -434,7 +463,7 @@ separate. No response body. Errors: `bad_request`, `not_registered`.
 
 Requires a bound session and `coordination >= 1`. Sets the caller's explicitly
 published task: `summary` (up to 500 visible characters), up to eight absolute,
-single-line `scope` paths (4096 bytes each), and optional `waiting_for` (256 visible
+single-line `scope` paths (4096 bytes each, 4096 bytes summed), and optional `waiting_for` (256 visible
 characters). Scope paths are metadata: no files are read and no locks are taken.
 An empty task object clears it. The broker sets `updated_at` and persists the task;
 a failed write rolls it back. `hello` cannot overwrite another connection's task
@@ -479,8 +508,8 @@ identities and are never rewritten.
 |---|---|---|
 | `id` | input (required) | session id; free-form, treated as an identity claim |
 | `name` | input/output | display name, one clean line, at most 64 runes; empty input keeps the stored or generated one |
-| `harness` | input/output | harness tag, one clean line, at most 32 runes (e.g. `pi`, `omp`, `opencode`, `claude`, `codex`, `crush`, `agy`, `grok`) |
-| `cwd` | input/output | working directory, one clean line, uncapped; shown by `agm list` |
+| `harness` | input/output | harness tag, one clean line, at most 32 runes, kept in lower case (e.g. `pi`, `omp`, `opencode`, `claude`, `codex`, `crush`, `agy`, `grok`) |
+| `cwd` | input/output | working directory, one clean line, at most 4096 bytes; shown by `agm list` |
 | `pid` | input/output | owning harness process; non-zero input overwrites, `0` keeps |
 | `pane` | input/output | herdr pane, one clean line, at most 64 runes |
 | `parent`, `depth` | output only | set by the daemon from `spawn` reservations |
@@ -491,6 +520,8 @@ identities and are never rewritten.
 | `presence` | output only | ephemeral observation including freshness and last-request metrics |
 | `task` | output only | explicitly published, persisted work summary/scope/blocker |
 | `role` | output only | explicitly published, persisted recurring responsibility (`{name, description}`) |
+| `reports_to` | output only | session id this session reports to (`report_to`); a display label, cleared when that session is removed |
+| `told` | output only | agent-mesh has been said to this agent in its own context (a `hello` other than `presence_only`), so no hook need introduce it |
 
 ### Message
 
@@ -542,7 +573,7 @@ conversation), `preview` (the first 200 code points of the text on one line) and
 | `unknown_target` | no session matches `to`; the message lists live sessions |
 | `ambiguous_target` | several sessions match; the message lists `id (harness, cwd)`, so use an id |
 | `unknown_message` | `reply_to`/`wait`/`show`/`thread` id that is unknown, too old, or not yours |
-| `mailbox_full` | the recipient has 256 messages queued (replies to its pending asks excepted) |
+| `mailbox_full` | the recipient has 256 messages or 8 MiB queued, or all mailboxes together hold 64 MiB (replies to its pending asks excepted) |
 | `rate_limited` | the sender exceeded 20 messages/min (burst 10) |
 | `hop_limit` | the reply chain exceeded 8 hops |
 | `too_many_asks` | the sender already has 4 pending questions (with or without `no_wait`) |
@@ -551,6 +582,7 @@ conversation), `preview` (the first 200 code points of the text on one line) and
 | `name_taken` | a live session or pending spawn already uses that name |
 | `too_large` | the encoded message exceeds 1 MiB − 4 KiB |
 | `persistence_failed` | a send/task update could not be saved; no message was published and task changes are rolled back; retry after storage recovers |
+| `report_cycle` | `report_to` would make a session report, directly or through others, to itself |
 | `key_conflict` | the sender already used this `request_key` for a different request; inspect the original message instead of blindly using a new key |
 
 ## Limits and lifetimes clients observe
@@ -561,7 +593,7 @@ The daemon's compiled-in defaults, unchanged from the [CLI tables](cli.md#limits
 |---|---|---|
 | Frame | 1 MiB per NDJSON line, newline included | connection closed (no response) |
 | Message | 1 MiB − 4 KiB encoded (push event, escaping included) | `too_large` |
-| Mailbox | 256 queued per session | `mailbox_full` |
+| Mailbox | 256 queued or 8 MiB per session; 64 MiB across all sessions | `mailbox_full` |
 | Send rate | 20/min per sender, burst 10 | `rate_limited` |
 | Reply chain | 8 hops | `hop_limit` |
 | Pending asks | 4 per sender, 120 s each | `too_many_asks`; late replies go to the mailbox |
@@ -605,7 +637,7 @@ remote host. The gate speaks this same protocol with three
 restrictions; `protocol` still returns 2.
 
 - **Op subset.** `protocol`, `hello`, `list`, `resolve`, `send`, `inbox`, `ack`,
-  `take`, `history`, `show`, `track`, `seen`, `wait`, `bye`, `observe` and `task` are forwarded; `role` is not.
+  `take`, `history`, `show`, `track`, `seen`, `wait`, `bye`, `observe` and `task` are forwarded; `role` and `report_to` are not.
   Metadata mutations act only on the bound namespaced identity; scope paths are
   remote declarations, never local file reads. `shutdown`, `spawn`,
   `requeue` and unknown ops are refused. Daemon frames pass through unchanged.
@@ -637,8 +669,13 @@ mail both ways under the sender's proxy identity, and maps `reply_to` pairs acro
 restarts in `link-NAME.map`. Two behaviors a client of the bridge will observe:
 
 - **Delivery is at-least-once.** Sends are persisted before delivery; temporary
-  `persistence_failed` responses are retried rather than bounced. A crash between the far send and the map write can
-  resend a message once; a `reply_to` whose pair the restarted bridge no longer
+  `persistence_failed` responses are retried rather than bounced. Each relay
+  carries its source message id as `request_key`, so a resend after a lost answer
+  (a dropped tunnel, a crash between the far send and the map write) gets the
+  original back from a daemon with `idempotency >= 1`; an older daemon, or a resend
+  past the far daemon's key window, can still deliver a message twice. A resend the
+  far daemon refuses with `key_conflict` already landed and is acked, not bounced.
+  A `reply_to` whose pair the restarted bridge no longer
   knows is sent unlinked with a one-line note instead of dropped. And a relay over
   a link slower than roughly 16 KiB/s is not retried while bytes keep arriving
   (its deadline is progress-based), so a stalled-but-alive tunnel delays rather
@@ -653,7 +690,7 @@ restarts in `link-NAME.map`. Two behaviors a client of the bridge will observe:
 
 ## Versioning
 
-- `{"op":"protocol"}` returns `{"protocol":2,"bridge":1,"coordination":1,"idempotency":1,"take_ids":1,"task_lifecycle":1,"role":1,"delivery_tracking":1,"studio_traffic":1,"studio_watch":1}`. Call it first, on every
+- `{"op":"protocol"}` returns `{"protocol":2,"bridge":1,"coordination":1,"idempotency":1,"take_ids":1,"task_lifecycle":1,"role":1,"report_to":1,"delivery_tracking":1,"studio_traffic":1,"studio_watch":1}`. Call it first, on every
   connection, before using anything newer than protocol 1.
 - **Older daemons silently ignore unknown request fields.** Sending a newer field to
   an old daemon looks successful while doing nothing (a `ref` would vanish, filters

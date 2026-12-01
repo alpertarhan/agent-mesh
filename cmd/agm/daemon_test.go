@@ -93,11 +93,19 @@ func TestDaemonOnePerDirectory(t *testing.T) {
 	dialSession(t, aSock, "alice", "alice", "pi", false)
 	dialSession(t, aSock, "bob", "bob", "pi", false).send(broker.SendReq{To: "alice", Text: "queued for alice"})
 	mail(aSock, "before the second daemon")
-	spool := filepath.Join(dir, "spool.json")
-	before, err := os.ReadFile(spool)
-	if err != nil {
-		t.Fatal(err)
+	// The persisted state is the snapshot plus the journal in front of it;
+	// either file may be absent, so compare both, the way a load reads them.
+	stateOf := func() []byte {
+		var out []byte
+		for _, name := range []string{"spool.json", "spool.log"} {
+			data, _ := os.ReadFile(filepath.Join(dir, name))
+			out = append(out, name...)
+			out = append(out, data...)
+			out = append(out, 0)
+		}
+		return out
 	}
+	before := stateOf()
 	aInfo, err := os.Stat(aSock)
 	if err != nil {
 		t.Fatal(err)
@@ -115,8 +123,8 @@ func TestDaemonOnePerDirectory(t *testing.T) {
 		daemonStop(t, bSock, refused)
 		t.Error("a second daemon started in the directory")
 	}
-	if after, err := os.ReadFile(spool); err != nil || !bytes.Equal(after, before) {
-		t.Errorf("the second daemon changed %s: %v", spool, err)
+	if after := stateOf(); !bytes.Equal(after, before) {
+		t.Errorf("the second daemon changed the spool state in %s", dir)
 	}
 	if st, err := os.Stat(aSock); err != nil || !os.SameFile(aInfo, st) {
 		t.Errorf("the first daemon's socket changed: %v", err)

@@ -1,7 +1,6 @@
 package broker
 
 import (
-	"os"
 	"path/filepath"
 	"testing"
 )
@@ -47,9 +46,7 @@ func TestRoleSetClearPersistenceAndValidation(t *testing.T) {
 			t.Errorf("invalid role accepted: %+v (%v)", bad, err)
 		}
 	}
-	if err := os.Mkdir(spool+".tmp", 0o700); err != nil {
-		t.Fatal(err)
-	}
+	unblock := failJournalAppends(t)
 	if err := b.SetRole("a", &RoleInfo{Name: "x", Description: "y"}); code(err) != CodePersistence {
 		t.Fatalf("want persistence failure, got %v", err)
 	}
@@ -57,9 +54,7 @@ func TestRoleSetClearPersistenceAndValidation(t *testing.T) {
 	if info.Role.Name != "reviewer" {
 		t.Fatal("failed role update was not rolled back")
 	}
-	if err := os.Remove(spool + ".tmp"); err != nil {
-		t.Fatal(err)
-	}
+	unblock()
 	if err := b.SetRole("a", &RoleInfo{}); err != nil {
 		t.Fatal(err)
 	}

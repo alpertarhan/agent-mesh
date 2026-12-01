@@ -1,7 +1,7 @@
 // @ts-nocheck — one file for pi and omp; node builtins plus the host's own TUI package
 // (loaded lazily, optional), no harness type imports.
 
-import { spawn } from "node:child_process";
+import { execFile, spawn } from "node:child_process";
 import { randomUUID } from "node:crypto";
 import net from "node:net";
 import os from "node:os";
@@ -70,6 +70,8 @@ function validateMessageParameters(params: any) {
 // cannot be loaded, the renderer returns undefined and the host's default rendering
 // of the same message is used.
 let tui: any;
+// The TUI is optional: a host without it renders the message itself.
+// ast-grep-ignore
 import("@earendil-works/pi-tui").then((m) => (tui = m)).catch(() => {});
 
 // clip cuts by code points (never splits a surrogate pair).
@@ -81,7 +83,7 @@ const clip = (s: string, n: number) => {
 // safe: peer text for the terminal. Escape sequences (e.g. OSC 52 clipboard writes) and
 // other C0/C1 controls are removed; newlines and tabs stay. Model text is not changed.
 const safe = (s: any) =>
-	stripVTControlCharacters(String(s ?? "")).replace(/[\u0000-\u0008\u000b-\u001f\u007f-\u009f]/g, "");
+	stripVTControlCharacters(String(s ?? "")).replace(/[\u0000-\u0008\u000b-\u001f\u007f-\u009f\u202A-\u202E\u2066-\u2069]/g, "");
 const shq = (s: string) => "'" + String(s).replaceAll("'", "'\\''") + "'";
 const kindOf = (m: any) => (m.expects_reply ? "ASK" : m.reply_to ? "REPLY" : "MESSAGE");
 const fromOf = (m: any) => (m.from_name ? `${m.from_name} (${m.from})` : m.from);
@@ -455,40 +457,47 @@ export default function agentMesh(pi) {
 			while ((nl = buf.indexOf("\n")) >= 0) {
 				const line = buf.slice(0, nl);
 				buf = buf.slice(nl + 1);
-				let frame;
 				try {
-					frame = JSON.parse(line);
-				} catch {
-					continue;
-				}
-				if (frame.event === "message" && frame.message) {
-					deliver(frame.message);
-				} else if (frame.id === helloId) {
-					clearTimeout(handshake);
-					if (frame.error) {
-						setState("unavailable", frame.error.code || "hello failed");
-						s.destroy();
-					} else {
-						everConnected = true;
-						failures = 0;
-						setState("connected");
-						void startObserving(s, id);
-						ack([...lateAcks]);
-						lateAcks.clear();
-						sessionRequest({ op: "list" })
-							.then((list) => {
-								if (sock !== s || sessionId !== id) return;
-								myName = list?.find?.((x) => x.id === id)?.name;
-								status();
-								void syncName();
-							})
-							.catch(() => {});
+					let frame;
+					try {
+						frame = JSON.parse(line);
+					} catch {
+						continue;
 					}
-				} else if (replies.has(frame.id)) {
-					const r = replies.get(frame.id);
-					clearTimeout(r.timer);
-					replies.delete(frame.id);
-					frame.error ? r.reject(Object.assign(new Error(frame.error.message || frame.error.code), { code: frame.error.code })) : r.resolve(frame.result);
+					if (frame.event === "message" && frame.message) {
+						deliver(frame.message);
+					} else if (frame.id === helloId) {
+						clearTimeout(handshake);
+						if (frame.error) {
+							setState("unavailable", frame.error.code || "hello failed");
+							s.destroy();
+						} else {
+							everConnected = true;
+							failures = 0;
+							setState("connected");
+							void startObserving(s, id);
+							ack([...lateAcks]);
+							lateAcks.clear();
+							// A list that does not come leaves the session where it is.
+							// ast-grep-ignore
+							sessionRequest({ op: "list" })
+								.then((list) => {
+									if (sock !== s || sessionId !== id) return;
+									myName = list?.find?.((x) => x.id === id)?.name;
+									status();
+									void syncName();
+								})
+								.catch(() => {});
+						}
+					} else if (replies.has(frame.id)) {
+						const r = replies.get(frame.id);
+						clearTimeout(r.timer);
+						replies.delete(frame.id);
+						if (frame.error) r.reject(Object.assign(new Error(frame.error.message || frame.error.code), { code: frame.error.code }));
+						else r.resolve(frame.result);
+					}
+				} catch {
+					try { console.error("agent-mesh: bad mesh frame", safe(line.slice(0, 200))); } catch {}
 				}
 			}
 		});
@@ -783,12 +792,45 @@ export default function agentMesh(pi) {
 		flushDeferred();
 	});
 
-	pi.on("before_agent_start", (event) => {
+	// hierarchyNote: who this session reports to and who reports to it, from one list
+	// request. "" when nothing is set or the daemon is slow or away: the turn never waits long.
+	const hierarchyNote = async (id: string) => {
+		let timer: any;
+		try {
+			const req = sessionRequest({ op: "list" });
+			// Lost or slow: "" below, and a rejection never goes unhandled.
+			const list = await Promise.race([req.catch(() => ""), new Promise((r) => { timer = setTimeout(r, 1000); })]);
+			if (!Array.isArray(list)) return "";
+			const byId = new Map(list.map((s: any) => [s.id, s]));
+			const leadOf = (s: any) => [s.reports_to, s.parent].map((l) => byId.get(l)).find((l: any) => l && l.id !== s.id);
+			// A name is another agent's text: quoted, without quote marks of its own.
+			const label = (s: any) => `"${safe(s.name).replace(/"/g, "").replace(/\s+/g, " ").trim()}" (${s.live || s.connected ? s.activity || "unknown" : "offline"})`;			const parts: string[] = [];
+			const me: any = byId.get(id);
+			const lead: any = me && leadOf(me);
+			if (lead) parts.push(TEXT.leadNote.replace("{who}", label(lead)));
+			const reports = list.filter((s: any) => leadOf(s)?.id === id).sort((a: any, b: any) => String(a.name).localeCompare(String(b.name)) || (a.id < b.id ? -1 : 1));
+			if (reports.length) {
+				const names = reports.slice(0, 8).map(label);
+				if (reports.length > 8) names.push(`+${reports.length - 8} more`);
+				parts.push(TEXT.reportsNote.replace("{list}", names.join(", ")));
+			}
+			return parts.length ? parts.join(" ") + " " + TEXT.labelNote : "";
+		} catch {
+			return "";
+		} finally {
+			clearTimeout(timer);
+		}
+	};
+
+	pi.on("before_agent_start", async (event) => {
 		if (!sessionId) return;
+		const sid = sessionId;
+		const hierarchy = await hierarchyNote(sid);
+		const same = sid === sessionId; // the hierarchy belongs to the session that started this turn
 		// Pending steers already belong to this run; do not grant them a second budget.
 		deliveryBytes = [...inflight.values()].reduce((sum, bytes) => sum + bytes, 0);
 		void syncName();
-		const note = fill(nativeMessagingActive() ? TEXT.nativeInstruction : TEXT.instruction, { cli: MESH, session: sessionId });
+		const note = fill(nativeMessagingActive() ? TEXT.nativeInstruction : TEXT.instruction, { cli: MESH, session: sessionId }) + (hierarchy && same ? "\n\n" + hierarchy : "");
 		const sp = event.systemPrompt;
 		const result: any = {};
 		if (event.systemPromptOptions?.sections) event.systemPromptOptions.sections[TYPE] = note;
@@ -872,6 +914,17 @@ export default function agentMesh(pi) {
 		const m = await request({ op: "send", to: to.id, text, expects_reply: ask, no_wait: ask || undefined });
 		notify(c, `Queued for ${to.name} (#${m.id.slice(0, 8)}). Queued is not read${how.startsWith("Ask") ? "; the reply shows up here" : ""}.`);
 	};
+
+	pi.registerCommand("lead", {
+		description: "agent-mesh: record who this session reports to (/lead <name>)",
+		handler: async (args: string, c: any) => {
+			const name = String(args ?? "").trim();
+			if (!name) return notify(c, "Usage: /lead <name> (a session name, id or unique prefix)");
+			if (!sessionId) return notify(c, "The mesh session is not ready yet.", "error");
+			execFile(MESH, ["-as", sessionId, "report-to", name], { timeout: 10_000 }, (err, stdout, stderr) =>
+				notify(c, safe(err ? String(stderr).trim() || err.message : String(stdout).trim()), err ? "error" : "info"));
+		},
+	});
 
 	pi.registerCommand("mesh", {
 		description: "agent-mesh: peers, compose, inbox, history, identity, quiet on|off, status",

@@ -19,12 +19,16 @@ import (
 )
 
 type Limits struct {
-	MailboxCap   int
-	SendPerMin   float64
-	SendBurst    float64
-	MaxHops      int
-	AskTimeout   time.Duration
-	AsksInFlight int
+	MailboxCap int
+	// Mailbox byte bounds: one session's queued mail, and every mailbox together.
+	// A message counts its text plus inline attachment content; a ref counts none.
+	MailboxBytes   int
+	MailBytesTotal int
+	SendPerMin     float64
+	SendBurst      float64
+	MaxHops        int
+	AskTimeout     time.Duration
+	AsksInFlight   int
 	// GC of sessions with no subscriber and no live PID: removed after IdleTTL with an
 	// empty mailbox (immediately if their PID is known dead), after MailTTL otherwise.
 	IdleTTL time.Duration
@@ -36,14 +40,46 @@ type Limits struct {
 }
 
 func DefaultLimits() Limits {
-	return Limits{MailboxCap: 256, SendPerMin: 20, SendBurst: 10, MaxHops: 8, AskTimeout: 120 * time.Second, AsksInFlight: 4,
+	return Limits{MailboxCap: 256, MailboxBytes: 8 << 20, MailBytesTotal: 64 << 20, SendPerMin: 20, SendBurst: 10, MaxHops: 8, AskTimeout: 120 * time.Second, AsksInFlight: 4,
 		IdleTTL: 10 * time.Minute, MailTTL: 24 * time.Hour, SpawnMax: 8, SpawnDepth: 2}
 }
 
 // Sink receives pushed messages. Push must not block; false means the sink is gone.
+// A sink may also take a pre-marshalled frame via framedSink, so one marshal
+// serves every subscriber of the same message.
 type Sink interface {
 	Push(*Message) bool
 	Close()
+}
+
+// framedSink is the optional Sink extension for sinks that can take an
+// already marshalled event frame (the socket connection does).
+type framedSink interface {
+	PushBytes([]byte) bool
+}
+
+// eventPush pushes one message to many sinks, marshalling the event frame at
+// most once, lazily, for the framed sinks among them.
+type eventPush struct {
+	m      *Message
+	frame  []byte
+	failed bool
+}
+
+func (p *eventPush) push(s Sink) bool {
+	if fs, ok := s.(framedSink); ok {
+		if p.frame == nil && !p.failed {
+			if data, err := json.Marshal(Event{Event: "message", Message: p.m}); err == nil {
+				p.frame = append(data, '\n')
+			} else {
+				p.failed = true
+			}
+		}
+		if p.frame != nil {
+			return fs.PushBytes(p.frame)
+		}
+	}
+	return s.Push(p.m)
 }
 
 type session struct {
@@ -74,7 +110,7 @@ type seenMsg struct {
 	Hop  int    `json:"hop"`
 }
 
-const seenCap = 4096
+var seenCap = 4096 // a variable so tests can shrink the ring
 
 type Broker struct {
 	mu          sync.Mutex
@@ -94,6 +130,7 @@ type Broker struct {
 	// history: capped copies of routed messages, oldest first (see history.go).
 	history      []*Message
 	historyBytes int
+	trafficCache []TrafficEntry // one entry per history message, built at archive time
 	evidence     map[string]DeliveryEvidence
 	// watchers: question id → connections of `wait` (value: the session that asked).
 	// In memory only; a matching reply is pushed to them in addition to normal delivery.
@@ -105,6 +142,14 @@ type Broker struct {
 	// Waker schedules delivery under the broker lock: it must not block or call the broker.
 	// Register work before returning so no scheduled delivery can race the idle checkpoint.
 	Waker func(SessionInfo)
+
+	// Journal state (see journal.go): the summary of what is on disk, and the
+	// size of spool.log since the last compaction.
+	disk           diskSummary
+	journalSize    int64
+	journalCount   int
+	snapSize       int64
+	compactRetryAt int // journalCount at which a failed compaction is retried
 
 	// Daemon lifecycle: see Activity, Idle and DrainIfIdle.
 	draining bool
@@ -177,8 +222,9 @@ func (b *Broker) Hello(info SessionInfo, sink Sink, subscribe, exclusive bool) e
 		return errf(CodeBadRequest, "session id must be one clean line of at most 256 bytes")
 	}
 	// Identity fields are peer-supplied and printed everywhere: one clean line each.
-	info.Name, info.Harness = CleanLine(info.Name, 64), CleanLine(info.Harness, 32)
-	info.Cwd, info.Pane = CleanLine(info.Cwd, 0), CleanLine(info.Pane, 64)
+	// A harness is matched in lower case everywhere (mail mode, waking, Studio), so that is how it is kept.
+	info.Name, info.Harness = CleanLine(info.Name, 64), strings.ToLower(CleanLine(info.Harness, 32))
+	info.Cwd, info.Pane = CutUTF8(CleanLine(info.Cwd, 0), 4096), CleanLine(info.Pane, 64)
 	b.mu.Lock()
 	defer b.mu.Unlock()
 	s := b.ensure(info.ID)
@@ -189,9 +235,13 @@ func (b *Broker) Hello(info SessionInfo, sink Sink, subscribe, exclusive bool) e
 	if info.Name != "" {
 		s.info.Name = info.Name
 	}
-	if rec, ok := b.spawns[strings.ToLower(s.info.Name)]; ok && s.info.Name != "" && s.info.Parent == "" && s.info.Depth == 0 {
-		s.info.Parent, s.info.Depth = rec.Parent, rec.Depth
-		delete(b.spawns, strings.ToLower(s.info.Name))
+	if rec, ok := b.spawns[strings.ToLower(s.info.Name)]; ok {
+		if b.now().Sub(rec.At) > spawnPendingTTL {
+			delete(b.spawns, strings.ToLower(s.info.Name)) // stale: a late hello is not the reserved spawn
+		} else if s.info.Name != "" && s.info.Parent == "" && s.info.Depth == 0 {
+			s.info.Parent, s.info.Depth = rec.Parent, rec.Depth
+			delete(b.spawns, strings.ToLower(s.info.Name))
+		}
 	}
 	if s.info.Name == "" {
 		s.info.Name = genName(s.info.ID, func(n string) bool {
@@ -226,7 +276,7 @@ func (b *Broker) Hello(info SessionInfo, sink Sink, subscribe, exclusive bool) e
 			if s.held[m.ID] { // reserved for a delivery in flight: not this subscriber's yet
 				continue
 			}
-			if !sink.Push(m) {
+			if !(&eventPush{m: m}).push(sink) {
 				delete(s.subs, sink)
 				break
 			}
@@ -243,6 +293,25 @@ func (b *Broker) Hello(info SessionInfo, sink Sink, subscribe, exclusive bool) e
 		}
 	}
 	return nil
+}
+
+// Untold reports whether nothing has yet said agent-mesh to this agent in its own context: the
+// session is unknown, or known and not told.
+func (b *Broker) Untold(id string) bool {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	s := b.sessions[id]
+	return s == nil || !s.info.Told
+}
+
+// Tell marks that agent-mesh has been said to this agent in its own context (SessionInfo.Told).
+func (b *Broker) Tell(id string) {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	if s := b.sessions[id]; s != nil && !s.info.Told {
+		s.info.Told = true
+		b.save() // with the hello checkpoint, so a restart does not report the session as new again
+	}
 }
 
 func (b *Broker) ensure(id string) *session {
@@ -294,6 +363,7 @@ func (b *Broker) Bye(id string) {
 	s.presenceOwner = nil
 	if len(s.mailbox) == 0 {
 		delete(b.sessions, id)
+		b.clearLeadLocked(id)
 	} else {
 		s.info.PID = 0
 	}
@@ -329,6 +399,7 @@ func (b *Broker) Sweep() []string {
 		}
 	}
 	if len(gone) > 0 {
+		b.clearLeadLocked(gone...)
 		b.save()
 	}
 	return gone
@@ -413,9 +484,26 @@ func (b *Broker) Send(from string, r SendReq, sink Sink) (*Message, error) {
 		return nil, errf(CodeHopLimit, "reply chain exceeded %d hops", b.lim.MaxHops)
 	}
 	ask := b.asks[r.ReplyTo]
+	if ask != nil && !ask.Deadline.After(b.now()) {
+		b.dropAsk(r.ReplyTo) // expired: the reaper may still be waiting for this lock
+		ask = nil
+	}
 	answersAsk := ask != nil && ask.From == dst.info.ID && ask.To == src.info.ID
-	if !answersAsk && len(dst.mailbox) >= b.lim.MailboxCap {
-		return nil, errf(CodeMailboxFull, "mailbox of %q is full (%d)", dst.info.ID, b.lim.MailboxCap)
+	if !answersAsk {
+		if len(dst.mailbox) >= b.lim.MailboxCap {
+			return nil, errf(CodeMailboxFull, "mailbox of %q is full (%d)", dst.info.ID, b.lim.MailboxCap)
+		}
+		size := messageBytes(r.Text, r.Attachments)
+		if used := mailboxBytes(dst); used+size > b.lim.MailboxBytes {
+			return nil, errf(CodeMailboxFull, "mailbox of %q would hold %d bytes (%d queued + %d new), limit %d", dst.info.ID, used+size, used, size, b.lim.MailboxBytes)
+		}
+		total := 0
+		for _, s := range b.sessions {
+			total += mailboxBytes(s)
+		}
+		if total+size > b.lim.MailBytesTotal {
+			return nil, errf(CodeMailboxFull, "mailboxes together would hold %d bytes (%d queued + %d new), limit %d", total+size, total, size, b.lim.MailBytesTotal)
+		}
 	}
 	if r.NoWait && !r.ExpectsReply {
 		return nil, errf(CodeBadRequest, "no_wait needs expects_reply")
@@ -482,7 +570,7 @@ func (b *Broker) Send(from string, r SendReq, sink Sink) (*Message, error) {
 		// ponytail: a reply pushed to the waiting ask connection is not queued. It was
 		// archived above, so if that process dies before printing it, `wait -reply-to`
 		// and `history` still find it until history evicts it. Enqueue + ack if that matters.
-		if ask.sink != nil && ask.sink.Push(m) {
+		if ask.sink != nil && (&eventPush{m: m}).push(ask.sink) {
 			// The durable queue copy was committed before delivery. A failed cleanup
 			// can replay it after restart, but cannot lose it.
 			b.save()
@@ -490,8 +578,9 @@ func (b *Broker) Send(from string, r SendReq, sink Sink) (*Message, error) {
 		}
 	}
 	dst.mailbox = append(dst.mailbox, m)
+	push := &eventPush{m: m}
 	for s := range dst.subs {
-		if !s.Push(m) {
+		if !push.push(s) {
 			delete(dst.subs, s)
 		}
 	}
@@ -587,15 +676,53 @@ func (b *Broker) Spawn(parent, name string) (string, int, error) {
 }
 
 // Requeue puts msgs back at the front of session id's mailbox after a failed delivery.
-func (b *Broker) Requeue(id string, msgs []*Message) {
+// Only retained mail that was routed to this session goes back, once, under the
+// mailbox cap: the client-supplied copies are never trusted, so a requeue cannot
+// forge, duplicate or overfill mail. The prepend is saved before success is
+// reported: on a failed save the mailbox is exactly as it was, so taken mail is
+// never only in memory when a restart hits.
+func (b *Broker) Requeue(id string, msgs []*Message) error {
 	b.mu.Lock()
 	defer b.mu.Unlock()
 	s, ok := b.sessions[id]
 	if !ok || len(msgs) == 0 {
-		return
+		return nil
 	}
-	s.mailbox = append(append([]*Message(nil), msgs...), s.mailbox...)
-	b.save()
+	retained := make(map[string]*Message, len(b.history))
+	for _, m := range b.history {
+		if m.To == id {
+			retained[m.ID] = m
+		}
+	}
+	queued := make(map[string]bool, len(s.mailbox))
+	for _, m := range s.mailbox {
+		queued[m.ID] = true
+	}
+	var accepted []*Message
+	dropped := 0
+	for _, m := range msgs {
+		if m == nil {
+			dropped++
+			continue
+		}
+		r, ok := retained[m.ID]
+		if !ok || queued[m.ID] || len(s.mailbox)+len(accepted) >= b.lim.MailboxCap {
+			dropped++
+			continue
+		}
+		queued[m.ID] = true
+		accepted = append(accepted, r)
+	}
+	if dropped > 0 {
+		// The wire result has no place for this; one line names the loss.
+		log.Printf("requeue %s: dropped %d message(s) not retained for this session, already queued, or past the mailbox cap", id, dropped)
+	}
+	if len(accepted) == 0 {
+		return nil
+	}
+	prev := s.mailbox
+	s.mailbox = append(append([]*Message(nil), accepted...), s.mailbox...)
+	return b.commit(func() { s.mailbox = prev })
 }
 
 // Pending lists sessions with queued mail and no subscriber (candidates for the Waker).
@@ -744,12 +871,10 @@ func (b *Broker) dropMailbox(s *session, stage string, drop func(*Message) bool)
 		}
 	}
 	s.mailbox = kept
-	if err := b.store(); err != nil {
+	return b.commit(func() {
 		s.mailbox = prev
 		b.evidence = previousEvidence
-		return err
-	}
-	return nil
+	})
 }
 
 // Handoff is one delivery of queued mail outside the socket protocol, such as the Codex
@@ -913,6 +1038,26 @@ func (b *Broker) waitsOn(from, target string) bool {
 	return false
 }
 
+// messageBytes is what one message costs a mailbox: its text plus the bytes of
+// its inline attachments. A ref carries no content; the receiver reads the file.
+func messageBytes(text string, atts []Attachment) int {
+	n := len(text)
+	for _, a := range atts {
+		if a.Type != "ref" {
+			n += len(a.Content)
+		}
+	}
+	return n
+}
+
+func mailboxBytes(s *session) int {
+	n := 0
+	for _, m := range s.mailbox {
+		n += messageBytes(m.Text, m.Attachments)
+	}
+	return n
+}
+
 func (b *Broker) take(s *session) bool {
 	now := b.now()
 	s.tokens = min(b.lim.SendBurst, s.tokens+now.Sub(s.refill).Minutes()*b.lim.SendPerMin)
@@ -929,6 +1074,7 @@ func (b *Broker) remember(m *Message) {
 	b.seenRing = append(b.seenRing, m.ID)
 	if len(b.seenRing) > seenCap {
 		delete(b.seen, b.seenRing[0])
+		delete(b.watchers, b.seenRing[0]) // a reply to an evicted id can no longer be routed to them
 		b.seenRing = b.seenRing[1:]
 	}
 }
@@ -947,7 +1093,9 @@ func (b *Broker) addAsk(id string, a *pendingAsk) {
 
 func (b *Broker) dropAsk(id string) {
 	if a, ok := b.asks[id]; ok {
-		a.timer.Stop()
+		if a.timer != nil { // an ask replayed from the journal has none until the fixup
+			a.timer.Stop()
+		}
 		delete(b.asks, id)
 	}
 }
@@ -961,14 +1109,17 @@ func newID() string {
 // --- spool ---
 
 type snapshot struct {
-	Evidence  map[string]DeliveryEvidence `json:"delivery_evidence,omitempty"`
-	Sessions  []SessionInfo               `json:"sessions"`
-	Mailboxes map[string][]*Message       `json:"mailboxes"`
-	Asks      map[string]*pendingAsk      `json:"asks"`
-	Seen      map[string]seenMsg          `json:"seen"`
-	SeenRing  []string                    `json:"seen_ring"`
-	History   []*Message                  `json:"history,omitempty"`
-	SendKeys  []keyedSend                 `json:"send_keys,omitempty"`
+	// A pointer, written at every compaction even when zero: a snapshot without
+	// the key comes from an older daemon that knows no journal (see load).
+	JournalSeq *int64                      `json:"journal_seq,omitempty"`
+	Evidence   map[string]DeliveryEvidence `json:"delivery_evidence,omitempty"`
+	Sessions   []SessionInfo               `json:"sessions"`
+	Mailboxes  map[string][]*Message       `json:"mailboxes"`
+	Asks       map[string]*pendingAsk      `json:"asks"`
+	Seen       map[string]seenMsg          `json:"seen"`
+	SeenRing   []string                    `json:"seen_ring"`
+	History    []*Message                  `json:"history,omitempty"`
+	SendKeys   []keyedSend                 `json:"send_keys,omitempty"`
 }
 
 // persistSend commits a private copy before exposing a message to subscribers or
@@ -979,6 +1130,7 @@ func (b *Broker) persistSend(m *Message, ask *pendingAsk, answered string, key *
 	}
 	staged := &Broker{
 		evidence: maps.Clone(b.evidence), spool: b.spool, sessions: maps.Clone(b.sessions), asks: maps.Clone(b.asks),
+		disk: b.disk.clone(), journalSize: b.journalSize, journalCount: b.journalCount, snapSize: b.snapSize, compactRetryAt: b.compactRetryAt,
 		seen: maps.Clone(b.seen), seenRing: slices.Clone(b.seenRing),
 		history: slices.Clone(b.history), historyBytes: b.historyBytes,
 		sendKeys: b.sendKeys, sendKeyRing: b.sendKeyRing,
@@ -997,14 +1149,32 @@ func (b *Broker) persistSend(m *Message, ask *pendingAsk, answered string, key *
 		staged.asks[m.ID] = ask
 	}
 	delete(staged.asks, answered)
-	return staged.store()
+	if err := staged.journalCommitLocked(); err != nil {
+		return err
+	}
+	b.disk, b.journalSize, b.journalCount, b.snapSize, b.compactRetryAt = staged.disk, staged.journalSize, staged.journalCount, staged.snapSize, staged.compactRetryAt
+	return nil
 }
 
-// save retains best-effort checkpoints for mutations that must not fail their caller
-// (hello, bye, sweep, requeue). Message acceptance (persistSend) and mailbox removal
-// (dropMailbox) use store instead and never swallow a failed write.
+// commit is the strict persistence behaviour: it journals the change and, when
+// the append fails, runs restore so the caller's state is exactly as it was,
+// then returns the error. persistSend does not use it: it stages a private copy
+// and exposes the message only after its write. Callers hold b.mu.
+func (b *Broker) commit(restore func()) error {
+	if err := b.journalCommitLocked(); err != nil {
+		if restore != nil {
+			restore()
+		}
+		return err
+	}
+	return nil
+}
+
+// save is the best-effort persistence behaviour: it logs a failed journal
+// append for mutations that must not fail their caller (hello, bye, sweep,
+// tell, ask expiry) and reports whether the state reached disk.
 func (b *Broker) save() bool {
-	if err := b.store(); err != nil {
+	if err := b.journalCommitLocked(); err != nil {
 		log.Printf("mesh: spool save: %v", err)
 		return false
 	}
@@ -1016,7 +1186,8 @@ func (b *Broker) store() error {
 	if b.spool == "" {
 		return nil
 	}
-	snap := snapshot{Evidence: b.evidence, Mailboxes: map[string][]*Message{}, Asks: b.asks, Seen: b.seen, SeenRing: b.seenRing, History: b.history}
+	seq := b.disk.seq
+	snap := snapshot{JournalSeq: &seq, Evidence: b.evidence, Mailboxes: map[string][]*Message{}, Asks: b.asks, Seen: b.seen, SeenRing: b.seenRing, History: b.history}
 	for _, key := range b.sendKeyRing {
 		snap.SendKeys = append(snap.SendKeys, b.sendKeys[key])
 	}
@@ -1028,14 +1199,27 @@ func (b *Broker) store() error {
 	}
 	data, err := json.Marshal(snap)
 	if err == nil {
+		// Sync before the rename: compaction truncates the journal right after,
+		// and on power loss the rename must not become visible before the bytes.
 		tmp := b.spool + ".tmp"
-		if err = os.WriteFile(tmp, data, 0o600); err == nil {
+		var f *os.File
+		if f, err = os.OpenFile(tmp, os.O_CREATE|os.O_TRUNC|os.O_WRONLY, 0o600); err == nil {
+			if _, err = f.Write(data); err == nil {
+				err = f.Sync()
+			}
+			if cerr := f.Close(); err == nil {
+				err = cerr
+			}
+		}
+		if err == nil {
 			err = os.Rename(tmp, b.spool)
 		}
 	}
 	if err != nil {
 		return errf(CodePersistence, "message state could not be saved: %v", err)
 	}
+	b.snapSize = int64(len(data))
+	b.disk = b.summarizeLocked(b.disk.seq) // the snapshot on disk is now exactly this state
 	return nil
 }
 
@@ -1043,16 +1227,16 @@ func (b *Broker) load() error {
 	if b.spool == "" {
 		return nil
 	}
-	data, err := os.ReadFile(b.spool)
-	if errors.Is(err, os.ErrNotExist) {
-		return nil
-	}
-	if err != nil {
-		return err
-	}
 	var snap snapshot
-	if err := json.Unmarshal(data, &snap); err != nil {
+	data, err := os.ReadFile(b.spool)
+	if err != nil && !errors.Is(err, os.ErrNotExist) {
 		return err
+	}
+	if err == nil {
+		if err := json.Unmarshal(data, &snap); err != nil {
+			return err
+		}
+		b.snapSize = int64(len(data))
 	}
 	for _, info := range snap.Sessions {
 		s := b.ensure(info.ID)
@@ -1074,12 +1258,43 @@ func (b *Broker) load() error {
 		}
 	}
 	b.trimHistory()
+	b.rebuildTrafficLocked()
 	for _, key := range snap.SendKeys {
 		b.rememberSendKey(key)
 	}
 	for id, a := range snap.Asks {
 		if a.Deadline.After(b.now()) {
 			b.addAsk(id, a)
+		}
+	}
+	seq := int64(0)
+	legacy := data != nil && snap.JournalSeq == nil // written by an older daemon, or by this one before journal_seq
+	if snap.JournalSeq != nil {
+		seq = *snap.JournalSeq
+	} else if data != nil {
+		// The snapshot exists but has no journal_seq: an older daemon rewrote
+		// it, so it is newer than every journal record. Discard the journal
+		// rather than replay stale records on top of it.
+		if _, err := os.Stat(b.journalPath()); err == nil {
+			if err := os.Truncate(b.journalPath(), 0); err != nil {
+				return err
+			}
+			log.Printf("mesh: discarded %s: an older daemon rewrote the snapshot without journal_seq; continuing from the snapshot", b.journalPath())
+		}
+	}
+	applied, err := b.replayJournalLocked(seq)
+	if err != nil {
+		return err
+	}
+	if applied > 0 || legacy {
+		// Fold a replayed journal into the snapshot once, so the next start is
+		// cheap; a legacy snapshot must gain journal_seq now, or the journal
+		// written from here on would be discarded as stale at the next start.
+		if cerr := b.compactLocked(); cerr != nil {
+			if legacy {
+				return cerr // serving would lose the journal at the next start
+			}
+			log.Printf("mesh: spool compaction at startup: %v", cerr)
 		}
 	}
 	return nil
@@ -1186,7 +1401,7 @@ func (b *Broker) DrainIfIdle(now time.Time, grace time.Duration, work WakeWork) 
 	if !b.idleLocked(now, grace, work) {
 		return false, nil
 	}
-	if err := b.store(); err != nil {
+	if err := b.commit(nil); err != nil {
 		return false, err
 	}
 	b.draining = true

@@ -48,13 +48,29 @@ func (b *Broker) Traffic() []TrafficEntry {
 	return b.traffic()
 }
 
+// trafficEntryOf builds a message's traffic entry once: messages are
+// immutable, so the preview never needs rebuilding. SeenAt is filled in at
+// read time from the delivery evidence, which does change.
+func trafficEntryOf(m *Message) TrafficEntry {
+	return TrafficEntry{ID: m.ID, From: m.From, To: m.To, At: m.At,
+		ExpectsReply: m.ExpectsReply, ReplyTo: m.ReplyTo, Preview: Preview(CutUTF8(m.Text, previewBytes), TrafficPreviewRunes)}
+}
+
+// rebuildTrafficLocked recomputes the cached entries after history was
+// loaded or replayed wholesale. Caller holds b.mu.
+func (b *Broker) rebuildTrafficLocked() {
+	b.trafficCache = b.trafficCache[:0]
+	for _, m := range b.history {
+		b.trafficCache = append(b.trafficCache, trafficEntryOf(m))
+	}
+}
+
 func (b *Broker) traffic() []TrafficEntry {
-	out := make([]TrafficEntry, 0, min(TrafficMax, len(b.history)))
-	for i := max(len(b.history)-TrafficMax, 0); i < len(b.history); i++ {
-		m := b.history[i]
-		out = append(out, TrafficEntry{ID: m.ID, From: m.From, To: m.To, At: m.At,
-			ExpectsReply: m.ExpectsReply, ReplyTo: m.ReplyTo, Preview: Preview(CutUTF8(m.Text, previewBytes), TrafficPreviewRunes),
-			SeenAt: b.evidence[m.ID].SeenAt})
+	n := min(TrafficMax, len(b.trafficCache))
+	out := make([]TrafficEntry, 0, n)
+	for _, e := range b.trafficCache[len(b.trafficCache)-n:] {
+		e.SeenAt = b.evidence[e.ID].SeenAt
+		out = append(out, e)
 	}
 	return out
 }
@@ -97,7 +113,7 @@ func (b *Broker) StudioPing() {
 	for i := range sessions {
 		sessions[i].LastSeen = time.Time{}
 		if p := sessions[i].Presence; p != nil {
-			sessions[i].Presence = &Presence{State: sessions[i].Activity, WaitingFor: p.WaitingFor, ActiveTools: p.ActiveTools}
+			sessions[i].Presence = &Presence{State: sessions[i].Activity, Provider: p.Provider, Model: p.Model, WaitingFor: p.WaitingFor, ActiveTools: p.ActiveTools}
 		}
 	}
 	fp, err := json.Marshal(struct {

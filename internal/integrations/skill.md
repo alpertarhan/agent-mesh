@@ -15,6 +15,7 @@ Otherwise use the CLI below. CLI discovery, history and `-ref` remain available.
 ```bash
 __MESH_BIN__ list                          # identity, activity, model, cwd and current work
 __MESH_BIN__ list -state busy -metrics     # last-request TPS/TTFT, context estimate and metric age
+__MESH_BIN__ list -role NAME -harness H     # sessions by role name and by harness (either case)
 __MESH_BIN__ inspect -json <to>            # full details and freshness; no session identity needed
 __MESH_BIN__ watch -json                  # changed snapshots; Ctrl+C to stop
 __MESH_BIN__ task set -scope ./src '<summary>'  # declare your current work, not a file lock
@@ -27,6 +28,7 @@ __MESH_BIN__ send <to> '<text>'            # fire-and-forget
 __MESH_BIN__ send -key TOKEN -receipt <to> '<text>' # same-key retries, compact acceptance receipt
 __MESH_BIN__ ask -no-wait <to> '<text>'    # ask without blocking: prints the question id
 __MESH_BIN__ wait -reply-to <question-id>  # its answer (now, or when it arrives)
+__MESH_BIN__ wait -until idle <to>          # block until it reports idle; -until done: until its linked task is marked done
 __MESH_BIN__ ask <to> '<text>'             # blocks until the peer replies (default 120s; your shell tool may time out first, so prefer -no-wait + wait)
 __MESH_BIN__ reply <msg-id> '<text>'       # answer a question (the asker may be blocked until you do)
 __MESH_BIN__ inbox                         # queued messages; Grok Build shows none by itself, so run this at the start of a task

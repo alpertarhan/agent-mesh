@@ -19,7 +19,7 @@ type Event = {
 };
 
 /** A pulse takes this long to reach its receiver; the feed waits for it to dock. */
-export const TRAVEL_MS = 1400;
+const TRAVEL_MS = 1400;
 const calm = () => matchMedia("(prefers-reduced-motion: reduce)").matches;
 
 export function useStudio() {
@@ -116,7 +116,13 @@ export function useStudio() {
 							.map((line) => line.slice(5).trim())
 							.join("");
 						if (!data) continue;
-						const event = JSON.parse(data) as Event;
+						let event: Event;
+						try {
+							event = JSON.parse(data) as Event;
+						} catch {
+							continue;
+						}
+						if (event.daemon && (!Array.isArray(event.sessions) || (event.traffic != null && !Array.isArray(event.traffic)))) continue;
 						primed = true;
 						backoff = 1000;
 						history = false;

@@ -124,6 +124,7 @@ func TestBridgeProbeP2OfflineProxyDrain(t *testing.T) {
 
 // P3: a new session's first message, sent before the next tick mirrors it.
 func TestBridgeProbeP3FirstMessageOfNewSession(t *testing.T) {
+	slowTiming(t)
 	r := newBridgeRigManual(t, broker.DefaultLimits())
 	dialSession(t, r.socks[0], "alice", "alice", "pi", true)
 	bob := dialSession(t, r.socks[1], "bob", "bob", "pi", true)
@@ -233,6 +234,7 @@ func TestBridgeProbeP7WorkerLeak(t *testing.T) {
 
 // P8: a far daemon that accepts but never answers (wedged daemon, half-open tunnel).
 func TestBridgeProbeP8WedgedFarBlocksTick(t *testing.T) {
+	slowTiming(t)
 	dir, _ := os.MkdirTemp("/tmp", "agmzz")
 	t.Cleanup(func() { os.RemoveAll(dir) })
 	local := filepath.Join(dir, "l.sock")
@@ -425,6 +427,7 @@ func probeHasID(list []broker.SessionInfo, id string) bool {
 // P12: a new session's first message over a tunnel with ~80 ms RTT. (Kept
 // from the FREEZE-3c.1b review; P13 is scaled down as suggested there.)
 func TestBridgeProbeP12FirstMessageOverLaggyTunnel(t *testing.T) {
+	slowTiming(t)
 	dir := probeDir(t)
 	l, s, lag := filepath.Join(dir, "l.sock"), filepath.Join(dir, "s.sock"), filepath.Join(dir, "lag.sock")
 	brokerAt(t, l, broker.DefaultLimits())
@@ -457,6 +460,7 @@ func TestBridgeProbeP12FirstMessageOverLaggyTunnel(t *testing.T) {
 
 // P13: a 900 KiB message over a 64 KiB/s laptop-to-server link (about 14 s).
 func TestBridgeProbeP13LargeMessageSlowLink(t *testing.T) {
+	slowTiming(t)
 	dir := probeDir(t)
 	l, s, lag := filepath.Join(dir, "l.sock"), filepath.Join(dir, "s.sock"), filepath.Join(dir, "lag.sock")
 	brokerAt(t, l, broker.DefaultLimits())
@@ -585,6 +589,7 @@ func TestBridgeProbeP16DrainRequeuesWhileStuck(t *testing.T) {
 // P17: a real far-daemon restart (Serve stops, its connections and in-memory
 // state are gone; a fresh daemon starts on the same path).
 func TestBridgeProbeP17RealFarRestart(t *testing.T) {
+	slowTiming(t)
 	dir := probeDir(t)
 	l, s := filepath.Join(dir, "l.sock"), filepath.Join(dir, "s.sock")
 	lim := broker.DefaultLimits()
@@ -681,6 +686,7 @@ func TestBridgeProbeP18ProxyInfoRace(t *testing.T) {
 
 // P19: a high-latency link (~1.1 s RTT: in-flight Wi-Fi, a loaded mobile link).
 func TestBridgeProbeP19HighLatencyLink(t *testing.T) {
+	slowTiming(t)
 	dir := probeDir(t)
 	l, s, lag := filepath.Join(dir, "l.sock"), filepath.Join(dir, "s.sock"), filepath.Join(dir, "lag.sock")
 	brokerAt(t, l, broker.DefaultLimits())
@@ -742,6 +748,7 @@ func TestBridgeProbeP20ByeWithHeldMessage(t *testing.T) {
 // once as text and once as a file attachment, over 24 KiB/s (about 4 s), with
 // baseDL shrunk to 2 s through the Bridge field.
 func TestBridgeProbeP21AttachmentDeadline(t *testing.T) {
+	slowTiming(t)
 	for _, inText := range []bool{true, false} {
 		name := map[bool]string{true: "in text", false: "in a file attachment"}[inText]
 		t.Run(strings.ReplaceAll(name, " ", "_"), func(t *testing.T) {
@@ -858,6 +865,7 @@ func TestBridgeProbeP20cByeStallsTick(t *testing.T) {
 // under the relay; the tunnel still delivers the frame it accepted, and the
 // retry on the new connection sends it again.
 func TestBridgeProbeP22TransitionCutsRelay(t *testing.T) {
+	slowTiming(t)
 	dir := probeDir(t)
 	l, s, lag := filepath.Join(dir, "l.sock"), filepath.Join(dir, "s.sock"), filepath.Join(dir, "lag.sock")
 	brokerAt(t, l, broker.DefaultLimits())
@@ -903,6 +911,7 @@ func TestBridgeProbeP22TransitionCutsRelay(t *testing.T) {
 // P21b: P21's attachment case at production budgets (default baseDL), the
 // full-size P13 shape: 900 KiB in a file attachment over 64 KiB/s.
 func TestBridgeProbeP21bAttachmentProduction(t *testing.T) {
+	slowTiming(t)
 	dir := probeDir(t)
 	l, s, lag := filepath.Join(dir, "l.sock"), filepath.Join(dir, "s.sock"), filepath.Join(dir, "lag.sock")
 	brokerAt(t, l, broker.DefaultLimits())
@@ -1043,6 +1052,7 @@ func (ct *cutTunnel) restore() {
 // mail (a bounce stuck on mailbox_full). gone is never reset, so the worker
 // byes and removes the proxy of a session that is back.
 func TestBridgeProbeP23ReturnBeforeBye(t *testing.T) {
+	slowTiming(t)
 	lim := broker.DefaultLimits()
 	lim.MailboxCap = 1
 	r := newBridgeRigManual(t, lim)
@@ -1079,6 +1089,7 @@ func TestBridgeProbeP23ReturnBeforeBye(t *testing.T) {
 // P24: a session leaves while the tunnel is down; mail for it sits in the far
 // row. When the tunnel returns, its sender must be told.
 func TestBridgeProbeP24LeaveWhileTunnelDown(t *testing.T) {
+	slowTiming(t)
 	dir := probeDir(t)
 	l, s, cutp := filepath.Join(dir, "l.sock"), filepath.Join(dir, "s.sock"), filepath.Join(dir, "cut.sock")
 	brokerAt(t, l, broker.DefaultLimits())
@@ -1115,6 +1126,7 @@ func TestBridgeProbeP24LeaveWhileTunnelDown(t *testing.T) {
 // the shared connection under the big relay. Scaled: baseDL 2 s, 96 KiB over
 // 24 KiB/s (production: 10 s against 900 KiB at 64 KiB/s).
 func TestBridgeProbeP25SmallCallBehindBigFrame(t *testing.T) {
+	slowTiming(t)
 	dir := probeDir(t)
 	l, s, lag := filepath.Join(dir, "l.sock"), filepath.Join(dir, "s.sock"), filepath.Join(dir, "lag.sock")
 	brokerAt(t, l, broker.DefaultLimits())
@@ -1150,6 +1162,7 @@ func TestBridgeProbeP25SmallCallBehindBigFrame(t *testing.T) {
 // it before the removal reaches its gone branch, finds the connection dead
 // and reopens it: an orphan connection and a far row nobody tracks.
 func TestBridgeProbeP26ReopenAfterRemove(t *testing.T) {
+	slowTiming(t)
 	r := newBridgeRigManual(t, broker.DefaultLimits())
 	dialSession(t, r.socks[1], "bob", "bob", "pi", true)
 	orphans := 0
@@ -1204,6 +1217,7 @@ func TestBridgeProbeP26ReopenAfterRemove(t *testing.T) {
 // the relay then finds its sender unmirrored and bounces to a session that is
 // gone - the message is lost and nobody is told.
 func TestBridgeProbeP27LastWordsOfALeavingSender(t *testing.T) {
+	slowTiming(t)
 	lim := broker.DefaultLimits()
 	lim.MailboxCap = 2
 	r := newBridgeRigManual(t, lim)
@@ -1242,6 +1256,7 @@ func TestBridgeProbeP27LastWordsOfALeavingSender(t *testing.T) {
 // P25b: P25 at production budgets: a 900 KiB file to bob over 64 KiB/s (about
 // 14 s), then a note to carol (10 s budget) on the same sender connection.
 func TestBridgeProbeP25bProduction(t *testing.T) {
+	slowTiming(t)
 	dir := probeDir(t)
 	l, s, lag := filepath.Join(dir, "l.sock"), filepath.Join(dir, "s.sock"), filepath.Join(dir, "lag.sock")
 	brokerAt(t, l, broker.DefaultLimits())
@@ -1273,7 +1288,7 @@ func TestBridgeProbeP25bProduction(t *testing.T) {
 
 // P28-P36 and P31b from the FREEZE-3c.1e review (silent-raven), kept as
 // regression tests, with the symForward/halfForward helpers (both
-// directions throttled; a half-open ssh -L), stackCount and ackAllBut.
+// directions throttled; a half-open ssh -L) and ackAllBut.
 // P29 is adapted to the refcounted transient registry (acquire/release
 // instead of two dialTransient calls), as noted in the freeze.
 
@@ -1324,6 +1339,7 @@ func ackAllBut(t *testing.T, s *bsession, keep string) {
 // re-resolves the sender, finds her proxy removed, and bounces to the gone
 // alice - acked away, never delivered.
 func TestBridgeProbeP28SenderLeavesMidRetry(t *testing.T) {
+	slowTiming(t)
 	lim := broker.DefaultLimits()
 	lim.MailboxCap = 2
 	r := newBridgeRigManual(t, lim)
@@ -1387,6 +1403,7 @@ func TestBridgeProbeP29SharedTransientId(t *testing.T) {
 // re-dial fails while the tunnel is down, and the "last resort" bounce goes to
 // the gone sender - acked away, never delivered.
 func TestBridgeProbeP30TransientRetryDuringOutage(t *testing.T) {
+	slowTiming(t)
 	dir := probeDir(t)
 	l, s, cutp := filepath.Join(dir, "l.sock"), filepath.Join(dir, "s.sock"), filepath.Join(dir, "cut.sock")
 	lim := broker.DefaultLimits()
@@ -1442,6 +1459,7 @@ func TestBridgeProbeP30TransientRetryDuringOutage(t *testing.T) {
 // budget counts only its own bytes: a replay longer than 10 s on the link
 // times out every attempt, on the tick goroutine.
 func TestBridgeProbeP31ReplayOutlastsHello(t *testing.T) {
+	slowTiming(t)
 	dir := probeDir(t)
 	l, s, lag := filepath.Join(dir, "l.sock"), filepath.Join(dir, "s.sock"), filepath.Join(dir, "lag.sock")
 	brokerAt(t, l, broker.DefaultLimits())
@@ -1487,6 +1505,7 @@ func TestBridgeProbeP31ReplayOutlastsHello(t *testing.T) {
 // transient retries mailbox_full, and each round's release byes laptop/alice -
 // Bye closes every subscription of the id, including the NEW proxy's.
 func TestBridgeProbeP32ResumedSenderTransient(t *testing.T) {
+	slowTiming(t)
 	lim := broker.DefaultLimits()
 	lim.MailboxCap = 2
 	r := newBridgeRigManual(t, lim)
@@ -1525,6 +1544,7 @@ func TestBridgeProbeP32ResumedSenderTransient(t *testing.T) {
 // tunnel drops while the laptop sleeps, mail queues for the live session, and
 // on wake the reconcile reopens the subscribed proxy over a slow downlink.
 func TestBridgeProbeP31bReplayOnReconnect(t *testing.T) {
+	slowTiming(t)
 	dir := probeDir(t)
 	l, s := filepath.Join(dir, "l.sock"), filepath.Join(dir, "s.sock")
 	slow, cutp := filepath.Join(dir, "slow.sock"), filepath.Join(dir, "cut.sock")
@@ -1581,6 +1601,7 @@ func TestBridgeProbeP31bReplayOnReconnect(t *testing.T) {
 // push mid-frame, and the reopen's replay of the second never fits the
 // hello's budget (P31): the live proxy wedges.
 func TestBridgeProbeP33AckBehindPush(t *testing.T) {
+	slowTiming(t)
 	dir := probeDir(t)
 	l, s, lag := filepath.Join(dir, "l.sock"), filepath.Join(dir, "s.sock"), filepath.Join(dir, "lag.sock")
 	brokerAt(t, l, broker.DefaultLimits())
@@ -1612,19 +1633,6 @@ func TestBridgeProbeP33AckBehindPush(t *testing.T) {
 	if n != 2 {
 		t.Errorf("the live proxy wedged: alice got %d of 2", n)
 	}
-}
-
-// stackCount counts goroutines whose stack contains fn.
-func stackCount(fn string) int {
-	buf := make([]byte, 8<<20)
-	n := runtime.Stack(buf, true)
-	c := 0
-	for _, g := range strings.Split(string(buf[:n]), "\n\n") {
-		if strings.Contains(g, fn) {
-			c++
-		}
-	}
-	return c
 }
 
 // halfTunnel models a half-open ssh -L: halfOpen drops every live connection,
@@ -1687,6 +1695,7 @@ func (ht *halfTunnel) halfOpen() {
 // so farOK is false, and the gone branch must not dial. Without the guard,
 // every tick also waits out a hello on the accepted-but-dead connection.
 func TestBridgeProbeP35GoneProxyBehindHalfOpenTunnel(t *testing.T) {
+	slowTiming(t)
 	dir := probeDir(t)
 	l, s, hp := filepath.Join(dir, "l.sock"), filepath.Join(dir, "s.sock"), filepath.Join(dir, "half.sock")
 	brokerAt(t, l, broker.DefaultLimits())
@@ -1727,6 +1736,7 @@ func TestBridgeProbeP35GoneProxyBehindHalfOpenTunnel(t *testing.T) {
 // the note queued behind it dies with the connection. P25 and P25b cannot
 // see this: lagForward throttles the uplink only.
 func TestBridgeProbeP36EchoAtTheFloor(t *testing.T) {
+	slowTiming(t)
 	dir := probeDir(t)
 	l, s, lag := filepath.Join(dir, "l.sock"), filepath.Join(dir, "s.sock"), filepath.Join(dir, "lag.sock")
 	brokerAt(t, l, broker.DefaultLimits())
@@ -1810,6 +1820,7 @@ func TestBridgeProbeP37ConcurrentFirstAcquire(t *testing.T) {
 // The last release byes it, Bye keeps a row with mail (PID 0), and nothing
 // drains or bounces it - the sender is never told.
 func TestBridgeProbeP38MailToATransientRow(t *testing.T) {
+	slowTiming(t)
 	lim := broker.DefaultLimits()
 	lim.MailboxCap = 2
 	r := newBridgeRigManual(t, lim)
@@ -1853,6 +1864,7 @@ func TestBridgeProbeP38MailToATransientRow(t *testing.T) {
 // while it is down: behind a half-open tunnel, every tick waits out a hello
 // for each laptop session whose liveness changed.
 func TestBridgeProbeP39TransitionBehindHalfOpenTunnel(t *testing.T) {
+	slowTiming(t)
 	dir := probeDir(t)
 	l, s, hp := filepath.Join(dir, "l.sock"), filepath.Join(dir, "s.sock"), filepath.Join(dir, "half.sock")
 	brokerAt(t, l, broker.DefaultLimits())
@@ -1893,6 +1905,7 @@ func TestBridgeProbeP39TransitionBehindHalfOpenTunnel(t *testing.T) {
 // tick. Here the ticks are driven by hand and timed while a reconnect drains
 // a 960 KiB backlog over 64 KiB/s: no tick may wait out the replay.
 func TestBridgeProbeP40ReplayStaysOffTheTick(t *testing.T) {
+	slowTiming(t)
 	dir := probeDir(t)
 	l, s := filepath.Join(dir, "l.sock"), filepath.Join(dir, "s.sock")
 	slow, cutp := filepath.Join(dir, "slow.sock"), filepath.Join(dir, "cut.sock")
@@ -1952,6 +1965,7 @@ func TestBridgeProbeP40ReplayStaysOffTheTick(t *testing.T) {
 // replay and delivers - on the tick. Here a fresh bridge meets a 960 KiB
 // backlog over 64 KiB/s, and its ticks are driven by hand and timed.
 func TestBridgeProbeP40bCreationReplayStaysOffTheTick(t *testing.T) {
+	slowTiming(t)
 	dir := probeDir(t)
 	l, s, lag := filepath.Join(dir, "l.sock"), filepath.Join(dir, "s.sock"), filepath.Join(dir, "lag.sock")
 	brokerAt(t, l, broker.DefaultLimits())
@@ -2035,6 +2049,7 @@ func p41rig(t *testing.T) (alice, bob *bsession, logs *lockedStrings) {
 // queued behind a push. Without the rule, the note's call times out at its
 // 3 s budget, the close cuts the push, and the retry stores the note again.
 func TestBridgeProbeP41AnswerBehindAPush(t *testing.T) {
+	slowTiming(t)
 	alice, bob, logs := p41rig(t)
 	time.Sleep(20 * time.Second)
 	nb, na := countText(bob, "p41 quick note"), countText(alice, "p41 big ")
@@ -2050,6 +2065,7 @@ func TestBridgeProbeP41AnswerBehindAPush(t *testing.T) {
 // runs out long before the push ends; only the progress rule keeps the
 // retired connection open until the answer arrives.
 func TestBridgeProbeP42RetiredWhileReceiving(t *testing.T) {
+	slowTiming(t)
 	alice, bob, logs := p41rig(t)
 	time.Sleep(time.Second)
 	alice.conn.close() // alice goes offline: the next tick retires her subscribed connection
@@ -2066,6 +2082,7 @@ func TestBridgeProbeP42RetiredWhileReceiving(t *testing.T) {
 // old relay lands after the resumed alice's new proxy is up, and the last
 // release must not bye the row her proxy now owns.
 func TestBridgeProbeP43OldRelayLandsAfterResume(t *testing.T) {
+	slowTiming(t)
 	lim := broker.DefaultLimits()
 	lim.MailboxCap = 2
 	r := newBridgeRigManual(t, lim)
@@ -2130,6 +2147,7 @@ func TestBridgeProbeP44AcquireKeepsTheRefusal(t *testing.T) {
 // transient on the same id, and the old bye then deregisters it: P29's loss
 // again. Before E2 the bye went out at once, so the window was nil.
 func TestBridgeProbeP45ReleaseDrainRacesANewAcquire(t *testing.T) {
+	slowTiming(t)
 	dir := probeDir(t)
 	l, s, lag := filepath.Join(dir, "l.sock"), filepath.Join(dir, "s.sock"), filepath.Join(dir, "lag.sock")
 	brokerAt(t, l, broker.DefaultLimits())
@@ -2171,6 +2189,7 @@ func TestBridgeProbeP45ReleaseDrainRacesANewAcquire(t *testing.T) {
 // laptop/alice (no_wait) while her transient holds the row. The last release
 // must answer the ask (reply_to), and ack it, so that the bye removes the row.
 func TestBridgeProbeP46AskToATransientRow(t *testing.T) {
+	slowTiming(t)
 	lim := broker.DefaultLimits()
 	lim.MailboxCap = 2
 	r := newBridgeRigManual(t, lim)
@@ -2284,6 +2303,7 @@ func TestBridgeProbeP34bStopEndsParkedWorkers(t *testing.T) {
 // prefixed rows for MailTTL (24 h), and a send to it is accepted and never
 // answered. A dead transient's release (it cannot bye) leaves the same row.
 func TestBridgeProbeP47OrphanRowAfterRestart(t *testing.T) {
+	slowTiming(t)
 	dir := probeDir(t)
 	l, s := filepath.Join(dir, "l.sock"), filepath.Join(dir, "s.sock")
 	brokerAt(t, l, broker.DefaultLimits())
@@ -2372,6 +2392,7 @@ func flakyForward(t *testing.T, path, target string, oneWay, failAfter time.Dura
 // reads that placeholder's conn with no happens-before to the dialer's write:
 // a data race. Run under -race; the far side flaps, as after an outage.
 func TestBridgeProbeP48AcquireUnderAFlappingFarSide(t *testing.T) {
+	slowTiming(t)
 	dir := probeDir(t)
 	l, s, f := filepath.Join(dir, "l.sock"), filepath.Join(dir, "s.sock"), filepath.Join(dir, "flaky.sock")
 	brokerAt(t, l, broker.DefaultLimits())
@@ -2424,6 +2445,7 @@ func TestBridgeProbeP48AcquireUnderAFlappingFarSide(t *testing.T) {
 // transient holds the row; together they exceed one frame, so the inbox needs
 // two batches. The last release must bounce both and leave no row behind.
 func TestBridgeProbeP50DrainNeedsTwoBatches(t *testing.T) {
+	slowTiming(t)
 	lim := broker.DefaultLimits()
 	lim.MailboxCap = 2
 	r := newBridgeRigManual(t, lim)
@@ -2481,6 +2503,7 @@ func TestBridgeProbeP50DrainNeedsTwoBatches(t *testing.T) {
 // re-check into the next tick's creation (with an empty row the next tick's
 // ping and list take longer than the whole reap).
 func TestBridgeProbeP51ReapRacesAResumedSession(t *testing.T) {
+	slowTiming(t)
 	lost := 0
 	for _, off := range []time.Duration{900 * time.Millisecond, 1000 * time.Millisecond, 1100 * time.Millisecond} {
 		t.Run(fmt.Sprintf("offset_%dms", off.Milliseconds()), func(t *testing.T) {
@@ -2586,6 +2609,7 @@ func TestBridgeProbeP51ReapRacesAResumedSession(t *testing.T) {
 // Each offset is a fresh setup; bob's message lands that long after the
 // reaping tick, inside the reap's last round trip (200 ms each way).
 func TestBridgeProbeP52MailBetweenLastInboxAndBye(t *testing.T) {
+	slowTiming(t)
 	lingering := 0
 	for _, off := range []time.Duration{1850 * time.Millisecond, 2000 * time.Millisecond, 2150 * time.Millisecond} {
 		t.Run(fmt.Sprintf("offset_%dms", off.Milliseconds()), func(t *testing.T) {
@@ -2659,6 +2683,7 @@ func TestBridgeProbeP52MailBetweenLastInboxAndBye(t *testing.T) {
 // The ask goes through call, not send: one that lands after the bye gets
 // unknown_target, which is an answer too.
 func TestBridgeProbeP53GonePathLateMail(t *testing.T) {
+	slowTiming(t)
 	offs := []time.Duration{150 * time.Millisecond, 300 * time.Millisecond, 450 * time.Millisecond, 600 * time.Millisecond, 750 * time.Millisecond}
 	for _, live := range []bool{true, false} {
 		kind := "registered"
@@ -2764,6 +2789,7 @@ func TestBridgeRowSetFile(t *testing.T) {
 // its id while the row is still there: untracked, the late ask unanswered.
 // With H1's removes dropped and no guard this fails; with the guard it passes.
 func TestBridgeProbeP54StaleListDropsAKeptRow(t *testing.T) {
+	slowTiming(t)
 	lost := 0
 	offs := []time.Duration{1850 * time.Millisecond, 2000 * time.Millisecond, 2150 * time.Millisecond}
 	for _, off := range offs {
@@ -3009,6 +3035,7 @@ func pipe(a, b net.Conn) {
 // a short IdleTTL (Sweep keeps "/" rows until MailTTL), mail queued during
 // the gap in both directions is relayed after the rebind, exactly once.
 func TestBridgeProbeP57ForwardRebindTunnelLoss(t *testing.T) {
+	slowTiming(t)
 	lim := broker.DefaultLimits()
 	lim.IdleTTL, lim.MailTTL = time.Second, time.Minute
 	dir := probeDir(t)
@@ -3415,6 +3442,7 @@ func (l *lockedStrings) has(sub string) bool {
 // the reap skips the creation but advances listApplied; the floor keeps the
 // hold waiting for a list that could have created the sender.
 func TestBridgeProbeP62dDeterministic(t *testing.T) {
+	slowTiming(t)
 	dir := probeDir(t)
 	l, s := filepath.Join(dir, "l.sock"), filepath.Join(dir, "s.sock")
 	brokerAt(t, l, broker.DefaultLimits())

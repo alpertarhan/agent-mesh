@@ -5,6 +5,8 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"io"
+	"io/fs"
 	"net"
 	"net/http"
 	"os"
@@ -75,6 +77,27 @@ func TestSnapshotRequiresBearerAndReturnsBrokerRows(t *testing.T) {
 	}
 	if len(got.Sessions) != 1 || got.Sessions[0].ID != "alice" || !got.TrafficSupported {
 		t.Fatalf("snapshot %+v", got)
+	}
+}
+
+// The fonts the page loads travel inside the binary: served as a font, or a browser refuses them under nosniff.
+func TestAssetsServeFontsAsFonts(t *testing.T) {
+	s, _ := testServer(t, nil)
+	names, err := fs.Glob(distRoot, "assets/*.woff2")
+	if err != nil || len(names) == 0 {
+		t.Fatalf("fonts in the bundle: %v %v", names, err)
+	}
+	r := request(t, s, http.MethodGet, "/"+names[0], nil)
+	_, _ = io.Copy(io.Discard, r.Body)
+	r.Body.Close()
+	if r.StatusCode != http.StatusOK || r.Header.Get("Content-Type") != "font/woff2" {
+		t.Fatalf("%s: status %d, type %q", names[0], r.StatusCode, r.Header.Get("Content-Type"))
+	}
+	r = request(t, s, http.MethodGet, "/licenses/geist-OFL.txt", nil)
+	_, _ = io.Copy(io.Discard, r.Body)
+	r.Body.Close()
+	if r.StatusCode != http.StatusOK || r.Header.Get("Content-Type") != "text/plain; charset=utf-8" {
+		t.Fatalf("font licence: status %d, type %q", r.StatusCode, r.Header.Get("Content-Type"))
 	}
 }
 
@@ -524,7 +547,7 @@ func TestViewSessionsCopiesPresenceAndDropsPaths(t *testing.T) {
 	at := time.Date(2026, 1, 2, 3, 4, 5, 0, time.UTC)
 	tools := []string{"a", "b", "c", "d", "e", "f", "g", "h", "i", "j"}
 	in := []broker.SessionInfo{
-		{ID: "x", Cwd: "/secret/dir", PID: 4242, Pane: "pane-9",
+		{ID: "x", Cwd: "/secret/dir", PID: 4242, Pane: "pane-9", Task: &broker.TaskInfo{Summary: "fix the build", Scope: []string{"/secret/scope"}, UpdatedAt: at},
 			Presence: &broker.Presence{State: "waiting", WaitingFor: "permission", Stale: true, UpdatedAt: at, StateSince: at, ActiveTools: tools}},
 		{ID: "y", Cwd: "/secret/dir"},
 	}
@@ -539,14 +562,52 @@ func TestViewSessionsCopiesPresenceAndDropsPaths(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	for _, leak := range []string{"secret", "4242", "pane", "cwd", "pid"} {
+	for _, leak := range []string{"secret", "scope", "4242", "pane", "cwd", "pid"} {
 		if strings.Contains(string(raw), leak) {
 			t.Fatalf("%q leaked: %s", leak, raw)
 		}
 	}
-	for _, want := range []string{`"stale":true`, `"state_since"`, `"updated_at"`, `"active_tools":["a"`} {
+	for _, want := range []string{`"stale":true`, `"state_since"`, `"updated_at"`, `"active_tools":["a"`, `"summary":"fix the build"`} {
 		if !strings.Contains(string(raw), want) {
 			t.Fatalf("missing %s: %s", want, raw)
 		}
 	}
+}
+
+func TestLaunchLinkExpiryIsSaid(t *testing.T) {
+	var buf syncBuffer
+	s := NewServer("unused.sock", testSecret, nil)
+	s.launchTimeout = 50 * time.Millisecond
+	s.stderr = &buf
+	ln, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	done := make(chan error, 1)
+	go func() { done <- s.Serve(ln) }()
+	select {
+	case <-done:
+	case <-time.After(5 * time.Second):
+		t.Fatal("Studio did not close after the launch link expired")
+	}
+	if got := buf.String(); !strings.Contains(got, "expired") || strings.Count(got, "\n") != 1 {
+		t.Fatalf("want one stderr line about the expired link, got %q", got)
+	}
+}
+
+type syncBuffer struct {
+	mu sync.Mutex
+	b  strings.Builder
+}
+
+func (s *syncBuffer) Write(p []byte) (int, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.b.Write(p)
+}
+
+func (s *syncBuffer) String() string {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.b.String()
 }

@@ -12,11 +12,7 @@ func TestRoleCLI(t *testing.T) {
 	b, _ := testBroker(t)
 	run := func(as string, args ...string) string {
 		t.Helper()
-		out, stderr, code := agm(t, as, args...)
-		if code != 0 {
-			t.Fatalf("%v: %s (%d)", args, stderr, code)
-		}
-		return out
+		return mustRun(t, as, args...)
 	}
 	run("worker", "hello")
 	run("lead", "hello")

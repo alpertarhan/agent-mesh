@@ -118,10 +118,20 @@ func startAgent(harness, name, pane string) error {
 
 func typePrompt(harness, pane, prompt string) error {
 	if harness == "crush" {
-		if err := exec.Command("herdr", "pane", "send-text", pane, prompt).Run(); err != nil {
+		// Typed into whatever runs in the pane: a slow start would hand the task to its shell.
+		var p struct {
+			Agent string `json:"agent"`
+		}
+		if err := herdrGet("pane", pane, &p); err != nil {
+			return fmt.Errorf("pane %s: crush not confirmed, the task was not typed: %w", pane, err)
+		}
+		if p.Agent != "crush" {
+			return fmt.Errorf("pane %s runs %s, not crush: the task was not typed", pane, cmp(p.Agent, "nothing known"))
+		}
+		if err := herdrRun("pane", "send-text", pane, prompt); err != nil {
 			return err
 		}
-		return exec.Command("herdr", "pane", "send-keys", pane, "Enter").Run()
+		return herdrRun("pane", "send-keys", pane, "Enter")
 	}
 	// --wait: the prompt must start a turn. A dialog (trust, hook review) shows as
 	// "blocked" and would swallow it silently, so only "working" counts.
@@ -153,7 +163,7 @@ func herdrJSON(v any, args ...string) error {
 func spawnPromptText(name, parentID, task string) string {
 	prompt := fmt.Sprintf("[agent-mesh] You are %q, an agent spawned by %s via agent-mesh.", name, cmp(parentID, "the user"))
 	if parentID != "" {
-		prompt += fmt.Sprintf(" Do the task below, then deliver the result with your shell tool: %s send -- %s \"<result>\". Send a result even if blocked; a chat answer does not reach the parent.", shellQuote(meshCmd()), shellQuote(parentID))
+		prompt += fmt.Sprintf(" Do the task below, then deliver the result with your shell tool: %s send -- %s \"<result>\". Send a result even if blocked; a chat answer does not reach the parent.", meshCmd(), shellQuote(parentID))
 	}
 	return prompt + " Task: " + oneLine(task)
 }

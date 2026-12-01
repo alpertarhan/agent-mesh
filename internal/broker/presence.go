@@ -11,6 +11,7 @@ import (
 const CoordinationSupport = 1
 const TaskLifecycleSupport = 1
 const RoleSupport = 1
+const ReportToSupport = 1
 const PresenceTTL = 30 * time.Second
 
 // HookPresenceTTL bounds a hook-reported state: hooks fire only on events, so a long
@@ -233,11 +234,86 @@ func (b *Broker) SetRole(id string, value *RoleInfo) error {
 		return nil
 	}
 	s.info.Role = role
-	if err := b.store(); err != nil {
-		s.info.Role = prev
-		return err
+	return b.commit(func() { s.info.Role = prev })
+}
+
+// SetReportsTo records which session id reports to. Like a role it is a display
+// label: it routes no mail and grants nothing. An empty to clears it.
+func (b *Broker) SetReportsTo(id, to string) error {
+	if len(to) > 256 || CleanLine(to, 0) != to {
+		return errf(CodeBadRequest, "report_to needs one clean line of at most 256 bytes")
 	}
-	return nil
+	if to == id {
+		return errf(CodeBadRequest, "a session cannot report to itself")
+	}
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	s, ok := b.sessions[id]
+	if !ok {
+		return errf(CodeNotRegistered, "session %q has not said hello", id)
+	}
+	if to != "" {
+		if _, ok := b.sessions[to]; !ok {
+			return errf(CodeNotRegistered, "session %q is not registered", to)
+		}
+		// Walk up from the target; a repeat means a cycle that predates this call.
+		seen := map[string]bool{}
+		chain := []string{id, to}
+		for cur := to; cur != "" && !seen[cur]; {
+			seen[cur] = true
+			t, ok := b.sessions[cur]
+			if !ok {
+				break
+			}
+			// The lead is reports_to, else the spawner, as agm list -tree reads it: one that spawned
+			// the other and then reports to it is a cycle all the same.
+			if cur = t.info.ReportsTo; cur == "" {
+				cur = t.info.Parent
+			}
+			if cur == id {
+				return errf(CodeReportCycle, "%s would report in a cycle: %s", id, strings.Join(append(chain, id), " -> "))
+			} else if cur != "" {
+				chain = append(chain, cur)
+			}
+		}
+	}
+	if to == "" && s.info.ReportsTo != "" {
+		// Clearing falls back to the spawner as the lead: that chain must not loop either.
+		seen := map[string]bool{}
+		chain := []string{id}
+		for cur := s.info.Parent; cur != "" && !seen[cur]; {
+			seen[cur] = true
+			chain = append(chain, cur)
+			if cur == id {
+				return errf(CodeReportCycle, "%s would report in a cycle: %s", id, strings.Join(append(chain, id), " -> "))
+			}
+			t, ok := b.sessions[cur]
+			if !ok {
+				break
+			}
+			if cur = t.info.ReportsTo; cur == "" {
+				cur = t.info.Parent
+			}
+		}
+	}
+	prev := s.info.ReportsTo
+	if prev == to {
+		return nil
+	}
+	s.info.ReportsTo = to
+	return b.commit(func() { s.info.ReportsTo = prev })
+}
+
+// clearLeadLocked drops ReportsTo labels that point at removed sessions and
+// reports whether any changed. The caller holds b.mu and persists.
+func (b *Broker) clearLeadLocked(gone ...string) bool {
+	changed := false
+	for _, s := range b.sessions {
+		if s.info.ReportsTo != "" && slices.Contains(gone, s.info.ReportsTo) {
+			s.info.ReportsTo, changed = "", true
+		}
+	}
+	return changed
 }
 
 // SetTask persists self-declared metadata without messages or file reads. Linked
@@ -251,10 +327,15 @@ func (b *Broker) SetTask(id string, value *TaskInfo) error {
 	if len(task.Scope) > 8 {
 		return errf(CodeBadRequest, "at most 8 task scope paths")
 	}
+	scopeBytes := 0
 	for _, p := range task.Scope {
 		if !strings.HasPrefix(p, "/") || len(p) > 4096 || CleanLine(p, 0) != p {
 			return errf(CodeBadRequest, "task scope needs absolute, single-line paths of at most 4096 bytes")
 		}
+		scopeBytes += len(p)
+	}
+	if scopeBytes > 4096 {
+		return errf(CodeBadRequest, "task scope paths must sum to at most 4096 bytes")
 	}
 	if task.Summary == "" {
 		if len(task.Scope) > 0 || task.WaitingFor != "" || task.State != "" || task.RequestID != "" {
@@ -300,11 +381,7 @@ func (b *Broker) SetTask(id string, value *TaskInfo) error {
 	}
 	prev := s.info.Task
 	s.info.Task = task
-	if err := b.store(); err != nil {
-		s.info.Task = prev
-		return err
-	}
-	return nil
+	return b.commit(func() { s.info.Task = prev })
 }
 
 // sessionInfo is a detached read snapshot. Caller holds b.mu.

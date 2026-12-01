@@ -3,7 +3,6 @@ package broker
 import (
 	"encoding/json"
 	"fmt"
-	"os"
 	"path/filepath"
 	"reflect"
 	"strings"
@@ -92,7 +91,7 @@ func TestSendKeyConflictAndSenderScope(t *testing.T) {
 
 func TestSendKeySurvivesAckHistoryEvictionRecipientRemovalAndRestart(t *testing.T) {
 	lim := DefaultLimits()
-	lim.MailboxCap, lim.SendBurst = HistoryMax+2, HistoryMax+2
+	lim.MailboxCap, lim.SendBurst = HistoryMax+2, float64(HistoryMax+2)
 	spool := filepath.Join(t.TempDir(), "spool.json")
 	b, err := New(lim, spool)
 	if err != nil {
@@ -186,9 +185,7 @@ func TestSendKeyFailedPersistenceDoesNotReserveKey(t *testing.T) {
 	}
 	hello(t, b, "alice", "alice")
 	bob := hello(t, b, "bob", "bob")
-	if err := os.Mkdir(spool+".tmp", 0o700); err != nil {
-		t.Fatal(err)
-	}
+	unblock := failJournalAppends(t)
 	req := SendReq{To: "bob", Text: "not accepted", RequestKey: "recovered-key"}
 	if _, err := b.Send("alice", req, nil); code(err) != CodePersistence {
 		t.Fatalf("want failed persistence, got %v", err)
@@ -196,9 +193,7 @@ func TestSendKeyFailedPersistenceDoesNotReserveKey(t *testing.T) {
 	if len(b.sendKeys) != 0 || bob.len() != 0 {
 		t.Fatal("failed send reserved key or published")
 	}
-	if err := os.Remove(spool + ".tmp"); err != nil {
-		t.Fatal(err)
-	}
+	unblock()
 	req.Text = "accepted after recovery"
 	original, err := b.Send("alice", req, nil)
 	if err != nil {
@@ -218,7 +213,7 @@ func TestSendKeyFailedPersistenceDoesNotReserveKey(t *testing.T) {
 
 func TestSendKeyValidationAndBoundedWindow(t *testing.T) {
 	b := newBroker(t, func(l *Limits) {
-		l.MailboxCap, l.SendBurst = sendKeyCap+2, sendKeyCap+2
+		l.MailboxCap, l.SendBurst = sendKeyCap+2, float64(sendKeyCap+2)
 	})
 	hello(t, b, "alice", "alice")
 	hello(t, b, "bob", "bob")
