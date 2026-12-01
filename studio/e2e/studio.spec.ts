@@ -203,9 +203,9 @@ test("watch a live mesh, read a thread in full and exit only Studio", async ({ p
 		await expect(inspector).toContainText("codex");
 		// The tray names the terminal commands; the copy key puts one on the clipboard. Studio itself sends nothing.
 		await page.context().grantPermissions(["clipboard-read", "clipboard-write"]);
-		await inspector.getByRole("button", { name: "Copy: agm inspect dev" }).click();
-		await expect(inspector.getByRole("button", { name: "Copy: agm inspect dev" })).toHaveText("Copied");
-		expect(await page.evaluate(() => navigator.clipboard.readText())).toBe("agm inspect dev");
+		await inspector.getByRole("button", { name: "Copy: agm inspect 'dev'" }).click();
+		await expect(inspector.getByRole("button", { name: "Copy: agm inspect 'dev'" })).toHaveText("Copied");
+		expect(await page.evaluate(() => navigator.clipboard.readText())).toBe("agm inspect 'dev'");
 		// The tray fades in; let it land before the capture.
 		await page.waitForTimeout(600);
 		await page.screenshot({ path: info.outputPath("live-tray.png") });
