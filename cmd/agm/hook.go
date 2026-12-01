@@ -20,6 +20,7 @@ import (
 )
 
 const hookBodyMax = 2000
+const museOutputMax = 16000 // Muse rejects the entire hook answer above 16 KiB.
 
 // exitCode makes main exit with code without printing an error.
 type exitCode int
@@ -133,7 +134,6 @@ func hook(harness string, args []string, in io.Reader, out, errOut io.Writer) er
 	if harness == "muse" && ev.Event != "SessionStart" && ev.Event != "UserPromptSubmit" {
 		return nil
 	}
-	mail, msgs := take(c)
 	intro := "[agent-mesh] " + integrations.Instruction(meshCmd(), ev.SessionID) + "\n"
 	// crush has no session-start event: the tool call that first registers the session is where its
 	// agent is told, once.
@@ -144,24 +144,36 @@ func hook(harness string, args []string, in io.Reader, out, errOut io.Writer) er
 	if ev.Event == "SessionStart" || ev.Event == "UserPromptSubmit" || harness == "agy" && ev.Event == "PreInvocation" || first {
 		note = hierarchyNote(c, ev.SessionID)
 	}
-	if harness == "agy" {
-		intro += note
-		return requeueOnErr(c, msgs, agyOutput(out, ev.Event, intro, mail))
-	}
-	ctx := note + mail
+	prefix := note
 	if ev.Event == "SessionStart" || first {
-		ctx = intro + note + mail
+		prefix = intro + note
 	}
+	if harness == "muse" {
+		const tag = "[agent-mesh] "
+		if len(prefix) > museOutputMax-mailMessageMax {
+			// A long executable path can inflate the instructions; leave room for one message.
+			prefix = "You are on agent-mesh as session " + ev.SessionID + ". The full setup instructions did not fit.\n" + note
+		}
+		budget := museOutputMax - len(strings.TrimPrefix(prefix, tag))
+		if prefix == "" {
+			budget += len(tag)
+		}
+		mail, msgs := takeMail(c, func(msgs []*broker.Message, more bool) (string, int) {
+			return formatMuseMail(msgs, budget, more)
+		})
+		// Muse treats a leading "[" as JSON rather than plain context.
+		_, err := fmt.Fprint(out, strings.TrimPrefix(prefix+mail, tag))
+		return requeueOnErr(c, msgs, err)
+	}
+	mail, msgs := take(c)
+	if harness == "agy" {
+		return requeueOnErr(c, msgs, agyOutput(out, ev.Event, intro+note, mail))
+	}
+	ctx := prefix + mail
 	// crush has no command-level allow list: pre-approve plain mesh messaging commands.
 	allow := harness == "crush" && ev.ToolName == "bash" && isMeshMessaging(ev.ToolInput.Command, ev.SessionID)
 	if ctx == "" && !allow {
 		return nil
-	}
-	if harness == "muse" {
-		// Plain text is what Muse passes on from a prompt, and stdout that opens with "[" is
-		// parsed as a JSON hook answer, which then fails to parse.
-		_, err := fmt.Fprint(out, strings.TrimPrefix(ctx, "[agent-mesh] "))
-		return requeueOnErr(c, msgs, err)
 	}
 	var resp any
 	switch {
@@ -392,8 +404,18 @@ func meshCmd() string {
 	return "agm"
 }
 
-// Inspect first, then atomically claim only the messages that fit this delivery.
 func take(c *client) (string, []*broker.Message) {
+	return takeMail(c, func(msgs []*broker.Message, more bool) (string, int) {
+		text, count := formatMail(msgs)
+		if more {
+			text += queuedMailHint
+		}
+		return text, count
+	})
+}
+
+// Inspect first, then atomically claim only the messages that fit this delivery.
+func takeMail(c *client, format func([]*broker.Message, bool) (string, int)) (string, []*broker.Message) {
 	var msgs []*broker.Message
 	if c.call(broker.Request{Op: "inbox"}, &msgs) != nil || len(msgs) == 0 {
 		return "", nil
@@ -401,7 +423,7 @@ func take(c *client) (string, []*broker.Message) {
 	if c.needProtocol("bounded hook delivery") != nil || c.takeIDs < broker.TakeIDsSupport {
 		return "", nil // old daemons ignore take.ids: leave mail queued, never consume it speculatively
 	}
-	_, count := formatMail(msgs)
+	_, count := format(msgs, false)
 	more := count < len(msgs)
 	ids := make([]string, count)
 	for i := range ids {
@@ -411,10 +433,7 @@ func take(c *client) (string, []*broker.Message) {
 		return "", nil
 	}
 	c.events = c.events[:0]
-	text, _ := formatMail(msgs)
-	if more {
-		text += queuedMailHint
-	}
+	text, _ := format(msgs, more)
 	return text, msgs
 }
 
@@ -428,10 +447,7 @@ func formatMail(msgs []*broker.Message) (string, int) {
 	if len(msgs) == 0 {
 		return "", 0
 	}
-	header := func(n int) string {
-		return fmt.Sprintf("[agent-mesh] %d message(s) from other agents. %s\n", n, integrations.Frame())
-	}
-	overhead := len(header(len(msgs))) + len(queuedMailHint)
+	overhead := len(mailHeader(len(msgs))) + len(queuedMailHint)
 	var body strings.Builder
 	count := 0
 	for _, m := range msgs {
@@ -442,8 +458,41 @@ func formatMail(msgs []*broker.Message) (string, int) {
 		body.WriteString(text)
 		count++
 	}
-	text := header(count) + body.String()
+	text := mailHeader(count) + body.String()
 	if count < len(msgs) {
+		text += queuedMailHint
+	}
+	return text, count
+}
+
+func mailHeader(count int) string {
+	return fmt.Sprintf("[agent-mesh] %d message(s) from other agents. %s\n", count, integrations.Frame())
+}
+
+func formatMuseMail(msgs []*broker.Message, budget int, more bool) (string, int) {
+	// Preview sizes must stay fixed when the broker returns only a subset of the selection.
+	messageBudget := mailMessageMax - len(mailHeader(1)) - len(queuedMailHint)
+	var body strings.Builder
+	var count, end int
+	for i, m := range msgs {
+		preview := formatMailMessage(m, messageBudget)
+		size := len(mailHeader(i+1)) + body.Len() + len(preview)
+		if size > budget {
+			break
+		}
+		body.WriteString(preview)
+		if more || i+1 < len(msgs) {
+			size += len(queuedMailHint)
+		}
+		if size <= budget {
+			count, end = i+1, body.Len()
+		}
+	}
+	if count == 0 {
+		return "", 0
+	}
+	text := mailHeader(count) + body.String()[:end]
+	if more || count < len(msgs) {
 		text += queuedMailHint
 	}
 	return text, count
