@@ -1,7 +1,8 @@
 # Session coordination
 
 Use `agm list` to find a peer and `agm inspect <session>` to check its current work.
-Send to a session ID when the recipient must remain the same after a rename.
+Send to a session ID when the recipient must remain the same after a rename. How a team
+works day to day, for a lead and for a worker, is in [Agents on the mesh](agents.md).
 
 ## Role, task and presence
 
