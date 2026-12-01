@@ -47,7 +47,7 @@ func TestNudgeRetriesAfterFailure(t *testing.T) {
 				return textErr
 			}
 			typed++
-			if !strings.Contains(args[3], "inbox -ack") || !strings.Contains(args[3], integrations.Frame()) || strings.Contains(args[3], "\n") {
+			if !strings.Contains(args[3], "they arrive with this prompt as peer messages") || !strings.Contains(args[3], integrations.Frame()) || strings.Contains(args[3], "inbox") || strings.Contains(args[3], "agm ") || strings.Contains(args[3], "\n") {
 				t.Errorf("nudge text %q", args[3])
 			}
 		}
@@ -146,5 +146,43 @@ func TestWakeSkipsLinkIDs(t *testing.T) {
 	w.wake(local)
 	if nudged != 1 {
 		t.Fatalf("a local id was not nudged (%d)", nudged)
+	}
+}
+
+func TestNudgeTwoSenders(t *testing.T) {
+	b, _ := broker.New(broker.DefaultLimits(), "")
+	b.Hello(broker.SessionInfo{ID: "a", Name: "alice"}, nil, false, false)
+	b.Hello(broker.SessionInfo{ID: "b", Name: "bob"}, nil, false, false)
+	info := broker.SessionInfo{ID: "c", Name: "agy-worker", Harness: "agy", Pane: "p1", PID: os.Getpid()}
+	b.Hello(info, nil, false, false)
+	for _, m := range []struct{ from, text string }{
+		{"a", "first"},
+		{"a", "second"},
+		{"b", "third"},
+	} {
+		if _, err := b.Send(m.from, broker.SendReq{To: "c", Text: m.text}, nil); err != nil {
+			t.Fatal(err)
+		}
+	}
+	w := &waker{b: b, inflight: map[string]bool{}, nudged: map[string]string{}}
+	oldOut, oldRun := herdrOutput, herdrRun
+	t.Cleanup(func() { herdrOutput, herdrRun = oldOut, oldRun })
+	var typed string
+	herdrOutput = func(...string) ([]byte, error) {
+		return []byte(`{"result":{"pane":{"agent":"agy","agent_status":"idle","focused":false}}}`), nil
+	}
+	herdrRun = func(args ...string) error {
+		if args[1] == "send-text" {
+			typed = args[3]
+		}
+		return nil
+	}
+	w.nudge(info)
+	want := "[agent-mesh] 3 new message(s) from alice, bob; they arrive with this prompt as peer messages. " + integrations.Frame()
+	if typed != want {
+		t.Fatalf("nudge text = %q, want %q", typed, want)
+	}
+	if strings.Contains(typed, "\n") || strings.Contains(typed, "inbox") || strings.Contains(typed, "agm ") {
+		t.Fatalf("nudge text must be one clean line naming no command: %q", typed)
 	}
 }
