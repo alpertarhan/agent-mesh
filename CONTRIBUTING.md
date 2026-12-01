@@ -36,6 +36,10 @@ For the browser smoke test use Node 24+, run `npx playwright install chromium`
 inside `studio/`, then `npx playwright test e2e/studio.spec.ts` there with the
 freshly built `../agm`. The spec uses a disposable home, socket and daemon.
 
+The README's images, the header and the Studio screenshots in `docs/assets/`, are
+rendered from a demo mesh by `AGM_ASSETS=1 npx playwright test e2e/assets.spec.ts`.
+Without the variable that spec only writes under `test-results/`.
+
 Optional installed-SDK checks use `AGM_PI_SDK` and `AGM_OMP_SDK` package-directory
 paths. Pi runs with Node, OMP with Bun. These exercise real SDK lifecycles with a
 fake model stream and an isolated HOME/broker, not live providers; see
