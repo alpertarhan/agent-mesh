@@ -30,8 +30,11 @@ func (e exitCode) Error() string { return fmt.Sprintf("exit %d", int(e)) }
 // Build hooks.
 type hookEvent struct {
 	// Antigravity: camelCase fields; the event name is passed as an argument.
-	ConversationID string   `json:"conversationId"`
-	WorkspacePaths []string `json:"workspacePaths"`
+	ConversationID     string   `json:"conversationId"`
+	WorkspacePaths     []string `json:"workspacePaths"`
+	TerminationReason  string   `json:"terminationReason"`
+	ContinuationActive bool     `json:"continuationActive"`
+	FullyIdle          *bool    `json:"fullyIdle"`
 
 	// Grok Build: camelCase on stdin, the same values in its environment.
 	GrokSessionID string `json:"sessionId"`
@@ -67,14 +70,22 @@ func hook(harness string, args []string, in io.Reader, out, errOut io.Writer) er
 	if harness == "claude" && (os.Getenv("GROK_HOOK_EVENT") != "" || os.Getenv("GROK_HOOK_NAME") != "") {
 		return nil
 	}
+	agyEvent := ""
+	if harness == "agy" && len(args) == 1 {
+		agyEvent = args[0]
+	}
 	var ev hookEvent
 	var typeErr *json.UnmarshalTypeError
 	// A mistyped field (an MCP tool's non-string command) leaves the rest of the event decoded.
 	if err := json.NewDecoder(in).Decode(&ev); err != nil && !errors.As(err, &typeErr) && (harness != "grok" || err != io.EOF) { // Grok also passes its values in the environment
+		if harness == "agy" {
+			_ = agyNoop(out, agyEvent)
+		}
 		return nil
 	}
 	if harness == "agy" {
 		if len(args) != 1 {
+			_ = agyNoop(out, "")
 			return nil
 		}
 		ev.SessionID, ev.Event, args = ev.ConversationID, args[0], nil
@@ -93,6 +104,9 @@ func hook(harness string, args []string, in io.Reader, out, errOut io.Writer) er
 		ev.SessionID = os.Getenv("session_id")
 	}
 	if ev.SessionID == "" {
+		if harness == "agy" {
+			_ = agyNoop(out, agyEvent)
+		}
 		return nil
 	}
 	// A dead harness closes our stdout: get EPIPE (and requeue) instead of dying by SIGPIPE.
@@ -109,13 +123,37 @@ func hook(harness string, args []string, in io.Reader, out, errOut io.Writer) er
 		if c, err := helloAs(ev.SessionID, broker.SessionInfo{}, true, false); err == nil { // it only says bye
 			_ = c.call(broker.Request{Op: "bye"}, nil)
 		}
+		if harness == "agy" {
+			_ = agyNoop(out, ev.Event)
+		}
 		return nil
 	}
 	// A hook on an event that cannot carry context says hello for presence only: it does not count as
 	// having told the agent, so a crush turn that starts before the first tool call changes nothing.
 	c, err := helloAs(ev.SessionID, info, presenceOnly(harness, ev.Event), false)
 	if err != nil {
+		if harness == "agy" {
+			_ = agyNoop(out, ev.Event)
+		}
 		return nil
+	}
+	if harness == "agy" {
+		if presenceOnly(harness, ev.Event) || (ev.Event == "Stop" && !agyStopAllowsContinue(ev)) {
+			reportPresence(c, hookPresence(harness, ev))
+			_ = agyNoop(out, ev.Event)
+			return nil
+		}
+		mail, msgs := take(c)
+		p := hookPresence(harness, ev)
+		if ev.Event == "Stop" && mail != "" && p != nil {
+			p.State = "busy" // Stop returning "continue" keeps the turn active
+		}
+		reportPresence(c, p)
+		intro := "[agent-mesh] " + integrations.Instruction(meshCmd(), ev.SessionID) + "\n"
+		if ev.Event == "PreInvocation" {
+			intro += hierarchyNote(c, ev.SessionID)
+		}
+		return requeueOnErr(c, msgs, agyOutput(out, ev.Event, intro, mail))
 	}
 	reportPresence(c, hookPresence(harness, ev))
 	if presenceOnly(harness, ev.Event) {
@@ -141,12 +179,8 @@ func hook(harness string, args []string, in io.Reader, out, errOut io.Writer) er
 	// The hierarchy is told where context can be injected each turn, never on other events
 	// (a Stop with context would block the agent).
 	var note string
-	if ev.Event == "SessionStart" || ev.Event == "UserPromptSubmit" || harness == "agy" && ev.Event == "PreInvocation" || first {
+	if ev.Event == "SessionStart" || ev.Event == "UserPromptSubmit" || first {
 		note = hierarchyNote(c, ev.SessionID)
-	}
-	if harness == "agy" {
-		intro += note
-		return requeueOnErr(c, msgs, agyOutput(out, ev.Event, intro, mail))
 	}
 	ctx := note + mail
 	if ev.Event == "SessionStart" || first {
@@ -235,6 +269,8 @@ func presenceOnly(harness, event string) bool {
 		return event == "PreToolUse" || event == "PermissionRequest" || event == "Interrupt"
 	case "crush":
 		return event == "TurnStart" || event == "TurnEnd" || event == "Interrupt"
+	case "agy":
+		return event != "PreInvocation" && event != "Stop"
 	}
 	return false
 }
@@ -260,9 +296,32 @@ func spawnName(prompt string) string {
 	return ""
 }
 
+// agyStopAllowsContinue reports whether an Antigravity Stop hook should take mail
+// and keep the turn going: only on a genuine completion that is not already a
+// Stop-hook continuation and has no background tasks still running.
+func agyStopAllowsContinue(ev hookEvent) bool {
+	if ev.ContinuationActive {
+		return false
+	}
+	if ev.TerminationReason != "" && ev.TerminationReason != "NO_TOOL_CALL" {
+		return false
+	}
+	if ev.FullyIdle != nil && !*ev.FullyIdle {
+		return false
+	}
+	return true
+}
+
+func agyNoop(out io.Writer, event string) error {
+	if event == "Stop" {
+		return agyOutput(out, "Stop", "", "")
+	}
+	return agyOutput(out, "", "", "")
+}
+
 // agyOutput: PreInvocation injects the intro (ephemeral, every model call: agy has
 // no session-start event) and mail (a persistent message, so later steps still see
-// it). Stop with mail keeps the agent going.
+// it). Stop with mail keeps the agent going; every path emits valid JSON.
 func agyOutput(out io.Writer, event, intro, mail string) error {
 	var resp any
 	switch event {
@@ -274,11 +333,12 @@ func agyOutput(out io.Writer, event, intro, mail string) error {
 		resp = map[string]any{"injectSteps": steps}
 	case "Stop":
 		if mail == "" {
-			return nil
+			resp = map[string]string{"decision": "allow"}
+		} else {
+			resp = map[string]string{"decision": "continue", "reason": mail}
 		}
-		resp = map[string]string{"decision": "continue", "reason": mail}
 	default:
-		return nil
+		resp = map[string]any{}
 	}
 	enc := json.NewEncoder(out)
 	enc.SetEscapeHTML(false)
