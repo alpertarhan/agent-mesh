@@ -632,14 +632,20 @@ func claudeAllow(bin string) []any {
 // meshVerbs may run without a prompt: they only talk to the daemon, never read files.
 var meshVerbs = []string{"list", "inspect", "watch", "task", "send", "ask", "reply", "inbox", "history", "show", "whoami", "resolve", "wait", "ack"}
 
-// The agy allow rule. agyVerbs: the verbs that only talk to the daemon, the ones the
-// skill tells agents to run; agyAtom: one argument, a bare word or a quoted string
-// without substitution. agyVerbsBefore is the verb list of the previous rule: agm still
-// recognizes that rule, so a refresh replaces it and uninstall removes it.
+// The agy allow rule. agyVerbs: the verbs that only talk to the daemon or act on the
+// calling session, the ones the skill tells agents to run (report-to is not among them:
+// -of changes another session's lead); agyBare and agyQuoted: one argument, a bare word
+// or a quoted string without substitution. The *Before names spell the rule that is
+// already installed: agm still recognizes it, so a refresh replaces it and uninstall
+// removes it.
 const (
 	agyVerbsBefore = "list|send|ask|reply|inbox|history|show|whoami|resolve|wait|ack|inspect|watch|task"
-	agyVerbs       = agyVerbsBefore + "|track|seen|role|report-to"
-	agyAtom        = `[-A-Za-z0-9_./:=,+@%^!]+|'[^']*'|"[^"$` + "`" + `\\]*"`
+	agyVerbs       = agyVerbsBefore + "|track|seen|role"
+	agyBare        = "[-A-Za-z0-9_./:=,+@%^!~]+"
+	agyBareBefore  = "[-A-Za-z0-9_./:=,+@%^!]+"
+	agyQuoted      = `|'[^']*'|"[^"$` + "`" + `\\]*"`
+	agyAtom        = agyBare + agyQuoted
+	agyAtomBefore  = agyBareBefore + agyQuoted
 )
 
 // agyRuleOurs tells the rule agm install agy writes from a user's own regex rule by
@@ -658,8 +664,8 @@ func agyRuleOurs(v string) bool {
 	switch verbs {
 	case agyVerbs:
 		return args == "( ("+agyAtom+"))*$)"
-	case agyVerbsBefore: // up to two arguments
-		return args == "( ("+agyAtom+")( ("+agyAtom+")*)?)?$)"
+	case agyVerbsBefore: // up to two arguments, bare words without ~
+		return args == "( ("+agyAtomBefore+")( ("+agyAtomBefore+")*)?)?$)"
 	}
 	return false
 }

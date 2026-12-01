@@ -870,11 +870,17 @@ func TestAgy(t *testing.T) {
 		"agm seen 0123456789abcdef":                          true,
 		"agm role set reviewer 'reads diffs before merging'": true,
 		"agm role clear":                                     true,
-		"agm report-to lead":                                 true,
-		"agm report-to -of other lead":                       true,
-		"agm report-to -clear":                               true,
-		"agm status -json":                                   false,
-		"agm restart":                                        false,
+		// report-to -of changes another session's lead: a pre-approved verb acts on the
+		// calling session or only reads.
+		"agm report-to lead":           false,
+		"agm report-to -of other lead": false,
+		"agm report-to -clear":         false,
+		// A path may start with ~.
+		"agm send -ref ~/notes/x.md peer 'hi'": true,
+		"agm send bob ~":                       true,
+		"agm send -ref ~ peer 'hi'":            true,
+		"agm status -json":                     false,
+		"agm restart":                          false,
 	} {
 		if got := re.MatchString(cmd); got != want {
 			t.Errorf("rule matches %q = %v, want %v", cmd, got, want)
@@ -938,7 +944,7 @@ func TestAgyOldRuleIsReplaced(t *testing.T) {
 	}
 	st, _ := os.ReadFile(settings)
 	var cfg struct{ Permissions struct{ Allow []string } }
-	if json.Unmarshal(st, &cfg) != nil || len(cfg.Permissions.Allow) != 1 || !strings.Contains(cfg.Permissions.Allow[0], "/opt/agm") || !strings.Contains(cfg.Permissions.Allow[0], "report-to") {
+	if json.Unmarshal(st, &cfg) != nil || len(cfg.Permissions.Allow) != 1 || !strings.Contains(cfg.Permissions.Allow[0], "/opt/agm") || !strings.Contains(cfg.Permissions.Allow[0], "|track|seen|role)") || strings.Contains(cfg.Permissions.Allow[0], "report-to") {
 		t.Fatalf("settings.json after install:\n%s", st)
 	}
 	if s := tg.Status(home, "/opt/agm"); s != "current" {

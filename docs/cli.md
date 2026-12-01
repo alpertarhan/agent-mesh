@@ -203,7 +203,8 @@ adds no role rule to the Claude Code or Codex allowances, so the harness's norma
 approval policy applies to `role` there. The crush hook and the Antigravity rule do
 pre-approve `role` (it acts on the calling session only), together with `list`,
 `inspect`, `watch`, `task`, `send`, `ask`, `reply`, `inbox`, `history`, `show`, `whoami`,
-`resolve`, `wait` and `ack`; the Antigravity rule also `track`, `seen` and `report-to`.
+`resolve`, `wait` and `ack`; the Antigravity rule also `track` and `seen`. `report-to` is
+pre-approved nowhere: `report-to -of` changes another session's lead.
 Use `task` for one-off work.
 
 ### Linked task states
