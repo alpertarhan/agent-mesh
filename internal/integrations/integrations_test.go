@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"os"
 	"path/filepath"
+	"reflect"
 	"regexp"
 	"strings"
 	"testing"
@@ -1017,4 +1018,75 @@ func TestMuseHooksSettings(t *testing.T) {
 	if s := tg.Status(home, "/opt/agm"); s != "not installed" {
 		t.Errorf("after uninstall: status %s", s)
 	}
+}
+
+// Factory reads an empty event array in hooks.json as "clear this event in settings.json".
+// Uninstall puts back an empty array the user had, and never invents one: the backup
+// tells them apart only while it still holds the file from before our entries.
+func TestFactoryUninstallKeepsTheUsersEmptyEventArray(t *testing.T) {
+	tg, _ := Find("droid")
+	read := func(t *testing.T, p string) map[string]any {
+		t.Helper()
+		var v map[string]any
+		data, err := os.ReadFile(p)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := json.Unmarshal(data, &v); err != nil {
+			t.Fatalf("%v: %s", err, data)
+		}
+		return v
+	}
+	setup := func(t *testing.T, orig string) (string, string) {
+		t.Helper()
+		home := t.TempDir()
+		cfg := filepath.Join(home, ".factory/hooks.json")
+		if err := os.MkdirAll(filepath.Dir(cfg), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(cfg, []byte(orig), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		return home, cfg
+	}
+
+	t.Run("empty array comes back", func(t *testing.T) {
+		home, cfg := setup(t, `{"Stop": []}`)
+		if err := tg.Install(home, "/opt/agm"); err != nil {
+			t.Fatal(err)
+		}
+		if err := tg.Install(home, "/opt/agm"); err != nil { // a refresh that changes nothing
+			t.Fatal(err)
+		}
+		if err := tg.Uninstall(home); err != nil {
+			t.Fatal(err)
+		}
+		if got, want := read(t, cfg), map[string]any{"Stop": []any{}}; !reflect.DeepEqual(got, want) {
+			t.Fatalf("after uninstall %v, want %v", got, want)
+		}
+	})
+
+	t.Run("absent key stays absent after a later install", func(t *testing.T) {
+		home, cfg := setup(t, `{"hooksDisabled": false}`)
+		if err := tg.Install(home, "/opt/agm"); err != nil {
+			t.Fatal(err)
+		}
+		// The user edits the file, and the next install backs up a file that already
+		// holds our entries: an only-ours key there says nothing about the user.
+		v := read(t, cfg)
+		v["theme"] = "x"
+		data, _ := json.Marshal(v)
+		if err := os.WriteFile(cfg, data, 0o644); err != nil {
+			t.Fatal(err)
+		}
+		if err := tg.Install(home, "/opt/other/agm"); err != nil {
+			t.Fatal(err)
+		}
+		if err := tg.Uninstall(home); err != nil {
+			t.Fatal(err)
+		}
+		if got, want := read(t, cfg), map[string]any{"hooksDisabled": false, "theme": "x"}; !reflect.DeepEqual(got, want) {
+			t.Fatalf("after uninstall %v, want %v", got, want)
+		}
+	})
 }
