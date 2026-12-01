@@ -169,29 +169,43 @@ func (c *client) requireID(id string) error {
 // asSource says where a non-empty -as value came from (main sets it).
 var asSource = "flag -as"
 
-// identify picks the session id this command acts as, and where it came from:
-// -as/$AGM_SESSION, $CODEX_THREAD_ID, $ANTIGRAVITY_CONVERSATION_ID, or process ancestry.
-// It does not register anything.
-func (c *client) identify(as string) (string, string, error) {
-	if as != "" {
-		return as, asSource, nil
-	}
+// identityVars: the variables a harness exports to name a session, in the order they
+// are read, and the harness each implies.
+var identityVars = []struct{ env, harness string }{
 	// Codex runs shell commands under a shared app-server daemon, so ancestor PIDs
-	// cannot tell its sessions apart; it exports the thread id (= hook session_id).
-	// Antigravity exports its conversation id the same way, and Grok Build its session
-	// id (it documents the variable for hooks; when the shell tool inherits it, sessions
-	// of one process are still told apart), and pi PI_SESSION_ID: every tool process has it,
-	// each subagent its own value, although they share one process.
-	for _, env := range []string{"CODEX_THREAD_ID", "ANTIGRAVITY_CONVERSATION_ID", "GROK_SESSION_ID", "MUSE_SESSION_ID", "PI_SESSION_ID"} {
-		if id := os.Getenv(env); id != "" {
-			return id, "env " + env, nil
+	// cannot tell its sessions apart. CODEX_SESSION_ID is the identity the root
+	// thread and all its descendants share; a subagent's shell has its own thread
+	// in CODEX_THREAD_ID, which no hook registers.
+	{"CODEX_SESSION_ID", "codex"},
+	{"CODEX_THREAD_ID", "codex"},
+	// Antigravity exports its conversation id the same way.
+	{"ANTIGRAVITY_CONVERSATION_ID", "agy"},
+	// Grok Build documents the variable for hooks; when the shell tool inherits it,
+	// sessions of one process are still told apart.
+	{"GROK_SESSION_ID", "grok"},
+	{"MUSE_SESSION_ID", "muse"},
+	// pi: every tool process has it, each subagent its own value, although they
+	// share one process.
+	{"PI_SESSION_ID", "pi"},
+}
+
+// identify picks the session id this command acts as, where it came from, and the
+// harness that named it: -as/$AGM_SESSION, an identity variable, or process
+// ancestry (no harness). It does not register anything.
+func (c *client) identify(as string) (id, source, harness string, err error) {
+	if as != "" {
+		return as, asSource, "", nil
+	}
+	for _, v := range identityVars {
+		if id := os.Getenv(v.env); id != "" {
+			return id, "env " + v.env, v.harness, nil
 		}
 	}
 	id, pid, err := c.selfID()
 	if err != nil {
-		return "", "", err
+		return "", "", "", err
 	}
-	return id, fmt.Sprintf("process ancestry (harness pid %d)", pid), nil
+	return id, fmt.Sprintf("process ancestry (harness pid %d)", pid), "", nil
 }
 
 // session dials and says hello as the identified session: a command, or a hook on an event that can
@@ -210,7 +224,8 @@ func helloAs(id string, info broker.SessionInfo, presenceOnly, given bool) (*cli
 		return nil, err
 	}
 	typed := id != "" // the -as or $AGM_SESSION value itself, not an env or ancestry id
-	if id, _, err = c.identify(id); err != nil {
+	var harness string
+	if id, _, harness, err = c.identify(id); err != nil {
 		c.nc.Close()
 		return nil, err
 	}
@@ -221,6 +236,9 @@ func helloAs(id string, info broker.SessionInfo, presenceOnly, given bool) (*cli
 		}
 	}
 	info.ID = id
+	if info.Harness == "" { // a command's first hello: known as the harness that named it, until a hook says otherwise
+		info.Harness = harness
+	}
 	var res struct {
 		ID  string `json:"id"`
 		New bool   `json:"new"` // absent from a daemon that predates it: then false
