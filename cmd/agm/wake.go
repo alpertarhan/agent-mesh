@@ -198,6 +198,7 @@ func (w *waker) codex(info broker.SessionInfo) bool {
 
 // nudge types a one-line notice into an idle crush or agy pane; the harness's hook
 // (PreToolUse for crush, PreInvocation for agy) delivers the mail as part of the turn.
+// agy's runs before the model call, crush's only at a tool call, so crush is told one.
 // Typing into a pane is only safe when the pane is not focused (the user could be
 // mid-prompt) and still runs this session.
 // ponytail: herdr agent prompt would be cleaner, but it only targets agents started
@@ -253,6 +254,11 @@ func (w *waker) nudge(info broker.SessionInfo) {
 		}
 	}
 	text := fmt.Sprintf("[agent-mesh] %d new message(s) from %s; they arrive with this prompt as peer messages. %s", len(msgs), strings.Join(from, ", "), integrations.Frame())
+	if info.Harness == "crush" {
+		// crush takes mail in at the first tool call of the turn; without one the agent
+		// could answer and sit idle with the mail unread, and this message is not nudged again.
+		text = fmt.Sprintf("[agent-mesh] %d new message(s) from %s. %s Read them with: %s inbox -ack", len(msgs), strings.Join(from, ", "), integrations.Frame(), meshCmd())
+	}
 	if err := herdrRun("pane", "send-text", info.Pane, text); err != nil {
 		log.Printf("nudge %s: %v", info.ID, err)
 		retry()

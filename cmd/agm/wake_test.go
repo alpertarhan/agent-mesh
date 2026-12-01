@@ -47,7 +47,8 @@ func TestNudgeRetriesAfterFailure(t *testing.T) {
 				return textErr
 			}
 			typed++
-			if !strings.Contains(args[3], "they arrive with this prompt as peer messages") || !strings.Contains(args[3], integrations.Frame()) || strings.Contains(args[3], "inbox") || strings.Contains(args[3], "agm ") || strings.Contains(args[3], "\n") {
+			// crush takes mail in at the first tool call of the turn: the nudge names that call.
+			if !strings.HasSuffix(args[3], "Read them with: "+meshCmd()+" inbox -ack") || !strings.Contains(args[3], integrations.Frame()) || strings.Contains(args[3], "they arrive with this prompt") || strings.Contains(args[3], "\n") {
 				t.Errorf("nudge text %q", args[3])
 			}
 		}
@@ -149,6 +150,7 @@ func TestWakeSkipsLinkIDs(t *testing.T) {
 	}
 }
 
+// agy takes mail in before the model call the nudge starts, so its line names no command.
 func TestNudgeTwoSenders(t *testing.T) {
 	b, _ := broker.New(broker.DefaultLimits(), "")
 	b.Hello(broker.SessionInfo{ID: "a", Name: "alice"}, nil, false, false)
