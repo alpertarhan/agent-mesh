@@ -331,6 +331,9 @@ No hosted provider or API key was used.
   the same value as the `session_id` env var for hook processes only; ordinary
   tool shells get no verified session id and must not invent one). Two sessions
   in one `cwd` are distinct mesh sessions.
+- Uninstall removes only our entries. An event that held an empty array before the
+  install (`"Stop": []`, which Factory reads as "clear Stop in settings.json") is left as
+  `[]`, as long as the `.bak` from that install is still the latest backup.
 - No idle wake: an idle Droid session is not interrupted until its next user
   prompt; `SessionStart` context batching applies from the next accepted prompt.
 
