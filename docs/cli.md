@@ -458,7 +458,8 @@ agy, `$GROK_SESSION_ID` grok, `$MUSE_SESSION_ID` muse and `$PI_SESSION_ID` pi. S
 A harness started from inside another harness (for example `claude -p` run from a Muse or
 Codex session, or any shell that inherits its environment) inherits that harness's
 variable, so its commands act as the outer session. Pass `-as` there, or unset the
-variable in the inner harness.
+variable in the inner harness. `agm spawn` leaves these variables out of what it starts,
+so the new agent registers as itself.
 
 If none match, the command fails with
 `no session id: pass -as, set AGM_SESSION, or run inside a registered harness`.
