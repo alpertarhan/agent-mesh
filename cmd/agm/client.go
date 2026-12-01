@@ -38,7 +38,8 @@ type client struct {
 
 // rpcDeadline, if set (by `wait -timeout`), bounds all I/O on connections dialed
 // afterwards. Connecting and starting the daemon are not covered. A command that sets
-// none gets idleDeadline, so a daemon that stops answering cannot hang it or a hook.
+// none gets idleDeadline and a hook hookDeadline, so a daemon that stops answering can
+// hang neither.
 var rpcDeadline time.Time
 
 // idleDeadline is the I/O deadline of a connection whose command sets none.
