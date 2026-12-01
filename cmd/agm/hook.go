@@ -157,8 +157,10 @@ func hook(harness string, args []string, in io.Reader, out, errOut io.Writer) er
 	if ctx == "" && !allow {
 		return nil
 	}
-	if harness == "muse" { // plain text is what Muse 1.4.25 passes on from a prompt
-		_, err := fmt.Fprint(out, ctx)
+	if harness == "muse" {
+		// Plain text is what Muse passes on from a prompt, and stdout that opens with "[" is
+		// parsed as a JSON hook answer, which then fails to parse.
+		_, err := fmt.Fprint(out, strings.TrimPrefix(ctx, "[agent-mesh] "))
 		return requeueOnErr(c, msgs, err)
 	}
 	var resp any
