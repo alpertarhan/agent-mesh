@@ -857,6 +857,80 @@ func TestAgy(t *testing.T) {
 	}
 }
 
+// TestAgyAllowRuleKeepsItsPlace: our entry is replaced where it is, so a rule the
+// user added after it stays after it, status stays current, an unchanged install
+// writes nothing, and stale copies of ours collapse into the first one's place.
+func TestAgyAllowRuleKeepsItsPlace(t *testing.T) {
+	home := t.TempDir()
+	settings := filepath.Join(home, ".gemini/antigravity-cli/settings.json")
+	os.MkdirAll(filepath.Dir(settings), 0o755)
+	tg, _ := Find("agy")
+	if err := tg.Install(home, "/opt/agm"); err != nil {
+		t.Fatal(err)
+	}
+	allow := func() []string {
+		t.Helper()
+		st, err := os.ReadFile(settings)
+		var cfg struct {
+			Permissions struct{ Allow []string }
+		}
+		if err != nil || json.Unmarshal(st, &cfg) != nil {
+			t.Fatalf("settings.json: %v\n%s", err, st)
+		}
+		return cfg.Permissions.Allow
+	}
+	writeAllow := func(rules ...string) {
+		t.Helper()
+		st, _ := json.MarshalIndent(map[string]any{"permissions": map[string]any{"allow": rules}}, "", "  ")
+		if err := os.WriteFile(settings, append(st, '\n'), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	a := allow()
+	if len(a) != 1 {
+		t.Fatalf("after install: %v", a)
+	}
+	ours := a[0]
+
+	// The user adds a rule after ours: still current, and the next install writes nothing.
+	writeAllow(ours, "command(git)")
+	before, _ := os.ReadFile(settings)
+	os.Remove(settings + ".bak")
+	if s := tg.Status(home, "/opt/agm"); s != "current" {
+		t.Fatalf("status with a user rule after ours: %q", s)
+	}
+	if err := tg.Install(home, "/opt/agm"); err != nil {
+		t.Fatal(err)
+	}
+	if st, _ := os.ReadFile(settings); string(st) != string(before) {
+		t.Fatalf("an unchanged install rewrote the file:\n%s", st)
+	}
+	if _, err := os.Stat(settings + ".bak"); err == nil {
+		t.Fatal("an unchanged install wrote a backup")
+	}
+
+	// The binary moves: ours is replaced in place, the user's rule stays where it is.
+	if err := tg.Install(home, "/usr/local/bin/agm"); err != nil {
+		t.Fatal(err)
+	}
+	a = allow()
+	if len(a) != 2 || !strings.Contains(a[0], "/usr/local/bin/agm") || a[1] != "command(git)" {
+		t.Fatalf("after the binary moved: %v", a)
+	}
+	if s := tg.Status(home, "/usr/local/bin/agm"); s != "current" {
+		t.Fatalf("status after the binary moved: %q", s)
+	}
+
+	// Stale copies of ours elsewhere in the list collapse into the first one's place.
+	writeAllow(ours, "command(git)", ours, "command(npm)")
+	if err := tg.Install(home, "/usr/local/bin/agm"); err != nil {
+		t.Fatal(err)
+	}
+	if a := allow(); len(a) != 3 || !strings.Contains(a[0], "/usr/local/bin/agm") || a[1] != "command(git)" || a[2] != "command(npm)" {
+		t.Fatalf("after collapsing stale copies: %v", a)
+	}
+}
+
 // TestFillNeverRescansValues: fill is single-pass; a value that looks like a
 // placeholder is inserted verbatim (peer text must never be filled at all).
 func TestFillNeverRescansValues(t *testing.T) {
