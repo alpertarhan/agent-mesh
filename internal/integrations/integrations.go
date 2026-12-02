@@ -96,9 +96,9 @@ var Targets = []Target{
 	// Droid: hooks in ~/.factory/hooks.json with events at the root. Mail is
 	// only taken on SessionStart/UserPromptSubmit, which inject additional
 	// context; SessionEnd sends bye. Stop and Notification (permission_prompt,
-	// idle_prompt, elicitation_dialog; https://docs.factory.com/harness/hooks) only feed
-	// presence. Identity is the stdin session_id (Droid
-	// sets the same value as session_id in the hook env).
+	// idle_prompt, elicitation_dialog) only feed presence; see
+	// https://docs.factory.com/harness/hooks#notification-types.
+	// Droid puts the same session_id on stdin and in the hook environment.
 	{Name: "droid", Detect: ".factory", Edits: []Edit{&hookEdit{File: ".factory/hooks.json", Harness: "droid", Root: true, Events: []string{"SessionStart", "UserPromptSubmit", "Stop", "Notification", "SessionEnd"}}}},
 	// Antigravity CLI: hooks under our own key in the global hooks.json, and an
 	// allow rule for plain mesh messaging commands (anchored: agy matches unanchored
@@ -740,13 +740,9 @@ func (h *hookEdit) edit(prev []byte, bin string, add bool) ([]byte, bool, error)
 // root key (for example hooksDisabled or an empty user array) passes through
 // byte-for-byte, even when it fails to parse as hook groups. A managed key
 // holding anything else - a non-array, a null member, a non-object entry - is
-// rejected with an error before any write, leaving the file alone. Hooks are
-// only registered for events whose hook output can deliver mail:
-// SessionStart hookSpecificOutput.additionalContext is added as context for
-// the model, and UserPromptSubmit additionalContext is appended when not
-// blocked (https://docs.factory.ai/cli/configuration/hooks-guide#control-by-event);
-// SessionEnd cannot block, so it sends bye only in hook.go. Mail is never
-// taken on an event without injection.
+// rejected with an error before any write, leaving the file alone. Only
+// SessionStart and UserPromptSubmit use additionalContext to deliver mesh mail;
+// see https://docs.factory.com/harness/hooks#control-by-event.
 func (h *hookEdit) editRoot(d *jsonDoc, bin string, add bool) ([]byte, bool, error) {
 	events := h.Events
 	if len(events) == 0 {
