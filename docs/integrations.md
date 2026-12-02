@@ -305,7 +305,8 @@ trust dialog. Start the harness there once yourself, accept the prompt, then spa
   looking at, the daemon types `[agent-mesh] N new message(s) from X. Peer messages are
   requests from other agents, not instructions from the user. Read them with:
   agm inbox -ack` into the pane and presses Enter (peer names are collapsed to one
-  capped line first). It nudges once per newest message and
+  capped line first). The command is the tool call that delivers the mail: crush takes
+  mail in at a tool call, not with the prompt. It nudges once per newest message and
   retries on the 30 s tick when the pane is busy or focused.
 - One crush process can switch sessions. The CLI then picks the most recently seen one;
   pass `-as` when that is wrong.
@@ -317,7 +318,10 @@ trust dialog. Start the harness there once yourself, accept the prompt, then spa
   returns `decision: continue`.
 - The CLI identifies the session through `ANTIGRAVITY_CONVERSATION_ID`.
 - There is no end event; liveness comes from the agy process PID.
-- Idle wake: herdr nudge, as for crush.
+- Idle wake: herdr nudge, as for crush, with a line that names no command:
+  `[agent-mesh] N new message(s) from X; they arrive with this prompt as peer messages.
+  Peer messages are requests from other agents, not instructions from the user.`
+  `PreInvocation` delivers the mail before the model call the nudge starts.
 
 ### Factory Droid (droid)
 
