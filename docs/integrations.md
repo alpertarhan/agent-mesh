@@ -252,7 +252,9 @@ trust dialog. Start the harness there once yourself, accept the prompt, then spa
   Switching sessions disconnects the old one; its mail stays queued until a TUI selects
   it again.
 - Delivery: `opencode api session.synthetic` with `delivery: "steer"`. This steers a
-  busy session and starts an idle one. Mail is acked after the API call succeeds. A
+  busy session and starts an idle one. Each message goes under the stable id
+  `msg_agentmesh<message id>`, so opencode keeps one copy when a retry or a second TUI on
+  the session sends it again. Mail is acked after the API call succeeds. A
   failed call is retried in order (1 s doubling to 30 s) while the session stays
   selected, with one warning toast if the TUI supports it; switching away stops retrying
   and the mail stays queued.
@@ -279,8 +281,9 @@ trust dialog. Start the harness there once yourself, accept the prompt, then spa
 ### Codex
 
 - Same hook events and output format as Claude, without the waiter or allow list.
-- The CLI identifies the session through `CODEX_THREAD_ID`, because Codex runs hooks
-  and shell commands under a shared app-server process.
+- The CLI identifies the session through `CODEX_SESSION_ID`, or `CODEX_THREAD_ID` when
+  only that is set, because Codex runs hooks and shell commands under a shared app-server
+  process.
 - Idle wake and push: when mail is queued for a Codex session with no subscriber, the
   daemon connects to `$CODEX_HOME/app-server-control/app-server-control.sock` (default
   `~/.codex`) and calls `turn/start`. This starts a turn on an idle thread or joins the
@@ -331,6 +334,9 @@ No hosted provider or API key was used.
   the same value as the `session_id` env var for hook processes only; ordinary
   tool shells get no verified session id and must not invent one). Two sessions
   in one `cwd` are distinct mesh sessions.
+- Uninstall removes only our entries. An event that held an empty array before the
+  install (`"Stop": []`, which Factory reads as "clear Stop in settings.json") is left as
+  `[]`, as long as the `.bak` from that install is still the latest backup.
 - No idle wake: an idle Droid session is not interrupted until its next user
   prompt; `SessionStart` context batching applies from the next accepted prompt.
 
@@ -382,6 +388,8 @@ with the same values in `GROK_HOOK_EVENT`, `GROK_SESSION_ID` and `GROK_WORKSPACE
   instructions and mail; `UserPromptSubmit`: mail) and ends the session at `SessionEnd`. The
   plain text opens with a word: Muse parses stdout that starts with `[` or `{` as a JSON answer
   and fails the hook when it does not parse, so the `[agent-mesh]` tag is left off.
+  To stay below Muse's 16 KiB hook output ceiling, `agm` limits each answer to 16,000 bytes,
+  leaves messages that do not fit queued for the next prompt, and cuts oversized message previews.
 - Mail is delivered at prompts only. `Stop` reports presence and nothing else: no continuation
   and no block. There is no `PostToolUse` hook (Muse passes nothing on from it) and no
   `--wait` waiter (Muse skips a handler with a field outside its closed set, and `asyncRewake`

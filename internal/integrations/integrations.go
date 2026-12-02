@@ -40,8 +40,8 @@ type Target struct {
 }
 
 // Edit rewrites one shared config file: it drops the mesh-owned entries from prev
-// (nil = missing file) and, if add, appends the current ones. had reports whether
-// prev held any mesh entries.
+// (nil = missing file) and, if add, puts the current ones back where the old ones
+// stood, or last. had reports whether prev held any mesh entries.
 type Edit interface {
 	file() string
 	edit(prev []byte, bin string, add bool) (next []byte, had bool, err error)
@@ -383,6 +383,12 @@ func applyEdit(home, bin string, e Edit, add bool) error {
 	if !add && !had {
 		return nil // nothing of ours: do not even reformat the file
 	}
+	if h, ok := e.(*hookEdit); ok && h.Root && !add {
+		bak, _ := os.ReadFile(p + ".bak") // a missing or unreadable backup only means no array to restore
+		if next, err = h.restoreEmpty(next, bak); err != nil {
+			return fmt.Errorf("%s: %w", e.file(), err)
+		}
+	}
 	_, own := e.(ownFile)
 	if _, empty := e.(remover); (own && !add && string(bytes.TrimSpace(next)) == "{}") || (empty && !add && len(bytes.TrimSpace(next)) == 0) {
 		// Nothing of the user's is left in the file ("{}" for JSON): remove it. No backup is written or
@@ -524,12 +530,25 @@ func (l *listEdit) edit(prev []byte, bin string, add bool) ([]byte, bool, error)
 	if err != nil {
 		return nil, false, err
 	}
-	n := len(list)
-	list = slices.DeleteFunc(list, func(v any) bool { s, ok := v.(string); return ok && l.Ours(s) })
-	had := len(list) < n
-	if add {
-		list = append(list, l.Value(bin))
+	// Ours is replaced where it stands, so an entry the user added after it stays
+	// after it and status stays current; without one, ours goes last.
+	value := l.Value(bin)
+	var kept []any
+	had, placed := false, false
+	for _, v := range list {
+		if s, ok := v.(string); ok && l.Ours(s) {
+			had = true
+			if add && !placed {
+				kept, placed = append(kept, value), true
+			}
+			continue
+		}
+		kept = append(kept, v)
 	}
+	if add && !placed {
+		kept = append(kept, value)
+	}
+	list = kept
 	if parent == nil {
 		d.set(l.Path[0], list, len(list) == 0)
 	} else {
@@ -781,6 +800,33 @@ func (h *hookEdit) editRoot(d *jsonDoc, bin string, add bool) ([]byte, bool, err
 		d.set(ev, groups, len(groups) == 0)
 	}
 	return d.bytes(), had, nil
+}
+
+// restoreEmpty puts back a managed event that held an empty array before our entries
+// were added: Factory reads "Stop": [] in hooks.json as "clear Stop in settings.json".
+// Only an empty array in the backup counts. A backup taken after an earlier install
+// holds our entries, and an only-ours key there may not have existed before them.
+func (h *hookEdit) restoreEmpty(next, bak []byte) ([]byte, error) {
+	before, err := parseDoc(bak)
+	if err != nil || len(bak) == 0 {
+		return next, nil // no usable backup: removing the key is all we can do
+	}
+	d, err := parseDoc(next)
+	if err != nil {
+		return nil, err
+	}
+	events := h.Events
+	if len(events) == 0 {
+		events = hookEvents
+	}
+	for _, ev := range events {
+		var arr []json.RawMessage
+		if _, now := d.vals[ev]; now || json.Unmarshal(before.vals[ev], &arr) != nil || arr == nil || len(arr) != 0 {
+			continue
+		}
+		d.set(ev, []any{}, false)
+	}
+	return d.bytes(), nil
 }
 
 // --- lineEdit: one line in a line-based config (crushrc) ---

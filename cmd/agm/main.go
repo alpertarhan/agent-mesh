@@ -295,7 +295,7 @@ func cmdWhoami(as string, args []string) error {
 		return err
 	}
 	defer c.nc.Close()
-	id, source, err := c.identify(as)
+	id, source, _, err := c.identify(as)
 	if err != nil {
 		return err
 	}
