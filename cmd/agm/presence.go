@@ -55,6 +55,9 @@ func hookPresence(harness string, ev hookEvent) *broker.Presence {
 			return nil
 		}
 	case "stop", "turnend", "interrupt":
+		if ev.FullyIdle != nil && !*ev.FullyIdle {
+			return nil
+		}
 		p.State = "idle"
 	default:
 		return nil

@@ -741,3 +741,157 @@ func TestMeshCmdQuotesAnInstallPathWithASpace(t *testing.T) {
 		}
 	}
 }
+
+func TestAgyHook(t *testing.T) {
+	br, dir := testBroker(t)
+	sock := filepath.Join(dir, "s.sock")
+	peer := dialSession(t, sock, "peer", "peer", "pi", false)
+	send := func(to, text string) {
+		t.Helper()
+		if err := peer.call("send", broker.Request{SendReq: broker.SendReq{To: to, Text: text}}, new(broker.Message)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	fire := func(args []string, stdin string) string {
+		t.Helper()
+		var out strings.Builder
+		if err := hook("agy", args, strings.NewReader(stdin), &out, &out); err != nil {
+			t.Fatalf("agy %v: %v", args, err)
+		}
+		var js any
+		if err := json.Unmarshal([]byte(out.String()), &js); err != nil {
+			t.Fatalf("agy %v output is not valid JSON: %v\n%q", args, err, out.String())
+		}
+		return out.String()
+	}
+	queued := func(id string) int {
+		t.Helper()
+		in, err := br.Inbox(id)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return len(in)
+	}
+	waitPresence := func(id, wantState string) *broker.SessionInfo {
+		t.Helper()
+		deadline := time.Now().Add(3 * time.Second)
+		for {
+			info := findSession(listOn(t, sock), func(s broker.SessionInfo) bool { return s.ID == id })
+			if info != nil && info.Presence != nil && info.Presence.State == wantState {
+				return info
+			}
+			if time.Now().After(deadline) {
+				t.Fatalf("session %s presence = %+v, want state %q", id, info, wantState)
+			}
+			time.Sleep(10 * time.Millisecond)
+		}
+	}
+
+	// PreInvocation without mail: registers agy session, injects intro, sets busy.
+	out := fire([]string{"PreInvocation"}, `{"conversationId":"agy-1","workspacePaths":["/w"],"modelName":"gemini-3-pro","lastUserInput":"hi"}`)
+	if !strings.Contains(out, `"injectSteps"`) || !strings.Contains(out, "as session agy-1") {
+		t.Fatalf("PreInvocation without mail: %q", out)
+	}
+	if info := waitPresence("agy-1", "busy"); info.Harness != "agy" {
+		t.Fatalf("harness = %q, want agy", info.Harness)
+	}
+
+	// PreInvocation with mail: delivers mail and clears the queue.
+	send("agy-1", "task ready")
+	out = fire([]string{"PreInvocation"}, `{"conversationId":"agy-1","workspacePaths":["/w"],"modelName":"gemini-3-pro"}`)
+	if !strings.Contains(out, `"userMessage"`) || !strings.Contains(out, "task ready") || queued("agy-1") != 0 {
+		t.Fatalf("PreInvocation with mail: out=%q queued=%d", out, queued("agy-1"))
+	}
+
+	// Stop without mail: emits valid JSON allowing stop and reports idle.
+	out = fire([]string{"Stop"}, `{"conversationId":"agy-1","modelName":"gemini-3-pro","executionNum":0,"terminationReason":"NO_TOOL_CALL","fullyIdle":true,"continuationActive":false}`)
+	var stopResp struct {
+		Decision string `json:"decision"`
+		Reason   string `json:"reason"`
+	}
+	if err := json.Unmarshal([]byte(out), &stopResp); err != nil || stopResp.Decision == "continue" || stopResp.Decision == "" {
+		t.Fatalf("Stop without mail: %q", out)
+	}
+	waitPresence("agy-1", "idle")
+
+	// Stop on genuine completion with mail: answers continue, consumes mail, and does not report idle.
+	send("agy-1", "genuine stop mail")
+	out = fire([]string{"Stop"}, `{"conversationId":"agy-1","modelName":"gemini-3-pro","executionNum":0,"terminationReason":"NO_TOOL_CALL","fullyIdle":true,"continuationActive":false}`)
+	if err := json.Unmarshal([]byte(out), &stopResp); err != nil || stopResp.Decision != "continue" || !strings.Contains(stopResp.Reason, "genuine stop mail") || queued("agy-1") != 0 {
+		t.Fatalf("Stop genuine with mail: out=%q queued=%d", out, queued("agy-1"))
+	}
+	if info := waitPresence("agy-1", "busy"); info.Activity == "idle" {
+		t.Fatalf("Stop continue reported idle: %+v", info)
+	}
+
+	// Minimal Stop payload (omitting optional fields) remains backward compatible.
+	send("agy-1", "minimal stop mail")
+	out = fire([]string{"Stop"}, `{"conversationId":"agy-1"}`)
+	if err := json.Unmarshal([]byte(out), &stopResp); err != nil || stopResp.Decision != "continue" || !strings.Contains(stopResp.Reason, "minimal stop mail") || queued("agy-1") != 0 {
+		t.Fatalf("Stop minimal with mail: out=%q queued=%d", out, queued("agy-1"))
+	}
+
+	// Non-genuine or already-continuing Stops must allow stopping and leave queued mail untouched.
+	send("agy-1", "stay queued")
+	for _, tc := range []struct {
+		name, payload string
+	}{
+		{"USER_CANCELED", `{"conversationId":"agy-1","terminationReason":"USER_CANCELED","fullyIdle":true,"continuationActive":false}`},
+		{"ERROR", `{"conversationId":"agy-1","terminationReason":"ERROR","fullyIdle":true,"continuationActive":false}`},
+		{"MAX_INVOCATIONS", `{"conversationId":"agy-1","terminationReason":"MAX_INVOCATIONS","fullyIdle":true,"continuationActive":false}`},
+		{"MAX_TOKEN_BUDGET_EXCEEDED", `{"conversationId":"agy-1","terminationReason":"MAX_TOKEN_BUDGET_EXCEEDED","fullyIdle":true,"continuationActive":false}`},
+		{"continuationActive", `{"conversationId":"agy-1","terminationReason":"NO_TOOL_CALL","fullyIdle":true,"continuationActive":true}`},
+		{"not_fully_idle", `{"conversationId":"agy-1","terminationReason":"NO_TOOL_CALL","fullyIdle":false,"continuationActive":false}`},
+	} {
+		// Ensure busy before not_fully_idle so we verify it does not flip to idle.
+		if tc.name == "not_fully_idle" {
+			fire([]string{"PostInvocation"}, `{"conversationId":"agy-1"}`)
+			waitPresence("agy-1", "busy")
+		}
+		out = fire([]string{"Stop"}, tc.payload)
+		stopResp = struct {
+			Decision string `json:"decision"`
+			Reason   string `json:"reason"`
+		}{}
+		if err := json.Unmarshal([]byte(out), &stopResp); err != nil || stopResp.Decision == "continue" || stopResp.Decision == "" {
+			t.Fatalf("%s: unexpected Stop output %q", tc.name, out)
+		}
+		if queued("agy-1") != 1 {
+			t.Fatalf("%s: consumed queued mail (queued=%d)", tc.name, queued("agy-1"))
+		}
+		if tc.name == "not_fully_idle" {
+			if info := waitPresence("agy-1", "busy"); info.Activity != "busy" {
+				t.Fatalf("fullyIdle=false flipped activity to %q", info.Activity)
+			}
+		}
+	}
+
+	// Unhandled agy events: presence only, valid JSON, mail untouched.
+	for _, tc := range []struct{ event, wantState string }{
+		{"SessionStart", "idle"},
+		{"PostInvocation", "busy"},
+		{"PreToolUse", "busy"},
+		{"PostToolUse", "busy"},
+	} {
+		out = fire([]string{tc.event}, `{"conversationId":"agy-1"}`)
+		if strings.TrimSpace(out) != "{}" {
+			t.Fatalf("%s: got %q, want {}", tc.event, out)
+		}
+		if queued("agy-1") != 1 {
+			t.Fatalf("%s: consumed queued mail (queued=%d)", tc.event, queued("agy-1"))
+		}
+		waitPresence("agy-1", tc.wantState)
+	}
+
+	// Edge cases: missing event arg, invalid JSON, empty conversationId all return valid JSON and nil.
+	for _, tc := range []struct {
+		args  []string
+		stdin string
+	}{
+		{nil, `{"conversationId":"agy-1"}`},
+		{[]string{"Stop"}, `{bad`},
+		{[]string{"Stop"}, `{"conversationId":""}`},
+	} {
+		_ = fire(tc.args, tc.stdin)
+	}
+}
