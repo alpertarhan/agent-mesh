@@ -201,10 +201,12 @@ not the session's address and must not be treated as access or availability. New
 session IDs start roleless. The link gate refuses role updates, and the bridge does
 not copy roles onto mirrored session rows. This is not a privacy boundary: a direct
 `list` or `inspect` of the publishing daemon can show the role. The installer
-adds no role rule to the Claude Code, Codex or Antigravity allowances, so the harness's normal
-approval policy applies to `role` there. The crush hook does pre-approve `role` (it acts on
-the calling session only), together with `list`, `inspect`, `watch`, `task`, `send`, `ask`,
-`reply`, `inbox`, `history`, `show`, `whoami`, `resolve`, `wait` and `ack`.
+adds no role rule to the Claude Code or Codex allowances, so the harness's normal
+approval policy applies to `role` there. The crush hook and the Antigravity rule do
+pre-approve `role` (it acts on the calling session only), together with `list`,
+`inspect`, `watch`, `task`, `send`, `ask`, `reply`, `inbox`, `history`, `show`, `whoami`,
+`resolve`, `wait` and `ack`; the Antigravity rule also `track` and `seen`. `report-to` is
+pre-approved nowhere: `report-to -of` changes another session's lead.
 Use `task` for one-off work.
 
 ### Linked task states

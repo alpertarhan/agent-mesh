@@ -112,12 +112,10 @@ var Targets = []Target{
 		}},
 		&listEdit{File: ".gemini/antigravity-cli/settings.json", Path: []string{"permissions", "allow"},
 			Value: func(bin string) string {
-				return "command(regex:^(agm|" + regexp.QuoteMeta(bin) + ") (list|send|ask|reply|inbox|history|show|whoami|resolve|wait|ack|inspect|watch|task)( ([-A-Za-z0-9_./:=,+@%^!]+|'[^']*'|\"[^\"$`\\\\]*\")( ([-A-Za-z0-9_./:=,+@%^!]+|'[^']*'|\"[^\"$`\\\\]*\")*)?)?$)"
+				return "command(regex:^(agm|" + regexp.QuoteMeta(bin) + ") (" + agyVerbs + ")( (" + agyAtom + "))*$)"
 			},
-			Ours: func(v string) bool {
-				return strings.HasPrefix(v, "command(regex:^") && strings.Contains(v, "agm") && strings.Contains(v, "(list|send|ask|reply|inbox")
-			}},
-	}},
+			Ours: agyRuleOurs}},
+	},
 	// Shared skill (crush, pi, omp, codex, opencode read ~/.agents/skills). Claude Code
 	// only reads ~/.claude/skills; opencode reads both and dedupes by skill name.
 	// Muse Code reads the hooks member of its settings file, with no trust step. Its handler
@@ -652,6 +650,44 @@ func claudeAllow(bin string) []any {
 
 // meshVerbs may run without a prompt: they only talk to the daemon, never read files.
 var meshVerbs = []string{"list", "inspect", "watch", "task", "send", "ask", "reply", "inbox", "history", "show", "whoami", "resolve", "wait", "ack"}
+
+// The agy allow rule. agyVerbs: the verbs that only talk to the daemon or act on the
+// calling session, the ones the skill tells agents to run (report-to is not among them:
+// -of changes another session's lead); agyBare and agyQuoted: one argument, a bare word
+// or a quoted string without substitution. The *Before names spell the rule that is
+// already installed: agm still recognizes it, so a refresh replaces it and uninstall
+// removes it.
+const (
+	agyVerbsBefore = "list|send|ask|reply|inbox|history|show|whoami|resolve|wait|ack|inspect|watch|task"
+	agyVerbs       = agyVerbsBefore + "|track|seen|role"
+	agyBare        = "[-A-Za-z0-9_./:=,+@%^!~]+"
+	agyBareBefore  = "[-A-Za-z0-9_./:=,+@%^!]+"
+	agyQuoted      = `|'[^']*'|"[^"$` + "`" + `\\]*"`
+	agyAtom        = agyBare + agyQuoted
+	agyAtomBefore  = agyBareBefore + agyQuoted
+)
+
+// agyRuleOurs tells the rule agm install agy writes from a user's own regex rule by
+// its whole shape, never by substrings a user's rule may share.
+func agyRuleOurs(v string) bool {
+	rest, ok := strings.CutPrefix(v, "command(regex:^(agm|")
+	if !ok {
+		return false
+	}
+	// A path has its parentheses escaped, so the first ") (" ends the binary.
+	_, rest, _ = strings.Cut(rest, ") (")
+	verbs, args, ok := strings.Cut(rest, ")")
+	if !ok {
+		return false
+	}
+	switch verbs {
+	case agyVerbs:
+		return args == "( ("+agyAtom+"))*$)"
+	case agyVerbsBefore: // up to two arguments, bare words without ~
+		return args == "( ("+agyAtomBefore+")( ("+agyAtomBefore+")*)?)?$)"
+	}
+	return false
+}
 
 // oursAllow matches allow rules we install now or installed before (the broad
 // Bash(agm *) / Bash(agm:*) forms); other agm rules belong to the user.

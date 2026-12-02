@@ -124,16 +124,20 @@ different allowance:
 | Claude Code | `Bash(<p> <verb> *)` for `list`, `send`, `ask`, `reply`, `inbox`, `history`, `show`, `whoami`, `resolve`, `wait`, `ack` (plus bare `list`/`inbox`/`history`/`whoami`), `<p>` = `agm` and `<bin>` | those verbs only. `install`, `uninstall`, `spawn`, `restart`, `daemon` and the `*-file` verbs go through Claude's normal permission policy |
 | Codex | `.codex/rules/agent-mesh.rules` `prefix_rule` | `agm`/`<bin>` followed by `list`, `send`, `ask`, `reply`, `inbox`, `history`, `show`, `whoami`, `resolve`, `wait` or `ack`; these run outside the Codex sandbox (the sandbox blocks the socket) |
 | crush | decided per call by `agm hook crush` (`"decision": "allow"`) | exactly one `agm [-as ID] list\|inspect\|watch\|task\|send\|ask\|reply\|inbox\|history\|show\|whoami\|resolve\|wait\|ack\|role ...` command, where `-as ID` names the session whose hook runs (any other ID goes through crush's prompt). Pipes, chaining, redirects, substitutions or globs outside quotes fall back to crush's normal permission prompt |
-| Antigravity CLI | anchored regex in `permissions.allow` | a single `agm`/`<bin>` `list\|send\|ask\|reply\|inbox\|history\|show\|whoami\|resolve\|wait\|ack` command without shell metacharacters |
+| Antigravity CLI | anchored regex in `permissions.allow` | a single `agm`/`<bin>` `list\|inspect\|watch\|task\|send\|ask\|reply\|inbox\|history\|show\|whoami\|resolve\|wait\|ack\|track\|seen\|role ...` command with any number of arguments, each a bare word (a path may start with `~`) or a quoted string; chaining, pipes, redirects, comments and substitutions never match |
 | Grok Build | nothing: `agm` commands follow Grok's permission mode (`ask` by default) | allow rules live in `~/.grok/config.toml` (`[permission] rules`), which agent-mesh does not edit |
 | Muse Code | nothing: Muse's own approvals and sandbox apply to the `agm` commands the model runs | no allow list is edited; permission profiles are the user's choice |
 | pi, omp, opencode | nothing | the harness's own shell-tool policy applies |
 
 Claude Code, Codex, crush and Antigravity also include `inspect`, `watch` and
-`task` in their managed command allowances, and crush `role`. The
-newer `track` and `seen` commands follow host permissions, as `role` does outside
-crush; using them may require explicit approval or socket access. Updating the
-adapter does not grant that access.
+`task` in their managed command allowances; crush and Antigravity `role`; and
+Antigravity `track` and `seen`. Elsewhere the newer `track` and `seen` commands follow
+host permissions, as `role` does outside crush and Antigravity; using them may require
+explicit approval or socket access. `report-to` is pre-approved nowhere: `report-to -of`
+changes another session's lead, and a pre-approved verb acts on the calling session or
+only reads. Updating the adapter does not
+grant that access: an older Antigravity rule is replaced by `agm install agy`,
+`agm refresh` or the daemon's startup refresh.
 
 None of these pre-approve `status`, `send-file`, `ask-file` or `reply-file`; the last three read local files
 (content into a message), so they prompt like any other file-reading command. `-ref`
