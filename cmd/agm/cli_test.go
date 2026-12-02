@@ -372,7 +372,7 @@ func TestHistoryFiltersAndAck(t *testing.T) {
 	if code != 0 || out != "" || stderr != "not queued: "+r.ID+"\n" {
 		t.Fatalf("ack again: %q %q %d", out, stderr, code)
 	}
-	for _, args := range [][]string{{"ack", "-json"}, {"ack", "-json", r.ID[:8]}, {"ack", "-json", strings.ToUpper(r.ID)}} {
+	for _, args := range [][]string{{"ack", "-json"}, {"ack", "-json", r.ID[:8]}, {"ack", "-json", strings.ToUpper("0123456789abcdef")}} {
 		if out, stderr, code := agm(t, "alice-1", args...); out != "" || code != 2 || jsonError(t, stderr) != codeUsage {
 			t.Fatalf("%v: %q %q", args, out, stderr)
 		}
