@@ -13,7 +13,6 @@ import (
 	"path/filepath"
 	"sync"
 	"sync/atomic"
-	"syscall"
 	"time"
 )
 
@@ -49,20 +48,22 @@ func (l *lockedListener) Close() error {
 // file is removed; a live one means another daemon is running.
 func Listen(path string) (net.Listener, error) {
 	dir := filepath.Dir(path)
-	if st, err := os.Stat(dir); errors.Is(err, fs.ErrNotExist) {
+	var st os.FileInfo
+	if fi, err := os.Stat(dir); errors.Is(err, fs.ErrNotExist) {
 		if err := os.MkdirAll(dir, 0o700); err != nil {
 			return nil, err
 		}
 	} else if err != nil {
 		return nil, err
-	} else if !st.IsDir() {
+	} else if !fi.IsDir() {
 		return nil, fmt.Errorf("socket directory %s is not a directory", dir)
-	} else if st.Mode()&0o077 != 0 {
-		return nil, fmt.Errorf("socket directory %s has mode %o: group or other could reach the mesh socket; make it private (chmod 700) or use another socket path", dir, st.Mode()&0o777)
+	} else {
+		st = fi
 	}
-	if st, err := os.Lstat(path); err == nil && st.Mode()&os.ModeSocket == 0 {
-		return nil, fmt.Errorf("%s exists and is not a socket; move it away or use another socket path", path)
-	} else if err != nil && !errors.Is(err, fs.ErrNotExist) {
+	if err := checkSocketDir(dir, st); err != nil {
+		return nil, err
+	}
+	if err := checkSocketPath(path); err != nil {
 		return nil, err
 	}
 	// Hold the lock for the listener's lifetime so racing starters cannot replace its socket.
@@ -70,18 +71,18 @@ func Listen(path string) (net.Listener, error) {
 	if err != nil {
 		return nil, err
 	}
-	if err := syscall.Flock(int(lock.Fd()), syscall.LOCK_EX|syscall.LOCK_NB); err != nil {
+	if err := lockFile(lock); err != nil {
 		lock.Close()
 		return nil, fmt.Errorf("daemon already running on %s", path)
 	}
-	_ = os.Remove(path)
-	ln, err := net.Listen("unix", path)
+	clearSocket(path)
+	ln, err := ListenMesh(path)
 	if err != nil {
 		return nil, errors.Join(err, lock.Close())
 	}
 	owned := &lockedListener{Listener: ln}
 	owned.lock.Store(lock)
-	if err := os.Chmod(path, 0o600); err != nil {
+	if err := secureSocket(path); err != nil {
 		return nil, errors.Join(err, owned.Close())
 	}
 	return owned, nil
@@ -101,7 +102,7 @@ func ListenDaemon(path, spool string) (net.Listener, error) {
 	if err != nil {
 		return nil, errors.Join(err, ln.Close())
 	}
-	if err := syscall.Flock(int(state.Fd()), syscall.LOCK_EX|syscall.LOCK_NB); err != nil {
+	if err := lockFile(state); err != nil {
 		state.Close()
 		err = fmt.Errorf("another daemon already uses the state in %s; one daemon per directory - give this socket a directory of its own", filepath.Dir(spool))
 		return nil, errors.Join(err, ln.Close())

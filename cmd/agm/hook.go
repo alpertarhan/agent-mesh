@@ -427,7 +427,7 @@ func wait(id string, info broker.SessionInfo, errOut io.Writer) error {
 			}
 			t.nc.Close()
 		case <-tick.C:
-			if info.PID != 0 && syscall.Kill(info.PID, 0) == syscall.ESRCH {
+			if info.PID != 0 && !processAlive(info.PID) {
 				return nil // harness is gone
 			}
 		case <-timeout:

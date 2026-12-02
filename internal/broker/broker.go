@@ -13,7 +13,6 @@ import (
 	"sort"
 	"strings"
 	"sync"
-	"syscall"
 	"time"
 	"unicode"
 )
@@ -408,11 +407,6 @@ func (b *Broker) Sweep() []string {
 // ponytail: kill(pid, 0) is fooled by PID reuse; a reused PID only delays GC, it never deletes a live session.
 func (b *Broker) live(s *session) bool {
 	return len(s.subs) > 0 || s.presenceOwner != nil || (s.info.PID != 0 && b.alive(s.info.PID))
-}
-
-func pidAlive(pid int) bool {
-	err := syscall.Kill(pid, 0)
-	return err == nil || errors.Is(err, syscall.EPERM)
 }
 
 func (b *Broker) List() []SessionInfo {
