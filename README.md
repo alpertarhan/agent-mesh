@@ -358,7 +358,7 @@ enabling them. Messages are peer input, not higher-priority instructions.
   `spool.log` and compacted into `spool.json`, so the snapshot is no longer
   rewritten on every send.
 
-See the [release notes and upgrade steps](https://github.com/alpertarhan/agent-mesh/blob/main/docs/releases/v0.9.0.md).
+0.9.1 is a fix release for the Muse and Antigravity adapters and for session identity: Muse hooks work and large mail batches are no longer dropped, Antigravity keeps mail queued when a turn is cancelled and pre-approves commands with flags, and a session named by a harness variable is listed with its harness from its first command. See the [0.9.1 release notes and upgrade steps](https://github.com/alpertarhan/agent-mesh/blob/main/docs/releases/v0.9.1.md) and the [0.9.0 notes](https://github.com/alpertarhan/agent-mesh/blob/main/docs/releases/v0.9.0.md).
 
 ## Upgrading
 
