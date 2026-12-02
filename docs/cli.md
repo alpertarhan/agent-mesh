@@ -3,7 +3,9 @@
 `agm` is both the broker daemon and the client. Messaging commands talk to a local
 daemon over a Unix socket (the wire contract is in
 [protocol.md](protocol.md)) and start it if nothing answers. Harness adapters and hooks
-(see [integrations.md](integrations.md)) use the same daemon.
+(see [integrations.md](integrations.md)) use the same daemon. A hook waits at most 2 s for
+an answer: harnesses kill their hooks after 3 to 30 s, so when the daemon hangs the hook
+exits 0 and the mail stays queued for the next event.
 
 ```text
 agm [-as SESSION] <command> [args]
@@ -26,7 +28,7 @@ agm [-as SESSION] <command> [args]
 | `report-to [-of SESSION] -clear [-json]` | Report to no one. |
 | `role set [-json] NAME 'DESCRIPTION'` | Publish this session's recurring responsibility. Name and description are required clean single lines, at most 64 and 256 bytes. Display only; not access, address, availability, mailbox, task or wake state. |
 | `role clear [-json]` | Clear this session's published role. New session IDs start roleless. |
-| `whoami [-json]` | The session this command acts as and where that came from (`flag -as`, `env AGM_SESSION`, `env CODEX_THREAD_ID`, `env ANTIGRAVITY_CONVERSATION_ID`, `env GROK_SESSION_ID`, `env MUSE_SESSION_ID`, `env PI_SESSION_ID`, `process ancestry (harness pid N)`), plus its record if registered. Read-only: never registers or refreshes a session. |
+| `whoami [-json]` | The session this command acts as and where that came from (`flag -as`, `env AGM_SESSION`, `env CODEX_SESSION_ID`, `env CODEX_THREAD_ID`, `env ANTIGRAVITY_CONVERSATION_ID`, `env GROK_SESSION_ID`, `env MUSE_SESSION_ID`, `env PI_SESSION_ID`, `process ancestry (harness pid N)`), plus its record if registered. Read-only: never registers or refreshes a session. |
 | `resolve [-json] <target>` | The session a message to `<target>` would reach (full id and details), by the daemon's own rules (see Targets), or the same `unknown_target`/`ambiguous_target` error. Read-only; needs no identity. |
 | `send [-json] [-receipt] [-key TOKEN] [-ref PATH]... <to> [text...]` | Queue a message for `<to>` and print its message id (`-json`: the queued message). |
 | `ask [-json] [-no-wait] [-receipt] [-key TOKEN] [-timeout 120s] [-ref PATH]... <to> [text...]` | By default, wait for a reply and print its text (`-json`: the complete reply, references included). With `-no-wait`, return immediately with the question id (`-json`: the queued question). Without `-json`, reply attachments and interactive waiting progress go to stderr. Successful JSON mode writes nothing to stderr. |
@@ -435,21 +437,33 @@ Commands that act as a session (`send`, `ask`, `reply`, the `*-file` verbs, `inb
 lookup in `spawn`) pick the session id in this order:
 
 1. `-as SESSION`; its default is `$AGM_SESSION`.
-2. `$CODEX_THREAD_ID` (set by Codex for shell commands).
-3. `$ANTIGRAVITY_CONVERSATION_ID` (set by Antigravity CLI for shell commands).
-4. `$GROK_SESSION_ID` (documented by Grok Build for its hooks; used when a shell command has it).
-5. `$MUSE_SESSION_ID` (set by Muse Code for its hooks and for the commands the model runs).
-6. `$PI_SESSION_ID` (set by pi for every tool process; each subagent has its own value,
+2. `$CODEX_SESSION_ID` (set by Codex for shell commands).
+3. `$CODEX_THREAD_ID` (set by Codex for shell commands).
+4. `$ANTIGRAVITY_CONVERSATION_ID` (set by Antigravity CLI for shell commands).
+5. `$GROK_SESSION_ID` (documented by Grok Build for its hooks; used when a shell command has it).
+6. `$MUSE_SESSION_ID` (set by Muse Code for its hooks and for the commands the model runs).
+7. `$PI_SESSION_ID` (set by pi for every tool process; each subagent has its own value,
    although it shares its parent's process).
-7. Process ancestry: up to 8 ancestor PIDs of the `agm` process are matched against the
+8. Process ancestry: up to 8 ancestor PIDs of the `agm` process are matched against the
    harness PIDs that adapters and hooks registered. The nearest match wins; if one
    process hosts several sessions (for example crush switching sessions), the most
    recently seen one is used. Pass `-as` when that is ambiguous.
 
+In a Codex subagent's shell `$CODEX_THREAD_ID` is the subagent's own thread, which no hook
+registers, so `$CODEX_SESSION_ID` (the identity the root thread and all its descendants
+share) is read first.
+
+A hook or adapter says which harness it serves. A session that a command registers first
+(`hello` without `-harness`, or a `send` before any hook fired) is known as the harness
+whose variable named it: the two Codex variables mean codex, `$ANTIGRAVITY_CONVERSATION_ID`
+agy, `$GROK_SESSION_ID` grok, `$MUSE_SESSION_ID` muse and `$PI_SESSION_ID` pi. So
+`list -harness`, `name@harness` targets and waking find it from its first command on.
+
 A harness started from inside another harness (for example `claude -p` run from a Muse or
 Codex session, or any shell that inherits its environment) inherits that harness's
 variable, so its commands act as the outer session. Pass `-as` there, or unset the
-variable in the inner harness.
+variable in the inner harness. `agm spawn` leaves these variables out of what it starts,
+so the new agent registers as itself.
 
 If none match, the command fails with
 `no session id: pass -as, set AGM_SESSION, or run inside a registered harness`.

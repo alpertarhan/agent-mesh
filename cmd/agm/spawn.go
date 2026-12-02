@@ -106,7 +106,9 @@ func startAgent(harness, name, pane string) error {
 	var err error
 	for range 10 {
 		var out []byte
-		out, err = exec.Command("herdr", "agent", "start", name, "--kind", harness, "--pane", pane, "--timeout", "60000").CombinedOutput()
+		cmd := exec.Command("herdr", "agent", "start", name, "--kind", harness, "--pane", pane, "--timeout", "60000")
+		cmd.Env = launchEnv()
+		out, err = cmd.CombinedOutput()
 		if err == nil {
 			return nil
 		}
@@ -144,9 +146,27 @@ func typePrompt(harness, pane, prompt string) error {
 	return nil
 }
 
-// herdrJSON runs herdr and decodes its "result" into v.
+// launchEnv is this process's environment without the variables that name a
+// session: what spawn starts must register as itself, not as its spawner.
+func launchEnv() []string {
+	drop := map[string]bool{"AGM_SESSION": true}
+	for _, v := range identityVars {
+		drop[v.env] = true
+	}
+	var out []string
+	for _, kv := range os.Environ() {
+		if k, _, _ := strings.Cut(kv, "="); !drop[k] {
+			out = append(out, kv)
+		}
+	}
+	return out
+}
+
+// herdrJSON runs herdr, which launches what spawn starts, and decodes its "result" into v.
 func herdrJSON(v any, args ...string) error {
-	out, err := exec.Command("herdr", args...).CombinedOutput()
+	cmd := exec.Command("herdr", args...)
+	cmd.Env = launchEnv()
+	out, err := cmd.CombinedOutput()
 	if err != nil {
 		return fmt.Errorf("%w: %s", err, strings.TrimSpace(string(out)))
 	}

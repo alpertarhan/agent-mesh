@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"os"
 	"path/filepath"
+	"reflect"
 	"regexp"
 	"slices"
 	"strings"
@@ -952,6 +953,80 @@ func TestAgyOldRuleIsReplaced(t *testing.T) {
 	}
 }
 
+// TestAgyAllowRuleKeepsItsPlace: our entry is replaced where it is, so a rule the
+// user added after it stays after it, status stays current, an unchanged install
+// writes nothing, and stale copies of ours collapse into the first one's place.
+func TestAgyAllowRuleKeepsItsPlace(t *testing.T) {
+	home := t.TempDir()
+	settings := filepath.Join(home, ".gemini/antigravity-cli/settings.json")
+	os.MkdirAll(filepath.Dir(settings), 0o755)
+	tg, _ := Find("agy")
+	if err := tg.Install(home, "/opt/agm"); err != nil {
+		t.Fatal(err)
+	}
+	allow := func() []string {
+		t.Helper()
+		st, err := os.ReadFile(settings)
+		var cfg struct {
+			Permissions struct{ Allow []string }
+		}
+		if err != nil || json.Unmarshal(st, &cfg) != nil {
+			t.Fatalf("settings.json: %v\n%s", err, st)
+		}
+		return cfg.Permissions.Allow
+	}
+	writeAllow := func(rules ...string) {
+		t.Helper()
+		st, _ := json.MarshalIndent(map[string]any{"permissions": map[string]any{"allow": rules}}, "", "  ")
+		if err := os.WriteFile(settings, append(st, '\n'), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	a := allow()
+	if len(a) != 1 {
+		t.Fatalf("after install: %v", a)
+	}
+	ours := a[0]
+
+	// The user adds a rule after ours: still current, and the next install writes nothing.
+	writeAllow(ours, "command(git)")
+	before, _ := os.ReadFile(settings)
+	os.Remove(settings + ".bak")
+	if s := tg.Status(home, "/opt/agm"); s != "current" {
+		t.Fatalf("status with a user rule after ours: %q", s)
+	}
+	if err := tg.Install(home, "/opt/agm"); err != nil {
+		t.Fatal(err)
+	}
+	if st, _ := os.ReadFile(settings); string(st) != string(before) {
+		t.Fatalf("an unchanged install rewrote the file:\n%s", st)
+	}
+	if _, err := os.Stat(settings + ".bak"); err == nil {
+		t.Fatal("an unchanged install wrote a backup")
+	}
+
+	// The binary moves: ours is replaced in place, the user's rule stays where it is.
+	if err := tg.Install(home, "/usr/local/bin/agm"); err != nil {
+		t.Fatal(err)
+	}
+	a = allow()
+	if len(a) != 2 || !strings.Contains(a[0], "/usr/local/bin/agm") || a[1] != "command(git)" {
+		t.Fatalf("after the binary moved: %v", a)
+	}
+	if s := tg.Status(home, "/usr/local/bin/agm"); s != "current" {
+		t.Fatalf("status after the binary moved: %q", s)
+	}
+
+	// Stale copies of ours elsewhere in the list collapse into the first one's place.
+	writeAllow(ours, "command(git)", ours, "command(npm)")
+	if err := tg.Install(home, "/usr/local/bin/agm"); err != nil {
+		t.Fatal(err)
+	}
+	if a := allow(); len(a) != 3 || !strings.Contains(a[0], "/usr/local/bin/agm") || a[1] != "command(git)" || a[2] != "command(npm)" {
+		t.Fatalf("after collapsing stale copies: %v", a)
+	}
+}
+
 // TestFillNeverRescansValues: fill is single-pass; a value that looks like a
 // placeholder is inserted verbatim (peer text must never be filled at all).
 func TestFillNeverRescansValues(t *testing.T) {
@@ -1113,4 +1188,75 @@ func TestMuseHooksSettings(t *testing.T) {
 	if s := tg.Status(home, "/opt/agm"); s != "not installed" {
 		t.Errorf("after uninstall: status %s", s)
 	}
+}
+
+// Factory reads an empty event array in hooks.json as "clear this event in settings.json".
+// Uninstall puts back an empty array the user had, and never invents one: the backup
+// tells them apart only while it still holds the file from before our entries.
+func TestFactoryUninstallKeepsTheUsersEmptyEventArray(t *testing.T) {
+	tg, _ := Find("droid")
+	read := func(t *testing.T, p string) map[string]any {
+		t.Helper()
+		var v map[string]any
+		data, err := os.ReadFile(p)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := json.Unmarshal(data, &v); err != nil {
+			t.Fatalf("%v: %s", err, data)
+		}
+		return v
+	}
+	setup := func(t *testing.T, orig string) (string, string) {
+		t.Helper()
+		home := t.TempDir()
+		cfg := filepath.Join(home, ".factory/hooks.json")
+		if err := os.MkdirAll(filepath.Dir(cfg), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(cfg, []byte(orig), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		return home, cfg
+	}
+
+	t.Run("empty array comes back", func(t *testing.T) {
+		home, cfg := setup(t, `{"Stop": []}`)
+		if err := tg.Install(home, "/opt/agm"); err != nil {
+			t.Fatal(err)
+		}
+		if err := tg.Install(home, "/opt/agm"); err != nil { // a refresh that changes nothing
+			t.Fatal(err)
+		}
+		if err := tg.Uninstall(home); err != nil {
+			t.Fatal(err)
+		}
+		if got, want := read(t, cfg), map[string]any{"Stop": []any{}}; !reflect.DeepEqual(got, want) {
+			t.Fatalf("after uninstall %v, want %v", got, want)
+		}
+	})
+
+	t.Run("absent key stays absent after a later install", func(t *testing.T) {
+		home, cfg := setup(t, `{"hooksDisabled": false}`)
+		if err := tg.Install(home, "/opt/agm"); err != nil {
+			t.Fatal(err)
+		}
+		// The user edits the file, and the next install backs up a file that already
+		// holds our entries: an only-ours key there says nothing about the user.
+		v := read(t, cfg)
+		v["theme"] = "x"
+		data, _ := json.Marshal(v)
+		if err := os.WriteFile(cfg, data, 0o644); err != nil {
+			t.Fatal(err)
+		}
+		if err := tg.Install(home, "/opt/other/agm"); err != nil {
+			t.Fatal(err)
+		}
+		if err := tg.Uninstall(home); err != nil {
+			t.Fatal(err)
+		}
+		if got, want := read(t, cfg), map[string]any{"hooksDisabled": false, "theme": "x"}; !reflect.DeepEqual(got, want) {
+			t.Fatalf("after uninstall %v, want %v", got, want)
+		}
+	})
 }

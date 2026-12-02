@@ -129,7 +129,9 @@ function connectSession(sessionID, directory, toast, initialIdle) {
 				if (closed) break;
 				deliveryBytes += bytes; // failures can be ambiguous: retries consume budget too
 				reservedBytes = bytes;
-				const accepted = await api("session.synthetic", { sessionID }, { text, delivery: "steer" });
+				// Same id, same item: a retry after an ambiguous failure, or a second TUI on this
+				// session, adds no second copy.
+				const accepted = await api("session.synthetic", { sessionID }, { id: `msg_agentmesh${m.id}`, text, delivery: "steer" });
 				reservedBytes = 0;
 				if (accepted) {
 					if (!closed) write({ op: "ack", ids: [m.id] });
