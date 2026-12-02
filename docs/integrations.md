@@ -12,12 +12,12 @@ native messaging tool; every harness can also use the shared `agm` CLI
 | omp | `omp` | same extension as pi | same as pi | yes: starts a turn | process ancestry |
 | opencode v2 | `opencode` | TUI plugin + `opencode api session.synthetic` | pushed immediately (steer) | yes: starts a turn | `-as <id>` (the agent is told its id) |
 | Claude Code | `claude` | hooks | at the next prompt or tool call; `Stop` keeps the agent going | yes: async `Stop` waiter (`asyncRewake`) | process ancestry |
-| Codex | `codex` | hooks + execpolicy rule; daemon uses the Codex app-server | via hooks, or the daemon joins the running turn | yes: daemon starts a turn through the app-server | `$CODEX_THREAD_ID` |
-| crush | `crush` | `PreToolUse` hook | at the next tool call | only inside herdr: a one-line nudge is typed into the pane | process ancestry (`-as` if one crush hosts several sessions) |
-| Antigravity CLI | `agy` | `PreInvocation`/`Stop` hooks | before each model call; `Stop` continues with mail | only inside herdr: nudge, as for crush | `$ANTIGRAVITY_CONVERSATION_ID` |
-| Grok Build | `grok` | `SessionStart`, `UserPromptSubmit`, `SessionEnd` hooks in `~/.grok/hooks/agent-mesh.json` | no push; the agent reads `agm inbox` | no: a Grok hook cannot start or continue a turn | `$GROK_SESSION_ID` when the shell tool has it, else process ancestry |
-| Muse Code | `muse` | `SessionStart`, `UserPromptSubmit`, `SessionEnd` hooks in `~/.config/muse/settings.json` | at session start and each prompt, as plain hook output | no | `$MUSE_SESSION_ID` in the commands the model runs, else process ancestry |
-| Factory Droid | `droid` | `SessionStart`/`UserPromptSubmit` hooks | as context at session start and at the next user prompt | none: check `agm inbox` | session `session_id` (stdin; the same value as env) |
+| Codex | `codex` | hooks + execpolicy rule; daemon uses the Codex app-server | via hooks | yes: daemon starts a turn through the app-server | `$CODEX_THREAD_ID` |
+| crush | `crush` | `PreToolUse` for delivery; turn hooks for presence | at the next tool call | only inside herdr: a one-line nudge is typed into the pane | process ancestry (`-as` if one crush hosts several sessions) |
+| Antigravity CLI | `agy` | `PreInvocation`/`Stop` hooks | before each model call; `Stop` can continue a completed turn with mail | only inside herdr: nudge, as for crush | `$ANTIGRAVITY_CONVERSATION_ID` |
+| Grok Build | `grok` | `SessionStart`, `UserPromptSubmit`, `Stop`, `SessionEnd` hooks in `~/.grok/hooks/agent-mesh.json` | no push; the agent reads `agm inbox` | no: the mesh adapter does not continue a turn | `$GROK_SESSION_ID` when the shell tool has it, else process ancestry |
+| Muse Code | `muse` | `SessionStart`, `UserPromptSubmit`, `Stop`, `SessionEnd` hooks in `~/.config/muse/settings.json` | at submitted prompts, as plain hook output | no | `$MUSE_SESSION_ID` in the commands the model runs, else process ancestry |
+| Factory Droid | `droid` | `SessionStart`, `UserPromptSubmit`, `Stop`, `Notification`, `SessionEnd` hooks | as context at session start and at the next user prompt | none: check `agm inbox` | session `session_id` (stdin; the same value as env) |
 
 Two more targets install only the agent-facing skill (usage instructions, no delivery):
 
@@ -53,11 +53,11 @@ and what the user adds to it, is in [Agents on the mesh](agents.md#attention-how
 | `skill` | the skill itself, for harnesses that read `~/.agents/skills` |
 | `claude-skill` | the skill itself, for Claude Code |
 
-crush has no session-start event. Its `PreToolUse` hook asks the daemon whether anything has told the
-session about the mesh (`new` in the `hello` answer, see [protocol.md](protocol.md#session-binding)) and
-adds the intro to the context of the first tool call only. The `TurnStart` before it only reports presence.
-Grok's hooks cannot tell the agent anything, so `agm install grok`
-writes the block into `~/.grok/AGENTS.md` and creates that file when it does not exist.
+The crush adapter tells a session about the mesh at the first `PreToolUse` that gets a fresh
+`hello` answer (see [protocol.md](protocol.md#session-binding)). A `TurnStart` before it
+only reports presence.
+The mesh's Grok hooks don't carry context, so `agm install grok` puts the intro in
+`~/.grok/AGENTS.md` and creates the file if needed.
 
 ## What `agm install` touches
 
@@ -74,15 +74,16 @@ your `PATH` if it is the running binary, otherwise the binary's absolute path.
 | `opencode` | `.config/opencode` | `.config/opencode/agent-mesh/tui.js` | `.config/opencode/cli.json`: `"./agent-mesh"` in `plugins` |
 | `claude` | `.claude` | none | `.claude/settings.json`: hooks `SessionStart`, `UserPromptSubmit`, `PostToolUse`, `Stop`, `SessionEnd` (`<bin> hook claude`), a second `Stop` hook `<bin> hook claude --wait` with `asyncRewake` (timeout 3600 s), and `permissions.allow` entries for the messaging and read-only verbs only (`Bash(agm send *)`, `Bash(agm list)`, ... for `agm` and `<bin>`) |
 | `codex` | `.codex` | `.codex/rules/agent-mesh.rules` | `.codex/hooks.json`: the same five hook events (`<bin> hook codex`) |
-| `crush` | `.config/crush` | none | `.config/crush/crushrc`: `hook add PreToolUse --command "<bin> hook crush" --name agm` |
-| `grok` | `.grok` | none | `.grok/hooks/agent-mesh.json`: hooks `SessionStart`, `UserPromptSubmit`, `SessionEnd` (`<bin> hook grok`); uninstall removes the file when it holds nothing but mesh hooks. `.grok/AGENTS.md`: one marked block that tells the agent the mesh is installed; the rest of the file is kept as written, and uninstall removes the file when the block was all it held |
+| `crush` | `.config/crush` | none | `.config/crush/crushrc`: `PreToolUse`, `TurnStart`, `TurnEnd` and `Interrupt` hooks (`<bin> hook crush`) |
+| `grok` | `.grok` | none | `.grok/hooks/agent-mesh.json`: hooks `SessionStart`, `UserPromptSubmit`, `Stop`, `SessionEnd` (`<bin> hook grok`); uninstall removes the file when it holds nothing but mesh hooks. `.grok/AGENTS.md`: one marked block that tells the agent the mesh is installed; the rest of the file is kept as written, and uninstall removes the file when the block was all it held |
 | `muse` | `.config/muse` | none | `.config/muse/settings.json`: hooks `SessionStart`, `UserPromptSubmit`, `Stop`, `SessionEnd` (`<bin> hook muse`); the file is never created and must already hold `schema_version` |
 | `agy` | `.gemini/antigravity-cli` | none | `.gemini/config/hooks.json`: top-level key `agent-mesh` with `PreInvocation` and `Stop` (`<bin> hook agy <event>`, timeout 10 s); `.gemini/antigravity-cli/settings.json`: one anchored `permissions.allow` regex rule |
-| `droid` | `.factory` | none | `.factory/hooks.json`: top-level `SessionStart`, `UserPromptSubmit`, `SessionEnd` (`<bin> hook droid`) |
+| `droid` | `.factory` | none | `.factory/hooks.json`: top-level `SessionStart`, `UserPromptSubmit`, `Stop`, `Notification`, `SessionEnd` (`<bin> hook droid`) |
 | `skill` | `.agents/skills` | `.agents/skills/agent-mesh/SKILL.md` | none |
 | `claude-skill` | `.claude` | `.claude/skills/agent-mesh/SKILL.md` | none |
 
-Claude, Codex and Grok hooks time out after 30 s, except `SessionEnd` (3 s; Grok's own default is 5 s).
+The installer sets a 30 s timeout for its synchronous Claude, Codex and Grok hooks, except
+`SessionEnd` (3 s).
 
 How files are handled:
 
@@ -266,41 +267,59 @@ trust dialog. Start the harness there once yourself, accept the prompt, then spa
 
 ### Claude Code
 
+- In interactive Claude Code, [settings-file hooks wait for workspace trust](https://code.claude.com/docs/en/hooks#workspace-trust),
+  including the hooks in `~/.claude/settings.json`. Accept the workspace trust dialog once
+  for the folder or a parent whose trust extends to it. A `-p` or SDK session treats
+  the folder as trusted for settings-file hooks without showing that dialog.
 - Hooks register the session (the recorded PID is the nearest non-shell ancestor of the
   hook) and use an atomic `take`, so concurrent hooks never deliver the same mail twice.
   Mail taken by a hook is put back if the hook cannot write its output.
 - Agents are told their lead and their reports (`agm report-to`) at `SessionStart` and on each `UserPromptSubmit`; presence-only events carry nothing.
 - `SessionStart` injects the mesh intro and pending mail. `UserPromptSubmit` and
-  `PostToolUse` inject pending mail as `additionalContext`. `Stop` with mail returns
-  `decision: block` so the agent reads it instead of going idle. `SessionEnd` sends
-  `bye`.
+  `PostToolUse` inject pending mail as `additionalContext`. With mail at `Stop`, `agm` returns
+  `decision: "block"` with the mail as the reason so Claude continues. Claude Code shows this
+  to the user as a hook error, but the turn continues. The
+  [default cap](https://code.claude.com/docs/en/hooks#stop) is eight consecutive continuations,
+  resetting each time Claude calls a tool. `SessionEnd` sends `bye`.
 - Idle wake: the `--wait` `Stop` hook (`asyncRewake`) blocks until mail arrives, prints
   it to stderr and exits 2, which wakes Claude. A newer waiter replaces the older one.
   A waiter exits after 55 minutes or when the Claude process is gone.
 
 ### Codex
 
-- Same hook events and output format as Claude, without the waiter or allow list.
+- The installer configures command hooks and an execpolicy rule, but no async waiter.
+  It does not set `additionalContextLimit`. Codex's
+  [default hook output limit](https://developers.openai.com/codex/hooks#large-hook-output)
+  is about 2,500 tokens per model-visible message. Above that threshold, Codex saves
+  the full output to a file and gives the model the beginning and end plus the file path.
+  Agent-mesh formats up to 24,000 bytes of mail in one batch, so long batches may hit that limit.
 - The CLI identifies the session through `CODEX_SESSION_ID`, or `CODEX_THREAD_ID` when
   only that is set, because Codex runs hooks and shell commands under a shared app-server
   process.
 - Idle wake and push: when mail is queued for a Codex session with no subscriber, the
   daemon connects to `$CODEX_HOME/app-server-control/app-server-control.sock` (default
-  `~/.codex`) and calls `turn/start`. This starts a turn on an idle thread or joins the
-  running turn. It only targets threads a Codex client has loaded, never closed
-  sessions. The mail stays queued until the app-server accepted the turn: a failed
-  delivery is retried every 30 s, and a daemon crash after acceptance delivers the
-  batch once more.
-- Liveness comes from `SessionEnd`, which Codex runs when it unloads a thread. That hook
-  only runs after the hooks are trusted in `/hooks`.
+  `~/.codex`) and submits the mail with [`turn/start`](https://developers.openai.com/codex/app-server#start-a-turn)
+  for a thread already loaded in the app-server. It does not reopen threads or call
+  `turn/steer`. The mail stays queued until the app-server accepts the turn: failed
+  delivery is retried every 30 s, and a daemon crash after acceptance can deliver
+  the batch again.
+- Codex runs [`SessionEnd`](https://developers.openai.com/codex/hooks#sessionend) for the
+  main thread on normal shutdown, when archiving or deleting a conversation that's still
+  open, or when a conversation has been idle and not open in any connected client for
+  30 minutes. Switching away or unsubscribing doesn't end the session immediately, and
+  this hook does not run for subagents. The mesh hook must be trusted in `/hooks`
+  and sends `bye` when it runs.
 
 ### crush
 
-- A single `PreToolUse` hook. Pending mail arrives as `context` on the agent's next tool
-  call, and plain messaging commands are auto-approved (see the table above).
-- crush has no session-start event, so the tool call that first registers the session carries
-  the intro and the lead/reports note as `context`, once. A daemon from before that answer
-  (`new` in the `hello` result) never says so, and then the agent is told by the skill alone.
+- Crush documents `SessionStart` and `SessionEnd` as
+  [observation events](https://crush.charm.land/integrations/hooks/execution#events).
+  The mesh adapter installs `TurnStart`, `TurnEnd` and `Interrupt` for presence and
+  `PreToolUse` for delivery. `PreToolUse` adds pending mail as `context` on the next tool
+  call and auto-approves plain messaging commands (see the table above).
+- The first tool call that tells the session about the mesh includes the intro and
+  lead/reports note. If the daemon predates the `new` field in its `hello` response,
+  the agent learns about the mesh from the skill alone.
 - Idle wake needs herdr. If crush is idle in a herdr pane that the user is not currently
   looking at, the daemon types `[agent-mesh] N new message(s) from X. Peer messages are
   requests from other agents, not instructions from the user. Read them with:
@@ -313,9 +332,15 @@ trust dialog. Start the harness there once yourself, accept the prompt, then spa
 
 ### Antigravity CLI (agy)
 
-- `PreInvocation` runs before every model call. It adds the mesh intro as an ephemeral
-  message (agy has no session-start event) and mail as a user message. `Stop` with mail
-  returns `decision: continue`.
+- The mesh adapter installs `PreInvocation` and `Stop`, not the documented
+  [`SessionStart` event](https://antigravity.google/docs/hooks/#supported-events).
+  `PreInvocation` runs before the model is called and adds the mesh intro as an ephemeral
+  message and mail as a user message. Other events, except `Stop`, are presence-only
+  and do not take mail. With mail on a normal, fully idle completion,
+  [`Stop`](https://antigravity.google/docs/hooks/#stop) returns `decision: continue`.
+  A cancelled or failed turn, one that is already continuing, or one that still has
+  background work leaves mail queued. If the termination reason or idle flag is absent, the
+  adapter does not use that missing field to prevent continuation.
 - The CLI identifies the session through `ANTIGRAVITY_CONVERSATION_ID`.
 - There is no end event; liveness comes from the agy process PID.
 - Idle wake: herdr nudge, as for crush, with a line that names no command:
@@ -331,13 +356,16 @@ call ran `agm reply` without `-as`; the sender received the reply from that sess
 No hosted provider or API key was used.
 
 - `SessionStart` and `UserPromptSubmit` hooks return the mesh intro / mail as
-  `hookSpecificOutput.additionalContext`; `SessionEnd` sends `bye`. Only those
-  events take mail: on other events the hook registers presence and leaves
-  mail queued (read it with `agm inbox`).
+  `hookSpecificOutput.additionalContext`; only those two hooks take mail.
+  `Stop` and `Notification` report presence and leave mail queued (read it with
+  `agm inbox`). `SessionEnd` sends `bye`.
 - Sessions are identified by the `session_id` in the hook input (Droid sets
   the same value as the `session_id` env var for hook processes only; ordinary
   tool shells get no verified session id and must not invent one). Two sessions
   in one `cwd` are distinct mesh sessions.
+- Within the same settings directory, [Factory gives `hooks.json` precedence per event](https://docs.factory.com/harness/hooks#how-sources-combine).
+  While the adapter is installed, handlers for its five events in `~/.factory/settings.json`
+  do not run. Handlers already in `~/.factory/hooks.json` for those events are kept.
 - Uninstall removes only our entries. An event that held an empty array before the
   install (`"Stop": []`, which Factory reads as "clear Stop in settings.json") is left as
   `[]`, as long as the `.bak` from that install is still the latest backup.
@@ -347,16 +375,28 @@ No hosted provider or API key was used.
 ### Grok Build (`grok`)
 
 Grok loads every `~/.grok/hooks/*.json`. agent-mesh writes its own, `agent-mesh.json`,
-with `SessionStart`, `UserPromptSubmit` and `SessionEnd` hooks that run `<bin> hook grok`.
-The contract is the one in Grok's hook documentation (docs.x.ai/build/features/hooks):
+with `SessionStart`, `UserPromptSubmit`, `Stop` and `SessionEnd` hooks that run
+`<bin> hook grok`. The [Grok hook reference](https://docs.grok.com/build/features/hooks#configuration)
+describes the payload:
 the event arrives as JSON on stdin (`hookEventName`, `sessionId`, `cwd`, `workspaceRoot`),
 with the same values in `GROK_HOOK_EVENT`, `GROK_SESSION_ID` and `GROK_WORKSPACE_ROOT`.
 
-- **Trust.** Run `grok inspect` in the workspace. In 1.0.92, even personal hooks
-  report `waitsForFolderTrust` until you trust the folder in Grok.
-- **Delivery.** The Grok hooks only register, refresh and end sessions. They do not
-  wake the agent, inject context, deny tool calls or consume mail. Check `agm inbox`
-  for incoming mail and `agm ack <msg-id>` after handling it.
+- **Trust.** For project hooks, trust the workspace with `/hooks-trust` or launch
+  with `--trust`. To inspect trust state, run `grok inspect` in the workspace. In 1.0.92,
+  even personal hooks report `waitsForFolderTrust` until you trust the folder in Grok.
+- **Timeouts.** Grok's defaults are 600 s for `PostToolUse`, `Stop` and `SubagentStop`,
+  30 s for `UserPromptSubmit`, 1.5 s for `SessionEnd`, and 5 s for other events.
+  Explicit `SessionEnd` timeouts are capped at 60 s. The installer sets 30 s for its
+  start, prompt and stop hooks, and 3 s for its end hook.
+- **Permissions.** User rules go under `[permission]` in `~/.grok/config.toml`.
+  A [rule](https://docs.grok.com/build/features/permissions#allow-and-deny-rules) has
+  `action` and `tool` fields and an optional `pattern`, for example
+  `rules = [{ action = "allow", tool = "bash", pattern = "agm inbox" }]`. The installer
+  does not add permission rules.
+- **Delivery.** Grok can continue a turn if a `Stop` hook blocks the stop. The mesh
+  hook does not: it returns no output on any event. The hooks register, refresh
+  and end sessions without consuming mail. Check `agm inbox` for incoming mail and
+  `agm ack <msg-id>` after handling it.
 - **Being told.** Grok loads `~/.grok/AGENTS.md` into every session
   ([project rules](https://docs.x.ai/build/features/project-rules)) and discovers skills in
   `~/.agents/skills`, so the agent meets the intro in the block `agm install grok` writes there
@@ -380,41 +420,44 @@ with the same values in `GROK_HOOK_EVENT`, `GROK_SESSION_ID` and `GROK_WORKSPACE
 
 ### Muse Code (`muse`)
 
-- Muse reads the `hooks` member of `~/.config/muse/settings.json` as user hooks, with no
-  trust step. Project hooks (`<project>/.muse/hooks.json`) need folder trust and are not used.
-  The path is taken from `$HOME`; `XDG_CONFIG_HOME` is not honored.
-- The target only edits a settings file Muse already wrote. It refuses to create one, or to
-  touch a file without `schema_version`, because Muse does not start without its own keys.
-- Hooks: `SessionStart`, `UserPromptSubmit`, `Stop` and `SessionEnd` running `<bin> hook muse`.
-  stdin is Claude Code's shape. The answers are not: on 1.4.25 a
-  `hookSpecificOutput.additionalContext` answer was accepted but did not reach the model, so `agm`
-  speaks plainly where Muse documents plain text as context (`SessionStart`: the standing
-  instructions and mail; `UserPromptSubmit`: mail) and ends the session at `SessionEnd`. The
-  plain text opens with a word: Muse parses stdout that starts with `[` or `{` as a JSON answer
-  and fails the hook when it does not parse, so the `[agent-mesh]` tag is left off.
+- `agm install muse` adds user hooks to the `hooks` member of `~/.config/muse/settings.json`
+  without a trust step. The installer uses the default path, not a custom `XDG_CONFIG_HOME`.
+  It requires an existing file with `schema_version` and does not use project hooks.
+- The [Muse hook reference](https://meta-models.github.io/muse-code-sdk/next/guides/plugins/reference/hook-events/)
+  documents `SessionStart` on start and resume, `UserPromptSubmit` before the model sees a prompt,
+  `Stop` when the model wants to end a turn, and `SessionEnd` on orderly shutdown. On
+  Muse Code 1.4.25-R9361.1, the terminal UI registers at the first submitted prompt, including
+  after resume, not just by opening the UI. On a normally completed `muse exec` run, all four
+  hooks from the settings file run; the end hook removes an empty session from the mesh.
+- Muse accepts plain text and `hookSpecificOutput.additionalContext` on `SessionStart` and
+  `UserPromptSubmit`. `agm` uses plain text for the intro and mail. It starts with a word
+  because Muse parses stdout starting with `[` or `{` as JSON, not text.
   To stay below Muse's 16 KiB hook output ceiling, `agm` limits each answer to 16,000 bytes,
   leaves messages that do not fit queued for the next prompt, and cuts oversized message previews.
-- Mail is delivered at prompts only. `Stop` reports presence and nothing else: no continuation
-  and no block. There is no `PostToolUse` hook (Muse passes nothing on from it) and no
-  `--wait` waiter (Muse skips a handler with a field outside its closed set, and `asyncRewake`
-  is not in it).
+- Mail arrives at prompts only. `Stop` reports presence without taking mail, blocking
+  or continuing the turn. In 1.4.25-R9361.1, interrupting a running turn with Ctrl+C does
+  not fire `Stop`, so the mesh can still show the session as busy until another event
+  updates its state or that observation expires. `agm` installs no `PostToolUse` hook or waiter.
+- Closing with an empty inbox removes the mesh address and name; resuming the same Muse
+  session ID registers it again. Closing with mail queued keeps the mesh address and name
+  while the mailbox is retained, so peers can still send mail and resume delivers it.
 - Identity: the commands the model runs carry `MUSE_SESSION_ID`, which `agm` uses, so `-as` is
   not needed. Hook processes get a cleared environment, so `AGM_SOCKET` does not reach them:
   a non-default socket is not supported for this target.
-- Sandbox and approvals: not touched. Hooks reach the mesh under the default sandbox, so
-  delivery needs nothing. Under the default sandbox (`--sandbox-network proxy-only`) a command the
-  model runs cannot open the mesh socket (EPERM): the model can read mail but not send. The
-  tested prerequisite for sending is the run flag `muse exec --sandbox-network enabled`. Which
-  runs get it is the user's choice; agent-mesh passes no such flag and changes no sandbox or
-  approval setting. Muse's approvals apply to the `agm` commands the model runs.
+- Hooks run outside the sandbox and can still deliver prompt context under the default
+  network policy (`proxy-only`). On Linux with that policy, commands run by the model cannot
+  open the Unix socket: `agm whoami`, `agm inbox` and `agm send` all report
+  `daemon_unavailable`. Explicit full network access worked in both the terminal UI and
+  `muse exec` on 1.4.25-R9361.1 with `--sandbox-network enabled`. The current
+  [Muse permissions guide](https://dev.meta.ai/docs/muse-code/permissions) calls this mode
+  `unrestricted` and lists `enabled` as its older name. Agent-mesh does not change sandbox
+  or approval settings.
 - **Verification.** Muse Code 1.4.25. With the echo provider (no model cost): `agm install`
   `muse` into a settings file Muse accepts, every hook dispatched, and `Stop` called with empty
   output and no continuation. On 1.4.25-R9361.1 a plain-text answer that opened with the
   `[agent-mesh]` tag failed as `malformed_output`; with the tag left off the hook ran clean.
-  With mail queued during a run: still
-  queued at `Stop`, spoken once at the next prompt (its payload replayed through the built
-  binary), and `SessionEnd` left no session. Two concurrent sessions in one workspace
-  listed as two sessions with their own mail. With `muse-spark-1.3` in isolated HOME, XDG dirs
+  Mail queued during a run stayed queued at `Stop` and was delivered at the next prompt.
+  Two concurrent sessions in one workspace listed as two sessions with their own mail. With `muse-spark-1.3` in isolated HOME, XDG dirs
   and mesh: settings-level hooks fired, a question spoken as plain text reached the model,
   and the model's `agm reply` was attributed to its session. Muse did not run the
   hooks of a `.claude/settings.json`.
