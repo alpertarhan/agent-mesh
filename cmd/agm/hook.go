@@ -106,6 +106,13 @@ func hook(harness string, args []string, in io.Reader, out, errOut io.Writer) er
 	if len(args) == 1 && args[0] == "--wait" {
 		return wait(ev.SessionID, info, errOut)
 	}
+	// Harnesses kill their hooks after 3 to 30 s: a daemon that does not answer costs
+	// 2 s here and the mail stays queued for the next event. The Stop waiter has an hour
+	// and keeps the longer deadline of a command.
+	if rpcDeadline.IsZero() {
+		rpcDeadline = time.Now().Add(hookDeadline)
+		defer func() { rpcDeadline = time.Time{} }() // a caller that runs hooks in-process keeps its own
+	}
 	if ev.Event == "SessionEnd" {
 		if c, err := helloAs(ev.SessionID, broker.SessionInfo{}, true, false); err == nil { // it only says bye
 			_ = c.call(broker.Request{Op: "bye"}, nil)
@@ -297,7 +304,10 @@ func agyOutput(out io.Writer, event, intro, mail string) error {
 	return enc.Encode(resp)
 }
 
-const waitMax = 55 * time.Minute // below the hook timeout we install (3600s)
+const (
+	hookDeadline = 2 * time.Second  // under the shortest hook timeout the adapters install (3 s)
+	waitMax      = 55 * time.Minute // below the hook timeout we install (3600s)
+)
 
 // wait is a Claude Code asyncRewake hook: it blocks until mail arrives, prints it to
 // stderr, and exits 2, which wakes an idle Claude. A newer waiter for the same session

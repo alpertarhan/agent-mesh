@@ -3,7 +3,9 @@
 `agm` is both the broker daemon and the client. Messaging commands talk to a local
 daemon over a Unix socket (the wire contract is in
 [protocol.md](protocol.md)) and start it if nothing answers. Harness adapters and hooks
-(see [integrations.md](integrations.md)) use the same daemon.
+(see [integrations.md](integrations.md)) use the same daemon. A hook waits at most 2 s for
+an answer: harnesses kill their hooks after 3 to 30 s, so when the daemon hangs the hook
+exits 0 and the mail stays queued for the next event.
 
 ```text
 agm [-as SESSION] <command> [args]
