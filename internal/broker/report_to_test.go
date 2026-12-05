@@ -198,10 +198,7 @@ func TestSweepKeepsALeadWhileAWorkerReportsToIt(t *testing.T) {
 	if err := b.SetReportsTo("e", "d"); err != nil {
 		t.Fatal(err)
 	}
-	b.mu.Lock()
-	b.sessions["d"].subs = nil
-	b.sessions["d"].info.PID = 0
-	b.mu.Unlock()
+	b.Bye("d") // dora leaves; eve still reports to her
 	b.now = func() time.Time { return now.Add(2 * b.lim.MailTTL) }
 	b.mu.Lock()
 	b.sessions["e"].info.LastSeen = b.now() // eve stays fresh
