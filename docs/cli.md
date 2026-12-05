@@ -176,7 +176,9 @@ Lead  busy  claude
    └─ child  idle  pi
 ```
 
-`whoami` adds a `reports to <name> (<id>)` line when the session has a lead.
+`whoami` adds a `reports to <name> (<id>)` line when the session has a lead. It prints
+identity only; `inspect` prints the same session with its state, presence and metrics, and
+leaves out what the harness did not report instead of printing `unknown`.
 
 ### Dynamic roles
 

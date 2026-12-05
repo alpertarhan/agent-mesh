@@ -253,29 +253,8 @@ func metricColumns(p *broker.Presence) (tps, ttft, context, age string) {
 	return
 }
 
-func printCoordination(w io.Writer, s broker.SessionInfo) {
-	fmt.Fprintf(w, "activity %s\n", peer(cmp(s.Activity, "unknown")))
-	if p := s.Presence; p != nil {
-		stale := ""
-		if p.Stale {
-			stale = " (stale)"
-		}
-		fmt.Fprintf(w, "model    %s / %s%s\n", peer(cmp(p.Provider, "unknown")), peer(cmp(p.Model, "unknown")), stale)
-		fmt.Fprintf(w, "observed %s\nsince    %s\nprogress %s\n", p.UpdatedAt.Format(time.RFC3339), p.StateSince.Format(time.RFC3339), p.ProgressAt.Format(time.RFC3339))
-		if len(p.ActiveTools) > 0 {
-			fmt.Fprintf(w, "tools    %s%s\n", peer(strings.Join(p.ActiveTools, ", ")), stale)
-		}
-		tps, ttft, context, age := metricColumns(p)
-		fmt.Fprintf(w, "context  %s\nlast TPS %s tokens/s\nlast TTFT %s\nmetric age %s\n", context, tps, ttft, age)
-		if c := p.Context; c != nil {
-			fmt.Fprintf(w, "tokens   %d / %d (context estimate)%s\n", c.Tokens, c.Window, stale)
-		}
-		if m := p.Metrics; m != nil {
-			fmt.Fprintf(w, "response %s / %s (%s model)\ntiming   %s TTFT; %.0fms request; %d output tokens\n", peer(cmp(m.Provider, "unknown")), peer(cmp(m.Model, "unknown")), peer(cmp(m.ModelSource, "unknown")), peer(m.TTFTSource), m.DurationMS, m.OutputTokens)
-		}
-	} else {
-		fmt.Fprintln(w, "presence unknown (adapter has not reported)")
-	}
+// printDeclarations prints the role and the task a session set for itself.
+func printDeclarations(w io.Writer, s broker.SessionInfo) {
 	if r := s.Role; r != nil {
 		fmt.Fprintf(w, "role     %s (self-declared)\n         %s\n", peer(r.Name), peer(r.Description))
 	}
@@ -289,6 +268,59 @@ func printCoordination(w io.Writer, s broker.SessionInfo) {
 		}
 		if task.WaitingFor != "" {
 			fmt.Fprintf(w, "waiting  %s\n", peer(task.WaitingFor))
+		}
+	}
+}
+
+// printPresence prints what the harness reported. What it did not report is left out
+// rather than printed as unknown: a reader should not pay for empty lines.
+func printPresence(w io.Writer, s broker.SessionInfo) {
+	if s.Activity != "" && s.Activity != "unknown" {
+		fmt.Fprintf(w, "activity %s\n", peer(s.Activity))
+	}
+	p := s.Presence
+	if p == nil {
+		fmt.Fprintln(w, "presence unknown (adapter has not reported)")
+		return
+	}
+	stale := ""
+	if p.Stale {
+		stale = " (stale)"
+	}
+	switch {
+	case p.Provider != "" && p.Model != "":
+		fmt.Fprintf(w, "model    %s / %s%s\n", peer(p.Provider), peer(p.Model), stale)
+	case p.Model != "":
+		fmt.Fprintf(w, "model    %s%s\n", peer(p.Model), stale)
+	case p.Provider != "":
+		fmt.Fprintf(w, "model    provider %s (model unknown)%s\n", peer(p.Provider), stale)
+	}
+	fmt.Fprintf(w, "observed %s\nsince    %s\nprogress %s\n", p.UpdatedAt.Format(time.RFC3339), p.StateSince.Format(time.RFC3339), p.ProgressAt.Format(time.RFC3339))
+	if len(p.ActiveTools) > 0 {
+		fmt.Fprintf(w, "tools    %s%s\n", peer(strings.Join(p.ActiveTools, ", ")), stale)
+	}
+	tps, ttft, context, age := metricColumns(p)
+	if m := p.Metrics; m != nil {
+		if m.TPS != nil {
+			fmt.Fprintf(w, "last TPS %s tokens/s\n", tps)
+		}
+		if m.TTFTMS != nil {
+			fmt.Fprintf(w, "last TTFT %s\n", ttft)
+		}
+		fmt.Fprintf(w, "metric age %s\n", age)
+		if m.Provider != "" || m.Model != "" {
+			by := ""
+			if m.Provider != "" {
+				by = peer(m.Provider) + " / "
+			}
+			fmt.Fprintf(w, "response %s%s (%s model)\n", by, peer(cmp(m.Model, "unknown")), peer(cmp(m.ModelSource, "unknown")))
+		}
+		fmt.Fprintf(w, "timing   %s TTFT; %.0fms request; %d output tokens\n", peer(m.TTFTSource), m.DurationMS, m.OutputTokens)
+	}
+	if context != "unknown" {
+		fmt.Fprintf(w, "context  %s\n", context)
+		if c := p.Context; c != nil {
+			fmt.Fprintf(w, "tokens   %d / %d (context estimate)%s\n", c.Tokens, c.Window, stale)
 		}
 	}
 }
