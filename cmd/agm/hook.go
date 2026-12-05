@@ -152,12 +152,12 @@ func hook(harness string, args []string, in io.Reader, out, errOut io.Writer) er
 	defer c.nc.Close() // an uncommitted hold is released when this connection closes
 	if harness == "agy" {
 		if presenceOnly(harness, ev.Event) || (ev.Event == "Stop" && !agyStopAllowsContinue(ev)) {
-			reportPresence(c, hookPresence(harness, ev))
+			reportPresence(c, hookPresence(ev))
 			_ = agyNoop(out, ev.Event)
 			return nil
 		}
 		mail, msgs := holdMail(c, integrations.BatchMax)
-		p := hookPresence(harness, ev)
+		p := hookPresence(ev)
 		if ev.Event == "Stop" && mail != "" && p != nil {
 			p.State = "busy" // Stop returning "continue" keeps the turn active
 		}
@@ -173,7 +173,7 @@ func hook(harness string, args []string, in io.Reader, out, errOut io.Writer) er
 		}
 		return finishHookMail(c, msgs, agyOutput(out, ev.Event, intro, mail))
 	}
-	reportPresence(c, hookPresence(harness, ev))
+	reportPresence(c, hookPresence(ev))
 	if presenceOnly(harness, ev.Event) {
 		return nil // no context channel on this event: leave mail queued for the next one that has
 	}

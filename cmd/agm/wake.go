@@ -24,19 +24,7 @@ type waker struct {
 	last    time.Time // when a delivery last handed mail over
 }
 
-// wakesHere: only some harnesses have a way in.
-func wakesHere(info broker.SessionInfo) bool {
-	return wakesLocally(info.Harness)
-}
-
-// wakesLocally: the harnesses this host can start a turn in.
-func wakesLocally(h string) bool {
-	switch h {
-	case "codex":
-		return true
-	}
-	return false
-}
+func wakesHere(info broker.SessionInfo) bool { return info.Harness == "codex" }
 
 // schedule launches a wake and counts it before its goroutine exists, so an idle
 // exit cannot slip in between.

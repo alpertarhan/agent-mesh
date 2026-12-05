@@ -69,9 +69,6 @@ func trailingFlag(cmd string, fs *flag.FlagSet, raw []string) error {
 func messageBody(words []string, file string, refs []string, stdin io.Reader) (string, []broker.Attachment, error) {
 	text := strings.Join(words, " ")
 	if file != "" {
-		if len(words) > 0 {
-			return "", nil, errors.New("give the text either as arguments or from a file, not both")
-		}
 		var data []byte
 		var err error
 		if file == "-" {

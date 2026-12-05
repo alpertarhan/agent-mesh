@@ -29,9 +29,6 @@ func TestMessageBody(t *testing.T) {
 	if text, _, err := messageBody(nil, "-", nil, strings.NewReader("from stdin\n")); err != nil || text != "from stdin\n" {
 		t.Fatalf("-file -: %q %v", text, err)
 	}
-	if _, _, err := messageBody([]string{"hi"}, "body.txt", nil, nil); err == nil {
-		t.Fatal("text and -file together accepted")
-	}
 	if _, _, err := messageBody(nil, "", nil, nil); err == nil {
 		t.Fatal("empty message accepted")
 	}

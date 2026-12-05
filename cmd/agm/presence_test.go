@@ -69,7 +69,7 @@ func TestHookPresenceMapping(t *testing.T) {
 		case "agy":
 			ev.Event = tc.event
 		}
-		p := hookPresence(tc.harness, ev)
+		p := hookPresence(ev)
 		name := tc.harness + "/" + ev.Event
 		if tc.want == nil {
 			if p != nil {

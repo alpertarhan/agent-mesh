@@ -22,7 +22,7 @@ var mailArrival = map[string]string{
 // the harness's documented behaviour, not a receipt.
 func mailNote(s broker.SessionInfo) string {
 	h := strings.ToLower(s.Harness)
-	if broker.MailMode(h) != "prompt" && broker.MailMode(h) != "inbox" {
+	if mode := broker.MailMode(h); mode != "prompt" && mode != "inbox" {
 		return "" // woken by the daemon or unknown
 	}
 	when, ok := mailArrival[h]
