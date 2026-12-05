@@ -207,6 +207,7 @@ func (b *Broker) observe(id string, value *Presence, progress bool, owner Sink, 
 	}
 	s.presence, s.presenceOwner, s.presenceHook = p, owner, detached
 	s.info.LastSeen = now
+	s.dirty()
 	return nil
 }
 
@@ -234,7 +235,8 @@ func (b *Broker) SetRole(id string, value *RoleInfo) error {
 		return nil
 	}
 	s.info.Role = role
-	return b.commit(func() { s.info.Role = prev })
+	s.dirty()
+	return b.commit(func() { s.info.Role = prev; s.dirty() })
 }
 
 // SetReportsTo records which session id reports to. Like a role it is a display
@@ -301,19 +303,8 @@ func (b *Broker) SetReportsTo(id, to string) error {
 		return nil
 	}
 	s.info.ReportsTo = to
-	return b.commit(func() { s.info.ReportsTo = prev })
-}
-
-// clearLeadLocked drops ReportsTo labels that point at removed sessions and
-// reports whether any changed. The caller holds b.mu and persists.
-func (b *Broker) clearLeadLocked(gone ...string) bool {
-	changed := false
-	for _, s := range b.sessions {
-		if s.info.ReportsTo != "" && slices.Contains(gone, s.info.ReportsTo) {
-			s.info.ReportsTo, changed = "", true
-		}
-	}
-	return changed
+	s.dirty()
+	return b.commit(func() { s.info.ReportsTo = prev; s.dirty() })
 }
 
 // SetTask persists self-declared metadata without messages or file reads. Linked
@@ -381,7 +372,8 @@ func (b *Broker) SetTask(id string, value *TaskInfo) error {
 	}
 	prev := s.info.Task
 	s.info.Task = task
-	return b.commit(func() { s.info.Task = prev })
+	s.dirty()
+	return b.commit(func() { s.info.Task = prev; s.dirty() })
 }
 
 // sessionInfo is a detached read snapshot. Caller holds b.mu.

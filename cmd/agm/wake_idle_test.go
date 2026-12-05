@@ -179,19 +179,6 @@ func TestWakerForMailThatIsGoneEndsQuietly(t *testing.T) {
 	}
 }
 
-func TestOwedSkipsLinkSessions(t *testing.T) {
-	b := wakerBroker(t)
-	w := &waker{b: b}
-	w.settled = map[string]string{"host/c1": "m1"}
-	if w.Owed(broker.SessionInfo{ID: "host/c1", Harness: "codex"}, "m1") {
-		t.Fatal("a link session is owed a wake")
-	}
-	w.nudged = map[string]string{"host/c2": "m2"}
-	if w.Owed(broker.SessionInfo{ID: "host/c2", Harness: "codex"}, "m2") {
-		t.Fatal("a link session is owed a nudge")
-	}
-}
-
 func TestWakerForgetsSessionsThatAreGone(t *testing.T) {
 	b := wakerBroker(t)
 	c1 := join(t, b, "c1", "codex")

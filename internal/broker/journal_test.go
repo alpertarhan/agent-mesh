@@ -103,6 +103,24 @@ func journalOps(t *testing.T, b *Broker) {
 	}
 }
 
+func TestJournalSessionChangesSurviveSendAndReload(t *testing.T) {
+	b, spool := journalBroker(t)
+	journalOps(t, b)
+	if err := b.SetRole("a", &RoleInfo{Name: "reviewer", Description: "reviews changes"}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := b.Send("a", SendReq{To: "b", Text: "three"}, nil); err != nil {
+		t.Fatal(err)
+	}
+	reloaded, err := New(DefaultLimits(), spool)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got, want := canonicalState(t, reloaded), canonicalState(t, b); got != want {
+		t.Fatalf("state differs after send and reload\n got %s\nwant %s", got, want)
+	}
+}
+
 // writeJournal puts records into spool.log as the daemon writes them, for a load.
 func writeJournal(t *testing.T, spool string, recs ...journalRecord) {
 	t.Helper()

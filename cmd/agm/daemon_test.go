@@ -1,11 +1,13 @@
 package main
 
 import (
+	"bufio"
 	"bytes"
-	"context"
 	"encoding/json"
 	"errors"
 	"io/fs"
+	"log"
+	"net"
 	"os"
 	"path/filepath"
 	"strings"
@@ -15,42 +17,44 @@ import (
 	"github.com/alpertarhan/agent-mesh/internal/broker"
 )
 
+// ping dials sock with a one-second deadline and asks one op.
+func ping(sock, op string) error {
+	nc, err := net.Dial("unix", sock)
+	if err != nil {
+		return err
+	}
+	defer nc.Close()
+	_ = nc.SetDeadline(time.Now().Add(time.Second))
+	sc := bufio.NewScanner(nc)
+	sc.Buffer(make([]byte, 64<<10), broker.MaxFrame)
+	return (&client{nc: nc, sc: sc}).call(broker.Request{Op: op}, nil)
+}
+
 // daemonUp waits until the daemon on sock answers.
 func daemonUp(t *testing.T, sock string) {
 	t.Helper()
 	for deadline := time.Now().Add(5 * time.Second); time.Now().Before(deadline); time.Sleep(20 * time.Millisecond) {
-		c, err := dialBConn(sock, nil)
-		if err != nil {
-			continue
-		}
-		err = c.callDL(context.Background(), broker.Request{Op: "protocol"}, nil, fixedDL(time.Second))
-		c.close()
-		if err == nil {
+		if ping(sock, "protocol") == nil {
 			return
 		}
 	}
 	t.Fatalf("no daemon answers on %s", sock)
 }
 
-// daemonStart runs daemon() as `agm daemon` does, on sock; the channel gets its result.
+// daemonStart runs daemonMode(false) as `agm daemon` does, on sock; the channel gets its result.
 func daemonStart(t *testing.T, sock string) <-chan error {
 	t.Helper()
 	t.Setenv("AGM_SOCKET", sock)
 	done := make(chan error, 1)
-	go func() { done <- daemon() }()
+	go func() { done <- daemonMode(false) }()
 	return done
 }
 
-// daemonStop sends the shutdown op, waits for daemon() to return and for the socket
+// daemonStop sends the shutdown op, waits for daemonMode(false) to return and for the socket
 // file to be gone.
 func daemonStop(t *testing.T, sock string, done <-chan error) {
 	t.Helper()
-	c, err := dialBConn(sock, nil)
-	if err != nil {
-		t.Fatal(err)
-	}
-	c.callDL(context.Background(), broker.Request{Op: "shutdown"}, nil, fixedDL(time.Second)) // its reply can lose the race against the close
-	c.close()
+	_ = ping(sock, "shutdown") // its reply can lose the race against the close
 	select {
 	case err := <-done:
 		if err != nil {
@@ -64,7 +68,7 @@ func daemonStop(t *testing.T, sock string, done <-chan error) {
 	}
 }
 
-// TestDaemonOnePerDirectory runs real daemons (daemon(), in this process) on throwaway
+// TestDaemonOnePerDirectory runs real daemons (daemonMode(false), in this process) on throwaway
 // directories. The spool belongs to the socket's directory, so a daemon on another
 // socket there is refused and changes nothing of the first one's; another directory is
 // another mesh; and shutdown releases the state while this process lives on, so the
@@ -185,6 +189,44 @@ func TestDaemonRestoresOnlyUnexpiredMailboxes(t *testing.T) {
 	}
 }
 
+// The sweep at start-up logs what it removed, like the periodic one: after a reboot
+// the expired sessions are gone before the first client can look, and this line is
+// the only trace of where a session and its queued mail went.
+func TestDaemonLogsStartUpSweep(t *testing.T) {
+	dir := daemonDir(t)
+	sock := filepath.Join(dir, "s.sock")
+	state := map[string]any{
+		"sessions": []broker.SessionInfo{
+			{ID: "expired-empty", LastSeen: time.Now().Add(-11 * time.Minute)},
+			{ID: "expired-mail", LastSeen: time.Now().Add(-25 * time.Hour)},
+		},
+		"mailboxes": map[string][]broker.Message{"expired-mail": {{ID: "expired", Text: "old"}}},
+	}
+	data, err := json.Marshal(state)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(dir, "spool.json"), data, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	var logs bytes.Buffer
+	old := log.Writer()
+	log.SetOutput(&logs)
+	t.Cleanup(func() { log.SetOutput(old) })
+	done := daemonStart(t, sock)
+	defer daemonStop(t, sock, done)
+	daemonUp(t, sock)
+	var line string
+	for _, l := range strings.Split(logs.String(), "\n") {
+		if strings.Contains(l, "gc at startup: removed [") {
+			line = l
+		}
+	}
+	if !strings.Contains(line, "expired-empty") || !strings.Contains(line, "expired-mail") {
+		t.Fatalf("start-up sweep not logged:\n%s", logs.String())
+	}
+}
+
 // TestDaemonLoadFailureReleasesLocks: a corrupt spool stops the daemon before it
 // serves. That attempt releases its socket and both locks, so the next start on the
 // same socket in this process works at once.
@@ -199,7 +241,7 @@ func TestDaemonLoadFailureReleasesLocks(t *testing.T) {
 		t.Fatal(err)
 	}
 	t.Setenv("AGM_SOCKET", sock)
-	if err := daemon(); err == nil || !strings.Contains(err.Error(), "load spool") {
+	if err := daemonMode(false); err == nil || !strings.Contains(err.Error(), "load spool") {
 		t.Fatalf("daemon on a corrupt spool: %v", err)
 	}
 	if _, err := os.Lstat(sock); !errors.Is(err, fs.ErrNotExist) {

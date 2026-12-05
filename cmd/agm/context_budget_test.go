@@ -111,7 +111,7 @@ func TestTakeSelectedLeavesUnselectedMailQueued(t *testing.T) {
 	}
 }
 
-func TestHookTakeBudgetRetainsSuffixAndRefusesOldCapability(t *testing.T) {
+func TestHookHoldBudgetRetainsSuffixAndRefusesOldCapability(t *testing.T) {
 	b, _ := testBroker(t)
 	if err := b.Hello(broker.SessionInfo{ID: "target"}, nil, false, false); err != nil {
 		t.Fatal(err)
@@ -132,8 +132,8 @@ func TestHookTakeBudgetRetainsSuffixAndRefusesOldCapability(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer c.nc.Close()
-	c.proto = broker.Protocol // emulate a protocol-2 daemon without selected-take support
-	if text, msgs := take(c); text != "" || len(msgs) != 0 {
+	c.proto = broker.Protocol // emulate a protocol-2 daemon without hook hold support
+	if text, msgs := hold(c); text != "" || len(msgs) != 0 {
 		t.Fatal("bounded delivery consumed mail without a negotiated capability")
 	}
 	before, err := b.Inbox("target")
@@ -143,9 +143,12 @@ func TestHookTakeBudgetRetainsSuffixAndRefusesOldCapability(t *testing.T) {
 	c.proto = 0 // now negotiate the real daemon's capability
 	seen := make(map[string]bool)
 	for len(seen) < len(before) {
-		text, msgs := take(c)
+		text, msgs := hold(c)
 		if len(msgs) == 0 || len(text) > integrations.BatchMax {
-			t.Fatalf("invalid bounded take: %d messages, %d bytes", len(msgs), len(text))
+			t.Fatalf("invalid bounded hold: %d messages, %d bytes", len(msgs), len(text))
+		}
+		if err := c.call(broker.Request{Op: "hook_commit"}, nil); err != nil {
+			t.Fatal(err)
 		}
 		for _, m := range msgs {
 			if seen[m.ID] {

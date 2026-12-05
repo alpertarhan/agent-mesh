@@ -185,7 +185,8 @@ trust dialog. Start the harness there once yourself, accept the prompt, then spa
 - Mail is pushed as an `agent_mesh` custom message. If the agent is idle it starts a
   turn; if it is busy it is delivered as a steer. All messages wait for the host's
   `message_end` and a completed turn before ACK; merely queuing a steer is not
-  persistence. Delivery is at-least-once. ACK does not mean read or answered.
+  persistence. A steer the run ends without (Esc clears pi's queue) is shown again on
+  the next turn. Delivery is at-least-once. ACK does not mean read or answered.
 - Compaction coordination is optional and extension-only. A cooperating Smart Compact
   extension can hold inbound mail during foreground preparation or native compaction;
   held mail neither starts a turn nor receives an ACK. After release, normal delivery
@@ -211,7 +212,9 @@ trust dialog. Start the harness there once yourself, accept the prompt, then spa
   inbox (read without consuming), history → full message (and reply to a question),
   identity (paste the session id or `agm -as <id>` into the editor on request; the
   paste inserts rather than replacing your draft), quiet toggle, status.
-  `/mesh quiet on|off` and `/mesh status` work without a UI.
+  `/mesh quiet on|off` and `/mesh status` work without a UI. A /mesh ask does not
+  check the daemon's protocol: unlike the native tool and the CLI, it would not refuse
+  a protocol 1 daemon (v0.1.x), which ignores `no_wait`.
 - `/lead <name>` records who this session reports to: it runs `agm -as <session> report-to <name>`
   and shows the CLI's line (`acme-designer reports to acme-techlead`) or its error.
   Each turn the system note also says who the session reports to and, with at most
@@ -276,8 +279,8 @@ trust dialog. Start the harness there once yourself, accept the prompt, then spa
   for the folder or a parent whose trust extends to it. A `-p` or SDK session treats
   the folder as trusted for settings-file hooks without showing that dialog.
 - Hooks register the session (the recorded PID is the nearest non-shell ancestor of the
-  hook) and use an atomic `take`, so concurrent hooks never deliver the same mail twice.
-  Mail taken by a hook is put back if the hook cannot write its output.
+  hook) and reserve a batch so concurrent hooks cannot deliver the same mail.
+  Mail leaves the queue only after the hook writes its output.
 - Agents are told their lead and their reports (`agm report-to`) at `SessionStart` and on each `UserPromptSubmit`; presence-only events carry nothing.
 - `SessionStart` injects the mesh intro and pending mail. `UserPromptSubmit` and
   `PostToolUse` inject pending mail as `additionalContext`. With mail at `Stop`, `agm` returns
@@ -477,8 +480,9 @@ Codex and `inbox` output; `reply to <id>` in the pi/omp and opencode adapters). 
 Codex deliveries cut the body at 4000 UTF-8 bytes and keep short attachment previews,
 with an aggregate ceiling of 8000 bytes per message and 16000 per delivery batch.
 Headers and retrieval/reply hints count too; reference paths are whole or omitted.
-Hooks use negotiated `take_ids` selection so excess mail stays queued atomically;
-older daemons without this capability retain queued mail until upgraded. Codex wakes
+Shell hooks negotiate `hook_hold` and reserve a fitting batch before writing it.
+Closing the connection before committing leaves that mail queued. Older daemons
+without this capability retain queued mail until upgraded. Codex wakes
 hand off one bounded batch per wake/sweep, not an immediate full-backlog loop.
 All JavaScript adapters use the same embedded UTF-8 formatter, with the same
 4000-byte body cut and 8000-byte message ceiling, and no added runtime dependency. Cut messages point to
@@ -502,74 +506,3 @@ instruction) recommends `ask -no-wait` (the reply arrives as a message; `wait -r
 form passes the crush and Antigravity allow rules, while double quotes would run backticks
 as commands. It also asks agents to keep requests self-contained, not to send thank-you
 or acknowledgement-only messages, and not to edit another agent's files.
-
-On the server's sshd, `ClientAliveInterval 15` and `ClientAliveCountMax 3` are
-recommended: a dead session (sleeping local machine, changed network) and its listener
-then go away in 45 s instead of lingering for the kernel keepalive's ~2 h. With
-`-bridge`, every connection rides the one ssh TCP stream; sshd's `MaxSessions`
-does not limit forwarded channels — 16 streamlocal connections over one TCP
-connection pass an sshd at `MaxSessions=10` (measured, OpenSSH on Linux) —
-so only the pre-step's one exec channel counts and the default needs no
-raising. The `-L` forward exposes DEST's
-daemon socket to the link process on your machine only — it binds
-`link-NAME-remote.sock` (mode 0600) next to your daemon socket, never a network
-port. Relays over a tunnel slower than roughly 16 KiB/s are not retried while
-bytes keep arriving (progress-based deadlines), so a stalled-but-alive tunnel
-delays mail instead of duplicating it — that floor sits next to the at-least-once
-window above.
-
-## The bridge on a server (`agm link -bridge`)
-
-With `-bridge`, the link process
-on your machine also mirrors sessions between your daemon and DEST's daemon, so
-server agents message your agents (and each other) through real sessions on the
-server's own daemon, with the server's own hooks and waker.
-
-On the server:
-
-```bash
-# once: install agm there, then its daemon and the usual adapters
-agm install && agm restart
-```
-
-On your machine:
-
-```bash
-# the gate plus the bridge, kept running (herdr pane, tmux, or a launchd unit)
-agm link -bridge -name srv ops@203.0.113.7
-```
-
-- **The upgrade rule.** After upgrading agm on either host, run `agm restart`
-  there: the bridge talks to the running daemons, not the binaries, and it pauses
-  mirroring until both daemons report bridge support in their `protocol` answer
-  (the gate keeps running meanwhile, and the bridge picks the daemon up again on
-  its next ping — no link restart needed).
-- Each side's sessions appear on the other as `PREFIX/` proxies; a session that
-  ends has its queued mail bounced to the senders before its row is removed, and
-  rows of sessions that ended during a bridge restart are finished after it
-  (`link-NAME.rows`).
-- A launchd unit that keeps the link up (`~/Library/LaunchAgents/`):
-
-```xml
-<?xml version="1.0" encoding="UTF-8"?>
-<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
-<plist version="1.0"><dict>
-  <key>Label</key><string>dev.tarhan.agent-mesh.link.srv</string>
-  <key>ProgramArguments</key><array>
-    <string>/opt/homebrew/bin/agm</string>
-    <string>link</string>
-    <string>-bridge</string>
-    <string>-name</string><string>srv</string>
-    <string>ops@203.0.113.7</string>
-  </array>
-  <key>KeepAlive</key><true/>
-  <key>RunAtLoad</key><true/>
-  <key>StandardOutPath</key><string>/tmp/agm-link-srv.log</string>
-  <key>StandardErrorPath</key><string>/tmp/agm-link-srv.log</string>
-</dict></plist>
-```
-
-  (the link reconnects on its own; `KeepAlive` covers a crash of the process
-  itself. Point `ProgramArguments` at your `agm` — `command -v agm` — and see
-  [cli.md](cli.md#remote-link)
-  for the flags).
