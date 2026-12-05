@@ -551,7 +551,7 @@ func formatMailMessage(m *broker.Message, budget int) string {
 			break
 		}
 	}
-	left := budget - len(head) - len(full) - len(reply) - len(refNote) - 1
+	left := budget - len(head) - len(full) - len(reply) - len(refNote) - 3
 	if left < 32 {
 		return "Message preview omitted: metadata exceeds the budget. Inspect inbox/history for the full message before acting.\n"
 	}
