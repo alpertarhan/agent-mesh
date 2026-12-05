@@ -368,8 +368,8 @@ empty set. Older daemons ignore this field.
 ### `hook_hold`
 
 Requires `hook_hold >= 1` and a bound connection. Request: a nonempty `ids` array
-selecting messages from the connection's own mailbox. Result: up to one frame
-of available messages in mailbox order, or `null` if none match. Unknown, foreign,
+selecting messages from the connection's own mailbox. Result: `{ "messages": [...], "queued": n }`, where messages are up to one frame
+of available messages in mailbox order (or `null` if none match) and `queued` is how many unheld messages remain queued. A daemon older than this field leaves `queued` out, so clients skip the deferred-mail hint. Unknown, foreign,
 duplicate or already held IDs do not add results. Held messages stay queued and
 on disk but are not available to other deliverers. The hold ends on
 [`hook_commit`](#hook_commit), disconnect, or a 30-second connection read timeout.

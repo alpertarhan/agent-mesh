@@ -952,6 +952,15 @@ func (b *Broker) Hold(id string, ids ...string) (*Handoff, error) {
 // Messages returns the reserved messages in mailbox order.
 func (h *Handoff) Messages() []*Message { return h.msgs }
 
+// Remaining returns how many unheld messages stay queued behind this handoff.
+// A daemon older than the queued field leaves the count unknown (zero); clients
+// skip the deferred-mail hint in that case.
+func (h *Handoff) Remaining() int {
+	h.b.mu.Lock()
+	defer h.b.mu.Unlock()
+	return len(unheld(h.s))
+}
+
 // Release ends the handoff without removing anything and notifies subscribers.
 func (h *Handoff) Release() {
 	h.b.mu.Lock()

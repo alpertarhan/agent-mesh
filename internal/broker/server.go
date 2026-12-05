@@ -418,7 +418,7 @@ func dispatch(b *Broker, c *conn, self *string, req *Request) (any, error) {
 			}
 			c.hookHold = h
 		}
-		return h.Messages(), nil
+		return map[string]any{"messages": h.Messages(), "queued": h.Remaining()}, nil
 	case "hook_commit":
 		h := c.hookHold
 		if h == nil {

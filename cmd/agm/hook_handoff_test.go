@@ -78,12 +78,15 @@ func TestHookHoldReleasesOnDisconnect(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	var held []*broker.Message
+	var held struct {
+		Messages []*broker.Message `json:"messages"`
+		Queued   int               `json:"queued"`
+	}
 	if err := owner.call(broker.Request{Op: "hook_hold", IDs: []string{msg.ID}}, &held); err != nil {
 		t.Fatal(err)
 	}
-	if len(held) != 1 || held[0].ID != msg.ID {
-		t.Fatalf("hold returned %+v, want %s", held, msg.ID)
+	if len(held.Messages) != 1 || held.Messages[0].ID != msg.ID || held.Queued != 0 {
+		t.Fatalf("hold returned %+v, want %s and no queued mail", held, msg.ID)
 	}
 
 	other, err := session("target", broker.SessionInfo{})
@@ -120,12 +123,15 @@ func TestHookHoldFitsWireFrame(t *testing.T) {
 		}
 		ids = append(ids, msg.ID)
 	}
-	var held []*broker.Message
+	var held struct {
+		Messages []*broker.Message `json:"messages"`
+		Queued   int               `json:"queued"`
+	}
 	if err := c.call(broker.Request{Op: "hook_hold", IDs: ids}, &held); err != nil {
 		t.Fatalf("hold response did not fit a wire frame: %v", err)
 	}
-	if len(held) != 1 || held[0].ID != ids[0] {
-		t.Fatalf("hold reserved %d messages, want only %s", len(held), ids[0])
+	if len(held.Messages) != 1 || held.Messages[0].ID != ids[0] || held.Queued != 1 {
+		t.Fatalf("hold reserved %d messages, want only %s with one queued", len(held.Messages), ids[0])
 	}
 	inbox, err := b.Inbox("target")
 	if err != nil || len(inbox) != 1 || inbox[0].ID != ids[1] {

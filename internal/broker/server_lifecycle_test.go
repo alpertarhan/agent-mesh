@@ -132,10 +132,13 @@ func TestHookReadDeadlineReleasesHeldMail(t *testing.T) {
 		}
 	}
 	call(Request{ID: 1, Op: "hello", Session: &SessionInfo{ID: "bob"}}, nil)
-	var held []*Message
+	var held struct {
+		Messages []*Message `json:"messages"`
+		Queued   int        `json:"queued"`
+	}
 	call(Request{ID: 2, Op: "hook_hold", IDs: []string{id}}, &held)
-	if len(held) != 1 || held[0].ID != id {
-		t.Fatalf("hook_hold returned %v, want %s", msgIDs(held), id)
+	if len(held.Messages) != 1 || held.Messages[0].ID != id || held.Queued != 0 {
+		t.Fatalf("hook_hold returned %v, want %s", msgIDs(held.Messages), id)
 	}
 	select {
 	case <-done:
