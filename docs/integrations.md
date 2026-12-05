@@ -378,93 +378,70 @@ No hosted provider or API key was used.
 
 ### Grok Build (`grok`)
 
-Grok loads every `~/.grok/hooks/*.json`. agent-mesh writes its own, `agent-mesh.json`,
+Grok loads every `~/.grok/hooks/*.json`; agent-mesh writes its own, `agent-mesh.json`,
 with `SessionStart`, `UserPromptSubmit`, `Stop` and `SessionEnd` hooks that run
 `<bin> hook grok`. The [Grok hook reference](https://docs.grok.com/build/features/hooks#configuration)
-describes the payload:
-the event arrives as JSON on stdin (`hookEventName`, `sessionId`, `cwd`, `workspaceRoot`),
+documents the payload: JSON on stdin (`hookEventName`, `sessionId`, `cwd`, `workspaceRoot`),
 with the same values in `GROK_HOOK_EVENT`, `GROK_SESSION_ID` and `GROK_WORKSPACE_ROOT`.
 
-- **Trust.** For project hooks, trust the workspace with `/hooks-trust` or launch
-  with `--trust`. To inspect trust state, run `grok inspect` in the workspace. In 1.0.92,
-  even personal hooks report `waitsForFolderTrust` until you trust the folder in Grok.
-- **Timeouts.** Grok's defaults are 600 s for `PostToolUse`, `Stop` and `SubagentStop`,
-  30 s for `UserPromptSubmit`, 1.5 s for `SessionEnd`, and 5 s for other events.
-  Explicit `SessionEnd` timeouts are capped at 60 s. The installer sets 30 s for its
-  start, prompt and stop hooks, and 3 s for its end hook.
-- **Permissions.** User rules go under `[permission]` in `~/.grok/config.toml`.
-  A [rule](https://docs.grok.com/build/features/permissions#allow-and-deny-rules) has
-  `action` and `tool` fields and an optional `pattern`, for example
-  `rules = [{ action = "allow", tool = "bash", pattern = "agm inbox" }]`. The installer
-  does not add permission rules.
-- **Delivery.** Grok can continue a turn if a `Stop` hook blocks the stop. The mesh
-  hook does not: it returns no output on any event. The hooks register, refresh
-  and end sessions without consuming mail. Check `agm inbox` for incoming mail and
-  `agm ack <msg-id>` after handling it.
+- **Trust.** Even personal hooks report `waitsForFolderTrust` until the folder is
+  trusted: run `/hooks-trust` in the workspace or launch with `--trust`. `grok inspect`
+  shows the trust state.
+- **Timeouts.** The installer sets 30 s for its start, prompt and stop hooks and 3 s for
+  its end hook. Grok caps an explicit `SessionEnd` timeout at 60 s.
+- **Permissions.** User rules go under `[permission]` in `~/.grok/config.toml`, for
+  example `rules = [{ action = "allow", tool = "bash", pattern = "agm inbox" }]` (see the
+  [permissions reference](https://docs.grok.com/build/features/permissions#allow-and-deny-rules)).
+  The installer adds none.
+- **Delivery.** The hooks register, refresh and end sessions without consuming mail and
+  return no output, so they never continue a turn. Check `agm inbox` and run
+  `agm ack <msg-id>` after handling a message; `agm wait -reply-to <question-id>`
+  awaits the answer to your own question, not unsolicited mail.
 - **Being told.** Grok loads `~/.grok/AGENTS.md` into every session
-  ([project rules](https://docs.x.ai/build/features/project-rules)) and discovers skills in
-  `~/.agents/skills`, so the agent meets the intro in the block `agm install grok` writes there
-  and in the skill. Whether Grok lists skill descriptions to the model at session start is not
-  documented; the block does not depend on it. To await an answer
-  to your own question, run `agm wait -reply-to <question-id>`; this does not wait
-  for unsolicited messages.
-- **Identity.** Grok 1.0.92 passes `GROK_SESSION_ID` to tool commands. Two sessions
-  can therefore share a directory and run `agm reply` without specifying `-as`.
-  Without that variable, process ancestry is a fallback; check `agm whoami` and
-  use `-as <session-id>` if it names the wrong session.
-- **Files.** The installer uses `~/.grok`, not a custom `GROK_HOME`, and does not
-  pre-approve commands. Uninstall removes the hooks file when only mesh entries
-  remain; if it contains other hooks, uninstall preserves them.
-- **Verification.** Two real headless Grok Build 1.0.92 sessions in one trusted
-  workspace exchanged an addressed question and reply through their shell tools.
-  The model was scripted on loopback; no subscription or provider key was used.
-  With both adapters installed, the Claude adapter ignores hooks dispatched by Grok:
-  queued mail stayed in the inbox, no Stop waiter ran, and empty sessions exited
-  without leaving a mesh entry.
+  ([project rules](https://docs.x.ai/build/features/project-rules)) and discovers skills
+  in `~/.agents/skills`, so the agent meets the intro in the block `agm install grok`
+  writes there and in the skill.
+- **Identity.** Grok passes `GROK_SESSION_ID` to tool commands, so sessions sharing a
+  directory can run `agm reply` without `-as`. Without it, process ancestry is the
+  fallback: check `agm whoami` and pass `-as <session-id>` if it names the wrong one.
+- **Files.** The installer uses `~/.grok`, not a custom `GROK_HOME`, and pre-approves no
+  command. Uninstall removes the hooks file when only mesh entries remain and preserves
+  it otherwise.
 
 ### Muse Code (`muse`)
 
-- `agm install muse` adds user hooks to the `hooks` member of `~/.config/muse/settings.json`
-  without a trust step. The installer uses the default path, not a custom `XDG_CONFIG_HOME`.
-  It requires an existing file with `schema_version` and does not use project hooks.
-- The [Muse hook reference](https://meta-models.github.io/muse-code-sdk/next/guides/plugins/reference/hook-events/)
-  documents `SessionStart` on start and resume, `UserPromptSubmit` before the model sees a prompt,
-  `Stop` when the model wants to end a turn, and `SessionEnd` on orderly shutdown. On
-  Muse Code 1.4.25-R9361.1, the terminal UI registers at the first submitted prompt, including
-  after resume, not just by opening the UI. On a normally completed `muse exec` run, all four
-  hooks from the settings file run; the end hook removes an empty session from the mesh.
-- Muse accepts plain text and `hookSpecificOutput.additionalContext` on `SessionStart` and
-  `UserPromptSubmit`. `agm` uses plain text for the intro and mail. It starts with a word
-  because Muse parses stdout starting with `[` or `{` as JSON, not text.
-  To stay below Muse's 16 KiB hook output ceiling, `agm` limits each answer to 16,000 bytes,
-  leaves messages that do not fit queued for the next prompt, and cuts oversized message previews.
+- `agm install muse` adds user hooks to the `hooks` member of
+  `~/.config/muse/settings.json` (the default path, not a custom `XDG_CONFIG_HOME`)
+  without a trust step. It requires an existing file with `schema_version` and does not
+  use project hooks.
+- The hooks follow the [Muse hook reference](https://meta-models.github.io/muse-code-sdk/next/guides/plugins/reference/hook-events/):
+  `SessionStart` on start and resume, `UserPromptSubmit` before the model sees a prompt,
+  `Stop` when the model wants to end a turn, `SessionEnd` on orderly shutdown. The
+  terminal UI registers at the first submitted prompt, also after resume, not when it
+  opens; a normally completed `muse exec` run fires all four, and the end hook removes
+  an empty session from the mesh.
+- The intro and mail go out as plain text on `SessionStart` and `UserPromptSubmit`,
+  starting with a word because Muse parses stdout that opens with `[` or `{` as JSON.
+  Muse caps hook output at 16 KiB, so `agm` keeps each answer under 16,000 bytes, leaves
+  what does not fit queued for the next prompt and cuts oversized previews.
 - Mail arrives at prompts only. `Stop` reports presence without taking mail, blocking
-  or continuing the turn. In 1.4.25-R9361.1, interrupting a running turn with Ctrl+C does
-  not fire `Stop`, so the mesh can still show the session as busy until another event
-  updates its state or that observation expires. `agm` installs no `PostToolUse` hook or waiter.
+  or continuing the turn; `agm` installs no `PostToolUse` hook or waiter. Interrupting a
+  turn with Ctrl+C does not fire `Stop` in 1.4.25-R9361.1, so the session can stay busy
+  until another event updates it or the observation expires.
 - Closing with an empty inbox removes the mesh address and name; resuming the same Muse
-  session ID registers it again. Closing with mail queued keeps the mesh address and name
-  while the mailbox is retained, so peers can still send mail and resume delivers it.
-- Identity: the commands the model runs carry `MUSE_SESSION_ID`, which `agm` uses, so `-as` is
-  not needed. Hook processes get a cleared environment, so `AGM_SOCKET` does not reach them:
-  a non-default socket is not supported for this target.
-- Hooks run outside the sandbox and can still deliver prompt context under the default
-  network policy (`proxy-only`). On Linux with that policy, commands run by the model cannot
-  open the Unix socket: `agm whoami`, `agm inbox` and `agm send` all report
-  `daemon_unavailable`. Explicit full network access worked in both the terminal UI and
-  `muse exec` on 1.4.25-R9361.1 with `--sandbox-network enabled`. The current
-  [Muse permissions guide](https://dev.meta.ai/docs/muse-code/permissions) calls this mode
-  `unrestricted` and lists `enabled` as its older name. Agent-mesh does not change sandbox
+  session ID registers it again. Closing with mail queued keeps both while the mailbox
+  is retained, so peers can still send mail and resuming delivers it.
+- Identity: the commands the model runs carry `MUSE_SESSION_ID`, so `-as` is not needed.
+  Hook processes get a cleared environment, so `AGM_SOCKET` does not reach them: a
+  non-default socket is not supported for this target.
+- Hooks run outside the sandbox; the commands the model runs do not. Under Muse's
+  default network policy (`proxy-only`) on Linux they cannot open the Unix socket, so
+  `agm whoami`, `agm inbox` and `agm send` report `daemon_unavailable` until the user
+  grants full network access: the
+  [permissions guide](https://dev.meta.ai/docs/muse-code/permissions) calls that mode
+  `unrestricted` (`enabled` is its older name); `--sandbox-network enabled` worked in
+  the terminal UI and `muse exec` on 1.4.25-R9361.1. Agent-mesh does not change sandbox
   or approval settings.
-- **Verification.** Muse Code 1.4.25. With the echo provider (no model cost): `agm install`
-  `muse` into a settings file Muse accepts, every hook dispatched, and `Stop` called with empty
-  output and no continuation. On 1.4.25-R9361.1 a plain-text answer that opened with the
-  `[agent-mesh]` tag failed as `malformed_output`; with the tag left off the hook ran clean.
-  Mail queued during a run stayed queued at `Stop` and was delivered at the next prompt.
-  Two concurrent sessions in one workspace listed as two sessions with their own mail. With `muse-spark-1.3` in isolated HOME, XDG dirs
-  and mesh: settings-level hooks fired, a question spoken as plain text reached the model,
-  and the model's `agm reply` was attributed to its session. Muse did not run the
-  hooks of a `.claude/settings.json`.
 
 ## Agent-facing text
 
@@ -495,81 +472,3 @@ retries) to 24000 bytes between observed completed runs. Its TUI forwards the na
 reset the quota. Interrupted runs pause queued input. Hosts without that completion
 signal retain excess until session reselection. API admission is still not proof of
 model processing; these limits do not bound cumulative conversation history.
-
-The standing note each session gets (hook intro, pi/omp system prompt, opencode
-instruction) recommends `ask -no-wait` (the reply arrives as a message; `wait -reply-to
-<id>` blocks for it) and single-quoted message text, with `'"'"'` for an apostrophe: that
-form passes the crush and Antigravity allow rules, while double quotes would run backticks
-as commands. It also asks agents to keep requests self-contained, not to send thank-you
-or acknowledgement-only messages, and not to edit another agent's files.
-
-On the server's sshd, `ClientAliveInterval 15` and `ClientAliveCountMax 3` are
-recommended: a dead session (sleeping local machine, changed network) and its listener
-then go away in 45 s instead of lingering for the kernel keepalive's ~2 h. With
-`-bridge`, every connection rides the one ssh TCP stream; sshd's `MaxSessions`
-does not limit forwarded channels — 16 streamlocal connections over one TCP
-connection pass an sshd at `MaxSessions=10` (measured, OpenSSH on Linux) —
-so only the pre-step's one exec channel counts and the default needs no
-raising. The `-L` forward exposes DEST's
-daemon socket to the link process on your machine only — it binds
-`link-NAME-remote.sock` (mode 0600) next to your daemon socket, never a network
-port. Relays over a tunnel slower than roughly 16 KiB/s are not retried while
-bytes keep arriving (progress-based deadlines), so a stalled-but-alive tunnel
-delays mail instead of duplicating it — that floor sits next to the at-least-once
-window above.
-
-## The bridge on a server (`agm link -bridge`)
-
-With `-bridge`, the link process
-on your machine also mirrors sessions between your daemon and DEST's daemon, so
-server agents message your agents (and each other) through real sessions on the
-server's own daemon, with the server's own hooks and waker.
-
-On the server:
-
-```bash
-# once: install agm there, then its daemon and the usual adapters
-agm install && agm restart
-```
-
-On your machine:
-
-```bash
-# the gate plus the bridge, kept running (herdr pane, tmux, or a launchd unit)
-agm link -bridge -name srv ops@203.0.113.7
-```
-
-- **The upgrade rule.** After upgrading agm on either host, run `agm restart`
-  there: the bridge talks to the running daemons, not the binaries, and it pauses
-  mirroring until both daemons report bridge support in their `protocol` answer
-  (the gate keeps running meanwhile, and the bridge picks the daemon up again on
-  its next ping — no link restart needed).
-- Each side's sessions appear on the other as `PREFIX/` proxies; a session that
-  ends has its queued mail bounced to the senders before its row is removed, and
-  rows of sessions that ended during a bridge restart are finished after it
-  (`link-NAME.rows`).
-- A launchd unit that keeps the link up (`~/Library/LaunchAgents/`):
-
-```xml
-<?xml version="1.0" encoding="UTF-8"?>
-<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
-<plist version="1.0"><dict>
-  <key>Label</key><string>dev.tarhan.agent-mesh.link.srv</string>
-  <key>ProgramArguments</key><array>
-    <string>/opt/homebrew/bin/agm</string>
-    <string>link</string>
-    <string>-bridge</string>
-    <string>-name</string><string>srv</string>
-    <string>ops@203.0.113.7</string>
-  </array>
-  <key>KeepAlive</key><true/>
-  <key>RunAtLoad</key><true/>
-  <key>StandardOutPath</key><string>/tmp/agm-link-srv.log</string>
-  <key>StandardErrorPath</key><string>/tmp/agm-link-srv.log</string>
-</dict></plist>
-```
-
-  (the link reconnects on its own; `KeepAlive` covers a crash of the process
-  itself. Point `ProgramArguments` at your `agm` — `command -v agm` — and see
-  [cli.md](cli.md#remote-link)
-  for the flags).
