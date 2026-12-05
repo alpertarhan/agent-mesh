@@ -12,10 +12,6 @@ const MESH = process.env.AGM_BIN || "__MESH_BIN__";
 // Canonical agent-facing wording (internal/integrations/text.go), injected by `agm install`.
 const TEXT = /*__MESH_TEXT__*/ null;
 /*__MESH_CONTEXT__*/
-// fill replaces the {cli}/{session}/{msg} placeholders in one pass, known keys only;
-// never run it over peer text (a peer could send "{cli}").
-const fill = (t, kv) => t.replace(/\{(cli|session|msg)\}/g, (_, k) => kv[k] ?? "");
-const SOCKET = process.env.AGM_SOCKET || path.join(os.homedir(), ".agent-mesh", "mesh.sock");
 const OPENCODE = path.basename(process.execPath).startsWith("opencode") ? process.execPath : "opencode";
 const POLL_MS = 500;
 const BATCH_MAX = TEXT.batchMax; // UTF-8 bytes attempted between observed run completions
@@ -33,19 +29,10 @@ function api(operation, params, body) {
 // session it runs under: agents pass -as explicitly.
 const cli = (sessionID) => `${MESH} -as ${sessionID}`;
 
-const shq = (s) => "'" + String(s).replaceAll("'", "'\\''") + "'";
-
 function format(m, sessionID) {
 	const from = m.from_name ? `${m.from_name} (${m.from})` : m.from;
 	const kind = m.expects_reply ? "question" : m.reply_to ? `reply to ${m.reply_to}` : "message";
-	const blocks = [{ text: m.text }];
-	const attachments = (m.attachments ?? []).filter(Boolean);
-	for (const a of attachments) {
-		blocks.push(a.type === "ref"
-			? { text: `\n\nfile: ${shq(a.path)}`, whole: true }
-			: { header: `\n\n--- ${a.type}: ${a.name} ---\n`, text: a.content });
-	}
-	const refs = attachments.some((a) => a.type === "ref") ? `\n${TEXT.refNote}` : "";
+	const [blocks, refs] = meshBlocks(m, (m.attachments ?? []).filter(Boolean));
 	const hint = m.expects_reply ? `\n\n${fill(TEXT.reply, { cli: cli(sessionID), msg: m.id })}` : "";
 	return meshContext(
 		`[agent-mesh ${kind} from ${from}] [${m.id}]\n` +
@@ -180,12 +167,7 @@ function connectSession(sessionID, directory, toast, initialIdle) {
 			}
 		});
 		s.on("error", (err) => {
-			if (!started && (err.code === "ENOENT" || err.code === "ECONNREFUSED")) {
-				started = true;
-				try {
-					spawn(MESH, ["daemon", "-auto"], { detached: true, stdio: "ignore" }).unref();
-				} catch {}
-			}
+			started ||= meshStartDaemon(err);
 		});
 		s.on("close", () => {
 			if (sock === s) ready = false;

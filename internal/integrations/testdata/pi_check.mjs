@@ -6,10 +6,13 @@ import assert from "node:assert/strict";
 import net from "node:net";
 import { pathToFileURL } from "node:url";
 import { isDeepStrictEqual } from "node:util";
+import { mock } from "node:test";
 
-const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+// Adapter timers run on a fake clock: a wait advances it by `tick`, at least the real time waited.
+const sleep = ((real) => async (ms, tick = ms) => { await new Promise((r) => real(r, ms)); mock.timers.tick(tick); })(setTimeout);
+mock.timers.enable({ apis: ["setTimeout", "setInterval"] });
 async function waitFor(what, fn, ms = 3000) {
-	for (const end = Date.now() + ms; Date.now() < end; await sleep(20)) if (fn()) return;
+	for (const end = Date.now() + ms; Date.now() < end; await sleep(20)) if (await fn()) return;
 	assert.fail(`timed out waiting for ${what}; statuses: ${JSON.stringify(statuses.slice(-6))}`);
 }
 
@@ -197,17 +200,12 @@ await Promise.all([bob.ready, own.ready]);
 const queued = async () => ((await own.call({ op: "inbox" })) ?? []).map((m) => m.text);
 // The adapter acks without waiting for the daemon's answer, and `own` reads the queue over
 // another connection, so the daemon may serve the read first: expected acks are polled for.
-async function queuedEventually(want, what) {
-	for (const end = Date.now() + 3000; Date.now() < end; await sleep(20)) if (isDeepStrictEqual(await queued(), want)) return;
-	assert.deepEqual(await queued(), want, what);
-}
+const queuedEventually = (want, what) => waitFor(what, async () => isDeepStrictEqual(await queued(), want));
 
-async function observed(want, ms = 3500) {
+async function observed(want, tick = 1000) {
+	mock.timers.tick(tick); // past the 1 s observation coalescing, or the 10 s heartbeat
 	let info;
-	for (const end = Date.now() + ms; Date.now() < end; await sleep(20)) {
-		info = await own.call({ op: "resolve", to: sid });
-		if (want(info)) return info;
-	}
+	for (const end = Date.now() + 3500; Date.now() < end; await sleep(20)) if (want((info = await own.call({ op: "resolve", to: sid })))) return info;
 	assert.fail(`presence not observed: ${JSON.stringify(info)}`);
 }
 
@@ -236,7 +234,7 @@ if (process.argv[3] === "presence") {
 	await sample(() => h.agent_start({}, ctx), "busy");
 	const messages = sent.length;
 	ctx.isIdle = () => true; // older hosts: no settled event; heartbeat reads the real getter
-	await observed((s) => s.activity === "idle", 11_000);
+	await observed((s) => s.activity === "idle", 10_000);
 	assert.equal(sent.length, messages, "status sampling started a model turn");
 	h.session_shutdown({}, ctx);
 	bob.close(); own.close();
@@ -668,7 +666,7 @@ const progressAt = info.presence.progress_at;
 const metricAt = info.presence.metrics.observed_at;
 const turnsBeforeHeartbeat = sent.length;
 contextUsage = { tokens: 700, contextWindow: 1024 }; // no event: picked up by heartbeat
-info = await observed((s) => s.presence?.context?.tokens === 700, 11_000);
+info = await observed((s) => s.presence?.context?.tokens === 700, 10_000);
 assert.equal(info.presence.progress_at, progressAt, "heartbeat pretended to make progress");
 assert.equal(info.presence.metrics.observed_at, metricAt, "heartbeat pretended to produce fresh metrics");
 assert.equal(sent.length, turnsBeforeHeartbeat, "telemetry started a model turn");
@@ -904,7 +902,7 @@ sid = "legacy-presence";
 const observedBeforeLegacy = observations.length;
 h.session_start({}, ctx);
 await waitFor("legacy daemon connected", () => status()?.includes("renamed without event"));
-await sleep(1100);
+await sleep(50, 1100);
 assert.equal(observations.length, observedBeforeLegacy, "observation sent without capability negotiation");
 await command.handler("status", ctx);
 assert.match(notices.at(-1), /presence unsupported/);
@@ -934,7 +932,7 @@ assert.equal(nameListeners.size, 0);
 assert.equal(status(), undefined);
 const n = sent.length;
 await bob.call({ op: "send", to: "pi-3", text: "after shutdown" }).catch(() => {});
-await sleep(1100);
+await sleep(50, 1100);
 assert.equal(observations.length, observedBeforeShutdown, "observation timer survived shutdown");
 assert.equal(sent.length, n);
 for (const p of [bob, own, t1, t2, carol, current]) p.close();

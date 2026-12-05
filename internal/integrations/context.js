@@ -1,6 +1,31 @@
 // Embedded into each standalone adapter by the installer; no runtime dependency.
 const MESH_CONTEXT_MAX = TEXT.messageMax; // UTF-8 bytes, including metadata and all hints
 const meshBytes = (text) => Buffer.byteLength(String(text), "utf8");
+// fill replaces the {cli}/{session}/{msg} placeholders in one pass, known keys only;
+// never run it over peer text (a peer could send "{cli}").
+const fill = (t, kv) => t.replace(/\{(cli|session|msg)\}/g, (_, k) => kv[k] ?? "");
+const shq = (s) => "'" + String(s).replaceAll("'", "'\\''") + "'";
+const SOCKET = process.env.AGM_SOCKET || path.join(os.homedir(), ".agent-mesh", "mesh.sock");
+
+// meshStartDaemon starts the daemon when nothing listens on the socket; true when it tried.
+function meshStartDaemon(err) {
+	if (err.code !== "ENOENT" && err.code !== "ECONNREFUSED") return false;
+	try {
+		spawn(MESH, ["daemon", "-auto"], { detached: true, stdio: "ignore" }).unref();
+	} catch {}
+	return true;
+}
+
+// meshBlocks: the body, then one block per attachment, and the reference note when any is a path.
+function meshBlocks(m, attachments) {
+	const blocks = [{ text: m.text }];
+	for (const a of attachments) {
+		blocks.push(a.type === "ref"
+			? { text: `\n\nfile: ${shq(a.path)}`, whole: true }
+			: { header: `\n\n--- ${a.type}: ${String(a.name ?? "")} ---\n`, text: a.content });
+	}
+	return [blocks, attachments.some((a) => a.type === "ref") ? "\n" + TEXT.refNote : ""];
+}
 
 function meshCutUtf8(text, maxBytes) {
 	const bytes = Buffer.from(String(text), "utf8");

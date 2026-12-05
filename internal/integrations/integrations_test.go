@@ -87,121 +87,114 @@ func TestOpencodeListEntry(t *testing.T) {
 	}
 }
 
-// TestOpencodeSymlinkedSharedConfigRefused: install and uninstall through a
-// symlinked shared config refuse before any backup or write, leaving the
-// link and its target untouched; an already-current link stays a no-op.
-func TestOpencodeSymlinkedSharedConfigRefused(t *testing.T) {
-	home := t.TempDir()
-	tg, _ := Find("opencode")
-	cfg := filepath.Join(home, ".config/opencode/cli.json")
-	if err := os.MkdirAll(filepath.Dir(cfg), 0o755); err != nil {
-		t.Fatal(err)
-	}
-	target := filepath.Join(t.TempDir(), "cli-target.json")
-	orig := "{\"plugins\":[\"./herdr-opencode\"],\"theme\":\"x\"}"
-	if err := os.WriteFile(target, []byte(orig), 0o644); err != nil {
-		t.Fatal(err)
-	}
-	if err := os.Symlink(target, cfg); err != nil {
-		t.Fatal(err)
-	}
-	intact := func() {
-		t.Helper()
-		info, err := os.Lstat(cfg)
-		if err != nil || info.Mode()&os.ModeSymlink == 0 {
-			t.Fatalf("shared config no longer a symlink: %v", err)
-		}
-		if data, err := os.ReadFile(target); string(data) != orig || err != nil {
-			t.Fatalf("link target changed: %q %v", data, err)
-		}
-		if _, err := os.Lstat(cfg + ".bak"); !os.IsNotExist(err) {
-			t.Fatal("backup written for a refused symlink")
-		}
-	}
+// TestSymlinkedConfigRefused: an install, uninstall or write that would change a symlinked
+// config refuses before any write or backup: the link, its target and every other file the
+// target owns or edits stay as they were. A write that changes nothing leaves the link alone.
+func TestSymlinkedConfigRefused(t *testing.T) {
+	const orig = `{"plugins":["./herdr-opencode"],"theme":"x"}`
+	for _, tc := range []struct {
+		name, harness, op, link, content string // content "" leaves the link dangling
+		refused                          bool
+	}{
+		{"opencode install", "opencode", "install", ".config/opencode/cli.json", orig, true},
+		{"opencode uninstall", "opencode", "uninstall", ".config/opencode/cli.json", orig, true},
+		{"agy install, only the second config linked", "agy", "install", ".gemini/antigravity-cli/settings.json", `{"permissions":{"allow":[]}}`, true},
+		{"write", "", "write", "settings.json", orig, true},
+		{"write, dangling link", "", "write", "settings.json", "", true},
+		{"write that changes nothing", "", "noop", "settings.json", orig, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			home := t.TempDir()
+			p := filepath.Join(home, tc.link)
+			if err := os.MkdirAll(filepath.Dir(p), 0o755); err != nil {
+				t.Fatal(err)
+			}
+			tg, _ := Find(tc.harness)
+			content := tc.content
+			if tc.op == "uninstall" { // install through a plain file, then link the installed config
+				if err := os.WriteFile(p, []byte(content), 0o644); err != nil {
+					t.Fatal(err)
+				}
+				if err := tg.Install(home, "/opt/agm"); err != nil {
+					t.Fatal(err)
+				}
+				data, err := os.ReadFile(p)
+				if err != nil {
+					t.Fatal(err)
+				}
+				content = string(data)
+				for _, f := range []string{p, p + ".bak"} {
+					if err := os.Remove(f); err != nil {
+						t.Fatal(err)
+					}
+				}
+			}
+			target := filepath.Join(t.TempDir(), "target.json")
+			if content != "" {
+				if err := os.WriteFile(target, []byte(content), 0o644); err != nil {
+					t.Fatal(err)
+				}
+			}
+			if err := os.Symlink(target, p); err != nil {
+				t.Fatal(err)
+			}
+			others := map[string]string{} // path -> content, "absent" when missing
+			if tg != nil {
+				paths := []string{tg.Path}
+				for _, e := range tg.Edits {
+					paths = append(paths, e.file())
+				}
+				for _, rel := range paths {
+					if rel == "" || rel == tc.link {
+						continue
+					}
+					others[rel] = "absent"
+					if data, err := os.ReadFile(filepath.Join(home, rel)); err == nil {
+						others[rel] = string(data)
+					}
+				}
+			}
 
-	if err := tg.Install(home, "/opt/agm"); err == nil || !strings.Contains(err.Error(), "symbolic link") {
-		t.Fatalf("install through symlink: %v", err)
-	}
-	intact()
-	if _, err := os.Lstat(filepath.Join(home, tg.Path)); !os.IsNotExist(err) {
-		t.Fatal("adapter written before the symlink refusal")
-	}
-
-	// Uninstall, with mesh entries in the target, must refuse the same way.
-	if err := os.Remove(cfg); err != nil {
-		t.Fatal(err)
-	}
-	// State the uninstall path must refuse on: an installed config, now symlinked.
-	plain := filepath.Join(t.TempDir(), "cli.json")
-	if err := os.WriteFile(cfg, []byte(orig), 0o644); err != nil {
-		t.Fatal(err)
-	}
-	if err := tg.Install(home, "/opt/agm"); err != nil {
-		t.Fatal(err)
-	}
-	os.Remove(cfg + ".bak") // the refused uninstall below must not recreate it
-	data, err := os.ReadFile(cfg)
-	if err != nil {
-		t.Fatal(err)
-	}
-	installed := string(data)
-	adapter, err := os.ReadFile(filepath.Join(home, tg.Path))
-	if err != nil {
-		t.Fatal(err)
-	}
-	if err := os.Remove(cfg); err != nil {
-		t.Fatal(err)
-	}
-	if err := os.Symlink(plain, cfg); err != nil {
-		t.Fatal(err)
-	}
-	if err := os.WriteFile(plain, []byte(installed), 0o644); err != nil {
-		t.Fatal(err)
-	}
-	if err := tg.Uninstall(home); err == nil || !strings.Contains(err.Error(), "symbolic link") {
-		t.Fatalf("uninstall through symlink: %v", err)
-	}
-	if now, err := os.ReadFile(filepath.Join(home, tg.Path)); err != nil || string(now) != string(adapter) {
-		t.Fatalf("adapter removed before the symlink refusal: %q %v", now, err)
-	}
-	info, err := os.Lstat(cfg)
-	if err != nil || info.Mode()&os.ModeSymlink == 0 {
-		t.Fatalf("shared config no longer a symlink: %v", err)
-	}
-	if data, err := os.ReadFile(plain); string(data) != installed || err != nil {
-		t.Fatalf("link target changed by uninstall: %q %v", data, err)
-	}
-	if _, err := os.Lstat(cfg + ".bak"); !os.IsNotExist(err) {
-		t.Fatal("backup written for a refused uninstall")
-	}
-}
-
-// TestAgySymlinkedSecondEditPreflightsFirst: with only the second of two
-// shared configs symlinked, install refuses before applying the first edit.
-func TestAgySymlinkedSecondEditPreflightsFirst(t *testing.T) {
-	home := t.TempDir()
-	tg, _ := Find("agy")
-	second := filepath.Join(home, ".gemini/antigravity-cli/settings.json")
-	if err := os.MkdirAll(filepath.Dir(second), 0o755); err != nil {
-		t.Fatal(err)
-	}
-	target := filepath.Join(t.TempDir(), "agy-settings.json")
-	if err := os.WriteFile(target, []byte("{\"permissions\":{\"allow\":[]}}"), 0o644); err != nil {
-		t.Fatal(err)
-	}
-	if err := os.Symlink(target, second); err != nil {
-		t.Fatal(err)
-	}
-	if err := tg.Install(home, "/opt/agm"); err == nil || !strings.Contains(err.Error(), "symbolic link") {
-		t.Fatalf("install through symlink: %v", err)
-	}
-	first := filepath.Join(home, ".gemini/config/hooks.json")
-	if _, err := os.Lstat(first); !os.IsNotExist(err) {
-		t.Fatal("first edit applied before the symlink refusal")
-	}
-	info, err := os.Lstat(second)
-	if err != nil || info.Mode()&os.ModeSymlink == 0 {
-		t.Fatalf("second config no longer a symlink: %v", err)
+			var err error
+			prev := []byte(content)
+			if content == "" {
+				prev = nil
+			}
+			switch tc.op {
+			case "install":
+				err = tg.Install(home, "/opt/agm")
+			case "uninstall":
+				err = tg.Uninstall(home)
+			case "write":
+				err = writeConfig(p, prev, []byte(`{"mesh":true}`))
+			case "noop":
+				err = writeConfig(p, prev, prev)
+			}
+			if !tc.refused && err != nil {
+				t.Fatalf("no-op on a symlink: %v", err)
+			}
+			if tc.refused && (err == nil || tg != nil && !strings.Contains(err.Error(), "symbolic link")) {
+				t.Fatalf("%s through a symlink: %v", tc.op, err)
+			}
+			if info, err := os.Lstat(p); err != nil || info.Mode()&os.ModeSymlink == 0 {
+				t.Fatalf("config no longer a symlink: %v", err)
+			}
+			if data, err := os.ReadFile(target); content != "" && (err != nil || string(data) != content) {
+				t.Fatalf("link target changed: %q %v", data, err)
+			}
+			if _, err := os.Lstat(p + ".bak"); !os.IsNotExist(err) {
+				t.Fatal("backup written for a refused symlink")
+			}
+			for rel, want := range others {
+				got := "absent"
+				if data, err := os.ReadFile(filepath.Join(home, rel)); err == nil {
+					got = string(data)
+				}
+				if got != want {
+					t.Fatalf("%s changed before the symlink refusal: %q, was %q", rel, got, want)
+				}
+			}
+		})
 	}
 }
 

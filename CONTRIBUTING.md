@@ -40,11 +40,6 @@ The README's images, the header and the Studio screenshots in `docs/assets/`, ar
 rendered from a demo mesh by `AGM_ASSETS=1 npx playwright test e2e/assets.spec.ts`.
 Without the variable that spec only writes under `test-results/`.
 
-Optional installed-SDK checks use `AGM_PI_SDK` and `AGM_OMP_SDK` package-directory
-paths. Pi runs with Node, OMP with Bun. These exercise real SDK lifecycles with a
-fake model stream and an isolated HOME/broker, not live providers. The normal
-suite skips SDKs that were not explicitly configured.
-
 Release builds set `agm version` with `-ldflags "-X main.version=..."`. Other builds
 report the module version Go records at build time (for example `v0.2.0+dirty` in a
 modified checkout), or `dev` when there is none.
@@ -67,7 +62,7 @@ internal/codex/           delivery into Codex through its app-server
 internal/integrations/    install targets per harness and the embedded adapters
   integrations.go         target table: detect dir, owned file, edits to shared config
   text.go                 canonical agent-facing wording (hooks, CLI, injected adapters)
-  context.js              shared UTF-8 byte budgets embedded into standalone adapters
+  context.js              helpers and UTF-8 byte budgets embedded into both JS adapters
   pi.ts, opencode.js      adapters for pi/omp and opencode (embedded with go:embed)
   skill.md                the agent-mesh skill (embedded)
   testdata/               Node checks for the pi/omp and opencode adapters

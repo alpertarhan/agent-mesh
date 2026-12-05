@@ -40,20 +40,15 @@ func TestAdapterScripts(t *testing.T) {
 export class Box { constructor() { this.children = []; } addChild(c) { this.children.push(c); } render(w) { return this.children.flatMap((c) => c.render(w)); } }
 `), 0o600)
 
+	// No omp rows: piLike renders the same adapter for omp with only its harness name changed.
 	for name, tc := range map[string]struct{ harness, file, script, mode string }{
 		"pi":              {"pi", "pi/agent-mesh.mts", "pi_check.mjs", ""},
-		"omp":             {"omp", "pi/agent-mesh.mts", "pi_check.mjs", ""},
 		"pi-fallback":     {"pi", "bare/agent-mesh.mts", "pi_check.mjs", "fallback"},
 		"pi-native":       {harness: "pi", file: "pi/agent-mesh.mts", script: "pi_check.mjs", mode: "native"},
-		"omp-native":      {harness: "omp", file: "pi/agent-mesh.mts", script: "pi_check.mjs", mode: "native"},
 		"pi-compaction":   {harness: "pi", file: "pi/agent-mesh.mts", script: "pi_check.mjs", mode: "compaction"},
-		"omp-compaction":  {harness: "omp", file: "pi/agent-mesh.mts", script: "pi_check.mjs", mode: "compaction"},
 		"pi-hierarchy":    {harness: "pi", file: "pi/agent-mesh.mts", script: "pi_check.mjs", mode: "hierarchy"},
-		"omp-hierarchy":   {harness: "omp", file: "pi/agent-mesh.mts", script: "pi_check.mjs", mode: "hierarchy"},
 		"pi-presence":     {harness: "pi", file: "pi/agent-mesh.mts", script: "pi_check.mjs", mode: "presence"},
-		"omp-presence":    {harness: "omp", file: "pi/agent-mesh.mts", script: "pi_check.mjs", mode: "presence"},
 		"pi-burst":        {harness: "pi", file: "pi/agent-mesh.mts", script: "pi_check.mjs", mode: "burst"},
-		"omp-burst":       {harness: "omp", file: "pi/agent-mesh.mts", script: "pi_check.mjs", mode: "burst"},
 		"pi-budget":       {harness: "pi", file: "pi/agent-mesh.mts", script: "context_budget_check.mjs", mode: "pi"},
 		"opencode-budget": {harness: "opencode", file: "tui.js", script: "context_budget_check.mjs", mode: "opencode"},
 		"opencode":        {"opencode", "tui.js", "opencode_check.mjs", ""},

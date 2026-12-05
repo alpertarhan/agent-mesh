@@ -13,10 +13,6 @@ const MESH = process.env.AGM_BIN || "__MESH_BIN__";
 // Canonical agent-facing wording (internal/integrations/text.go), injected by `agm install`.
 const TEXT = /*__MESH_TEXT__*/ null;
 /*__MESH_CONTEXT__*/
-// fill replaces the {cli}/{session}/{msg} placeholders in one pass, known keys only;
-// never run it over peer text (a peer could send "{cli}").
-const fill = (t: string, kv: Record<string, string>) => t.replace(/\{(cli|session|msg)\}/g, (_, k) => kv[k] ?? "");
-const SOCKET = process.env.AGM_SOCKET || path.join(os.homedir(), ".agent-mesh", "mesh.sock");
 const BATCH_MAX = TEXT.batchMax; // UTF-8 bytes, including separators and deferred-mail notice
 const MAX_FRAME = 1 << 20; // daemon protocol line limit (bytes)
 const STATUS = "agent-mesh";
@@ -83,7 +79,6 @@ const clip = (s: string, n: number) => {
 // other C0/C1 controls are removed; newlines and tabs stay. Model text is not changed.
 const safe = (s: any) =>
 	stripVTControlCharacters(String(s ?? "")).replace(/[\u0000-\u0008\u000b-\u001f\u007f-\u009f\u202A-\u202E\u2066-\u2069]/g, "");
-const shq = (s: string) => "'" + String(s).replaceAll("'", "'\\''") + "'";
 const kindOf = (m: any) => (m.expects_reply ? "ASK" : m.reply_to ? "REPLY" : "MESSAGE");
 const fromOf = (m: any) => (m.from_name ? `${m.from_name} (${m.from})` : m.from);
 const isFyi = (m: any) => !m.expects_reply && !m.reply_to;
@@ -91,13 +86,7 @@ const isFyi = (m: any) => !m.expects_reply && !m.reply_to;
 // Model-facing text of one message (unchanged wording plus file references).
 function modelText(m: any, native = false) {
 	const kind = m.expects_reply ? "question" : m.reply_to ? `reply to ${m.reply_to}` : "message";
-	const blocks = [{ text: m.text }];
-	for (const a of m.attachments ?? []) {
-		blocks.push(a.type === "ref"
-			? { text: `\n\nfile: ${shq(a.path)}`, whole: true }
-			: { header: `\n\n--- ${a.type}: ${String(a.name ?? "")} ---\n`, text: a.content });
-	}
-	const refs = (m.attachments ?? []).some((a) => a.type === "ref") ? "\n" + TEXT.refNote : "";
+	const [blocks, refs] = meshBlocks(m, m.attachments ?? []);
 	const hint = m.expects_reply ? `\n\n${fill(native ? TEXT.nativeReply : TEXT.reply, { cli: MESH, msg: m.id })}` : "";
 	return meshContext(
 		`**agent-mesh ${kind} from ${fromOf(m)}** [${m.id}]\n\n${TEXT.frame}\n\n`,
@@ -511,12 +500,7 @@ export default function agentMesh(pi) {
 			}
 		});
 		s.on("error", (err: any) => {
-			if (!started && (err.code === "ENOENT" || err.code === "ECONNREFUSED")) {
-				started = true;
-				try {
-					spawn(MESH, ["daemon", "-auto"], { detached: true, stdio: "ignore" }).unref();
-				} catch {}
-			}
+			started ||= meshStartDaemon(err);
 		});
 		s.on("close", () => {
 			clearTimeout(handshake);

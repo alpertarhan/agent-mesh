@@ -91,9 +91,9 @@ var Targets = []Target{
 	// loads on its own every session: a marked block in ~/.grok/AGENTS.md.
 	// Stop is there for presence: it ends the busy state UserPromptSubmit began.
 	{Name: "grok", Detect: ".grok", Edits: []Edit{
-		ownFile{&hookEdit{File: ".grok/hooks/agent-mesh.json", Harness: "grok",
+		dropWhenEmpty{&hookEdit{File: ".grok/hooks/agent-mesh.json", Harness: "grok",
 			Events: []string{"SessionStart", "UserPromptSubmit", "Stop", "SessionEnd"}}},
-		grokNote}},
+		dropWhenEmpty{grokNote}}},
 	// Droid: hooks in ~/.factory/hooks.json with events at the root. Mail is
 	// only taken on SessionStart/UserPromptSubmit, which inject additional
 	// context; SessionEnd sends bye. Stop and Notification (permission_prompt,
@@ -206,61 +206,31 @@ func symlinkConfigErr(p string) error {
 	return fmt.Errorf("%s is a symbolic link; refusing to replace it with a regular file: update the linked config manually, or replace the link itself with a regular file, to let agent-mesh manage it", p)
 }
 
-// preflightEdits refuses before install/uninstall touch any file when a
-// shared config that would change is symlinked. Without it the owned
-// adapter would be written or removed first and the refusal would leave it
-// orphaned or missing. A config whose edit changes nothing is not refused,
-// matching applyEdit's no-ops.
-func (t *Target) preflightEdits(home, bin string, add bool) error {
+// checkEdits runs every edit before install or uninstall touches a file: a malformed config,
+// hooks Droid would shadow, or a symlinked config that would change refuses the whole
+// operation, so the owned adapter is never written or removed on its own. A symlinked config
+// whose edit changes nothing is left alone, matching applyEdit's no-ops.
+func (t *Target) checkEdits(home, bin string, add bool) error {
 	for _, e := range t.Edits {
 		p := filepath.Join(home, e.file())
-		info, err := os.Lstat(p)
-		if errors.Is(err, os.ErrNotExist) {
-			continue
-		}
-		if err != nil {
-			return err
-		}
-		if info.Mode()&os.ModeSymlink == 0 {
-			continue
-		}
-		prev, rerr := os.ReadFile(p)
-		if errors.Is(rerr, os.ErrNotExist) {
-			prev, rerr = nil, nil
-		}
-		if rerr != nil {
-			return rerr
-		}
-		next, had, eerr := e.edit(prev, bin, add)
-		if eerr != nil {
-			return fmt.Errorf("%s: %w", e.file(), eerr)
-		}
-		if (!add && !had) || bytes.Equal(next, prev) {
-			continue // nothing would change: leave the link alone
-		}
-		return symlinkConfigErr(p)
-	}
-	return nil
-}
-
-func (t *Target) validateEdits(home, bin string, add bool) error {
-	for _, e := range t.Edits {
-		prev, err := os.ReadFile(filepath.Join(home, e.file()))
+		prev, err := os.ReadFile(p)
 		if errors.Is(err, os.ErrNotExist) {
 			prev, err = nil, nil
 		}
 		if err != nil {
 			return err
 		}
-		if add {
-			if h, ok := e.(*hookEdit); ok && h.Root && h.Harness == "droid" {
-				if err := refuseDroidShadowedHooks(home, h, prev); err != nil {
-					return err
-				}
+		if h, ok := e.(*hookEdit); ok && add && h.Root && h.Harness == "droid" {
+			if err := refuseDroidShadowedHooks(home, h, prev); err != nil {
+				return err
 			}
 		}
-		if _, _, err := e.edit(prev, bin, add); err != nil {
+		next, had, err := e.edit(prev, bin, add)
+		if err != nil {
 			return fmt.Errorf("%s: %w", e.file(), err)
+		}
+		if info, err := os.Lstat(p); err == nil && info.Mode()&os.ModeSymlink != 0 && (add || had) && !bytes.Equal(next, prev) {
+			return symlinkConfigErr(p)
 		}
 	}
 	return nil
@@ -311,10 +281,7 @@ func (t *Target) Install(home, bin string) error {
 	if strings.ContainsAny(bin, " \t\n\r\f\v$;'\"\\`&|<>*?[]{}()!#") {
 		return fmt.Errorf("executable path %q contains a shell metacharacter or whitespace; install the binary at a simpler path first", bin)
 	}
-	if err := t.preflightEdits(home, bin, true); err != nil {
-		return err
-	}
-	if err := t.validateEdits(home, bin, true); err != nil {
+	if err := t.checkEdits(home, bin, true); err != nil {
 		return err
 	}
 	if t.Path != "" {
@@ -338,10 +305,7 @@ func (t *Target) Install(home, bin string) error {
 }
 
 func (t *Target) Uninstall(home string) error {
-	if err := t.preflightEdits(home, "", false); err != nil {
-		return err
-	}
-	if err := t.validateEdits(home, "", false); err != nil {
+	if err := t.checkEdits(home, "", false); err != nil {
 		return err
 	}
 	if t.Path != "" {
@@ -439,8 +403,7 @@ func applyEdit(home, bin string, e Edit, add bool) error {
 			return fmt.Errorf("%s: %w", e.file(), err)
 		}
 	}
-	_, own := e.(ownFile)
-	if _, empty := e.(remover); (own && !add && string(bytes.TrimSpace(next)) == "{}") || (empty && !add && len(bytes.TrimSpace(next)) == 0) {
+	if _, drop := e.(dropWhenEmpty); drop && !add && (len(bytes.TrimSpace(next)) == 0 || string(bytes.TrimSpace(next)) == "{}") {
 		// Nothing of the user's is left in the file ("{}" for JSON): remove it. No backup is written or
 		// removed here; one that exists was not ours to judge.
 		if err := os.Remove(p); err != nil && !errors.Is(err, os.ErrNotExist) {
@@ -451,13 +414,9 @@ func applyEdit(home, bin string, e Edit, add bool) error {
 	return writeConfig(p, prev, next)
 }
 
-// ownFile wraps an edit to a file only mesh writes (Grok loads every hooks/*.json):
-// uninstall removes the file once it holds nothing but our entries.
-type ownFile struct{ Edit }
-
-// remover is an edit on a file mesh may have created: uninstall removes the file once
-// nothing of the user's is left in it.
-type remover interface{ removeWhenEmpty() }
+// dropWhenEmpty wraps an edit to a file mesh may have created (Grok's hooks file and
+// AGENTS.md): uninstall removes the file once nothing of the user's is left in it.
+type dropWhenEmpty struct{ Edit }
 
 // editState: present = the file holds mesh entries; current = installing changes nothing.
 func editState(home, bin string, e Edit) (present, current bool) {
@@ -643,7 +602,7 @@ type hookEdit struct {
 	Wait    bool     // Claude asyncRewake waiter on Stop
 	Allow   bool     // Claude permissions.allow for the agm CLI
 	Root    bool     // events at the document root (Droid ~/.factory/hooks.json), not under "hooks"
-	Events  []string // event subset to manage; defaults to hookEvents
+	Events  []string // events to manage
 	Keep    string   // key that must be in the file already (Muse does not start without its own): the file is never created
 }
 
@@ -671,6 +630,20 @@ func dropHooks(groups []hookGroup, ours func(any) bool) ([]hookGroup, bool) {
 }
 
 func (h *hookEdit) file() string { return h.File }
+
+// group is the matcher group install adds for one event.
+func (h *hookEdit) group(bin, ev string) hookGroup {
+	cmd := bin + " hook " + h.Harness
+	timeout := 30
+	if ev == "SessionEnd" {
+		timeout = 3 // only sends bye; Codex clamps SessionEnd hooks to 3s anyway
+	}
+	list := []any{map[string]any{"type": "command", "command": cmd, "timeout": timeout}}
+	if h.Wait && ev == "Stop" {
+		list = append(list, map[string]any{"type": "command", "command": cmd + " --wait", "asyncRewake": true, "timeout": 3600})
+	}
+	return hookGroup{"hooks": list}
+}
 
 const meshBinaryName = "(?:agm|agm\\.js|agm-(?:linux|darwin)-(?:x64|arm64))"
 
@@ -771,7 +744,6 @@ func (h *hookEdit) edit(prev []byte, bin string, add bool) ([]byte, bool, error)
 	if h.Root {
 		return h.editRoot(d, bin, add)
 	}
-	events := h.Events // every hookEdit names its events
 	hooks := map[string][]hookGroup{}
 	if err := d.get("hooks", &hooks); err != nil {
 		return nil, false, err
@@ -790,17 +762,8 @@ func (h *hookEdit) edit(prev []byte, bin string, add bool) ([]byte, bool, error)
 		}
 	}
 	if add {
-		cmd := bin + " hook " + h.Harness
-		for _, ev := range events {
-			timeout := 30
-			if ev == "SessionEnd" {
-				timeout = 3 // only sends bye; Codex clamps SessionEnd hooks to 3s anyway
-			}
-			list := []any{map[string]any{"type": "command", "command": cmd, "timeout": timeout}}
-			if h.Wait && ev == "Stop" {
-				list = append(list, map[string]any{"type": "command", "command": cmd + " --wait", "asyncRewake": true, "timeout": 3600})
-			}
-			hooks[ev] = append(hooks[ev], hookGroup{"hooks": list})
+		for _, ev := range h.Events {
+			hooks[ev] = append(hooks[ev], h.group(bin, ev))
 		}
 	}
 	d.set("hooks", hooks, len(hooks) == 0)
@@ -837,11 +800,10 @@ func (h *hookEdit) edit(prev []byte, bin string, add bool) ([]byte, bool, error)
 // SessionStart and UserPromptSubmit use additionalContext to deliver mesh mail;
 // see https://docs.factory.com/harness/hooks#control-by-event.
 func (h *hookEdit) editRoot(d *jsonDoc, bin string, add bool) ([]byte, bool, error) {
-	events := h.Events
 	// Parse only the managed keys. Strict shape checks on their own values:
 	// anything else never reaches a rewrite.
 	sets := map[string][]hookGroup{}
-	for _, ev := range events {
+	for _, ev := range h.Events {
 		raw, ok := d.vals[ev]
 		if !ok {
 			continue
@@ -872,14 +834,8 @@ func (h *hookEdit) editRoot(d *jsonDoc, bin string, add bool) ([]byte, bool, err
 		had = had || dropped
 	}
 	if add {
-		cmd := bin + " hook " + h.Harness
-		for _, ev := range events {
-			timeout := 30
-			if ev == "SessionEnd" {
-				timeout = 3
-			}
-			list := []any{map[string]any{"type": "command", "command": cmd, "timeout": timeout}}
-			sets[ev] = append(sets[ev], hookGroup{"hooks": list})
+		for _, ev := range h.Events {
+			sets[ev] = append(sets[ev], h.group(bin, ev))
 		}
 	}
 	for ev, groups := range sets {
@@ -901,8 +857,7 @@ func (h *hookEdit) restoreEmpty(next, bak []byte) ([]byte, error) {
 	if err != nil {
 		return nil, err
 	}
-	events := h.Events
-	for _, ev := range events {
+	for _, ev := range h.Events {
 		var arr []json.RawMessage
 		if _, now := d.vals[ev]; now || json.Unmarshal(before.vals[ev], &arr) != nil || arr == nil || len(arr) != 0 {
 			continue
@@ -963,8 +918,7 @@ type blockEdit struct {
 	Block func(bin string) []string
 }
 
-func (b *blockEdit) file() string     { return b.File }
-func (b *blockEdit) removeWhenEmpty() {}
+func (b *blockEdit) file() string { return b.File }
 
 // edit keeps every other byte of the user's file: our block is found by its markers, replaced
 // whole, and appended after what the user wrote. A block whose end marker was edited away is
