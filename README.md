@@ -202,16 +202,10 @@ read because the inbox is empty. `agm inspect TARGET` shows how that harness
 normally receives mail; a delivery hint is not a receipt. After `send` or `ask`, one
 line on stderr says when nothing will wake the recipient.
 
-For retry-safe CLI sends, opt into `-key TOKEN -receipt`. After an uncertain outcome,
-repeat the identical request with the same key; the broker retains its last 4096
-accepted keyed sends across restarts. See
+For retry-safe CLI sends, opt into `-key TOKEN -receipt`; see
 [safe retries and compact receipts](https://github.com/alpertarhan/agent-mesh/blob/main/docs/cli.md#safe-retries-and-compact-receipts).
-
-In pi and OMP, `/mesh` opens peers, compose, inbox, history and an opt-in quiet
-mode; the status line shows whether the session is actually connected. The native
-`agent_mesh` tool keeps recipient, summary, details, literal file paths and
-constraints in separate fields. Its compact receipt reports broker acceptance, not
-reading or task completion.
+In pi and OMP, `/mesh` and the native `agent_mesh` tool do the same inside the
+session; the [integration guide](https://github.com/alpertarhan/agent-mesh/blob/main/docs/integrations.md#pi-and-omp) has the details.
 
 ### See current work, not just connected sessions
 
@@ -228,12 +222,7 @@ pi and OMP report the selected model, activity, context estimates and last-reque
 TPS/TTFT without sharing prompts or tool contents. Missing or stale observations
 stay `unknown`; a quiet agent is not automatically called stuck.
 
-Tasks are explicit declarations, not file locks. A delegated task can use
-`agm task set -request MESSAGE_ID -state accepted` with a summary; later
-`working`, `blocked` and `done` updates keep the request link. These are metadata
-only: the result still goes through a normal reply. A session can also publish a
-changing responsibility with `agm role set reviewer 'review release changes'`.
-Roles and reporting lines are labels, not addresses or permissions. See
+Tasks, roles and reporting lines are labels, not file locks or permissions. See
 [coordination and metric meaning](https://github.com/alpertarhan/agent-mesh/blob/main/docs/cli.md#coordination-and-metric-meaning).
 
 ### Scriptable and asynchronous workflows
@@ -254,17 +243,9 @@ agm history -json -with reviewer -thread "$question_id"
 agm ack -json MESSAGE_ID
 ```
 
-`wait` does not consume mail and can find a retained reply even after an adapter
-acked it. `ack` removes only the selected messages from your queue, not from
-retained history.
-
-Targets can be a case-insensitive name, `name@harness`, a session ID, or an
-unambiguous ID prefix. Unnamed sessions get a stable generated name such as
-`calm-bison`. Use the harness's session name or `AGM_NAME` for a recognizable
-one. From a script or a terminal outside a registered harness, pass
-`-as SESSION` before the command. The
-[CLI reference](https://github.com/alpertarhan/agent-mesh/blob/main/docs/cli.md) covers manual registration, inbox handling,
-timeouts and identity resolution.
+Targets are names, session IDs or unambiguous ID prefixes. From a script or a terminal
+outside a registered harness, pass `-as SESSION` before the command. The
+[CLI reference](https://github.com/alpertarhan/agent-mesh/blob/main/docs/cli.md) covers identity, inbox handling and timeouts.
 
 ## Integrations
 
@@ -305,11 +286,9 @@ pi / omp / OpenCode / Claude Code / Codex / crush / Antigravity / Grok Build / M
 ```
 
 The broker tracks sessions, routes messages and persists queued mail beside its
-socket. Each change is appended to `spool.log` and compacted into `spool.json`, so
-queued messages and unexpired asks survive daemon restarts. The default state
-directory is `~/.agent-mesh`; `AGM_SOCKET` selects a different socket and state
-location. The [socket protocol](https://github.com/alpertarhan/agent-mesh/blob/main/docs/protocol.md) is documented for client
-authors.
+socket, so queued messages and unexpired asks survive daemon restarts. State files
+and `AGM_SOCKET` are in the [CLI reference](https://github.com/alpertarhan/agent-mesh/blob/main/docs/cli.md#socket-state-and-daemon-lifecycle);
+the [socket protocol](https://github.com/alpertarhan/agent-mesh/blob/main/docs/protocol.md) is documented for client authors.
 
 Messaging includes bounded queues (by count and by bytes), per-sender rate limits,
 reply-depth limits, and deadlock checks for blocking asks. Exact defaults are in the
