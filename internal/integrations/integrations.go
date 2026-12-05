@@ -657,17 +657,17 @@ var meshVerbs = []string{"list", "inspect", "task", "send", "ask", "reply", "inb
 // -of changes another session's lead); agyBare and agyQuoted: one argument, a bare word
 // or a quoted string without substitution. agyVerbsBefore and agyVerbsStreams are the
 // verb lists of the rules earlier releases installed; agm still recognizes them, so a
-// refresh replaces the rule and uninstall removes it.
+// refresh replaces the rule and uninstall removes it. agyVerbs has no watch (a stream
+// an agent cannot stop) and no resolve (inspect covers it).
 const (
 	agyVerbsBefore  = "list|send|ask|reply|inbox|history|show|whoami|resolve|wait|ack|inspect|watch|task"
 	agyVerbsStreams = agyVerbsBefore + "|track|seen|role"
-	// No watch (a stream an agent cannot stop) and no resolve (inspect covers it).
-	agyVerbs      = "list|send|ask|reply|inbox|history|show|whoami|wait|ack|inspect|task|track|seen|role"
-	agyBare       = "[-A-Za-z0-9_./:=,+@%^!~]+"
-	agyBareBefore = "[-A-Za-z0-9_./:=,+@%^!]+"
-	agyQuoted     = `|'[^']*'|"[^"$` + "`" + `\\]*"`
-	agyAtom       = agyBare + agyQuoted
-	agyAtomBefore = agyBareBefore + agyQuoted
+	agyVerbs        = "list|send|ask|reply|inbox|history|show|whoami|wait|ack|inspect|task|track|seen|role"
+	agyBare         = "[-A-Za-z0-9_./:=,+@%^!~]+"
+	agyBareBefore   = "[-A-Za-z0-9_./:=,+@%^!]+"
+	agyQuoted       = `|'[^']*'|"[^"$` + "`" + `\\]*"`
+	agyAtom         = agyBare + agyQuoted
+	agyAtomBefore   = agyBareBefore + agyQuoted
 )
 
 // agyRuleOurs tells the rule agm install agy writes from a user's own regex rule by
