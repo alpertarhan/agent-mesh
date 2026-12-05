@@ -771,10 +771,7 @@ func (h *hookEdit) edit(prev []byte, bin string, add bool) ([]byte, bool, error)
 	if h.Root {
 		return h.editRoot(d, bin, add)
 	}
-	events := h.Events
-	if len(events) == 0 {
-		events = hookEvents
-	}
+	events := h.Events // every hookEdit names its events
 	hooks := map[string][]hookGroup{}
 	if err := d.get("hooks", &hooks); err != nil {
 		return nil, false, err
@@ -841,9 +838,6 @@ func (h *hookEdit) edit(prev []byte, bin string, add bool) ([]byte, bool, error)
 // see https://docs.factory.com/harness/hooks#control-by-event.
 func (h *hookEdit) editRoot(d *jsonDoc, bin string, add bool) ([]byte, bool, error) {
 	events := h.Events
-	if len(events) == 0 {
-		events = hookEvents
-	}
 	// Parse only the managed keys. Strict shape checks on their own values:
 	// anything else never reaches a rewrite.
 	sets := map[string][]hookGroup{}
@@ -908,9 +902,6 @@ func (h *hookEdit) restoreEmpty(next, bak []byte) ([]byte, error) {
 		return nil, err
 	}
 	events := h.Events
-	if len(events) == 0 {
-		events = hookEvents
-	}
 	for _, ev := range events {
 		var arr []json.RawMessage
 		if _, now := d.vals[ev]; now || json.Unmarshal(before.vals[ev], &arr) != nil || arr == nil || len(arr) != 0 {
