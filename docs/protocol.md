@@ -145,9 +145,9 @@ daemon from before the field omits it; read that as false.
   that a harness might spawn repeatedly (the Claude Code `--wait` hook) use this.
 - `bye` ends the session: its subscribers are closed (the calling connection too, if
   it subscribed; it may close before the `bye` response), and the session is removed
-  if its mailbox is empty and it has no `reports_to`, task or role; otherwise it is
-  kept as an offline row (PID cleared) so mail and labels survive for a resumed
-  session until garbage collection. Other sessions' `reports_to` pointing at it stay. A connection that did not
+  if its mailbox is empty, it has no `reports_to`, task or role, and no session
+  reports to it; otherwise it is kept as an offline row (PID cleared) so mail, labels
+  and the reporting tree survive for a resumed session until garbage collection. A connection that did not
   subscribe survives its own `bye` and stays bound: if the session was removed, its
   later ops fail with `not_registered` until it says `hello` again with the same id;
   while queued mail still keeps the session, they keep working.

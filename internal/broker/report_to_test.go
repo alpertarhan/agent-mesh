@@ -68,9 +68,15 @@ func TestLeadByeKeepsReportingLines(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	b.Bye("b")
-	if _, err := b.Resolve("b"); code(err) != CodeUnknownTarget {
-		t.Fatalf("an unlabeled lead stays after bye: %v", err)
+	b.Bye("b") // b has no labels of its own, but a and c report to it
+	if info, err := b.Resolve("b"); err != nil || info.PID != 0 || info.Live {
+		t.Fatalf("a lead that said bye must stay as an offline row: %+v %v", info, err)
+	}
+	if _, err := b.Send("a", SendReq{To: "b", Text: "for the lead"}, nil); err != nil {
+		t.Fatalf("mail to a lead that said bye: %v", err)
+	}
+	if in, _ := b.Inbox("b"); len(in) != 1 {
+		t.Fatalf("mail to a lead that said bye was not queued: %v", in)
 	}
 	for _, id := range []string{"a", "c"} {
 		if info, _ := b.Resolve(id); info.ReportsTo != "b" {
@@ -138,9 +144,6 @@ func TestSweepKeepsTheLeadOfAKeptSession(t *testing.T) {
 	if err := b.SetTask("worker", &TaskInfo{Summary: "acme"}); err != nil {
 		t.Fatal(err)
 	}
-	b.mu.Lock()
-	b.sessions["top"].info.ReportsTo = "" // top has no labels at all
-	b.mu.Unlock()
 	if gone := b.Sweep(); !slices.Equal(gone, []string{"loose"}) {
 		t.Fatalf("sweep removed %v, want [loose]", gone)
 	}
