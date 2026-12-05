@@ -14,10 +14,12 @@ import (
 	"fmt"
 	"io"
 	"net"
-	"net/http"
+	"net/textproto"
 	"os"
 	"path/filepath"
 	"slices"
+	"strconv"
+	"strings"
 	"time"
 )
 
@@ -105,13 +107,24 @@ func (c *client) handshake() error {
 	if _, err := io.WriteString(c.nc, req); err != nil {
 		return err
 	}
-	resp, err := http.ReadResponse(c.r, nil)
+	statusLine, err := textproto.NewReader(c.r).ReadLine()
 	if err != nil {
 		return err
 	}
-	resp.Body.Close()
-	if resp.StatusCode != http.StatusSwitchingProtocols {
-		return fmt.Errorf("codex app-server: websocket upgrade: %s", resp.Status)
+	parts := strings.SplitN(statusLine, " ", 3)
+	if len(parts) < 2 || !strings.HasPrefix(parts[0], "HTTP/") {
+		return fmt.Errorf("codex app-server: websocket upgrade: %s", statusLine)
+	}
+	code, err := strconv.Atoi(parts[1])
+	if err != nil {
+		return fmt.Errorf("codex app-server: websocket upgrade: %s", statusLine)
+	}
+	_, err = textproto.NewReader(c.r).ReadMIMEHeader()
+	if err != nil {
+		return err
+	}
+	if code != 101 {
+		return fmt.Errorf("codex app-server: websocket upgrade: %s", statusLine)
 	}
 	return nil
 }
