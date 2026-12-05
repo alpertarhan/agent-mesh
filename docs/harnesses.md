@@ -96,8 +96,8 @@ Writes `.grok/hooks/agent-mesh.json` with `SessionStart`, `UserPromptSubmit`, `S
 
 Adds `SessionStart`, `UserPromptSubmit`, `Stop` and `SessionEnd` user hooks to the `hooks` member of `.config/muse/settings.json` (`<bin> hook muse`). The file must already exist and hold `schema_version`; agm never creates it. Nothing is pre-approved.
 
-- Register: the terminal UI registers at the first submitted prompt, also after a resume, not when it opens. The commands the model runs carry `MUSE_SESSION_ID`. Hook processes get a cleared environment, so neither `AGM_NAME` nor `AGM_SOCKET` reaches them: a non-default socket is not supported.
+- Register: hooks register with the session id in their payload; the `agm` commands the model runs bind by `MUSE_SESSION_ID`. Hook processes get a cleared environment, so neither `AGM_NAME` nor `AGM_SOCKET` reaches them: a non-default socket is not supported.
 - Deliver: the intro and mail go out as plain text on `SessionStart` and `UserPromptSubmit`, starting with a word, because Muse parses output that opens with `[` or `{` as JSON. Each answer stays under 16,000 bytes; the rest stays queued. `Stop` reports state only.
 - Wake: none.
-- Ctrl+C does not fire `Stop` in 1.4.25-R9361.1, so a session can read `busy` until the next event.
+- `Stop` does not fire on Ctrl+C in 1.4.25-R9361.1, so a cancelled turn reads `unknown` 30 s later, until the next event.
 - Hooks run outside Muse's sandbox; the commands the model runs do not. Under the default network policy (`proxy-only`) on Linux they cannot open the socket and fail with `daemon_unavailable`. Grant full network access (`unrestricted`; see the [permissions guide](https://dev.meta.ai/docs/muse-code/permissions)). agm changes no sandbox or approval setting.
