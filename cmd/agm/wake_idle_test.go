@@ -185,6 +185,12 @@ func TestOwedSkipsLinkSessions(t *testing.T) {
 	if w.Owed(broker.SessionInfo{ID: "host/c1", Harness: "codex"}, "m1") {
 		t.Fatal("a link session is owed a wake")
 	}
+	// Without the herdr idle nudge, a local crush or agy session has no way in.
+	for _, harness := range []string{"crush", "agy"} {
+		if w.Owed(broker.SessionInfo{ID: "c1", Harness: harness}, "m1") {
+			t.Fatalf("a local %s session is owed a wake", harness)
+		}
+	}
 }
 
 func TestWakerForgetsSessionsThatAreGone(t *testing.T) {
@@ -221,17 +227,4 @@ func mustResolve(t *testing.T, b *broker.Broker, id string) broker.SessionInfo {
 		t.Fatal(err)
 	}
 	return info
-}
-
-func mustMailIDs(t *testing.T, b *broker.Broker, id string) []string {
-	t.Helper()
-	msgs, err := b.Inbox(id)
-	if err != nil {
-		t.Fatal(err)
-	}
-	ids := make([]string, len(msgs))
-	for i, m := range msgs {
-		ids[i] = m.ID
-	}
-	return ids
 }
