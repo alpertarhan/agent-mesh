@@ -123,6 +123,47 @@ func TestCLIJSONAndFlags(t *testing.T) {
 	}
 }
 
+func TestListDisplaysRoutableIDs(t *testing.T) {
+	b, _ := testBroker(t)
+	const id = "abcdefgh-0000-0000-a"
+	for _, s := range []broker.SessionInfo{
+		{ID: id, Name: "muse-worker", Harness: "muse"},
+		{ID: "abcdefgh-0000-0000-b", Name: "other", Harness: "codex"},
+		{ID: "name-collision", Name: "abcdefgh", Harness: "claude"},
+	} {
+		if err := b.Hello(s, nil, false, false); err != nil {
+			t.Fatal(err)
+		}
+	}
+	out := mustRun(t, "", "list", "-harness", "muse")
+	rows := strings.Split(strings.TrimSpace(out), "\n")
+	if len(rows) != 2 || len(strings.Fields(rows[1])) < 8 {
+		t.Fatalf("unexpected table: %q", out)
+	}
+	copied := strings.Fields(rows[1])[7]
+	raw := mustRun(t, "", "inspect", "-json", copied)
+	var info broker.SessionInfo
+	if err := json.Unmarshal([]byte(raw), &info); err != nil || copied != id || info.ID != id {
+		t.Fatalf("list ID %q resolved to %q; want %q", copied, info.ID, id)
+	}
+}
+
+func TestCLIJSONSuccessHasOnlyJSON(t *testing.T) {
+	b, _ := testBroker(t)
+	if err := b.Hello(broker.SessionInfo{ID: "target", Harness: "muse"}, nil, false, false); err != nil {
+		t.Fatal(err)
+	}
+	out, stderr, code := agm(t, "", "list", "-json", "-harness", "other")
+	if code != 0 || strings.TrimSpace(out) != "[]" || stderr != "" {
+		t.Errorf("empty filtered list: exit %d, stdout %q, stderr %q", code, out, stderr)
+	}
+	out, stderr, code = agm(t, "sender", "ask", "-no-wait", "-json", "target", "are you there?")
+	var msg broker.Message
+	if code != 0 || json.Unmarshal([]byte(out), &msg) != nil || msg.To != "target" || stderr != "" {
+		t.Errorf("JSON ask: exit %d, stdout %q, stderr %q", code, out, stderr)
+	}
+}
+
 func TestWhoamiInspect(t *testing.T) {
 	b, _ := testBroker(t)
 	b.Hello(broker.SessionInfo{ID: "alice-1", Name: "alice", Harness: "shell"}, nil, false, false)
@@ -194,12 +235,27 @@ func TestInboxAckNeedsOutput(t *testing.T) {
 func TestStatusJSONNoDaemon(t *testing.T) {
 	dir := t.TempDir()
 	t.Setenv("HOME", dir)
+	if err := os.MkdirAll(filepath.Join(dir, ".pi", "agent"), 0o700); err != nil {
+		t.Fatal(err)
+	}
 	sock := filepath.Join(dir, "none", "s.sock")
 	t.Setenv("AGM_SOCKET", sock)
 	out, _, code := agm(t, "", "status", "-json", "pi", "claude")
 	var st statusJSON
-	if code != 0 || json.Unmarshal([]byte(out), &st) != nil || st.Daemon.Running || st.Daemon.Socket != sock || len(st.Targets) != 2 || st.Targets[0].Name != "pi" || st.Targets[0].Delivery == "" {
+	if code != 0 || json.Unmarshal([]byte(out), &st) != nil || st.Daemon.Running || st.Daemon.Socket != sock ||
+		len(st.Targets) != 2 || st.Targets[0].Name != "pi" || st.Targets[0].Delivery == "" || !st.Targets[0].HarnessFound || st.Targets[1].HarnessFound {
 		t.Fatalf("status -json: %q", out)
+	}
+	table := mustRun(t, "", "status", "pi", "claude")
+	for _, x := range st.Targets {
+		state := x.Adapter
+		if !x.HarnessFound {
+			state += " (harness not found)"
+		}
+		if !strings.Contains(table, fmt.Sprintf("%-12s %-34s %s", x.Name, state, x.Delivery)) ||
+			!strings.Contains(table, fmt.Sprintf("%-12s %s", x.Name, x.Told)) {
+			t.Errorf("status table disagrees with JSON for %s: %q", x.Name, table)
+		}
 	}
 	if _, err := os.Stat(filepath.Dir(sock)); !os.IsNotExist(err) {
 		t.Fatal("status started a daemon")
@@ -240,7 +296,7 @@ func TestAskNoWaitAndWait(t *testing.T) {
 	}
 	// The receiver still sees a question with reply instructions.
 	in, _ := b.Inbox("bob-1")
-	if hint, _ := formatMail(in); !strings.Contains(hint, "asked for a reply") || strings.Contains(hint, "blocked") {
+	if hint, _ := formatMail(in, integrations.BatchMax, false); !strings.Contains(hint, "asked for a reply") || strings.Contains(hint, "blocked") {
 		t.Fatalf("hint: %s", hint)
 	}
 
@@ -589,13 +645,13 @@ func TestReplyCorrelation(t *testing.T) {
 		t.Fatalf("inbox: %q", out)
 	}
 	in, _ := b.Inbox("alice-1")
-	if mail, _ := formatMail(in); !strings.Contains(mail, "[REPLY "+r.ID+" re "+q+"]") {
+	if mail, _ := formatMail(in, integrations.BatchMax, false); !strings.Contains(mail, "[REPLY "+r.ID+" re "+q+"]") {
 		t.Fatalf("hook mail: %s", mail)
 	}
 	// Plain messages keep the short header.
 	fyi, _ := b.Send("bob-1", broker.SendReq{To: "alice", Text: "fyi"}, nil)
 	in, _ = b.Inbox("alice-1")
-	if mail, _ := formatMail(in); !strings.Contains(mail, "[MSG "+fyi.ID+"]") || strings.Contains(mail, "[MSG "+fyi.ID+" re ") {
+	if mail, _ := formatMail(in, integrations.BatchMax, false); !strings.Contains(mail, "[MSG "+fyi.ID+"]") || strings.Contains(mail, "[MSG "+fyi.ID+" re ") {
 		t.Fatalf("msg header: %s", mail)
 	}
 }

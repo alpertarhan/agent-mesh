@@ -21,10 +21,13 @@ import (
 //   - Antigravity: https://antigravity.google/docs/hooks (PreInvocation, Stop, modelName)
 //
 // Grok's Notification carries no documented type, so it maps to nothing there.
-func hookPresence(harness string, ev hookEvent) *broker.Presence {
+func hookPresence(ev hookEvent) *broker.Presence {
 	// Grok spells events several ways (session_start, beforeSubmitPrompt).
 	name := strings.ToLower(strings.ReplaceAll(ev.Event, "_", ""))
-	p := &broker.Presence{Model: model(ev)}
+	p := &broker.Presence{Model: cmp(ev.Model, ev.ModelName)}
+	if p.Model == "unknown" { // Muse sends this when it has no model
+		p.Model = ""
+	}
 	tool := cmp(ev.ToolName, ev.GrokToolName)
 	switch name {
 	case "sessionstart":
@@ -63,13 +66,6 @@ func hookPresence(harness string, ev hookEvent) *broker.Presence {
 		return nil
 	}
 	return p
-}
-
-func model(ev hookEvent) string {
-	if m := cmp(ev.Model, ev.ModelName); m != "unknown" { // Muse sends "unknown" when it has none
-		return m
-	}
-	return ""
 }
 
 // reportPresence is one fire-and-forget observe on the hook's own connection: it

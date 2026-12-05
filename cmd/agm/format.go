@@ -161,11 +161,6 @@ func printList(w, errOut io.Writer, list []broker.SessionInfo, metrics bool) {
 		}
 		return strings.ToLower(list[i].Name) < strings.ToLower(list[j].Name)
 	})
-	ids := make([]string, len(list))
-	for i, s := range list {
-		ids[i] = s.ID
-	}
-	short := shortIDs(ids)
 	tw := tabwriter.NewWriter(w, 0, 0, 2, ' ', 0)
 	header := "NAME\tROLE\tHARNESS\tLINK\tACTIVITY\tMODEL\tQUEUED\tID\tCWD\tTASK"
 	if metrics {
@@ -192,7 +187,7 @@ func printList(w, errOut io.Writer, list []broker.SessionInfo, metrics bool) {
 				task = s.Task.State + ": " + task
 			}
 		}
-		fmt.Fprintf(tw, "%s\t%s\t%s\t%s\t%s\t%s\t%d\t%s\t%s\t%s", peer(s.Name), peer(role), peer(cmp(s.Harness, "-")), link, peer(cmp(s.Activity, "unknown")), peer(model), s.Queued, peer(short[s.ID]), peer(tildePath(s.Cwd)), peer(task))
+		fmt.Fprintf(tw, "%s\t%s\t%s\t%s\t%s\t%s\t%d\t%s\t%s\t%s", peer(s.Name), peer(role), peer(cmp(s.Harness, "-")), link, peer(cmp(s.Activity, "unknown")), peer(model), s.Queued, peer(s.ID), peer(tildePath(s.Cwd)), peer(task))
 		if metrics {
 			tps, ttft, context, age := metricColumns(s.Presence)
 			fmt.Fprintf(tw, "\t%s\t%s\t%s\t%s", tps, ttft, context, age)
@@ -228,34 +223,6 @@ func printInbox(w, errOut io.Writer, msgs []*broker.Message) {
 			fmt.Fprintf(w, "-> %s\n", integrations.ReplyHint(meshCmd(), m.ID))
 		}
 	}
-}
-
-// shortIDs maps each id longer than 12 characters to its shortest prefix of at least 8 characters that no other
-// id starts with (a unique prefix is a valid target); the full id if there is none.
-func shortIDs(ids []string) map[string]string {
-	out := make(map[string]string, len(ids))
-	for _, id := range ids {
-		r := []rune(id)
-		out[id] = id
-		if len(r) <= 12 { // short enough to show in full
-			continue
-		}
-		for n := 8; n < len(r); n++ {
-			p := string(r[:n])
-			unique := true
-			for _, o := range ids {
-				if o != id && strings.HasPrefix(o, p) {
-					unique = false
-					break
-				}
-			}
-			if unique {
-				out[id] = p
-				break
-			}
-		}
-	}
-	return out
 }
 
 func tildePath(p string) string {

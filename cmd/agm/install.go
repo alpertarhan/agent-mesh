@@ -48,30 +48,17 @@ func manage(cmd string, args []string) error {
 	}
 	bin, _ := binPath()
 
-	if cmd == "status" && *asJSON {
-		return encodeOut(statusOf(home, bin, targets))
-	}
 	if cmd == "status" {
-		// Installed config ≠ connected: status never starts the daemon.
-		d := "not running (starts on the first agm command or adapter)"
-		if daemonRunning() {
-			d = "running on " + socketPath()
+		st := statusOf(home, bin, targets)
+		if *asJSON {
+			return encodeOut(st)
 		}
-		fmt.Printf("daemon       %s\n", d)
-		fmt.Printf("%-12s %-34s %s\n", "HARNESS", "ADAPTER", "DELIVERY WHEN INSTALLED")
+		printStatus(st)
+		return nil
 	}
 	var errs []error
-	var toldLines []string
 	for _, t := range targets {
 		switch cmd {
-		case "status":
-			state := t.Status(home, bin)
-			if !t.Installed(home) {
-				state += " (harness not found)"
-			}
-			fmt.Printf("%-12s %-34s %s\n", t.Name, state, delivery[t.Name])
-			toldLines = append(toldLines, fmt.Sprintf("%-12s %s", t.Name, told[t.Name]))
-			continue
 		case "uninstall":
 			err = t.Uninstall(home)
 		case "refresh":
@@ -99,12 +86,6 @@ func manage(cmd string, args []string) error {
 			fmt.Printf("%-10s %sed\n", t.Name, cmd)
 		}
 	}
-	if cmd == "status" {
-		fmt.Printf("\n%-12s %s\n", "TOLD", "HOW THE AGENT LEARNS THAT AGENT-MESH IS INSTALLED")
-		for _, line := range toldLines {
-			fmt.Println(line)
-		}
-	}
 	if cmd == "install" && daemonRunning() {
 		if err := restart(); err != nil {
 			errs = append(errs, fmt.Errorf("daemon restart: %w", err))
@@ -123,37 +104,20 @@ func daemonRunning() bool {
 	return err == nil
 }
 
-// delivery explains how mail reaches each harness; see `agm list` for live sessions.
-var delivery = map[string]string{
-	"pi":           "push while running (card, /mesh, quiet mode)",
-	"omp":          "push while running (card, /mesh, quiet mode)",
-	"opencode":     "push to the selected session via its server",
-	"claude":       "hooks: each turn; idle wake via Stop --wait hook",
-	"codex":        "hooks: each turn; idle wake via app-server",
-	"crush":        "hooks: each tool call; no idle wake",
-	"agy":          "hooks: each model call; no idle wake",
-	"grok":         "hooks only register the session; the agent reads mail with agm inbox; no idle wake",
-	"droid":        "hooks: at session start and user prompt; no idle wake",
-	"muse":         "hooks: at session start and each prompt; no idle wake",
-	"skill":        "instructions only",
-	"claude-skill": "instructions only",
-}
-
-// told says where each harness's agent meets the intro: the standing text that says agent-mesh is
-// installed and how to use it.
-var told = map[string]string{
-	"pi":           "system prompt note, every turn",
-	"omp":          "system prompt note, every turn",
-	"opencode":     "session instruction, set when the session opens",
-	"claude":       "SessionStart hook; skill in ~/.claude/skills",
-	"codex":        "SessionStart hook, once its hooks are trusted in /hooks; skill in ~/.agents/skills",
-	"crush":        "first tool call of the session; skill in ~/.agents/skills",
-	"agy":          "first model call, as a persistent user message",
-	"grok":         "a block in ~/.grok/AGENTS.md, read every session; skill in ~/.agents/skills",
-	"droid":        "SessionStart hook",
-	"muse":         "SessionStart hook, as plain text",
-	"skill":        "the skill itself, for harnesses that read ~/.agents/skills",
-	"claude-skill": "the skill itself, for Claude Code",
+// Where each harness receives mail and learns that the mesh is installed.
+var harnessStatus = map[string]struct{ delivery, told string }{
+	"pi":           {"push while running (card, /mesh, quiet mode)", "system prompt note, every turn"},
+	"omp":          {"push while running (card, /mesh, quiet mode)", "system prompt note, every turn"},
+	"opencode":     {"push to the selected session via its server", "session instruction, set when the session opens"},
+	"claude":       {"hooks: each turn; idle wake via Stop --wait hook", "SessionStart hook; skill in ~/.claude/skills"},
+	"codex":        {"hooks: each turn; idle wake via app-server", "SessionStart hook, once its hooks are trusted in /hooks; skill in ~/.agents/skills"},
+	"crush":        {"hooks: each tool call; no idle wake", "first tool call of the session; skill in ~/.agents/skills"},
+	"agy":          {"hooks: each model call; no idle wake", "first model call, as a persistent user message"},
+	"grok":         {"hooks only register the session; the agent reads mail with agm inbox; no idle wake", "a block in ~/.grok/AGENTS.md, read every session; skill in ~/.agents/skills"},
+	"droid":        {"hooks: at session start and user prompt; no idle wake", "SessionStart hook"},
+	"muse":         {"hooks: at session start and each prompt; no idle wake", "SessionStart hook, as plain text"},
+	"skill":        {"instructions only", "the skill itself, for harnesses that read ~/.agents/skills"},
+	"claude-skill": {"instructions only", "the skill itself, for Claude Code"},
 }
 
 type statusJSON struct {
@@ -172,14 +136,32 @@ type targetStatus struct {
 	Told         string `json:"told"` // where the agent meets the intro that says agent-mesh is installed
 }
 
-// statusOf is `status -json`: install state per target and whether the daemon
-// answers (it is never started). Installed does not mean connected: see `agm list`.
 func statusOf(home, bin string, targets []*integrations.Target) statusJSON {
 	var st statusJSON
 	st.Daemon.Running, st.Daemon.Socket = daemonRunning(), socketPath()
 	st.Targets = []targetStatus{}
 	for _, t := range targets {
-		st.Targets = append(st.Targets, targetStatus{t.Name, t.Status(home, bin), t.Installed(home), delivery[t.Name], told[t.Name]})
+		desc := harnessStatus[t.Name]
+		st.Targets = append(st.Targets, targetStatus{t.Name, t.Status(home, bin), t.Installed(home), desc.delivery, desc.told})
 	}
 	return st
+}
+
+func printStatus(st statusJSON) {
+	d := "not running (starts on the first agm command or adapter)"
+	if st.Daemon.Running {
+		d = "running on " + st.Daemon.Socket
+	}
+	fmt.Printf("daemon       %s\n%-12s %-34s %s\n", d, "HARNESS", "ADAPTER", "DELIVERY WHEN INSTALLED")
+	for _, t := range st.Targets {
+		state := t.Adapter
+		if !t.HarnessFound {
+			state += " (harness not found)"
+		}
+		fmt.Printf("%-12s %-34s %s\n", t.Name, state, t.Delivery)
+	}
+	fmt.Printf("\n%-12s %s\n", "TOLD", "HOW THE AGENT LEARNS THAT AGENT-MESH IS INSTALLED")
+	for _, t := range st.Targets {
+		fmt.Printf("%-12s %s\n", t.Name, t.Told)
+	}
 }

@@ -1,7 +1,6 @@
 package main
 
 import (
-	"bufio"
 	"encoding/json"
 	"net"
 	"os"
@@ -98,48 +97,12 @@ func TestWaitUntilShortTimeout(t *testing.T) {
 }
 
 func TestWaitUntilOfflineAfterResolvedSessionCloses(t *testing.T) {
-	ln, err := net.Listen("unix", deadlineTestSocket(t))
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer ln.Close()
-	t.Setenv("AGM_SOCKET", ln.Addr().String())
-	done := make(chan struct{})
-	go func() {
-		defer close(done)
-		c, err := ln.Accept()
-		if err != nil {
-			return
-		}
-		defer c.Close()
-		_ = c.SetDeadline(time.Now().Add(5 * time.Second))
-		sc, enc := bufio.NewScanner(c), json.NewEncoder(c)
-		seen := false
-		for sc.Scan() {
-			var req broker.Request
-			if json.Unmarshal(sc.Bytes(), &req) != nil {
-				return
-			}
-			resp := broker.Response{ID: req.ID}
-			switch req.Op {
-			case "protocol":
-				resp.Result = map[string]int{"protocol": broker.Protocol, "coordination": broker.CoordinationSupport}
-			case "resolve":
-				if seen {
-					resp.Error = &broker.Error{Code: broker.CodeUnknownTarget, Message: "session closed"}
-				} else {
-					resp.Result = broker.SessionInfo{ID: "acme-id", Name: "worker", Live: true, Activity: "busy"}
-					seen = true
-				}
-			}
-			if enc.Encode(resp) != nil {
-				return
-			}
-		}
-	}()
+	scriptCLI(t,
+		wireStep{"protocol", map[string]int{"protocol": broker.Protocol, "coordination": broker.CoordinationSupport}},
+		wireStep{"resolve", broker.SessionInfo{ID: "acme-id", Name: "worker", Live: true, Activity: "busy"}},
+		wireStep{"resolve", &broker.Error{Code: broker.CodeUnknownTarget, Message: "session closed"}},
+	)
 	out, stderr, code := agm(t, "", "wait", "-until", "offline", "-timeout", "3s", "-json", "worker")
-	ln.Close()
-	<-done
 	var info broker.SessionInfo
 	if err := json.Unmarshal([]byte(out), &info); code != 0 || err != nil ||
 		info.ID != "acme-id" || info.Live || info.Connected {

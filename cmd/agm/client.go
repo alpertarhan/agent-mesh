@@ -150,15 +150,10 @@ func restart() error {
 // name or a prefix would otherwise register a second session that takes that mail. It asks
 // the daemon's own resolution, so it follows the same rules as a send target.
 func (c *client) requireID(id string) error {
-	var caps struct{ Protocol int }
-	if err := c.call(broker.Request{Op: "protocol"}, &caps); err != nil {
-		var be *broker.Error
-		if !errors.As(err, &be) || be.Code != broker.CodeBadRequest && be.Code != broker.CodeNotRegistered {
-			return err // a timeout or a lost connection is not an answer
-		}
-		caps.Protocol = 1 // a daemon from before the protocol op
+	if err := c.readProtocol(); err != nil {
+		return err
 	}
-	if caps.Protocol < 2 {
+	if c.proto < 2 {
 		return nil // no resolve before protocol 2; the verb's own check reports an old daemon
 	}
 	var who broker.SessionInfo
@@ -199,10 +194,8 @@ var identityVars = []struct{ env, harness string }{
 	{"PI_SESSION_ID", "pi"},
 }
 
-// identify picks the session id this command acts as, where it came from, and the
-// harness that named it: -as/$AGM_SESSION, an identity variable, or process
-// ancestry (no harness). It does not register anything.
-func (c *client) identify(as string) (id, source, harness string, err error) {
+// Identity precedence is an explicit id, a harness variable, then process ancestry.
+func (c *client) identify(as string, roster *[]broker.SessionInfo) (id, source, harness string, err error) {
 	if as != "" {
 		return as, asSource, "", nil
 	}
@@ -211,11 +204,29 @@ func (c *client) identify(as string) (id, source, harness string, err error) {
 			return id, "env " + v.env, v.harness, nil
 		}
 	}
-	id, pid, err := c.selfID()
-	if err != nil {
+	var list []broker.SessionInfo
+	if roster != nil {
+		list = *roster
+	} else if err := c.call(broker.Request{Op: "list"}, &list); err != nil {
 		return "", "", "", err
 	}
-	return id, fmt.Sprintf("process ancestry (harness pid %d)", pid), "", nil
+	// Crush can use one process for several sessions. Pick its most recent session.
+	eachAncestor(func(p proc) bool {
+		var best *broker.SessionInfo
+		for i := range list {
+			if s := &list[i]; s.PID == p.pid && (best == nil || s.LastSeen.After(best.LastSeen)) {
+				best = s
+			}
+		}
+		if best != nil {
+			id, source = best.ID, fmt.Sprintf("process ancestry (harness pid %d)", p.pid)
+		}
+		return best != nil
+	})
+	if id == "" {
+		return "", "", "", coded(codeNoIdentity, errors.New("no session id: pass -as, set AGM_SESSION, or run inside a registered harness"))
+	}
+	return id, source, "", nil
 }
 
 // session dials and says hello as the identified session: a command, or a hook on an event that can
@@ -235,7 +246,7 @@ func helloAs(id string, info broker.SessionInfo, presenceOnly, given bool, hiera
 	}
 	typed := id != "" // the -as or $AGM_SESSION value itself, not an env or ancestry id
 	var harness string
-	if id, _, harness, err = c.identify(id); err != nil {
+	if id, _, harness, err = c.identify(id, nil); err != nil {
 		c.nc.Close()
 		return nil, err
 	}
@@ -263,11 +274,8 @@ func helloAs(id string, info broker.SessionInfo, presenceOnly, given bool, hiera
 	return c, nil
 }
 
-// needProtocol fails with daemon_outdated if the running daemon predates broker.Protocol:
-// an older daemon silently ignores newer request fields (filters, refs, no_wait) or ops.
-// Call it before sending such a request. Nothing is restarted automatically.
-func (c *client) needProtocol(feature string) error {
-	if c.proto >= broker.Protocol {
+func (c *client) readProtocol() error {
+	if c.proto != 0 {
 		return nil
 	}
 	var r struct {
@@ -291,50 +299,38 @@ func (c *client) needProtocol(feature string) error {
 	c.coordination, c.idempotency, c.hookHold = r.Coordination, r.Idempotency, r.HookHold
 	c.taskLifecycle, c.roleSupport, c.reportTo = r.TaskLifecycle, r.Role, r.ReportTo
 	c.deliveryTracking = r.DeliveryTracking
-	if c.proto = r.Protocol; c.proto < broker.Protocol {
-		exe, _ := os.Executable()
-		return coded(codeOutdated, fmt.Errorf("the running daemon (protocol %d) is older than this agm (protocol %d) and does not support %s; restart it with this binary: %s restart", r.Protocol, broker.Protocol, feature, shellQuote(cmp(exe, "agm"))))
+	c.proto = r.Protocol
+	return nil
+}
+
+// Older daemons silently ignore fields they don't recognize, so check before sending.
+func (c *client) needProtocol(feature string) error {
+	if err := c.readProtocol(); err != nil {
+		return err
+	}
+	if c.proto < broker.Protocol {
+		return restartFor(fmt.Sprintf("the running daemon (protocol %d) is older than this agm (protocol %d) and does not support %s", c.proto, broker.Protocol, feature))
+	}
+	return nil
+}
+
+func restartFor(reason string) error {
+	exe, _ := os.Executable()
+	return coded(codeOutdated, fmt.Errorf("%s; restart it with this binary: %s restart", reason, shellQuote(cmp(exe, "agm"))))
+}
+
+func (c *client) needCapability(have *int, want int, feature, description string) error {
+	if err := c.needProtocol(feature); err != nil {
+		return err
+	}
+	if *have < want {
+		return restartFor("the running daemon lacks " + description)
 	}
 	return nil
 }
 
 func (c *client) needIdempotency() error {
-	if err := c.needProtocol("-key"); err != nil {
-		return err
-	}
-	if c.idempotency < broker.IdempotencySupport {
-		exe, _ := os.Executable()
-		return coded(codeOutdated, fmt.Errorf("the running daemon lacks idempotent sends; restart it with this binary: %s restart", shellQuote(cmp(exe, "agm"))))
-	}
-	return nil
-}
-
-// ponytail: if one harness process hosts several sessions (crush can switch sessions),
-// the most recently seen one wins; pass -as when that is ambiguous.
-func (c *client) selfID() (string, int, error) {
-	var list []broker.SessionInfo
-	if err := c.call(broker.Request{Op: "list"}, &list); err != nil {
-		return "", 0, err
-	}
-	var id string
-	pidOf := 0
-	eachAncestor(func(p proc) bool {
-		var best *broker.SessionInfo
-		for i := range list {
-			if s := &list[i]; s.PID == p.pid && (best == nil || s.LastSeen.After(best.LastSeen)) {
-				best = s
-			}
-		}
-		if best == nil {
-			return false
-		}
-		id, pidOf = best.ID, p.pid
-		return true
-	})
-	if id != "" {
-		return id, pidOf, nil
-	}
-	return "", 0, coded(codeNoIdentity, errors.New("no session id: pass -as, set AGM_SESSION, or run inside a registered harness"))
+	return c.needCapability(&c.idempotency, broker.IdempotencySupport, "-key", "idempotent sends")
 }
 
 type proc struct {
