@@ -194,10 +194,8 @@ var identityVars = []struct{ env, harness string }{
 	{"PI_SESSION_ID", "pi"},
 }
 
-// identify picks the session id this command acts as, where it came from, and the
-// harness that named it: -as/$AGM_SESSION, an identity variable, or process
-// ancestry (no harness). It does not register anything.
-func (c *client) identify(as string) (id, source, harness string, err error) {
+// Identity precedence is an explicit id, a harness variable, then process ancestry.
+func (c *client) identify(as string, roster *[]broker.SessionInfo) (id, source, harness string, err error) {
 	if as != "" {
 		return as, asSource, "", nil
 	}
@@ -206,11 +204,29 @@ func (c *client) identify(as string) (id, source, harness string, err error) {
 			return id, "env " + v.env, v.harness, nil
 		}
 	}
-	id, pid, err := c.selfID()
-	if err != nil {
+	var list []broker.SessionInfo
+	if roster != nil {
+		list = *roster
+	} else if err := c.call(broker.Request{Op: "list"}, &list); err != nil {
 		return "", "", "", err
 	}
-	return id, fmt.Sprintf("process ancestry (harness pid %d)", pid), "", nil
+	// Crush can use one process for several sessions. Pick its most recent session.
+	eachAncestor(func(p proc) bool {
+		var best *broker.SessionInfo
+		for i := range list {
+			if s := &list[i]; s.PID == p.pid && (best == nil || s.LastSeen.After(best.LastSeen)) {
+				best = s
+			}
+		}
+		if best != nil {
+			id, source = best.ID, fmt.Sprintf("process ancestry (harness pid %d)", p.pid)
+		}
+		return best != nil
+	})
+	if id == "" {
+		return "", "", "", coded(codeNoIdentity, errors.New("no session id: pass -as, set AGM_SESSION, or run inside a registered harness"))
+	}
+	return id, source, "", nil
 }
 
 // session dials and says hello as the identified session: a command, or a hook on an event that can
@@ -230,7 +246,7 @@ func helloAs(id string, info broker.SessionInfo, presenceOnly, given bool, hiera
 	}
 	typed := id != "" // the -as or $AGM_SESSION value itself, not an env or ancestry id
 	var harness string
-	if id, _, harness, err = c.identify(id); err != nil {
+	if id, _, harness, err = c.identify(id, nil); err != nil {
 		c.nc.Close()
 		return nil, err
 	}
@@ -315,34 +331,6 @@ func (c *client) needCapability(have *int, want int, feature, description string
 
 func (c *client) needIdempotency() error {
 	return c.needCapability(&c.idempotency, broker.IdempotencySupport, "-key", "idempotent sends")
-}
-
-// ponytail: if one harness process hosts several sessions (crush can switch sessions),
-// the most recently seen one wins; pass -as when that is ambiguous.
-func (c *client) selfID() (string, int, error) {
-	var list []broker.SessionInfo
-	if err := c.call(broker.Request{Op: "list"}, &list); err != nil {
-		return "", 0, err
-	}
-	var id string
-	pidOf := 0
-	eachAncestor(func(p proc) bool {
-		var best *broker.SessionInfo
-		for i := range list {
-			if s := &list[i]; s.PID == p.pid && (best == nil || s.LastSeen.After(best.LastSeen)) {
-				best = s
-			}
-		}
-		if best == nil {
-			return false
-		}
-		id, pidOf = best.ID, p.pid
-		return true
-	})
-	if id != "" {
-		return id, pidOf, nil
-	}
-	return "", 0, coded(codeNoIdentity, errors.New("no session id: pass -as, set AGM_SESSION, or run inside a registered harness"))
 }
 
 type proc struct {

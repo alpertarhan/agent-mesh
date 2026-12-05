@@ -272,19 +272,17 @@ func cmdWhoami(as string, args []string) error {
 		return err
 	}
 	defer c.nc.Close()
-	id, source, _, err := c.identify(as)
-	if err != nil {
-		return err
-	}
 	var list []broker.SessionInfo
 	if err := c.call(broker.Request{Op: "list"}, &list); err != nil {
 		return err
 	}
+	id, source, _, err := c.identify(as, &list)
+	if err != nil {
+		return err
+	}
 	who := whoami{ID: id, Source: source}
-	for i := range list {
-		if list[i].ID == id {
-			who.Registered, who.Session = true, &list[i]
-		}
+	if i := slices.IndexFunc(list, func(s broker.SessionInfo) bool { return s.ID == id }); i >= 0 {
+		who.Registered, who.Session = true, &list[i]
 	}
 	if *asJSON {
 		return encodeOut(who)

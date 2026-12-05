@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"net"
+	"os"
 	"strings"
 	"testing"
 	"time"
@@ -72,5 +73,16 @@ func TestKeyedAskReadsCapabilitiesOnce(t *testing.T) {
 	out, stderr, code := agm(t, "worker", "ask", "-key", "try-once", "-no-wait", "-json", "lead", "please check")
 	if code != 0 || stderr != "" || !strings.Contains(out, "0123456789abcdef") {
 		t.Fatalf("keyed ask: exit %d, stdout %q, stderr %q", code, out, stderr)
+	}
+}
+
+func TestWhoamiAncestryUsesOneRoster(t *testing.T) {
+	clearIdentityEnv(t)
+	scriptCLI(t, wireStep{"list", []broker.SessionInfo{{ID: "parent", Name: "my parent", PID: os.Getppid()}}})
+	out, stderr, code := agm(t, "", "whoami", "-json")
+	var who whoami
+	if code != 0 || stderr != "" || json.Unmarshal([]byte(out), &who) != nil || who.ID != "parent" ||
+		!who.Registered || who.Session == nil || who.Session.Name != "my parent" || !strings.Contains(who.Source, "process ancestry") {
+		t.Fatalf("whoami -json: exit %d, stdout %q, stderr %q", code, out, stderr)
 	}
 }

@@ -29,11 +29,11 @@ func TestIdentifyReadsPiSessionIDBeforeAncestry(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer c.nc.Close()
-	if id, source, harness, err := c.identify(""); err != nil || id != "parent-1" || harness != "" || !strings.Contains(source, "process ancestry") {
+	if id, source, harness, err := c.identify("", nil); err != nil || id != "parent-1" || harness != "" || !strings.Contains(source, "process ancestry") {
 		t.Fatalf("parent: %q %q %q %v", id, source, harness, err)
 	}
 	t.Setenv("PI_SESSION_ID", "subagent-1")
-	if id, source, harness, err := c.identify(""); err != nil || id != "subagent-1" || harness != "pi" || source != "env PI_SESSION_ID" {
+	if id, source, harness, err := c.identify("", nil); err != nil || id != "subagent-1" || harness != "pi" || source != "env PI_SESSION_ID" {
 		t.Fatalf("subagent: %q %q %q %v", id, source, harness, err)
 	}
 }
