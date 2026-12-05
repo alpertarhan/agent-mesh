@@ -587,7 +587,7 @@ func TestMuseHookOutputBudget(t *testing.T) {
 	}{
 		{name: "prompt burst", event: "UserPromptSubmit", messages: 8, bytes: 2000, firstBatch: 7},
 		{name: "session start", event: "SessionStart", messages: 3, bytes: 2000, firstBatch: 3},
-		{name: "session start burst", event: "SessionStart", messages: 7, bytes: 2000, firstBatch: 6},
+		{name: "session start burst", event: "SessionStart", messages: 8, bytes: 2000, firstBatch: 7},
 		{name: "long setup instructions", event: "SessionStart", messages: 1, bytes: 2000, firstBatch: 1, longBinaryPath: true},
 		{name: "oversize question", event: "UserPromptSubmit", messages: 1, bytes: 30000, firstBatch: 1, expectsReply: true},
 	}
@@ -597,7 +597,9 @@ func TestMuseHookOutputBudget(t *testing.T) {
 			if tc.longBinaryPath {
 				old := executable
 				t.Cleanup(func() { executable = old })
-				executable = func() (string, error) { return strings.Repeat("/tools", 250) + "/agm", nil }
+				// The intro names the path once, so the path alone has to overflow the intro's
+				// budget while the one-message hints that repeat it still fit.
+				executable = func() (string, error) { return strings.Repeat("/tools", 1250) + "/agm", nil }
 			}
 			for _, id := range []string{"acme-sender", target} {
 				if err := b.Hello(broker.SessionInfo{ID: id}, nil, false, false); err != nil {
