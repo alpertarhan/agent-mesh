@@ -9,7 +9,6 @@ import (
 	"os/exec"
 	"os/signal"
 	"path/filepath"
-	"regexp"
 	"slices"
 	"strings"
 	"syscall"
@@ -19,8 +18,8 @@ import (
 	"github.com/alpertarhan/agent-mesh/internal/integrations"
 )
 
-const hookBodyMax = 2000
-const museOutputMax = 16000 // Muse rejects the entire hook answer above 16 KiB.
+// Claude caps each decoded context string; Codex's token estimate needs extra margin.
+const claudeCodexOutputMax = min(8000, integrations.BatchMax)
 
 // exitCode makes main exit with code without printing an error.
 type exitCode int
@@ -110,12 +109,9 @@ func hook(harness string, args []string, in io.Reader, out, errOut io.Writer) er
 		}
 		return nil
 	}
-	// A dead harness closes our stdout: get EPIPE (and requeue) instead of dying by SIGPIPE.
+	// A dead harness closes our stdout: get EPIPE and release the hold on close.
 	signal.Ignore(syscall.SIGPIPE)
-	info := broker.SessionInfo{Name: cmp(spawnName(ev.Prompt), os.Getenv("AGM_NAME")), Harness: harness, Cwd: ev.Cwd, PID: harnessPID()}
-	if harness != "codex" { // Codex hooks run under its shared daemon: env is not the TUI's
-		info.Pane = herdrPane()
-	}
+	info := broker.SessionInfo{Name: os.Getenv("AGM_NAME"), Harness: harness, Cwd: ev.Cwd, PID: harnessPID()}
 
 	if len(args) == 1 && args[0] == "--wait" {
 		return wait(ev.SessionID, info, errOut)
@@ -128,7 +124,8 @@ func hook(harness string, args []string, in io.Reader, out, errOut io.Writer) er
 		defer func() { rpcDeadline = time.Time{} }() // a caller that runs hooks in-process keeps its own
 	}
 	if ev.Event == "SessionEnd" {
-		if c, err := helloAs(ev.SessionID, broker.SessionInfo{}, true, false); err == nil { // it only says bye
+		if c, err := helloAs(ev.SessionID, broker.SessionInfo{}, true, false, ""); err == nil { // it only says bye
+			defer c.nc.Close()
 			_ = c.call(broker.Request{Op: "bye"}, nil)
 		}
 		if harness == "agy" {
@@ -136,32 +133,45 @@ func hook(harness string, args []string, in io.Reader, out, errOut io.Writer) er
 		}
 		return nil
 	}
-	// A hook on an event that cannot carry context says hello for presence only: it does not count as
-	// having told the agent, so a crush turn that starts before the first tool call changes nothing.
-	c, err := helloAs(ev.SessionID, info, presenceOnly(harness, ev.Event), false)
+	var hierarchy string
+	if harness != "grok" && (ev.Event == "SessionStart" || ev.Event == "UserPromptSubmit" || harness == "agy" && ev.Event == "PreInvocation") {
+		hierarchy = "always"
+	}
+	if harness == "crush" && ev.Event == "PreToolUse" {
+		hierarchy = "fresh"
+	}
+	// An agy Stop can deliver mail but not the intro, so it must not mark the session told.
+	onlyPresence := presenceOnly(harness, ev.Event) || harness == "agy" && ev.Event == "Stop"
+	c, err := helloAs(ev.SessionID, info, onlyPresence, false, hierarchy)
 	if err != nil {
 		if harness == "agy" {
 			_ = agyNoop(out, ev.Event)
 		}
 		return nil
 	}
+	defer c.nc.Close() // an uncommitted hold is released when this connection closes
 	if harness == "agy" {
 		if presenceOnly(harness, ev.Event) || (ev.Event == "Stop" && !agyStopAllowsContinue(ev)) {
 			reportPresence(c, hookPresence(harness, ev))
 			_ = agyNoop(out, ev.Event)
 			return nil
 		}
-		mail, msgs := take(c)
+		mail, msgs := hold(c)
 		p := hookPresence(harness, ev)
 		if ev.Event == "Stop" && mail != "" && p != nil {
 			p.State = "busy" // Stop returning "continue" keeps the turn active
 		}
 		reportPresence(c, p)
-		intro := "[agent-mesh] " + integrations.Instruction(meshCmd(), ev.SessionID) + "\n"
+		intro := ""
 		if ev.Event == "PreInvocation" {
-			intro += hierarchyNote(c, ev.SessionID)
+			intro = hierarchyNote(c.hierarchy)
+			if c.fresh {
+				// The broker's told flag is the memory across hook processes: once a
+				// session is told, later model calls do not receive the intro again.
+				intro = "[agent-mesh] " + integrations.Instruction(meshCmd(), ev.SessionID) + "\n" + intro
+			}
 		}
-		return requeueOnErr(c, msgs, agyOutput(out, ev.Event, intro, mail))
+		return finishHookMail(c, msgs, agyOutput(out, ev.Event, intro, mail))
 	}
 	reportPresence(c, hookPresence(harness, ev))
 	if presenceOnly(harness, ev.Event) {
@@ -183,35 +193,43 @@ func hook(harness string, args []string, in io.Reader, out, errOut io.Writer) er
 	// crush has no session-start event: the tool call that first registers the session is where its
 	// agent is told, once.
 	first := harness == "crush" && c.fresh
-	// The hierarchy is told where context can be injected each turn, never on other events
-	// (a Stop with context would block the agent).
-	var note string
-	if ev.Event == "SessionStart" || ev.Event == "UserPromptSubmit" || first {
-		note = hierarchyNote(c, ev.SessionID)
-	}
+	note := hierarchyNote(c.hierarchy)
 	prefix := note
 	if ev.Event == "SessionStart" || first {
 		prefix = intro + note
 	}
-	if harness == "muse" {
-		const tag = "[agent-mesh] "
-		if len(prefix) > museOutputMax-mailMessageMax {
-			// A long executable path can inflate the instructions; leave room for one message.
+	var limit int
+	var tag string
+	switch harness {
+	case "claude", "codex":
+		limit = claudeCodexOutputMax
+	case "muse":
+		// Muse rejects the whole hook answer above 16 KiB; BatchMax stays below that.
+		limit, tag = integrations.BatchMax, "[agent-mesh] "
+	}
+	var mail string
+	var msgs []*broker.Message
+	if limit != 0 {
+		if len(prefix) > limit/2 {
+			// A long executable path can inflate the instructions; leave room for mail.
 			prefix = "You are on agent-mesh as session " + ev.SessionID + ". The full setup instructions did not fit.\n" + note
 		}
-		budget := museOutputMax - len(strings.TrimPrefix(prefix, tag))
+		budget := limit - len(strings.TrimPrefix(prefix, tag))
 		if prefix == "" {
 			budget += len(tag)
 		}
-		mail, msgs := takeMail(c, func(msgs []*broker.Message, more bool) (string, int) {
-			return formatMuseMail(msgs, budget, more)
+		mail, msgs = holdMail(c, func(msgs []*broker.Message, more bool) (string, int) {
+			return formatBoundedMail(msgs, budget, more)
 		})
-		// Muse treats a leading "[" as JSON rather than plain context.
-		_, err := fmt.Fprint(out, strings.TrimPrefix(prefix+mail, tag))
-		return requeueOnErr(c, msgs, err)
+	} else {
+		mail, msgs = hold(c)
 	}
-	mail, msgs := take(c)
 	ctx := prefix + mail
+	if harness == "muse" {
+		// Muse treats a leading "[" as JSON rather than plain context.
+		_, err := fmt.Fprint(out, strings.TrimPrefix(ctx, tag))
+		return finishHookMail(c, msgs, err)
+	}
 	// crush has no command-level allow list: pre-approve plain mesh messaging commands.
 	allow := harness == "crush" && ev.ToolName == "bash" && isMeshMessaging(ev.ToolInput.Command, ev.SessionID)
 	if ctx == "" && !allow {
@@ -236,38 +254,29 @@ func hook(harness string, args []string, in io.Reader, out, errOut io.Writer) er
 	}
 	enc := json.NewEncoder(out)
 	enc.SetEscapeHTML(false)
-	return requeueOnErr(c, msgs, enc.Encode(resp))
+	return finishHookMail(c, msgs, enc.Encode(resp))
 }
 
-const hierarchyNames = 8 // reports named in the note; the rest is "+N more"
-
-// hierarchyNote is the lead and reports sentences for one session, one line, or ""
-// when nothing is set or the daemon cannot say.
-func hierarchyNote(c *client, id string) string {
-	var list []broker.SessionInfo
-	if c.call(broker.Request{Op: "list"}, &list) != nil {
+func hierarchyNote(h *broker.HookHierarchy) string {
+	if h == nil {
 		return ""
 	}
-	byID := indexByID(list)
 	// A name is another agent's text: quoted, without quote marks of its own.
-	label := func(s broker.SessionInfo) string {
+	label := func(s broker.HookPeer) string {
 		name := strings.Join(strings.Fields(strings.ReplaceAll(termSafe(s.Name), `"`, "")), " ")
-		return fmt.Sprintf("%q (%s)", name, stateOf(s))
+		return fmt.Sprintf("%q (%s)", name, s.State)
 	}
 	var parts []string
-	if me, ok := byID[id]; ok {
-		if lead, ok := leadOf(me, byID); ok {
-			parts = append(parts, integrations.LeadNote(label(lead)))
-		}
+	if h.Lead != nil {
+		parts = append(parts, integrations.LeadNote(label(*h.Lead)))
 	}
-	if rs := reportsOf(id, list, byID); len(rs) > 0 {
-		var names []string
-		for i, s := range rs {
-			if i == hierarchyNames {
-				names = append(names, fmt.Sprintf("+%d more", len(rs)-i))
-				break
-			}
+	if len(h.Reports) > 0 {
+		names := make([]string, 0, len(h.Reports)+1)
+		for _, s := range h.Reports {
 			names = append(names, label(s))
+		}
+		if h.More > 0 {
+			names = append(names, fmt.Sprintf("+%d more", h.More))
 		}
 		parts = append(parts, integrations.ReportsNote(strings.Join(names, ", ")))
 	}
@@ -282,7 +291,7 @@ func hierarchyNote(c *client, id string) string {
 func presenceOnly(harness, event string) bool {
 	switch harness {
 	case "claude":
-		return event == "PreToolUse" || event == "Notification" || event == "PermissionRequest"
+		return event == "PreToolUse" || event == "Notification" || event == "PermissionRequest" || event == "Stop"
 	case "droid":
 		return event == "Notification"
 	case "codex":
@@ -295,25 +304,12 @@ func presenceOnly(harness, event string) bool {
 	return false
 }
 
-// requeueOnErr puts taken mail back if it could not be written to the harness.
-// ponytail: mail written to a harness that dies before reading it is still lost; the
-// hooks have no ack channel.
-func requeueOnErr(c *client, msgs []*broker.Message, err error) error {
-	if err != nil && len(msgs) > 0 {
-		_ = c.call(broker.Request{Op: "requeue", Messages: msgs}, nil)
+// A full write is not proof that the harness read or accepted the output.
+func finishHookMail(c *client, msgs []*broker.Message, err error) error {
+	if err == nil && len(msgs) > 0 {
+		_ = c.call(broker.Request{Op: "hook_commit"}, nil)
 	}
 	return nil // never fail the harness
-}
-
-var spawnPrompt = regexp.MustCompile(`^\[agent-mesh\] You are "([^"]+)", an agent spawned by `)
-
-// spawnName is the reserved name in a `agm spawn` first prompt. Harnesses whose hooks
-// cannot see the spawn tab's AGM_NAME (Codex) get their name from it.
-func spawnName(prompt string) string {
-	if m := spawnPrompt.FindStringSubmatch(prompt); m != nil {
-		return m[1]
-	}
-	return ""
 }
 
 // agyStopAllowsContinue reports whether an Antigravity Stop hook should take mail
@@ -339,18 +335,25 @@ func agyNoop(out io.Writer, event string) error {
 	return agyOutput(out, "", "", "")
 }
 
-// agyOutput: PreInvocation injects the intro (ephemeral, every model call: agy has
-// no session-start event) and mail (a persistent message, so later steps still see
-// it). Stop with mail keeps the agent going; every path emits valid JSON.
+// agyOutput: PreInvocation injects the one-time intro and mail as persistent user
+// messages (so later steps still see them). Stop with mail keeps the agent going;
+// every path emits valid JSON.
 func agyOutput(out io.Writer, event, intro, mail string) error {
 	var resp any
 	switch event {
 	case "PreInvocation":
-		steps := []map[string]string{{"ephemeralMessage": intro}}
+		steps := []map[string]string{}
+		if intro != "" {
+			steps = append(steps, map[string]string{"userMessage": intro})
+		}
 		if mail != "" {
 			steps = append(steps, map[string]string{"userMessage": mail})
 		}
-		resp = map[string]any{"injectSteps": steps}
+		if len(steps) == 0 {
+			resp = map[string]any{}
+		} else {
+			resp = map[string]any{"injectSteps": steps}
+		}
 	case "Stop":
 		if mail == "" {
 			resp = map[string]string{"decision": "allow"}
@@ -414,14 +417,16 @@ func wait(id string, info broker.SessionInfo, errOut io.Writer) error {
 			if !ok {
 				return nil
 			}
-			t, err := helloAs(id, broker.SessionInfo{}, false, false)
+			t, err := helloAs(id, broker.SessionInfo{}, false, false, "")
 			if err != nil {
 				return nil
 			}
-			ctx, msgs := take(t)
-			if ctx != "" { // empty: another hook took it first
+			ctx, msgs := holdMail(t, func(msgs []*broker.Message, more bool) (string, int) {
+				return formatBoundedMail(msgs, claudeCodexOutputMax, more)
+			})
+			if ctx != "" { // empty: another hook held or delivered it first
 				_, err := fmt.Fprint(errOut, ctx)
-				_ = requeueOnErr(t, msgs, err)
+				_ = finishHookMail(t, msgs, err)
 				t.nc.Close()
 				return exitCode(2)
 			}
@@ -434,14 +439,6 @@ func wait(id string, info broker.SessionInfo, errOut io.Writer) error {
 			return nil
 		}
 	}
-}
-
-// herdrPane is the herdr pane this process runs in, if any.
-func herdrPane() string {
-	if os.Getenv("HERDR_ENV") != "1" {
-		return ""
-	}
-	return os.Getenv("HERDR_PANE_ID")
 }
 
 // binPath is the path configs and agents should use to run this binary, and whether
@@ -475,8 +472,8 @@ func meshCmd() string {
 	return "agm"
 }
 
-func take(c *client) (string, []*broker.Message) {
-	return takeMail(c, func(msgs []*broker.Message, more bool) (string, int) {
+func hold(c *client) (string, []*broker.Message) {
+	return holdMail(c, func(msgs []*broker.Message, more bool) (string, int) {
 		text, count := formatMail(msgs)
 		if more {
 			text += queuedMailHint
@@ -485,14 +482,14 @@ func take(c *client) (string, []*broker.Message) {
 	})
 }
 
-// Inspect first, then atomically claim only the messages that fit this delivery.
-func takeMail(c *client, format func([]*broker.Message, bool) (string, int)) (string, []*broker.Message) {
+// Inspect first, then reserve only the messages that fit this delivery.
+func holdMail(c *client, format func([]*broker.Message, bool) (string, int)) (string, []*broker.Message) {
 	var msgs []*broker.Message
 	if c.call(broker.Request{Op: "inbox"}, &msgs) != nil || len(msgs) == 0 {
 		return "", nil
 	}
-	if c.needProtocol("bounded hook delivery") != nil || c.takeIDs < broker.TakeIDsSupport {
-		return "", nil // old daemons ignore take.ids: leave mail queued, never consume it speculatively
+	if c.needProtocol("hook handoff") != nil || c.hookHold < broker.HookHoldSupport {
+		return "", nil // leave mail queued instead of falling back to a destructive take
 	}
 	_, count := format(msgs, false)
 	more := count < len(msgs)
@@ -500,7 +497,7 @@ func takeMail(c *client, format func([]*broker.Message, bool) (string, int)) (st
 	for i := range ids {
 		ids[i] = msgs[i].ID
 	}
-	if count == 0 || c.call(broker.Request{Op: "take", IDs: ids}, &msgs) != nil || len(msgs) == 0 {
+	if count == 0 || c.call(broker.Request{Op: "hook_hold", IDs: ids}, &msgs) != nil || len(msgs) == 0 {
 		return "", nil
 	}
 	c.events = c.events[:0]
@@ -508,8 +505,6 @@ func takeMail(c *client, format func([]*broker.Message, bool) (string, int)) (st
 	return text, msgs
 }
 
-const mailMessageMax = 8000 // UTF-8 bytes, including metadata and retrieval/reply hints
-const mailBatchMax = 24000
 const queuedMailHint = "[agent-mesh] More mail remains queued for a later delivery.\n"
 
 // formatMail returns a bounded preview and the consumed prefix length. Callers must
@@ -522,8 +517,8 @@ func formatMail(msgs []*broker.Message) (string, int) {
 	var body strings.Builder
 	count := 0
 	for _, m := range msgs {
-		text := formatMailMessage(m, mailMessageMax-overhead)
-		if overhead+body.Len()+len(text) > mailBatchMax {
+		text := formatMailMessage(m, integrations.MessageMax-overhead)
+		if overhead+body.Len()+len(text) > integrations.BatchMax {
 			break
 		}
 		body.WriteString(text)
@@ -540,9 +535,9 @@ func mailHeader(count int) string {
 	return fmt.Sprintf("[agent-mesh] %d message(s) from other agents. %s\n", count, integrations.Frame())
 }
 
-func formatMuseMail(msgs []*broker.Message, budget int, more bool) (string, int) {
+func formatBoundedMail(msgs []*broker.Message, budget int, more bool) (string, int) {
 	// Preview sizes must stay fixed when the broker returns only a subset of the selection.
-	messageBudget := mailMessageMax - len(mailHeader(1)) - len(queuedMailHint)
+	messageBudget := min(integrations.MessageMax, budget) - len(mailHeader(1)) - len(queuedMailHint)
 	var body strings.Builder
 	var count, end int
 	for i, m := range msgs {
@@ -596,10 +591,10 @@ func formatMailMessage(m *broker.Message, budget int) string {
 		return "Message preview omitted: metadata exceeds the budget. Inspect inbox/history for the full message before acting.\n"
 	}
 	body := indentBody(m.Text)
-	bodyCut := len(body) > min(hookBodyMax, left)
+	bodyCut := len(body) > min(integrations.BodyMax, left)
 	cut := bodyCut || metadataCut
 	if bodyCut {
-		body = broker.CutUTF8(body, min(hookBodyMax, left)-len("... (truncated)")) + "... (truncated)"
+		body = broker.CutUTF8(body, min(integrations.BodyMax, left)-len("... (truncated)")) + "... (truncated)"
 	}
 	var out strings.Builder
 	out.WriteString(head + body + "\n")
@@ -690,5 +685,5 @@ func isMeshMessaging(cmd, self string) bool {
 		args = args[2:]
 	}
 	// Not the *-file verbs: they read local files and need normal approval.
-	return len(args) > 0 && slices.Contains([]string{"list", "inspect", "watch", "task", "send", "ask", "reply", "inbox", "history", "show", "whoami", "resolve", "wait", "ack", "role"}, args[0])
+	return len(args) > 0 && slices.Contains([]string{"list", "inspect", "task", "send", "ask", "reply", "inbox", "history", "show", "whoami", "wait", "ack", "role"}, args[0])
 }

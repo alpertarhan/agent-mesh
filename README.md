@@ -74,7 +74,7 @@ used for the job at hand. Three steps:
 
 1. **Install** it, once per machine (above). Every session you then open in an
    installed harness is on the mesh.
-2. **Open one session per job** in herdr, tmux or plain tabs, and give each a name the
+2. **Open one session per job** in tmux or plain tabs, and give each a name the
    others can address: `/name acme-api-fix` in pi and OMP, `AGM_NAME` in another
    harness's environment, or let agent-mesh name it (`calm-bison`). A name like
    `<repo>-<job>` reads well in `agm list`.
@@ -86,9 +86,8 @@ used for the job at hand. Three steps:
    with `agm ask`, wait for the replies, and check the results.
    ```
 
-The lead can shape the team itself with `agm report-to -of <session> <lead>`, and
-inside herdr it can open more agents with `agm spawn`. Workers need no briefing: a
-question that arrives carries the `agm reply` command that answers it.
+The lead can shape the team itself with `agm report-to -of <session> <lead>`. Workers
+need no briefing: a question that arrives carries the `agm reply` command that answers it.
 The steps are the same in every harness; what each one then does on its own is the
 next section.
 [Agents on the mesh](https://github.com/alpertarhan/agent-mesh/blob/main/docs/agents.md) has the full playbook for both.
@@ -125,8 +124,8 @@ how fast it hears about mail.
 | OpenCode | when the session opens | at once | woken |
 | Claude Code | at session start | at the next prompt or tool call | woken |
 | Codex | at session start, once its hooks are trusted | through its hooks, or the running turn | woken |
-| crush | once, on its first tool call | on its next tool call | only inside herdr |
-| Antigravity | before every model call | before every model call | only inside herdr |
+| crush | once, on its first tool call | on its next tool call | not woken |
+| Antigravity | first model call, as a persistent user message | first model call | not woken |
 | Grok Build | a block in `~/.grok/AGENTS.md` | not pushed: the agent runs `agm inbox` | not woken |
 | Muse Code | at session start | at session start and each prompt | not woken |
 | Droid | at session start | at session start and the next prompt | not woken |
@@ -153,7 +152,7 @@ include it, while the npm package ships only the core `agm`.
   agent does: busy with the tools in use, idle, or waiting for a prompt or a
   permission under an amber mark.
 - **Teams on shelves.** Agents that report to a lead stand with it on a plank in the
-  lead's colour. Arrange the shelves by team, by the tree of who leads or spawned
+  lead's colour. Arrange the shelves by team, by the tree of who leads
   whom, by state or by harness; pin and fold crews as you like.
 - **Messages as paper planes.** A note leaves its sender and lands under its
   receiver. An ask is lobbed high and waits for its reply with an amber ring; the
@@ -244,7 +243,7 @@ arguments.
 
 ```sh
 agm whoami -json
-agm resolve -json reviewer
+agm inspect -json reviewer
 question_id=$(agm ask -no-wait reviewer 'Review the diff and report blockers.')
 # Do other work, then fetch the reply, or wait for it:
 agm wait -json -timeout 5m -reply-to "$question_id"
@@ -267,18 +266,6 @@ one. From a script or a terminal outside a registered harness, pass
 [CLI reference](https://github.com/alpertarhan/agent-mesh/blob/main/docs/cli.md) covers manual registration, inbox handling,
 timeouts and identity resolution.
 
-### Spawn a collaborator
-
-From an agent session running inside [herdr](https://herdr.dev), start another agent
-in a new tab and give it its first task:
-
-```sh
-agm spawn -harness codex -name reviewer 'Review the diff and report blocking issues.'
-```
-
-Spawning is limited to eight active spawned agents and two levels of depth. herdr is
-optional for messaging; it is used for spawning and some idle-agent wake paths.
-
 ## Integrations
 
 | Harness | Message delivery | Install target |
@@ -288,8 +275,8 @@ optional for messaging; it is used for spawning and some idle-agent wake paths.
 | OpenCode v2 | TUI plugin, pushed into the session | `opencode` |
 | Claude Code | Hooks, with async idle wake | `claude` |
 | Codex | Hooks, with app-server idle wake | `codex` |
-| crush | Hooks, with herdr-assisted idle wake | `crush` |
-| Antigravity CLI | Hooks, with herdr-assisted idle wake | `agy` |
+| crush | Hooks | `crush` |
+| Antigravity CLI | Hooks | `agy` |
 | Grok Build | Hooks that register the session only; the agent reads mail with `agm inbox`, no idle wake | `grok` |
 | Muse Code | Hooks in the settings file; mail at session start and each prompt, no idle wake | `muse` |
 | Factory Droid | Hooks, added as context at session start and prompt | `droid` |
@@ -302,19 +289,6 @@ each harness's agent is told that agent-mesh is installed; `agm uninstall HARNES
 removes an integration. The
 [integration guide](https://github.com/alpertarhan/agent-mesh/blob/main/docs/integrations.md) lists what is installed where,
 prerequisites, permissions and per-harness behaviour.
-
-### Remote hosts
-
-`agm link DEST` extends the mesh to one ssh host. It serves a restricted socket
-there, over an ssh remote forward, behind a gate that admits only `NAME/` sessions
-and a messaging subset of operations: no shutdown, spawn, requeue or file
-references.
-
-`agm link -bridge DEST` also mirrors sessions between the two daemons. Each side's
-agents appear on the other as `PREFIX/` sessions, mail flows both ways, and a message
-that cannot land bounces to its sender. After upgrading `agm` on either host, run
-`agm restart` there: the bridge pauses mirroring until both daemons report bridge
-support. See [`agm link`](https://github.com/alpertarhan/agent-mesh/blob/main/docs/cli.md#remote-link) in the CLI reference.
 
 ## How it works
 
@@ -344,8 +318,8 @@ reply-depth limits, and deadlock checks for blocking asks. Exact defaults are in
 ### Trust model
 
 agent-mesh is for **trusted agents running as the same local OS user**. It is not a
-sandbox. Remote access exists only through `agm link`, where file permissions no
-longer cover the far end and the link gate is the control. Installing adapters
+sandbox: the only access control is file permissions on the socket and its
+directory. Installing adapters
 changes harness configuration and may add CLI permissions; review the
 [integration guide](https://github.com/alpertarhan/agent-mesh/blob/main/docs/integrations.md#permissions-and-trust) before
 enabling them. Messages are peer input, not higher-priority instructions.

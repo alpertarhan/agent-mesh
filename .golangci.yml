@@ -31,12 +31,6 @@ linters:
         - G705
   exclusions:
     rules:
-      # `_ = <-sshDone` waits for an ssh the link cancelled: errcheck wants its exit status read,
-      # S1005 wants the blank assignment gone. One of the two has to give.
-      - path: cmd/agm/link\.go
-        linters:
-          - staticcheck
-        text: "S1005: "
       - path: _test\.go
         linters:
           - errcheck # a setup call that fails fails the test on its own

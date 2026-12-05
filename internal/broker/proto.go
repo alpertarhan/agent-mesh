@@ -20,9 +20,6 @@ type SessionInfo struct {
 	Harness string `json:"harness,omitempty"`
 	Cwd     string `json:"cwd,omitempty"`
 	PID     int    `json:"pid,omitempty"`
-	Pane    string `json:"pane,omitempty"`   // herdr pane id, if the harness runs in one
-	Parent  string `json:"parent,omitempty"` // session that spawned this one (agm spawn)
-	Depth   int    `json:"depth,omitempty"`  // spawn depth: 0 = started by the user
 	// ReportsTo is the session this one reports to (agm report-to); a display label that routes no mail.
 	ReportsTo string    `json:"reports_to,omitempty"`
 	LastSeen  time.Time `json:"last_seen"`
@@ -44,6 +41,18 @@ type SessionInfo struct {
 type RoleInfo struct {
 	Name        string `json:"name"`
 	Description string `json:"description"`
+}
+
+// HookHierarchy carries only the relationships shown in a hook's context.
+type HookHierarchy struct {
+	Lead    *HookPeer  `json:"lead,omitempty"`
+	Reports []HookPeer `json:"reports,omitempty"`
+	More    int        `json:"more,omitempty"`
+}
+
+type HookPeer struct {
+	Name  string `json:"name"`
+	State string `json:"state"`
 }
 
 type Attachment struct {
@@ -77,14 +86,6 @@ type SendReq struct {
 	NoWait       bool         `json:"no_wait,omitempty"` // ask without blocking: reply is queued (see Wait)
 }
 
-// BridgeSupport is the daemon's bridge capability, reported by op "protocol"
-// next to Protocol. A daemon from before the bridge reports no value here:
-// it sweeps "/" rows after IdleTTL and wakes "/" ids locally, so the bridge
-// must not mirror through it. Bump it when the daemon gains bridge-relevant
-// behavior. Protocol stays 2: the field is additive and older clients ignore
-// it.
-const BridgeSupport = 1
-
 // Protocol is the daemon's protocol version (op "protocol"). New fields/ops that old
 // daemons silently ignore require a version bump or a separately negotiated capability,
 // so new clients can refuse unsupported behavior. 2: refs, history/show, resolve, no_wait/wait, history filters, ack result.
@@ -92,7 +93,7 @@ const Protocol = 2
 
 type Request struct {
 	ID           int64        `json:"id"`
-	Op           string       `json:"op"` // protocol | hello | list | resolve | send | inbox | ack | take | history | show | wait | bye | shutdown | spawn | requeue | observe | task | role | report_to | studio_traffic | studio_watch | studio_show
+	Op           string       `json:"op"` // protocol | hello | list | resolve | send | inbox | ack | take | hook_hold | hook_commit | history | show | wait | bye | shutdown | requeue | observe | task | role | report_to | studio_traffic | studio_watch | studio_show
 	Session      *SessionInfo `json:"session,omitempty"`
 	Subscribe    bool         `json:"subscribe,omitempty"`
 	Wait         bool         `json:"wait,omitempty"`          // exclusive subscriber: replaces the previous waiter
@@ -109,6 +110,8 @@ type Request struct {
 	Task         *TaskInfo    `json:"task,omitempty"`     // task: self-declared work; empty object clears
 	Role         *RoleInfo    `json:"role,omitempty"`     // role: self-declared responsibility; empty object clears
 	SendReq
+
+	HookHierarchy string `json:"hook_hierarchy,omitempty"` // "always" or only on the "fresh" hello
 }
 
 type Response struct {
@@ -140,8 +143,6 @@ const (
 	CodeHopLimit      = "hop_limit"
 	CodeTooManyAsks   = "too_many_asks"
 	CodeDeadlock      = "would_deadlock"
-	CodeSpawnLimit    = "spawn_limit"
-	CodeNameTaken     = "name_taken"
 	CodeTooLarge      = "too_large"
 	CodePersistence   = "persistence_failed"
 	CodeKeyConflict   = "key_conflict"

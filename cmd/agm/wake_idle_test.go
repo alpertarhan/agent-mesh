@@ -110,7 +110,7 @@ func TestWakerSettlesOnTheTailReadBeforeTheAttempt(t *testing.T) {
 func TestWakerSettlesALongQueueByItsTail(t *testing.T) {
 	b := wakerBroker(t)
 	c1 := join(t, b, "c1", "codex")
-	long := strings.Repeat("x", 7000)
+	long := strings.Repeat("x", 5000) // three fit one batch, so ids[3] is never attempted first
 	ids := queue(t, b, "peer", "c1", long, long, long, long)
 	if got := b.Tail("c1"); got != ids[3] {
 		t.Fatalf("tail %q, want %q", got, ids[3])
@@ -120,8 +120,9 @@ func TestWakerSettlesALongQueueByItsTail(t *testing.T) {
 	if w.Owed(c1, ids[3]) {
 		t.Fatal("a long refused queue is still owed")
 	}
-	// The next sweep delivers the rest: the host takes the mail this time.
+	// The next sweeps deliver the rest, one batch each: the host takes the mail this time.
 	codexDeliver = func(id, text string) error { return nil }
+	w.wake(c1)
 	w.wake(c1)
 	if mail, _ := b.Inbox("c1"); len(mail) != 0 {
 		t.Fatalf("%d messages left after the second wake", len(mail))
@@ -178,52 +179,39 @@ func TestWakerForMailThatIsGoneEndsQuietly(t *testing.T) {
 	}
 }
 
-func TestOwedSkipsLinkSessions(t *testing.T) {
-	b := wakerBroker(t)
-	w := &waker{b: b}
-	w.settled = map[string]string{"host/c1": "m1"}
-	if w.Owed(broker.SessionInfo{ID: "host/c1", Harness: "codex"}, "m1") {
-		t.Fatal("a link session is owed a wake")
-	}
-	w.nudged = map[string]string{"host/c2": "m2"}
-	if w.Owed(broker.SessionInfo{ID: "host/c2", Harness: "codex"}, "m2") {
-		t.Fatal("a link session is owed a nudge")
+// Without the herdr idle nudge, a local crush or agy session has no way in.
+func TestOwedSkipsSessionsWithoutAWayIn(t *testing.T) {
+	w := &waker{}
+	for _, harness := range []string{"crush", "agy"} {
+		if w.Owed(broker.SessionInfo{ID: "c1", Harness: harness}, "m1") {
+			t.Fatalf("a local %s session is owed a wake", harness)
+		}
 	}
 }
-
 func TestWakerForgetsSessionsThatAreGone(t *testing.T) {
 	b := wakerBroker(t)
 	c1 := join(t, b, "c1", "codex")
 	ids := queue(t, b, "peer", "c1", "bye")
 	w := refusedWaker(t, b, nil)
 	w.wake(c1)
-	if err := b.Hello(broker.SessionInfo{ID: "crush", Name: "crush", Harness: "crush", Pane: "pane-1", PID: os.Getpid()}, nil, false, false); err != nil {
-		t.Fatal(err)
+	join(t, b, "c2", "codex")
+	ids2 := queue(t, b, "peer", "c2", "bye too")
+	w.wake(mustResolve(t, b, "c2"))
+	if len(w.settled) != 2 {
+		t.Fatalf("markers before prune: settled %v", w.settled)
 	}
-	queue(t, b, "peer", "crush", "bye too")
-	// both paths leave markers: one refused Codex wake, one nudge that is refused
-	oldGet, oldRun := herdrOutput, herdrRun
-	herdrOutput = func(args ...string) ([]byte, error) {
-		return []byte("{\"result\":{\"pane\":{\"agent\":\"crush\",\"agent_status\":\"idle\",\"focused\":false,\"tab_id\":\"tab-1\",\"workspace_id\":\"ws-1\"}}}"), nil
-	}
-	herdrRun = func(args ...string) error { return nil } // typed
-	t.Cleanup(func() { herdrOutput, herdrRun = oldGet, oldRun })
-	w.wake(mustResolve(t, b, "crush"))
-	if len(w.settled) != 2 || len(w.nudged) != 1 {
-		t.Fatalf("markers before prune: settled %v, nudged %v", w.settled, w.nudged)
-	}
-	for _, id := range []string{"c1", "crush"} {
+	for _, id := range []string{"c1", "c2"} {
 		if _, err := b.Take(id); err != nil {
 			t.Fatal(err)
 		}
 	}
 	b.Ack("c1", ids)
-	b.Ack("crush", mustMailIDs(t, b, "crush"))
+	b.Ack("c2", ids2)
 	b.Bye("c1")
-	b.Bye("crush")
+	b.Bye("c2")
 	w.prune()
-	if len(w.settled) != 0 || len(w.nudged) != 0 {
-		t.Fatalf("markers after prune: settled %v, nudged %v", w.settled, w.nudged)
+	if len(w.settled) != 0 {
+		t.Fatalf("markers after prune: settled %v", w.settled)
 	}
 }
 
@@ -234,17 +222,4 @@ func mustResolve(t *testing.T, b *broker.Broker, id string) broker.SessionInfo {
 		t.Fatal(err)
 	}
 	return info
-}
-
-func mustMailIDs(t *testing.T, b *broker.Broker, id string) []string {
-	t.Helper()
-	msgs, err := b.Inbox(id)
-	if err != nil {
-		t.Fatal(err)
-	}
-	ids := make([]string, len(msgs))
-	for i, m := range msgs {
-		ids[i] = m.ID
-	}
-	return ids
 }

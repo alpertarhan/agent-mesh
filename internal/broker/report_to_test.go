@@ -3,6 +3,7 @@ package broker
 import (
 	"encoding/json"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -60,26 +61,135 @@ func TestReportsToSetClearValidationAndPersistence(t *testing.T) {
 	}
 }
 
-func TestReportsToClearedWhenLeadIsRemoved(t *testing.T) {
+func TestLeadByeKeepsReportingLines(t *testing.T) {
 	b, spool := threeSessions(t)
 	for _, id := range []string{"a", "c"} {
 		if err := b.SetReportsTo(id, "b"); err != nil {
 			t.Fatal(err)
 		}
 	}
-	b.Bye("b")
+	b.Bye("b") // b has no labels of its own, but a and c report to it
+	if info, err := b.Resolve("b"); err != nil || info.PID != 0 || info.Live {
+		t.Fatalf("a lead that said bye must stay as an offline row: %+v %v", info, err)
+	}
+	if _, err := b.Send("a", SendReq{To: "b", Text: "for the lead"}, nil); err != nil {
+		t.Fatalf("mail to a lead that said bye: %v", err)
+	}
+	if in, _ := b.Inbox("b"); len(in) != 1 {
+		t.Fatalf("mail to a lead that said bye was not queued: %v", in)
+	}
 	for _, id := range []string{"a", "c"} {
-		if info, _ := b.Resolve(id); info.ReportsTo != "" {
-			t.Fatalf("%s still reports to a removed lead", id)
+		if info, _ := b.Resolve(id); info.ReportsTo != "b" {
+			t.Fatalf("%s lost its reporting line when its lead said bye", id)
 		}
 	}
 	restored, _ := New(DefaultLimits(), spool)
-	if info, _ := restored.Resolve("a"); info.ReportsTo != "" {
-		t.Fatal("the cleared label came back after a restart")
+	if info, _ := restored.Resolve("a"); info.ReportsTo != "b" {
+		t.Fatal("the reporting line did not survive a restart")
+	}
+	hello(t, b, "b", "bob")
+	if info, _ := b.Resolve("a"); info.ReportsTo != "b" {
+		t.Fatal("the tree did not come back when the lead said hello again")
 	}
 }
 
-func TestReportsToClearedBySweep(t *testing.T) {
+func TestLabeledSessionKeepsLabelsAcrossBye(t *testing.T) {
+	b, spool := threeSessions(t)
+	if err := b.SetReportsTo("a", "b"); err != nil {
+		t.Fatal(err)
+	}
+	if err := b.SetTask("a", &TaskInfo{Summary: "acme-api-fix"}); err != nil {
+		t.Fatal(err)
+	}
+	if err := b.SetRole("a", &RoleInfo{Name: "reviewer", Description: "reviews acme PRs"}); err != nil {
+		t.Fatal(err)
+	}
+	b.Bye("a")
+	info, err := b.Resolve("a")
+	if err != nil || info.PID != 0 || info.Live {
+		t.Fatalf("a labeled session must stay as an offline row: %+v %v", info, err)
+	}
+	restored, _ := New(DefaultLimits(), spool)
+	hello(t, restored, "a", "alice")
+	info, _ = restored.Resolve("a")
+	if info.ReportsTo != "b" || info.Task == nil || info.Task.Summary != "acme-api-fix" || info.Role == nil || info.Role.Name != "reviewer" {
+		t.Fatalf("labels after bye, restart and hello: %+v", info)
+	}
+}
+
+func TestUnlabeledSessionIsRemovedAtBye(t *testing.T) {
+	b, _ := threeSessions(t)
+	b.Bye("c")
+	if _, err := b.Resolve("c"); code(err) != CodeUnknownTarget {
+		t.Fatalf("an unlabeled session without mail stays after bye: %v", err)
+	}
+}
+
+// After a reboot nobody says bye: the sweep must keep an unlabeled lead (and its lead)
+// while a kept session reports to it.
+func TestSweepKeepsTheLeadOfAKeptSession(t *testing.T) {
+	now := time.Now()
+	b := newBroker(t, nil)
+	b.now = func() time.Time { return now }
+	b.alive = func(int) bool { return false }
+	for _, id := range []string{"top", "lead", "worker", "loose"} {
+		b.Hello(SessionInfo{ID: id, PID: 200}, nil, false, false)
+	}
+	if err := b.SetReportsTo("lead", "top"); err != nil {
+		t.Fatal(err)
+	}
+	if err := b.SetReportsTo("worker", "lead"); err != nil {
+		t.Fatal(err)
+	}
+	if err := b.SetTask("worker", &TaskInfo{Summary: "acme"}); err != nil {
+		t.Fatal(err)
+	}
+	if gone := b.Sweep(); !slices.Equal(gone, []string{"loose"}) {
+		t.Fatalf("sweep removed %v, want [loose]", gone)
+	}
+	if info, _ := b.Resolve("worker"); info.ReportsTo != "lead" {
+		t.Fatal("the worker lost its reporting line")
+	}
+	if _, err := b.Resolve("top"); err != nil {
+		t.Fatalf("the lead's lead was removed: %v", err)
+	}
+	now = now.Add(2 * b.lim.MailTTL)
+	gone := b.Sweep()
+	slices.Sort(gone)
+	if !slices.Equal(gone, []string{"lead", "top", "worker"}) {
+		t.Fatalf("after MailTTL removed %v, want all three", gone)
+	}
+}
+
+func TestSweepRemovesLabeledOfflineRowAfterMailTTL(t *testing.T) {
+	now := time.Now()
+	b := newBroker(t, nil)
+	b.now = func() time.Time { return now }
+	b.alive = func(int) bool { return false }
+	hello(t, b, "lead", "lead")
+	hello(t, b, "w", "worker")
+	b.Hello(SessionInfo{ID: "dead", PID: 200}, nil, false, false) // process gone, labeled below
+	for _, id := range []string{"w", "dead"} {
+		if err := b.SetTask(id, &TaskInfo{Summary: "acme"}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	b.Bye("w")
+	now = now.Add(b.lim.IdleTTL)
+	for _, id := range b.Sweep() {
+		if id == "w" || id == "dead" {
+			t.Fatalf("sweep removed labeled row %s before MailTTL", id)
+		}
+	}
+	now = now.Add(b.lim.MailTTL)
+	gone := b.Sweep()
+	slices.Sort(gone)
+	if !slices.Equal(gone, []string{"dead", "w"}) {
+		t.Fatalf("after MailTTL removed %v, want [dead w]", gone)
+	}
+}
+
+func TestSweepKeepsALeadWhileAWorkerReportsToIt(t *testing.T) {
 	now := time.Now()
 	b := newBroker(t, nil)
 	b.now = func() time.Time { return now }
@@ -88,19 +198,22 @@ func TestReportsToClearedBySweep(t *testing.T) {
 	if err := b.SetReportsTo("e", "d"); err != nil {
 		t.Fatal(err)
 	}
-	b.mu.Lock()
-	b.sessions["d"].subs = nil
-	b.sessions["d"].info.PID = 0
-	b.mu.Unlock()
+	b.Bye("d") // dora leaves; eve still reports to her
 	b.now = func() time.Time { return now.Add(2 * b.lim.MailTTL) }
 	b.mu.Lock()
 	b.sessions["e"].info.LastSeen = b.now() // eve stays fresh
 	b.mu.Unlock()
-	if gone := b.Sweep(); len(gone) != 1 || gone[0] != "d" {
-		t.Fatalf("sweep removed %v, want [d]", gone)
+	if gone := b.Sweep(); len(gone) != 0 {
+		t.Fatalf("sweep removed %v while eve reports to dora", gone)
 	}
-	if info, _ := b.Resolve("e"); info.ReportsTo != "" {
-		t.Fatal("sweep left a label pointing at a removed session")
+	if info, _ := b.Resolve("e"); info.ReportsTo != "d" {
+		t.Fatal("sweep cleared eve's reporting line")
+	}
+	if err := b.SetReportsTo("e", ""); err != nil {
+		t.Fatal(err)
+	}
+	if gone := b.Sweep(); len(gone) != 1 || gone[0] != "d" {
+		t.Fatalf("sweep removed %v, want [d] once nobody reports to it", gone)
 	}
 }
 
@@ -154,26 +267,6 @@ func TestSendKeepsToWhileLeadFieldExists(t *testing.T) {
 	line := a.ask(t, `{"id":2,"op":"send","to":"bob","text":"hi"}`)
 	if !strings.Contains(line, `"to":"b"`) {
 		t.Fatalf("send over the socket: %s", line)
-	}
-}
-
-// The lead is reports_to, else the spawner, as agm list -tree reads it: a spawner that then reports to
-// what it spawned is in a cycle with it, and is refused.
-func TestReportsToRefusesACycleThroughTheSpawner(t *testing.T) {
-	b, err := New(DefaultLimits(), filepath.Join(t.TempDir(), "spool.json"))
-	if err != nil {
-		t.Fatal(err)
-	}
-	hello(t, b, "lead", "lead")
-	if _, _, err := b.Spawn("lead", "worker"); err != nil {
-		t.Fatal(err)
-	}
-	hello(t, b, "worker", "worker")
-	if err := b.SetReportsTo("lead", "worker"); code(err) != CodeReportCycle {
-		t.Fatalf("lead spawned worker, so lead cannot report to it: %v", err)
-	}
-	if err := b.SetReportsTo("worker", "lead"); err != nil {
-		t.Fatalf("what the spawner leads is no cycle: %v", err)
 	}
 }
 

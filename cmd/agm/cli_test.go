@@ -123,7 +123,7 @@ func TestCLIJSONAndFlags(t *testing.T) {
 	}
 }
 
-func TestWhoamiResolve(t *testing.T) {
+func TestWhoamiInspect(t *testing.T) {
 	b, _ := testBroker(t)
 	b.Hello(broker.SessionInfo{ID: "alice-1", Name: "alice", Harness: "shell"}, nil, false, false)
 	before := b.List()
@@ -145,23 +145,26 @@ func TestWhoamiResolve(t *testing.T) {
 		t.Fatalf("no identity: %q", stderr)
 	}
 
-	out, _, _ = agm(t, "", "resolve", "-json", "ALICE@shell")
+	out, _, _ = agm(t, "", "inspect", "-json", "ALICE@shell")
 	var info broker.SessionInfo
 	if json.Unmarshal([]byte(out), &info) != nil || info.ID != "alice-1" {
-		t.Fatalf("resolve: %q", out)
+		t.Fatalf("inspect: %q", out)
 	}
 	// Human output shows the full id even when ids share a long prefix.
 	b.Hello(broker.SessionInfo{ID: "01a0e8cf-1111-7000-8000-000000000001", Name: "twin1"}, nil, false, false)
 	b.Hello(broker.SessionInfo{ID: "01a0e8cf-1111-7000-8000-000000000002", Name: "twin2"}, nil, false, false)
-	if out, _, _ := agm(t, "", "resolve", "twin2"); !strings.Contains(out, "session  01a0e8cf-1111-7000-8000-000000000002\n") {
-		t.Fatalf("resolve human: %q", out)
+	if out, _, _ := agm(t, "", "inspect", "twin2"); !strings.Contains(out, "session  01a0e8cf-1111-7000-8000-000000000002\n") {
+		t.Fatalf("inspect human: %q", out)
 	}
-	if _, stderr, _ := agm(t, "", "resolve", "-json", "nobody"); jsonError(t, stderr) != broker.CodeUnknownTarget {
-		t.Fatalf("resolve unknown: %q", stderr)
+	if _, stderr, _ := agm(t, "", "inspect", "-json", "nobody"); jsonError(t, stderr) != broker.CodeUnknownTarget {
+		t.Fatalf("inspect unknown: %q", stderr)
+	}
+	if _, _, code := agm(t, "", "resolve", "bob"); code != 2 {
+		t.Fatalf("resolve is still a command: exit %d", code)
 	}
 	after := b.List()
 	if len(after) != 3 || !after[2].LastSeen.Equal(before[0].LastSeen) || after[2].ID != "alice-1" {
-		t.Fatalf("whoami/resolve changed sessions: %+v", after)
+		t.Fatalf("whoami/inspect changed sessions: %+v", after)
 	}
 }
 
@@ -461,7 +464,7 @@ func TestOldDaemonRefused(t *testing.T) {
 		{"history", "-json"},
 		{"show", "-json", "0123456789abcdef"},
 		{"ack", "-json", "0123456789abcdef"},
-		{"resolve", "-json", "bob"},
+		{"inspect", "-json", "bob"},
 	} {
 		takeOps()
 		out, stderr, code := agm(t, "alice-1", args...)

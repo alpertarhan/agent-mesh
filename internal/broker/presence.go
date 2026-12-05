@@ -16,7 +16,9 @@ const PresenceTTL = 30 * time.Second
 
 // HookPresenceTTL bounds a hook-reported state: hooks fire only on events, so a long
 // tool call or an idle prompt sends nothing for minutes. A dead harness ends it sooner.
+// Muse has no Stop event for a cancelled turn, so its busy evidence expires sooner.
 const HookPresenceTTL = 2 * time.Hour
+const MusePresenceTTL = PresenceTTL
 
 // WaitingForMax is the longest waiting_for, in characters.
 const WaitingForMax = 80
@@ -207,6 +209,7 @@ func (b *Broker) observe(id string, value *Presence, progress bool, owner Sink, 
 	}
 	s.presence, s.presenceOwner, s.presenceHook = p, owner, detached
 	s.info.LastSeen = now
+	s.dirty()
 	return nil
 }
 
@@ -234,7 +237,8 @@ func (b *Broker) SetRole(id string, value *RoleInfo) error {
 		return nil
 	}
 	s.info.Role = role
-	return b.commit(func() { s.info.Role = prev })
+	s.dirty()
+	return b.commit(func() { s.info.Role = prev; s.dirty() })
 }
 
 // SetReportsTo records which session id reports to. Like a role it is a display
@@ -265,34 +269,11 @@ func (b *Broker) SetReportsTo(id, to string) error {
 			if !ok {
 				break
 			}
-			// The lead is reports_to, else the spawner, as agm list -tree reads it: one that spawned
-			// the other and then reports to it is a cycle all the same.
-			if cur = t.info.ReportsTo; cur == "" {
-				cur = t.info.Parent
-			}
+			cur = t.info.ReportsTo
 			if cur == id {
 				return errf(CodeReportCycle, "%s would report in a cycle: %s", id, strings.Join(append(chain, id), " -> "))
 			} else if cur != "" {
 				chain = append(chain, cur)
-			}
-		}
-	}
-	if to == "" && s.info.ReportsTo != "" {
-		// Clearing falls back to the spawner as the lead: that chain must not loop either.
-		seen := map[string]bool{}
-		chain := []string{id}
-		for cur := s.info.Parent; cur != "" && !seen[cur]; {
-			seen[cur] = true
-			chain = append(chain, cur)
-			if cur == id {
-				return errf(CodeReportCycle, "%s would report in a cycle: %s", id, strings.Join(append(chain, id), " -> "))
-			}
-			t, ok := b.sessions[cur]
-			if !ok {
-				break
-			}
-			if cur = t.info.ReportsTo; cur == "" {
-				cur = t.info.Parent
 			}
 		}
 	}
@@ -301,19 +282,8 @@ func (b *Broker) SetReportsTo(id, to string) error {
 		return nil
 	}
 	s.info.ReportsTo = to
-	return b.commit(func() { s.info.ReportsTo = prev })
-}
-
-// clearLeadLocked drops ReportsTo labels that point at removed sessions and
-// reports whether any changed. The caller holds b.mu and persists.
-func (b *Broker) clearLeadLocked(gone ...string) bool {
-	changed := false
-	for _, s := range b.sessions {
-		if s.info.ReportsTo != "" && slices.Contains(gone, s.info.ReportsTo) {
-			s.info.ReportsTo, changed = "", true
-		}
-	}
-	return changed
+	s.dirty()
+	return b.commit(func() { s.info.ReportsTo = prev; s.dirty() })
 }
 
 // SetTask persists self-declared metadata without messages or file reads. Linked
@@ -381,7 +351,8 @@ func (b *Broker) SetTask(id string, value *TaskInfo) error {
 	}
 	prev := s.info.Task
 	s.info.Task = task
-	return b.commit(func() { s.info.Task = prev })
+	s.dirty()
+	return b.commit(func() { s.info.Task = prev; s.dirty() })
 }
 
 // sessionInfo is a detached read snapshot. Caller holds b.mu.
@@ -396,7 +367,11 @@ func (b *Broker) sessionInfo(s *session) SessionInfo {
 	if p := info.Presence; p != nil {
 		age := b.now().Sub(p.UpdatedAt)
 		if s.presenceHook {
-			p.Stale = !b.live(s) || age >= HookPresenceTTL
+			ttl := HookPresenceTTL
+			if s.info.Harness == "muse" {
+				ttl = MusePresenceTTL
+			}
+			p.Stale = !b.live(s) || age >= ttl
 		} else {
 			p.Stale = s.presenceOwner == nil || age >= PresenceTTL
 		}

@@ -42,6 +42,27 @@ func TestInstallLifecycle(t *testing.T) {
 	}
 }
 
+func TestClaudeInstallsPermissionRequestPresenceHook(t *testing.T) {
+	home := t.TempDir()
+	tg, _ := Find("claude")
+	if err := tg.Install(home, "/opt/agm"); err != nil {
+		t.Fatal(err)
+	}
+	data, err := os.ReadFile(filepath.Join(home, ".claude/settings.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(string(data), `"PermissionRequest"`) {
+		t.Fatalf("Claude PermissionRequest hook was not installed:\n%s", data)
+	}
+	if err := tg.Uninstall(home); err != nil {
+		t.Fatal(err)
+	}
+	if data, err := os.ReadFile(filepath.Join(home, ".claude/settings.json")); err != nil || strings.Contains(string(data), "PermissionRequest") {
+		t.Fatalf("Claude PermissionRequest hook was not removed: %v\n%s", err, data)
+	}
+}
+
 func TestOpencodeListEntry(t *testing.T) {
 	home := t.TempDir()
 	cfg := filepath.Join(home, ".config/opencode/cli.json")
@@ -275,6 +296,51 @@ func TestFactoryLifecycle(t *testing.T) {
 	}
 }
 
+func TestFactoryRefusesToShadowSettingsHooks(t *testing.T) {
+	home := t.TempDir()
+	dir := filepath.Join(home, ".factory")
+	if err := os.MkdirAll(dir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	settings := []byte(`{"hooks":{"Stop":[{"hooks":[{"type":"command","command":"user-stop"}]}]}}`)
+	if err := os.WriteFile(filepath.Join(dir, "settings.json"), settings, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	tg, _ := Find("droid")
+	err := tg.Install(home, "/opt/agm")
+	if err == nil || !strings.Contains(err.Error(), "Stop") || !strings.Contains(err.Error(), "settings.json") {
+		t.Fatalf("install shadowed user hooks without naming them: %v", err)
+	}
+	if _, err := os.Stat(filepath.Join(dir, "hooks.json")); !os.IsNotExist(err) {
+		t.Fatalf("refused install wrote hooks.json: %v", err)
+	}
+	if data, _ := os.ReadFile(filepath.Join(dir, "settings.json")); string(data) != string(settings) {
+		t.Fatalf("refused install changed settings.json: %s", data)
+	}
+	if err := os.WriteFile(filepath.Join(dir, "hooks.json"), []byte(`{"Stop":[]}`), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := tg.Install(home, "/opt/agm"); err != nil {
+		t.Fatalf("already shadowed settings hooks blocked install: %v", err)
+	}
+}
+
+func TestInstallRefusesExecutablePathWithShellCharacters(t *testing.T) {
+	home := t.TempDir()
+	tg, _ := Find("claude")
+	err := tg.Install(home, "/tmp/with space/agm")
+	if err == nil || !strings.Contains(err.Error(), "shell metacharacter") {
+		t.Fatalf("unsafe executable path was not refused: %v", err)
+	}
+	err = tg.Install(home, "/tmp/agm;rm")
+	if err == nil || !strings.Contains(err.Error(), "shell metacharacter") {
+		t.Fatalf("shell character was not refused: %v", err)
+	}
+	if _, statErr := os.Stat(filepath.Join(home, ".claude/settings.json")); statErr == nil {
+		t.Fatal("refused install wrote settings.json")
+	}
+}
+
 // TestFactoryLeavesUnrelatedRootValuesAlone: unrelated root keys - including
 // empty arrays, arrays of non-hook objects, null members and foreign events -
 // are never rewritten by install or uninstall.
@@ -362,8 +428,8 @@ func TestClaudeHooksMerge(t *testing.T) {
 	home := t.TempDir()
 	cfg := filepath.Join(home, ".claude/settings.json")
 	os.MkdirAll(filepath.Dir(cfg), 0o755)
-	// Old installs added broad rules; the user owns Bash(agm spawn *).
-	orig := `{"hooks":{"SessionStart":[{"matcher":"x","hooks":[{"type":"command","command":"bash herdr.sh"}]}]},"theme":"auto","permissions":{"allow":["Bash(ls:*)","Bash(agm *)","Bash(/old/agm:*)","Bash(agm spawn *)"]}}`
+	// Old installs added broad rules; the user owns Bash(agm restart *).
+	orig := `{"hooks":{"SessionStart":[{"matcher":"x","hooks":[{"type":"command","command":"bash herdr.sh"}]}]},"theme":"auto","permissions":{"allow":["Bash(ls:*)","Bash(agm *)","Bash(/old/agm:*)","Bash(agm restart *)","Bash(agm watch)","Bash(agm resolve *)","Bash(/old/agm watch)"]}}`
 	os.WriteFile(cfg, []byte(orig), 0o644)
 	tg, _ := Find("claude")
 
@@ -381,13 +447,19 @@ func TestClaudeHooksMerge(t *testing.T) {
 	tg.Install(home, "/new/agm") // binary moved: old entries replaced, not duplicated
 	data, _ := os.ReadFile(cfg)
 	got := string(data)
-	for _, want := range []string{"bash herdr.sh", "Bash(ls:*)", `"/new/agm hook claude --wait"`, `"asyncRewake": true`, "Bash(agm send *)", "Bash(/new/agm list)", "Bash(agm show *)", "Bash(agm whoami)", "Bash(agm resolve *)", "Bash(agm inspect *)", "Bash(agm watch)", "Bash(agm task *)", "Bash(agm wait *)", "Bash(agm ack *)", "Bash(agm spawn *)"} {
+	for _, want := range []string{"bash herdr.sh", "Bash(ls:*)", `"/new/agm hook claude --wait"`, `"asyncRewake": true`, "Bash(agm send *)", "Bash(/new/agm list)", "Bash(agm show *)", "Bash(agm whoami)", "Bash(agm inspect *)", "Bash(agm task *)", "Bash(agm wait *)", "Bash(agm ack *)", "Bash(agm restart *)"} {
 		if !strings.Contains(got, want) {
 			t.Fatalf("missing %s in\n%s", want, got)
 		}
 	}
-	if strings.Contains(got, "/old/agm") || strings.Contains(got, `"Bash(agm *)"`) || strings.Contains(got, "file") || strings.Count(got, "/new/agm hook claude\"") != 7 {
+	if strings.Contains(got, "/old/agm") || strings.Contains(got, `"Bash(agm *)"`) || strings.Contains(got, "file") || strings.Count(got, "/new/agm hook claude\"") != 8 {
 		t.Fatalf("stale or duplicate entries:\n%s", got)
+	}
+	// Rules earlier releases wrote for commands that are no longer pre-approved go too.
+	for _, stale := range []string{`"Bash(agm watch)"`, `"Bash(agm resolve *)"`, `"Bash(/old/agm watch)"`} {
+		if strings.Contains(got, stale) {
+			t.Fatalf("stale rule %s kept:\n%s", stale, got)
+		}
 	}
 	if strings.Index(got, `"hooks"`) > strings.Index(got, `"theme"`) || strings.Index(got, `"theme"`) > strings.Index(got, `"permissions"`) {
 		t.Fatalf("top-level key order changed:\n%s", got)
@@ -398,7 +470,7 @@ func TestClaudeHooksMerge(t *testing.T) {
 	}
 	data, _ = os.ReadFile(cfg)
 	got = string(data)
-	if strings.Contains(got, "mesh") || strings.Contains(got, "agm send") || !strings.Contains(got, "bash herdr.sh") || !strings.Contains(got, "Bash(ls:*)") || !strings.Contains(got, "Bash(agm spawn *)") {
+	if strings.Contains(got, "mesh") || strings.Contains(got, "agm send") || !strings.Contains(got, "bash herdr.sh") || !strings.Contains(got, "Bash(ls:*)") || !strings.Contains(got, "Bash(agm restart *)") {
 		t.Fatalf("uninstall must leave only foreign entries:\n%s", got)
 	}
 	if s := tg.Status(home, "/new/agm"); s != "not installed" {
@@ -429,7 +501,7 @@ func TestSupportedBinaryNameAndOursAllow(t *testing.T) {
 			t.Fatalf("oursAllow(%q) = false", rule)
 		}
 	}
-	for _, rule := range []string{"Bash(my-agm send *)", "Bash(/old/agm-linux-386 send *)", "Bash(/old/agm-linux-x64x send *)", "Bash(agm spawn *)", "Bash(notagm send *)"} {
+	for _, rule := range []string{"Bash(my-agm send *)", "Bash(/old/agm-linux-386 send *)", "Bash(/old/agm-linux-x64x send *)", "Bash(agm restart *)", "Bash(notagm send *)"} {
 		if oursAllow(rule) {
 			t.Fatalf("oursAllow(%q) = true", rule)
 		}
@@ -831,14 +903,14 @@ func TestAgy(t *testing.T) {
 		"agm send bob hi | sh":                     false,
 		"rm -rf ~ # agm list":                      false,
 		"agm install":                              false,
-		"agm spawn task":                           false,
 		"agm send bob hi\nrm -rf ~":                false,
 		"/tmp/evil/agm list":                       false,
 		"agm show 0123abcd":                        true,
 		"agm history -n 5":                         true,
 		"agm send-file bob x.md":                   false,
 		"agm whoami -json":                         true,
-		"agm resolve bob":                          true,
+		"agm resolve bob":                          false, // inspect covers it
+		"agm watch -json":                          false, // a stream is for people
 		"agm wait -reply-to abc":                   true,
 		"agm ack 0123456789abcdef":                 true,
 		"agm ask-file bob -":                       false,
@@ -953,6 +1025,29 @@ func TestAgyOldRuleIsReplaced(t *testing.T) {
 	}
 }
 
+// TestAgyStreamRuleIsReplaced: the rule 0.9 wrote (watch and resolve still in it) is
+// ours too, with any binary: install replaces it instead of adding a second rule.
+func TestAgyStreamRuleIsReplaced(t *testing.T) {
+	home := t.TempDir()
+	settings := filepath.Join(home, ".gemini/antigravity-cli/settings.json")
+	os.MkdirAll(filepath.Dir(settings), 0o755)
+	const streamRule = "command(regex:^(agm|/usr/local/bin/agm) (" + agyVerbsStreams + ")( (" + agyAtom + "))*$)"
+	before, _ := json.Marshal(map[string]any{"permissions": map[string]any{"allow": []string{streamRule}}})
+	os.WriteFile(settings, append(before, '\n'), 0o644)
+	tg, _ := Find("agy")
+	if err := tg.Install(home, "/opt/agm"); err != nil {
+		t.Fatal(err)
+	}
+	st, _ := os.ReadFile(settings)
+	var cfg struct{ Permissions struct{ Allow []string } }
+	if json.Unmarshal(st, &cfg) != nil || len(cfg.Permissions.Allow) != 1 || !strings.Contains(cfg.Permissions.Allow[0], "|task|track|seen|role") || strings.Contains(cfg.Permissions.Allow[0], "watch") {
+		t.Fatalf("settings.json after install:\n%s", st)
+	}
+	if s := tg.Status(home, "/opt/agm"); s != "current" {
+		t.Fatalf("status: %q", s)
+	}
+}
+
 // TestAgyAllowRuleKeepsItsPlace: our entry is replaced where it is, so a rule the
 // user added after it stays after it, status stays current, an unchanged install
 // writes nothing, and stale copies of ours collapse into the first one's place.
@@ -1039,7 +1134,7 @@ func TestFillNeverRescansValues(t *testing.T) {
 // pi/omp and opencode adapters, leaving no placeholder behind.
 func TestAdapterTextInjected(t *testing.T) {
 	js := textJSON()
-	var txt map[string]string
+	var txt map[string]any
 	if err := json.Unmarshal([]byte(js), &txt); err != nil {
 		t.Fatal(err)
 	}
