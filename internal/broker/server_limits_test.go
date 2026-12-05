@@ -2,12 +2,16 @@ package broker
 
 import (
 	"bufio"
+	"bytes"
 	"context"
 	"fmt"
 	"io"
+	"log"
 	"net"
 	"os"
 	"path/filepath"
+	"strings"
+	"sync"
 	"sync/atomic"
 	"syscall"
 	"testing"
@@ -49,12 +53,32 @@ func serveOn(t *testing.T, ln net.Listener, b *Broker) {
 	})
 }
 
-// serveLimits runs a broker with lim on a fresh socket until the test ends.
-func serveLimits(t *testing.T, lim Limits) string {
+// syncBuffer is a log sink a test reads while the daemon goroutine still writes to it.
+type syncBuffer struct {
+	mu  sync.Mutex
+	buf bytes.Buffer
+}
+
+func (b *syncBuffer) Write(p []byte) (int, error) {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	return b.buf.Write(p)
+}
+
+func (b *syncBuffer) String() string {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	return b.buf.String()
+}
+
+// captureLogs sends the daemon's log lines to a buffer until the test ends.
+func captureLogs(t *testing.T) *syncBuffer {
 	t.Helper()
-	sock, ln, b := listenForLimits(t, lim)
-	serveOn(t, ln, b)
-	return sock
+	logs := &syncBuffer{}
+	old := log.Writer()
+	log.SetOutput(logs)
+	t.Cleanup(func() { log.SetOutput(old) })
+	return logs
 }
 
 // closedByServer reports that the daemon closed nc without writing anything.
@@ -82,7 +106,9 @@ func TestServerClosesASilentConnection(t *testing.T) {
 	old := firstRequestTimeout
 	firstRequestTimeout = 200 * time.Millisecond
 	t.Cleanup(func() { firstRequestTimeout = old })
-	sock := serveLimits(t, DefaultLimits())
+	sock, ln, b := listenForLimits(t, DefaultLimits())
+	serveOn(t, ln, b)
+	logs := captureLogs(t)
 	silent, err := net.Dial("unix", sock)
 	if err != nil {
 		t.Fatal(err)
@@ -100,14 +126,20 @@ func TestServerClosesASilentConnection(t *testing.T) {
 	askOnce(t, nc, sc)
 	time.Sleep(2 * firstRequestTimeout)
 	askOnce(t, nc, sc)
+	if n := strings.Count(logs.String(), "closed a connection that sent no request for 200ms"); n != 1 {
+		t.Fatalf("the silent connection was logged %d times, want once; log:\n%s", n, logs.String())
+	}
 }
 
 // Past MaxConns a new connection is closed without being read, while the admitted
-// ones keep working; a closed connection frees its slot.
+// ones keep working; a closed connection frees its slot. The cap is logged once a
+// minute at most: a saturated daemon with churn refuses every hook.
 func TestServerRefusesConnectionsOverTheCap(t *testing.T) {
 	lim := DefaultLimits()
 	lim.MaxConns = 2
-	sock := serveLimits(t, lim)
+	sock, ln, b := listenForLimits(t, lim)
+	serveOn(t, ln, b)
+	logs := captureLogs(t)
 	dial := func() (net.Conn, *bufio.Scanner) {
 		t.Helper()
 		nc, err := net.Dial("unix", sock)
@@ -117,13 +149,30 @@ func TestServerRefusesConnectionsOverTheCap(t *testing.T) {
 		t.Cleanup(func() { nc.Close() })
 		return nc, bufio.NewScanner(nc)
 	}
+	refused := func(what string) {
+		t.Helper()
+		nc, _ := dial()
+		if !closedByServer(nc) {
+			t.Fatalf("%s: the connection was not closed", what)
+		}
+	}
+	capLines := func() int { return strings.Count(logs.String(), "connections open, closing new ones") }
 	a, sa := dial()
 	c, sc := dial()
 	askOnce(t, a, sa)
 	askOnce(t, c, sc) // both are counted
-	over, _ := dial()
-	if !closedByServer(over) {
-		t.Fatal("a third connection was not closed")
+	refused("at the cap")
+	refused("still at the cap")
+	if n := capLines(); n != 1 {
+		t.Fatalf("the cap was logged %d times in one minute, want once; log:\n%s", n, logs.String())
+	}
+	base := b.now()
+	b.mu.Lock()
+	b.now = func() time.Time { return base.Add(2 * time.Minute) } // admit reads the clock under the lock
+	b.mu.Unlock()
+	refused("at the cap two minutes later")
+	if n := capLines(); n != 2 {
+		t.Fatalf("the cap was logged %d times after two minutes, want twice; log:\n%s", n, logs.String())
 	}
 	askOnce(t, c, sc) // the admitted ones still work
 	a.Close()

@@ -41,9 +41,13 @@ type Limits struct {
 	MaxConns int
 }
 
+// DefaultMaxConns is the default cap on open daemon connections: far below the file-descriptor limit of
+// a machine that still has 1024, and well above what hooks and adapters open at once.
+const DefaultMaxConns = 256
+
 func DefaultLimits() Limits {
 	return Limits{MailboxCap: 256, MailboxBytes: 8 << 20, MailBytesTotal: 64 << 20, SendPerMin: 20, SendBurst: 10, MaxHops: 8, AskTimeout: 120 * time.Second, AsksInFlight: 4,
-		IdleTTL: 10 * time.Minute, MailTTL: 24 * time.Hour, SpawnMax: 8, SpawnDepth: 2, MaxConns: 256}
+		IdleTTL: 10 * time.Minute, MailTTL: 24 * time.Hour, SpawnMax: 8, SpawnDepth: 2, MaxConns: DefaultMaxConns}
 }
 
 // Sink receives pushed messages. Push must not block; false means the sink is gone.
@@ -156,7 +160,7 @@ type Broker struct {
 	// Daemon lifecycle: see Activity, Idle and DrainIfIdle.
 	draining  bool
 	conns     int       // accepted connections whose handler has not returned
-	capLogged bool      // the connection cap was reached and logged, and not gone below since
+	capLogged time.Time // when the connection cap was last logged
 	lastDone  time.Time // when the last handler returned; the start before the first
 	finished  uint64    // handlers returned so far
 }
@@ -164,7 +168,7 @@ type Broker struct {
 // New creates a broker. If spool is non-empty, state is loaded from and saved to it.
 func New(lim Limits, spool string) (*Broker, error) {
 	if lim.MaxConns <= 0 {
-		lim.MaxConns = 256 // a hand-built Limits would otherwise refuse every connection
+		lim.MaxConns = DefaultMaxConns // a hand-built Limits would otherwise refuse every connection
 	}
 	b := &Broker{
 		evidence:       map[string]DeliveryEvidence{},
@@ -1341,9 +1345,10 @@ func (b *Broker) admit() bool {
 		return false
 	}
 	if b.conns >= b.lim.MaxConns {
-		if !b.capLogged { // once per time the cap is reached, not once per connection
+		// At most one line a minute: a saturated daemon with churn refuses every hook.
+		if now := b.now(); now.Sub(b.capLogged) >= time.Minute {
 			log.Printf("mesh: %d connections open, closing new ones without reading them", b.lim.MaxConns)
-			b.capLogged = true
+			b.capLogged = now
 		}
 		return false
 	}
@@ -1357,9 +1362,6 @@ func (b *Broker) release() {
 	b.mu.Lock()
 	defer b.mu.Unlock()
 	b.conns--
-	if b.conns < b.lim.MaxConns {
-		b.capLogged = false
-	}
 	b.finished++
 	b.lastDone = time.Now()
 }
