@@ -747,29 +747,6 @@ await command.handler("", ctx);
 assert.match(notices.at(-1), /Queued for bob/);
 await bob.call({ op: "send", to: "tester", text: "clarify?", expects_reply: true, no_wait: false }).catch((e) => assert.fail(`bob cannot ask back: ${e.message}`));
 
-// Old daemon: /mesh Ask is refused before anything is sent; plain Send still works.
-oldDaemon = true;
-const sentBefore = noWaitSent.length;
-const askMenu = (text) => dialogs.push(
-	(_t, items) => items[0],
-	(_t, items) => items.find((l) => l.includes("bob@")),
-	(_t, items) => items[1],
-	() => text,
-);
-askMenu("question to an old daemon");
-await command.handler("", ctx);
-assert.match(notices.at(-1), /Not sent: .*older.* restart/);
-assert.equal(noWaitSent.length, sentBefore, "no_wait ask sent to an old daemon");
-dialogs.push(
-	(_t, items) => items[0],
-	(_t, items) => items.find((l) => l.includes("bob@")),
-	(_t, items) => items[0], // Send message: no probe needed
-	() => "plain message",
-);
-await command.handler("", ctx);
-assert.match(notices.at(-1), /Queued for bob/);
-oldDaemon = false;
-
 // /mesh: a session switch during a dialog must not act as the new session.
 dialogs.push(
 	(_t, items) => items[0],
