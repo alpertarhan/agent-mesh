@@ -655,6 +655,8 @@ firing on the started turn does not see the reserved batch.
 
 - `{"op":"protocol"}` returns `{"protocol":2,"coordination":1,"idempotency":1,"take_ids":1,"hook_hold":1,"task_lifecycle":1,"role":1,"report_to":1,"delivery_tracking":1,"studio_traffic":1,"studio_watch":1}`. Call it first, on every
   connection, before using anything newer than protocol 1.
+- The `bridge` field of the `protocol` answer, present from 0.5 to 0.9.1, is gone with
+  `agm link`. A missing result field is ignored, so an older client is not affected.
 - **Older daemons silently ignore unknown request fields.** Sending a newer field to
   an old daemon looks successful while doing nothing (a `ref` would vanish, filters
   would not filter). This is why the CLI fails with `daemon_outdated` instead, and why
