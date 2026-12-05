@@ -56,8 +56,8 @@ func termSafe(s string) string {
 	}, s)
 }
 
-// indentBody indents the lines after the first, so a message cannot start a line that reads as a header.
-func indentBody(s string) string { return strings.ReplaceAll(s, "\n", "\n  ") }
+// indentBody indents every body line, so a message cannot start a line that reads as a header.
+func indentBody(s string) string { return "  " + strings.ReplaceAll(s, "\n", "\n  ") }
 
 func kindOf(m *broker.Message) string {
 	switch {
