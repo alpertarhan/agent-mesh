@@ -798,7 +798,9 @@ func daemonMode(auto bool) error {
 	if err != nil {
 		return fmt.Errorf("load spool: %w", err)
 	}
-	b.Sweep() // apply elapsed mailbox and session TTLs before the first client can rebind
+	if gone := b.Sweep(); len(gone) > 0 { // apply elapsed TTLs before the first client can rebind
+		log.Printf("gc at startup: removed %v", gone)
+	}
 	w := &waker{b: b, inflight: map[string]bool{}, nudged: map[string]string{}}
 	b.Waker = w.schedule
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
