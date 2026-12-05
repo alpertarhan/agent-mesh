@@ -3,6 +3,7 @@ package broker
 import (
 	"errors"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -271,6 +272,35 @@ func TestSweep(t *testing.T) {
 	}
 	if len(b.List()) != 2 {
 		t.Fatalf("left %v, want sub+pidlive", b.List())
+	}
+}
+
+// A daemon without the link and the bridge still sweeps the NAME/ rows an older
+// daemon mirrored: an empty one at IdleTTL, one with mail at MailTTL, like any session.
+func TestSweepCollectsOldLinkIDs(t *testing.T) {
+	b := newBroker(t, nil)
+	now := time.Now()
+	b.now = func() time.Time { return now }
+	hello(t, b, "a", "")
+	b.Hello(SessionInfo{ID: "srv/x"}, nil, false, false) // empty mailbox, no pid
+	b.Hello(SessionInfo{ID: "srv/y"}, nil, false, false)
+	b.Hello(SessionInfo{ID: "plain"}, nil, false, false)
+	if _, err := b.Send("a", SendReq{To: "srv/y", Text: "queued"}, nil); err != nil {
+		t.Fatal(err)
+	}
+	gone := func() []string {
+		t.Helper()
+		g := b.Sweep()
+		slices.Sort(g)
+		return g
+	}
+	now = now.Add(b.lim.IdleTTL)
+	if g := gone(); !slices.Equal(g, []string{"plain", "srv/x"}) {
+		t.Fatalf("after IdleTTL removed %v, want [plain srv/x]", g)
+	}
+	now = now.Add(b.lim.MailTTL)
+	if g := gone(); !slices.Equal(g, []string{"srv/y"}) {
+		t.Fatalf("after MailTTL removed %v, want [srv/y]", g)
 	}
 }
 
