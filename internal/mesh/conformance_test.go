@@ -522,8 +522,9 @@ func TestHello(t *testing.T) {
 		if got := three.hi("s3", "", map[string]any{"name": strings.Repeat("w", 40)}); got.Name != strings.Repeat("w", 32) {
 			t.Fatalf("a long wish became %q", got.Name)
 		}
+		one.hi("s1", "busy", nil) // no wish: a known agent keeps its name
 		picked, agents := connect(t, m.sock).hi("s4", "", nil).Name, alice.list()
-		require(t, nameRE.MatchString(picked) && len(agents) == 6 && agents["alice-smith"].Harness == "pi", "picked %q among %+v", picked, agents)
+		require(t, nameRE.MatchString(picked) && len(agents) == 6 && agents["alice-smith"].Harness == "pi" && agents["alice-smith"].State == "busy", "picked %q among %+v", picked, agents)
 		if got := one.hi("s1", "", map[string]any{"name": "alicia"}); got.Name != "alicia" {
 			t.Fatalf("a new wish gave %q", got.Name)
 		}
