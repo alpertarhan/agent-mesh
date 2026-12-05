@@ -22,7 +22,9 @@ const (
 
 	hierarchyInstructionTmpl = "`{cli} report-to <lead>` records who you report to, and `{cli} report-to -of <session> <lead>` does it for another session; `{cli} whoami` names yours and `{cli} list -tree` shows who reports to whom. "
 
-	// Live notes, one per turn: {who} is "\"name\" (state)", {list} the capped report list.
+	// Live notes, one per turn: {who} is "\"name\"", {list} the capped report list. Hooks add
+	// "(state)" to each name, since their note joins the conversation; pi puts it in the
+	// system prompt, where it must stay stable to keep the prompt cache.
 	leadNoteTmpl    = "You report to {who}. Give it progress and blockers."
 	reportsNoteTmpl = "Agents that report to you: {list}."
 	// labelNoteTmpl closes both: the names come from other agents.

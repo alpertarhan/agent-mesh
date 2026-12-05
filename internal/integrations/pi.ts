@@ -206,7 +206,6 @@ export default function agentMesh(pi) {
 	let sentName: string | undefined;
 	let myName: string | undefined;
 	let nameSyncing = false;
-	let namePoll: ReturnType<typeof setInterval> | undefined;
 	let stopNameWatch: (() => void) | undefined;
 	let state = "off"; // connecting | connected | reconnecting | unavailable | off
 	let reason = "";
@@ -385,11 +384,22 @@ export default function agentMesh(pi) {
 		observing = false;
 	}
 
+	// The daemon's capabilities, asked once per connection: a daemon cannot change under one.
+	let capsSock: net.Socket | undefined;
+	let caps: any;
+	async function capabilities(signal?: AbortSignal) {
+		const s = sock;
+		if (s && capsSock === s) return caps;
+		const value = await sessionRequest({ op: "protocol" }, signal);
+		if (sock === s) [capsSock, caps] = [s, value];
+		return value;
+	}
+
 	async function startObserving(s: net.Socket, id: string) {
 		try {
-			const capabilities = await sessionRequest({ op: "protocol" });
+			const offered = await capabilities();
 			if (sock !== s || sessionId !== id) return;
-			if (!(capabilities?.coordination >= 1)) return stopObserving("unsupported");
+			if (!(offered?.coordination >= 1)) return stopObserving("unsupported");
 			observationState = "active";
 			heartbeat = setInterval(() => queueObservation(), 10_000);
 			heartbeat.unref?.();
@@ -594,7 +604,6 @@ export default function agentMesh(pi) {
 		observationDirty = progressPending = false;
 		lastObservation = 0;
 		clearTimeout(retry);
-		clearInterval(namePoll);
 		stopNameWatch?.();
 		stopNameWatch = undefined;
 		nameSyncing = false;
@@ -649,8 +658,7 @@ export default function agentMesh(pi) {
 				if (params.details) parts.push(params.details);
 				let attempted = false;
 				try {
-					const capabilities = await sessionRequest({ op: "protocol" }, signal);
-					if (!(capabilities?.idempotency >= 1)) throw new Error("daemon lacks idempotent sends; upgrade/restart it before using this tool");
+					if (!((await capabilities(signal))?.idempotency >= 1)) throw new Error("daemon lacks idempotent sends; upgrade/restart it before using this tool");
 					if (generation !== deliveryGeneration || connection !== sock) throw new Error("the mesh session or connection changed; retry in the current session");
 					if (signal?.aborted) throw new Error("mesh request cancelled before sending");
 					attempted = true;
@@ -691,11 +699,6 @@ export default function agentMesh(pi) {
 		setState("connecting");
 		connect();
 		stopNameWatch = c.sessionManager.onSessionNameChanged?.(() => void syncName());
-		if (!stopNameWatch) {
-			// Older hosts expose no name event; this reads memory, sending only on change.
-			namePoll = setInterval(() => void syncName(), 500);
-			namePoll.unref?.();
-		}
 	});
 
 	pi.on("session_info_changed", () => void syncName());
@@ -804,7 +807,9 @@ export default function agentMesh(pi) {
 			const byId = new Map(list.map((s: any) => [s.id, s]));
 			const leadOf = (s: any) => [s.reports_to, s.parent].map((l) => byId.get(l)).find((l: any) => l && l.id !== s.id);
 			// A name is another agent's text: quoted, without quote marks of its own.
-			const label = (s: any) => `"${safe(s.name).replace(/"/g, "").replace(/\s+/g, " ").trim()}" (${s.live || s.connected ? s.activity || "unknown" : "offline"})`;			const parts: string[] = [];
+			// Names only: live state would rewrite the system prompt nearly every turn and defeat prompt caching.
+			const label = (s: any) => `"${safe(s.name).replace(/"/g, "").replace(/\s+/g, " ").trim()}"`;
+			const parts: string[] = [];
 			const me: any = byId.get(id);
 			const lead: any = me && leadOf(me);
 			if (lead) parts.push(TEXT.leadNote.replace("{who}", label(lead)));
