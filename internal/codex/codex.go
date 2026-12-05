@@ -107,7 +107,8 @@ func (c *client) handshake() error {
 	if _, err := io.WriteString(c.nc, req); err != nil {
 		return err
 	}
-	statusLine, err := textproto.NewReader(c.r).ReadLine()
+	reader := textproto.NewReader(c.r)
+	statusLine, err := reader.ReadLine()
 	if err != nil {
 		return err
 	}
@@ -119,7 +120,7 @@ func (c *client) handshake() error {
 	if err != nil {
 		return fmt.Errorf("codex app-server: websocket upgrade: %s", statusLine)
 	}
-	_, err = textproto.NewReader(c.r).ReadMIMEHeader()
+	_, err = reader.ReadMIMEHeader()
 	if err != nil {
 		return err
 	}
