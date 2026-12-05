@@ -763,7 +763,7 @@ still returns 2); the client view of a link socket is specified in
   network) and its listener then go away in 45 s instead of lingering for the
   kernel keepalive's ~2 h.
 - A linked host can `list` and `resolve`, so it sees the local machine's session names,
-  harnesses, working directories and panes. That visibility is intended (the remote
+  harnesses and working directories. That visibility is intended (the remote
   side needs to find its peers), but the user should know it is there.
 - Containers: when the remote client runs in a container, bind-mount the socket's
   **directory**, not the socket file. The pre-step recreates the socket on every
@@ -793,3 +793,16 @@ permissions on the socket and its directory.
   `NAME/` sessions, no shutdown/requeue, no `ref` attachments, no locally-woken
   harnesses).
 
+## Install, refresh, uninstall and status
+
+See [integrations.md](integrations.md) for what each target writes. In short:
+
+- `install` with no arguments installs every target whose harness directory exists in
+  `$HOME`. Re-running it is safe: the result is the same and entries are not duplicated.
+- Configs record the `agm` on your `PATH` if it is this binary (a path that survives
+  upgrades), otherwise this binary's absolute path.
+- `status` prints `current`, `outdated` (this binary would write something different),
+  `not installed`, or `foreign` (a file at a mesh-owned path that mesh did not write;
+  never touched), plus `(harness not found)` when the harness directory is missing.
+- Use `agm refresh` after upgrading to update only previously managed integrations.
+  Open a new harness session to pick up the changes.

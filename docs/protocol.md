@@ -702,6 +702,8 @@ restarts in `link-NAME.map`. Two behaviors a client of the bridge will observe:
 - New event kinds and response fields may be added without a bump: clients must
   ignore frames they do not recognize. Unknown request fields are accepted and
   silently dropped (not stored, forwarded or echoed).
+- `spawn` is gone: this daemon answers it with `bad_request`, like any unknown op. The
+  `pane`, `parent` and `depth` fields of `hello` are accepted and dropped.
 
 ## Worked example
 
