@@ -28,14 +28,12 @@ type MessageView struct {
 }
 
 // SessionView is the part of broker.SessionInfo the browser sees. It has no
-// cwd, pid or pane. The last five fields are copied from a present presence.
+// cwd or pid. The last five fields are copied from a present presence.
 type SessionView struct {
 	ID          string           `json:"id"`
 	Name        string           `json:"name,omitempty"`
 	Harness     string           `json:"harness,omitempty"`
-	Parent      string           `json:"parent,omitempty"`
 	ReportsTo   string           `json:"reports_to,omitempty"`
-	Depth       int              `json:"depth,omitempty"`
 	Live        bool             `json:"live"`
 	Connected   bool             `json:"connected,omitempty"`
 	Queued      int              `json:"queued"`
@@ -59,9 +57,9 @@ const maxActiveTools = 8
 func ViewSessions(in []broker.SessionInfo) []SessionView {
 	out := make([]SessionView, 0, len(in))
 	for _, s := range in {
-		v := SessionView{ID: s.ID, Name: s.Name, Harness: s.Harness, Parent: s.Parent, ReportsTo: s.ReportsTo, Depth: s.Depth,
+		v := SessionView{ID: s.ID, Name: s.Name, Harness: s.Harness, ReportsTo: s.ReportsTo,
 			Live: s.Live, Connected: s.Connected, Queued: s.Queued, Activity: s.Activity,
-			Presence: s.Presence, Task: s.Task, Role: s.Role, Mail: broker.MailMode(s.Harness, s.Pane != "")}
+			Presence: s.Presence, Task: s.Task, Role: s.Role, Mail: broker.MailMode(s.Harness)}
 		if s.Task != nil {
 			// The scope holds paths, and no path leaves for the browser.
 			task := *s.Task

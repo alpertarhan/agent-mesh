@@ -457,7 +457,7 @@ export default function agentMesh(pi) {
 			backoff = 250;
 			started = false; // a later outage (e.g. daemon upgrade) may start it again
 			sentName = sessionName();
-			helloId = write({ op: "hello", subscribe: true, session: { id, name: sentName, harness: HARNESS, cwd: ctx?.cwd ?? process.cwd(), pid: process.pid, pane: process.env.HERDR_ENV === "1" ? process.env.HERDR_PANE_ID : undefined } });
+			helloId = write({ op: "hello", subscribe: true, session: { id, name: sentName, harness: HARNESS, cwd: ctx?.cwd ?? process.cwd(), pid: process.pid } });
 		});
 		s.on("data", (chunk) => {
 			if (sock !== s) return;
@@ -811,7 +811,7 @@ export default function agentMesh(pi) {
 			const list = await Promise.race([req.catch(() => ""), new Promise((r) => { timer = setTimeout(r, 1000); })]);
 			if (!Array.isArray(list)) return "";
 			const byId = new Map(list.map((s: any) => [s.id, s]));
-			const leadOf = (s: any) => [s.reports_to, s.parent].map((l) => byId.get(l)).find((l: any) => l && l.id !== s.id);
+			const leadOf = (s: any) => (s.reports_to && s.reports_to !== s.id ? byId.get(s.reports_to) : undefined);
 			// A name is another agent's text: quoted, without quote marks of its own.
 			// Names only: live state would rewrite the system prompt nearly every turn and defeat prompt caching.
 			const label = (s: any) => `"${safe(s.name).replace(/"/g, "").replace(/\s+/g, " ").trim()}"`;

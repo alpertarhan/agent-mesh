@@ -35,10 +35,10 @@ const at = (ms: number) => new Date(ms).toISOString();
 const T0 = Date.parse("2026-11-30T10:00:00Z");
 const msg = (id: string, age: number, extra: Partial<LayoutTraffic> = {}): LayoutTraffic => ({ id, from: "a", to: "b", at: at(T0 - age), ...extra });
 
-test("a session's lead is its reports_to, else its spawning parent, else nobody", () => {
+test("a session's lead is its reports_to, else nobody", () => {
 	const ids = new Set(["a", "b", "c"]);
-	assert.equal(leadOf(s("b", { reports_to: "a", parent: "c" }), ids), "a");
-	assert.equal(leadOf(s("b", { reports_to: "gone", parent: "c" }), ids), "c");
+	assert.equal(leadOf(s("b", { reports_to: "a" }), ids), "a");
+	assert.equal(leadOf(s("b", { reports_to: "gone" }), ids), undefined);
 	assert.equal(leadOf(s("b", { reports_to: "b" }), ids), undefined);
 	assert.equal(leadOf(s("b"), ids), undefined);
 	assert.deepEqual([...leads([s("a"), s("b", { reports_to: "a" })])], [["b", "a"]]);
@@ -46,7 +46,7 @@ test("a session's lead is its reports_to, else its spawning parent, else nobody"
 
 test("every agent with reports leads a crew, its plain reports follow, and the rest close the line", () => {
 	const got = sections([
-		s("w", { name: "zeta", parent: "lead" }),
+		s("w", { name: "zeta", reports_to: "lead" }),
 		s("solo-b", { name: "Y" }),
 		s("lead", { name: "Lead" }),
 		s("mid", { name: "Mid", reports_to: "lead" }),
@@ -61,8 +61,8 @@ test("every agent with reports leads a crew, its plain reports follow, and the r
 			[undefined, ["solo-a", "solo-b"]],
 		],
 	);
-	// A parent cycle makes two leads of each other and loses nobody.
-	assert.deepEqual(sections([s("x", { parent: "y" }), s("y", { parent: "x" })]).map((g) => [g.lead, g.members.length]), [["x", 1], ["y", 1]]);
+	// A reports_to cycle makes two leads of each other and loses nobody.
+	assert.deepEqual(sections([s("x", { reports_to: "y" }), s("y", { reports_to: "x" })]).map((g) => [g.lead, g.members.length]), [["x", 1], ["y", 1]]);
 });
 
 test("shelves fill from the left and never split a crew unless it is alone too wide", () => {
@@ -192,9 +192,9 @@ test("notes pile up under their figure, newest on top; one under a neighbour's n
 
 test("the Tree arrangement keeps a family on one plank, depth first: a lead, each report, and under it its own", () => {
 	const list = [
-		s("cy", { name: "Cy", parent: "bob" }),
-		s("bob", { name: "Bob", parent: "lead" }),
-		s("amy", { name: "Amy", parent: "lead" }),
+		s("cy", { name: "Cy", reports_to: "bob" }),
+		s("bob", { name: "Bob", reports_to: "lead" }),
+		s("amy", { name: "Amy", reports_to: "lead" }),
 		s("lead", { name: "Lead" }),
 		s("zoe", { name: "Zoe" }),
 		s("al", { name: "Al" }),

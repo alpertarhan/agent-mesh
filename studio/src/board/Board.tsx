@@ -226,14 +226,10 @@ export function Board({ sessions, live, rows, flowing, selection, harness, need,
 	// layout of all the figures are where they are born, and nobody walks in.
 	const places = useRef(new Map<string, [number, number]>());
 	const walks = useRef(new Map<string, Animation>());
-	// A figure let down from its spawner's hand plays that out whatever else moves: a walk is cancelled and restarted, this is not.
-	const lowers = useRef(new Map<string, Animation>());
-	const lowered = useRef(new Set<string>());
 	const born = useRef(false);
 	useLayoutEffect(() => {
 		const el = root.current;
 		if (!el || width <= 0) return;
-		const gestures = new Map<string, Act>();
 		const now = new Map<string, [number, number]>();
 		for (const slot of el.querySelectorAll<HTMLElement>(".slot")) {
 			const crew = slot.closest<HTMLElement>(".crew")!,
@@ -242,37 +238,11 @@ export function Board({ sessions, live, rows, flowing, selection, harness, need,
 			now.set(id, at);
 			walks.current.get(id)?.cancel();
 			const was = born.current ? places.current.get(id) : undefined;
-			// One just spawned is let down from its spawner's hand, small, onto its own place.
-			const parent = born.current && handed.has(id) && !lowered.current.has(id) ? byId.get(id)!.parent : undefined;
-			const from = parent ? (now.get(parent) ?? places.current.get(parent)) : undefined;
-			if (from && !calm()) {
-				lowered.current.add(id);
-				const dx = from[0] - at[0] + (from[0] < at[0] ? 20 : -20);
-				lowers.current.set(
-					id,
-					slot.animate(
-						[
-							{ transform: `translate(${dx}px, ${from[1] - at[1] - 14}px) scale(0.3)`, opacity: 0 },
-							{ transform: `translate(${dx / 4}px, -18px) scale(0.8)`, opacity: 1, offset: 0.55 },
-							{ transform: "translateY(0) scale(1.08, 0.9)", offset: 0.8 },
-							{ transform: "none" },
-						],
-						{ duration: 900, easing: "cubic-bezier(0.16, 1, 0.3, 1)" },
-					),
-				);
-				gestures.set(parent!, { kind: "place", key: id, side: from[0] <= at[0] ? 1 : -1 });
-				continue;
-			}
 			if (!was || calm() || (was[0] === at[0] && was[1] === at[1])) continue;
 			walks.current.set(id, slot.animate([{ transform: `translate(${was[0] - at[0]}px, ${was[1] - at[1]}px)` }, { transform: "none" }], { duration: 460, easing: "cubic-bezier(0.16, 1, 0.3, 1)" }));
 		}
 		// A figure that left takes its walk with it.
 		for (const id of walks.current.keys()) if (!now.has(id)) walks.current.delete(id);
-		for (const id of lowers.current.keys()) if (!now.has(id)) lowers.current.delete(id);
-		if (gestures.size) {
-			setPlacing(gestures);
-			window.setTimeout(() => setPlacing((old) => new Map([...old].filter(([p]) => !gestures.has(p)))), 1100);
-		}
 		places.current = now;
 		born.current = true;
 	}); // eslint-disable-line react-hooks/exhaustive-deps -- any render may move a figure
@@ -318,10 +288,6 @@ export function Board({ sessions, live, rows, flowing, selection, harness, need,
 		known.current = ids;
 		return out;
 	}, [sessions]);
-	// A figure whose spawner stands on the board is set down by it, from its hand, instead of dropping in.
-	const handed = useMemo(() => new Set([...arrived].filter((id) => boxes.has(byId.get(id)?.parent ?? ""))), [arrived, byId, boxes]);
-	// The spawner's gesture: set once the figures are placed, cleared when it has run its course.
-	const [placing, setPlacing] = useState<Map<string, Act>>(() => new Map());
 	const lead = useMemo(() => leads(sessions), [sessions]);
 	// A lead carries its pennant on any shelf it stands on.
 	const chiefs = useMemo(() => new Set(lead.values()), [lead]);
@@ -351,13 +317,12 @@ export function Board({ sessions, live, rows, flowing, selection, harness, need,
 		if (add.length || rallies.some((r) => now - r.at > 3000)) setRallies((old) => [...old, ...add].filter((r) => now - r.at < 3000).slice(-6));
 	}, [notes, plans, now, rallies]);
 
-	// Who leads whom, and who spawned whom: a line along the plank from one to the other when both stand on the same
+	// Who leads whom: a line along the plank from one to the other when both stand on the same
 	// shelf. By state or harness an agent stands far from its lead, and the lines would only cross.
 	const ties = useMemo(() => {
-		const out: { from: string; to: string; spawn: boolean }[] = [];
+		const out: { from: string; to: string }[] = [];
 		for (const s of sessions) {
-			if (s.parent && s.parent !== s.id && s.parent !== s.reports_to && byId.has(s.parent)) out.push({ from: s.parent, to: s.id, spawn: true });
-			if (s.reports_to && s.reports_to !== s.id && byId.has(s.reports_to)) out.push({ from: s.reports_to, to: s.id, spawn: false });
+			if (s.reports_to && s.reports_to !== s.id && byId.has(s.reports_to)) out.push({ from: s.reports_to, to: s.id });
 		}
 		return out;
 	}, [sessions, byId]);
@@ -430,10 +395,10 @@ export function Board({ sessions, live, rows, flowing, selection, harness, need,
 											pointed={pointed?.from === s.id || pointed?.to === s.id}
 											tabStop={s.id === tabStop}
 											hit={hits[s.id]}
-											act={acts.get(s.id) ?? placing.get(s.id)}
+											act={acts.get(s.id)}
 											mail={mail.get(s.id)?.length}
 											heat={heat.get(s.id)}
-											born={arrived.has(s.id) && !handed.has(s.id)}
+											born={arrived.has(s.id)}
 											look={looks.get(s.id)}
 											onFocus={setStop}
 											onPeek={onPeek}
@@ -481,7 +446,7 @@ export function Board({ sessions, live, rows, flowing, selection, harness, need,
 				})}
 				{view !== "state" && view !== "harness" && ties.length ? (
 				<svg className="ties">
-					{ties.map(({ from, to, spawn }, i) => {
+					{ties.map(({ from, to }, i) => {
 						const a = boxes.get(from),
 							b = boxes.get(to);
 						if (!a || !b || a.shelf !== b.shelf) return null;
@@ -491,7 +456,7 @@ export function Board({ sessions, live, rows, flowing, selection, harness, need,
 						return (
 							<g key={i}>
 								<line className="tie-bed" x1={x1} y1={y} x2={x2} y2={y} />
-								<line className={spawn ? "tie spawn" : "tie"} x1={x1} y1={y} x2={x2} y2={y} />
+								<line className="tie" x1={x1} y1={y} x2={x2} y2={y} />
 								<circle className="tie-dot" cx={x1} cy={y} r={2.6} />
 								<circle className="tie-knot" cx={x1} cy={y} r={1.5} />
 							</g>

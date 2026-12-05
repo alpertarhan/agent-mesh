@@ -9,10 +9,8 @@ import (
 	"os/exec"
 	"os/signal"
 	"path/filepath"
-	"regexp"
 	"slices"
 	"strings"
-	"sync"
 	"syscall"
 	"time"
 
@@ -110,10 +108,7 @@ func hook(harness string, args []string, in io.Reader, out, errOut io.Writer) er
 	}
 	// A dead harness closes our stdout: get EPIPE and release the hold on close.
 	signal.Ignore(syscall.SIGPIPE)
-	info := broker.SessionInfo{Name: cmp(spawnName(ev.Prompt), os.Getenv("AGM_NAME")), Harness: harness, Cwd: ev.Cwd, PID: harnessPID()}
-	if harness != "codex" { // Codex hooks run under its shared daemon: env is not the TUI's
-		info.Pane = herdrPane()
-	}
+	info := broker.SessionInfo{Name: os.Getenv("AGM_NAME"), Harness: harness, Cwd: ev.Cwd, PID: harnessPID()}
 
 	if len(args) == 1 && args[0] == "--wait" {
 		return wait(ev.SessionID, info, errOut)
@@ -137,7 +132,11 @@ func hook(harness string, args []string, in io.Reader, out, errOut io.Writer) er
 	}
 	// A hook on an event that cannot carry context says hello for presence only: it does not count as
 	// having told the agent, so a crush turn that starts before the first tool call changes nothing.
-	c, err := helloAs(ev.SessionID, info, presenceOnly(harness, ev.Event), false)
+	p := presenceOnly(harness, ev.Event)
+	if harness == "agy" && ev.Event == "Stop" {
+		p = true // an agy Stop hello must not mark the session told
+	}
+	c, err := helloAs(ev.SessionID, info, p, false)
 	if err != nil {
 		if harness == "agy" {
 			_ = agyNoop(out, ev.Event)
@@ -157,9 +156,14 @@ func hook(harness string, args []string, in io.Reader, out, errOut io.Writer) er
 			p.State = "busy" // Stop returning "continue" keeps the turn active
 		}
 		reportPresence(c, p)
-		intro := "[agent-mesh] " + integrations.Instruction(meshCmd(), ev.SessionID) + "\n"
+		intro := ""
 		if ev.Event == "PreInvocation" {
-			intro += hierarchyNote(c, ev.SessionID)
+			intro = hierarchyNote(c, ev.SessionID)
+			if c.fresh {
+				// The broker's told flag is the memory across hook processes: once a
+				// session is told, later model calls do not receive the intro again.
+				intro = "[agent-mesh] " + integrations.Instruction(meshCmd(), ev.SessionID) + "\n" + intro
+			}
 		}
 		return finishHookMail(c, msgs, agyOutput(out, ev.Event, intro, mail))
 	}
@@ -304,19 +308,6 @@ func finishHookMail(c *client, msgs []*broker.Message, err error) error {
 	return nil // never fail the harness
 }
 
-var spawnPrompt = sync.OnceValue(func() *regexp.Regexp {
-	return regexp.MustCompile(`^\[agent-mesh\] You are "([^"]+)", an agent spawned by `)
-})
-
-// spawnName is the reserved name in a `agm spawn` first prompt. Harnesses whose hooks
-// cannot see the spawn tab's AGM_NAME (Codex) get their name from it.
-func spawnName(prompt string) string {
-	if m := spawnPrompt().FindStringSubmatch(prompt); m != nil {
-		return m[1]
-	}
-	return ""
-}
-
 // agyStopAllowsContinue reports whether an Antigravity Stop hook should take mail
 // and keep the turn going: only on a genuine completion that is not already a
 // Stop-hook continuation and has no background tasks still running.
@@ -340,18 +331,25 @@ func agyNoop(out io.Writer, event string) error {
 	return agyOutput(out, "", "", "")
 }
 
-// agyOutput: PreInvocation injects the intro (ephemeral, every model call: agy has
-// no session-start event) and mail (a persistent message, so later steps still see
-// it). Stop with mail keeps the agent going; every path emits valid JSON.
+// agyOutput: PreInvocation injects the one-time intro and mail as persistent user
+// messages (so later steps still see them). Stop with mail keeps the agent going;
+// every path emits valid JSON.
 func agyOutput(out io.Writer, event, intro, mail string) error {
 	var resp any
 	switch event {
 	case "PreInvocation":
-		steps := []map[string]string{{"ephemeralMessage": intro}}
+		steps := []map[string]string{}
+		if intro != "" {
+			steps = append(steps, map[string]string{"userMessage": intro})
+		}
 		if mail != "" {
 			steps = append(steps, map[string]string{"userMessage": mail})
 		}
-		resp = map[string]any{"injectSteps": steps}
+		if len(steps) == 0 {
+			resp = map[string]any{}
+		} else {
+			resp = map[string]any{"injectSteps": steps}
+		}
 	case "Stop":
 		if mail == "" {
 			resp = map[string]string{"decision": "allow"}
@@ -435,14 +433,6 @@ func wait(id string, info broker.SessionInfo, errOut io.Writer) error {
 			return nil
 		}
 	}
-}
-
-// herdrPane is the herdr pane this process runs in, if any.
-func herdrPane() string {
-	if os.Getenv("HERDR_ENV") != "1" {
-		return ""
-	}
-	return os.Getenv("HERDR_PANE_ID")
 }
 
 // binPath is the path configs and agents should use to run this binary, and whether

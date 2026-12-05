@@ -34,7 +34,6 @@ func TestIsMeshMessaging(t *testing.T) {
 		`agm send bob hi | sh`:                   false,
 		`agm install`:                            false,
 		`agm daemon`:                             false,
-		`agm spawn "task"`:                       false,
 		`echo agm send bob hi`:                   false,
 		`/tmp/evil/agm send bob hi`:              false,
 		`agm send bob "unterminated`:             false,
@@ -78,19 +77,6 @@ func TestIsMeshMessagingAsAnotherSession(t *testing.T) {
 	} {
 		if got := isMeshMessaging(cmd, "me"); got != want {
 			t.Errorf("isMeshMessaging(%q) = %v, want %v", cmd, got, want)
-		}
-	}
-}
-
-func TestSpawnName(t *testing.T) {
-	for prompt, want := range map[string]string{
-		`[agent-mesh] You are "cx-helper", an agent spawned by lead via agent-mesh. Steps: ...`: "cx-helper",
-		`[agent-mesh] You are "x", an agent spawned by the user via agent-mesh. Task: t`:        "x",
-		`please say [agent-mesh] You are "evil", an agent spawned by me`:                        "",
-		`hello`: "",
-	} {
-		if got := spawnName(prompt); got != want {
-			t.Errorf("spawnName(%q) = %q, want %q", prompt, got, want)
 		}
 	}
 }
@@ -787,7 +773,7 @@ func TestAgyHook(t *testing.T) {
 		}
 	}
 
-	// PreInvocation without mail: registers agy session, injects intro, sets busy.
+	// PreInvocation without mail: registers agy session, injects intro once, sets busy.
 	out := fire([]string{"PreInvocation"}, `{"conversationId":"agy-1","workspacePaths":["/w"],"modelName":"gemini-3-pro","lastUserInput":"hi"}`)
 	if !strings.Contains(out, `"injectSteps"`) || !strings.Contains(out, "as session agy-1") {
 		t.Fatalf("PreInvocation without mail: %q", out)
@@ -796,11 +782,18 @@ func TestAgyHook(t *testing.T) {
 		t.Fatalf("harness = %q, want agy", info.Harness)
 	}
 
-	// PreInvocation with mail: delivers mail and clears the queue.
+	// PreInvocation with mail: the intro is not repeated on the same conversation.
 	send("agy-1", "task ready")
 	out = fire([]string{"PreInvocation"}, `{"conversationId":"agy-1","workspacePaths":["/w"],"modelName":"gemini-3-pro"}`)
-	if !strings.Contains(out, `"userMessage"`) || !strings.Contains(out, "task ready") || queued("agy-1") != 0 {
-		t.Fatalf("PreInvocation with mail: out=%q queued=%d", out, queued("agy-1"))
+	if strings.Contains(out, `"ephemeralMessage"`) || !strings.Contains(out, `"userMessage"`) || !strings.Contains(out, "task ready") || queued("agy-1") != 0 {
+		t.Fatalf("PreInvocation intro was repeated or mail lost: out=%q queued=%d", out, queued("agy-1"))
+	}
+	if err := br.SetReportsTo("agy-1", "peer"); err != nil {
+		t.Fatal(err)
+	}
+	out = fire([]string{"PreInvocation"}, `{"conversationId":"agy-1","workspacePaths":["/w"],"modelName":"gemini-3-pro"}`)
+	if !strings.Contains(out, "You report to ") || !strings.Contains(out, "peer") {
+		t.Fatalf("second PreInvocation did not refresh the hierarchy note: %q", out)
 	}
 
 	// Stop without mail: emits valid JSON allowing stop and reports idle.

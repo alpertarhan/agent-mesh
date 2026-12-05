@@ -1,5 +1,5 @@
 /** What the shelf needs to know about a session. */
-export type LayoutSession = { id: string; name?: string; parent?: string; reports_to?: string };
+export type LayoutSession = { id: string; name?: string; reports_to?: string };
 export type LayoutTraffic = { id: string; from: string; to: string; at: string; reply_to?: string; expects_reply?: boolean; preview?: string };
 type Kind = "ask" | "reply" | "send";
 export const kindOf = (m: Pick<LayoutTraffic, "reply_to" | "expects_reply">): Kind => (m.reply_to ? "reply" : m.expects_reply ? "ask" : "send");
@@ -19,9 +19,9 @@ export function waited(ms: number): string {
 	return m < 60 ? `${m}m` : `${Math.floor(m / 60)}h ${m % 60}m`;
 }
 
-/** The lead of a session: reportsTo when it names a session of the snapshot, else parent when it does, else none. */
-export function leadOf(s: Pick<LayoutSession, "id" | "parent" | "reports_to">, ids: Set<string>): string | undefined {
-	for (const id of [s.reports_to, s.parent]) if (id && id !== s.id && ids.has(id)) return id;
+/** The lead of a session: reports_to when it names a session of the snapshot, else none. */
+export function leadOf(s: Pick<LayoutSession, "id" | "reports_to">, ids: Set<string>): string | undefined {
+	if (s.reports_to && s.reports_to !== s.id && ids.has(s.reports_to)) return s.reports_to;
 	return undefined;
 }
 

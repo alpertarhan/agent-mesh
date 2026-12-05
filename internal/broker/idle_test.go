@@ -148,25 +148,15 @@ func TestActivityCountsVisitsAndOpenConnections(t *testing.T) {
 	eventually(t, "the watch-only handler did not finish", func() bool { return idle() })
 }
 
-func TestIdleProtectsAsksAndSpawnReservations(t *testing.T) {
+func TestIdleProtectsAsks(t *testing.T) {
 	b := newBroker(t, nil)
 	hello(t, b, "a", "a")
 	hello(t, b, "b", "b")
-	now := time.Now()
-	if _, _, err := b.Spawn("a", "newbie"); err != nil {
-		t.Fatal(err)
-	}
-	if b.Idle(now.Add(time.Second), 0, nil) {
-		t.Fatal("idle with an unexpired spawn reservation")
-	}
-	if !b.Idle(now.Add(spawnPendingTTL+time.Second), 0, nil) {
-		t.Fatal("an expired reservation that was not purged keeps the daemon up")
-	}
 	asked := time.Now()
 	if _, err := b.Send("a", SendReq{To: "b", Text: "question", ExpectsReply: true, NoWait: true}, nil); err != nil {
 		t.Fatal(err)
 	}
-	if b.Idle(asked.Add(spawnPendingTTL-time.Second), 0, nil) {
+	if b.Idle(asked.Add(time.Minute), 0, nil) {
 		t.Fatal("idle with an unexpired ask")
 	}
 	if !b.Idle(asked.Add(24*time.Hour), 0, nil) {

@@ -160,7 +160,7 @@ function connectSession(sessionID, directory, toast, initialIdle) {
 			write({
 				op: "hello",
 				subscribe: true,
-				session: { id: sessionID, name: process.env.AGM_NAME || undefined, harness: "opencode", cwd: directory, pid: process.pid, pane: process.env.HERDR_ENV === "1" ? process.env.HERDR_PANE_ID : undefined },
+				session: { id: sessionID, name: process.env.AGM_NAME || undefined, harness: "opencode", cwd: directory, pid: process.pid },
 			});
 			ready = true;
 		});

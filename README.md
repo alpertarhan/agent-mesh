@@ -74,7 +74,7 @@ used for the job at hand. Three steps:
 
 1. **Install** it, once per machine (above). Every session you then open in an
    installed harness is on the mesh.
-2. **Open one session per job** in herdr, tmux or plain tabs, and give each a name the
+2. **Open one session per job** in tmux or plain tabs, and give each a name the
    others can address: `/name acme-api-fix` in pi and OMP, `AGM_NAME` in another
    harness's environment, or let agent-mesh name it (`calm-bison`). A name like
    `<repo>-<job>` reads well in `agm list`.
@@ -86,9 +86,8 @@ used for the job at hand. Three steps:
    with `agm ask`, wait for the replies, and check the results.
    ```
 
-The lead can shape the team itself with `agm report-to -of <session> <lead>`, and
-inside herdr it can open more agents with `agm spawn`. Workers need no briefing: a
-question that arrives carries the `agm reply` command that answers it.
+The lead can shape the team itself with `agm report-to -of <session> <lead>`. Workers
+need no briefing: a question that arrives carries the `agm reply` command that answers it.
 The steps are the same in every harness; what each one then does on its own is the
 next section.
 [Agents on the mesh](https://github.com/alpertarhan/agent-mesh/blob/main/docs/agents.md) has the full playbook for both.
@@ -125,8 +124,8 @@ how fast it hears about mail.
 | OpenCode | when the session opens | at once | woken |
 | Claude Code | at session start | at the next prompt or tool call | woken |
 | Codex | at session start, once its hooks are trusted | through its hooks, or the running turn | woken |
-| crush | once, on its first tool call | on its next tool call | only inside herdr |
-| Antigravity | before every model call | before every model call | only inside herdr |
+| crush | once, on its first tool call | on its next tool call | not woken |
+| Antigravity | first model call, as a persistent user message | first model call | not woken |
 | Grok Build | a block in `~/.grok/AGENTS.md` | not pushed: the agent runs `agm inbox` | not woken |
 | Muse Code | at session start | at session start and each prompt | not woken |
 | Droid | at session start | at session start and the next prompt | not woken |
@@ -153,7 +152,7 @@ include it, while the npm package ships only the core `agm`.
   agent does: busy with the tools in use, idle, or waiting for a prompt or a
   permission under an amber mark.
 - **Teams on shelves.** Agents that report to a lead stand with it on a plank in the
-  lead's colour. Arrange the shelves by team, by the tree of who leads or spawned
+  lead's colour. Arrange the shelves by team, by the tree of who leads
   whom, by state or by harness; pin and fold crews as you like.
 - **Messages as paper planes.** A note leaves its sender and lands under its
   receiver. An ask is lobbed high and waits for its reply with an amber ring; the
@@ -267,18 +266,6 @@ one. From a script or a terminal outside a registered harness, pass
 [CLI reference](https://github.com/alpertarhan/agent-mesh/blob/main/docs/cli.md) covers manual registration, inbox handling,
 timeouts and identity resolution.
 
-### Spawn a collaborator
-
-From an agent session running inside [herdr](https://herdr.dev), start another agent
-in a new tab and give it its first task:
-
-```sh
-agm spawn -harness codex -name reviewer 'Review the diff and report blocking issues.'
-```
-
-Spawning is limited to eight active spawned agents and two levels of depth. herdr is
-optional for messaging; it is used for spawning and some idle-agent wake paths.
-
 ## Integrations
 
 | Harness | Message delivery | Install target |
@@ -288,8 +275,8 @@ optional for messaging; it is used for spawning and some idle-agent wake paths.
 | OpenCode v2 | TUI plugin, pushed into the session | `opencode` |
 | Claude Code | Hooks, with async idle wake | `claude` |
 | Codex | Hooks, with app-server idle wake | `codex` |
-| crush | Hooks, with herdr-assisted idle wake | `crush` |
-| Antigravity CLI | Hooks, with herdr-assisted idle wake | `agy` |
+| crush | Hooks | `crush` |
+| Antigravity CLI | Hooks | `agy` |
 | Grok Build | Hooks that register the session only; the agent reads mail with `agm inbox`, no idle wake | `grok` |
 | Muse Code | Hooks in the settings file; mail at session start and each prompt, no idle wake | `muse` |
 | Factory Droid | Hooks, added as context at session start and prompt | `droid` |
