@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"io/fs"
+	"log"
 	"os"
 	"path/filepath"
 	"strings"
@@ -182,6 +183,44 @@ func TestDaemonRestoresOnlyUnexpiredMailboxes(t *testing.T) {
 	defer daemonStop(t, sock, done)
 	if rows := listOn(t, sock); len(rows) != 1 || rows[0].ID != "retained-mail" || rows[0].Queued != 1 {
 		t.Fatalf("first list after restart: %+v", rows)
+	}
+}
+
+// The sweep at start-up logs what it removed, like the periodic one: after a reboot
+// the expired sessions are gone before the first client can look, and this line is
+// the only trace of where a session and its queued mail went.
+func TestDaemonLogsStartUpSweep(t *testing.T) {
+	dir := daemonDir(t)
+	sock := filepath.Join(dir, "s.sock")
+	state := map[string]any{
+		"sessions": []broker.SessionInfo{
+			{ID: "expired-empty", LastSeen: time.Now().Add(-11 * time.Minute)},
+			{ID: "expired-mail", LastSeen: time.Now().Add(-25 * time.Hour)},
+		},
+		"mailboxes": map[string][]broker.Message{"expired-mail": {{ID: "expired", Text: "old"}}},
+	}
+	data, err := json.Marshal(state)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(dir, "spool.json"), data, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	var logs bytes.Buffer
+	old := log.Writer()
+	log.SetOutput(&logs)
+	t.Cleanup(func() { log.SetOutput(old) })
+	done := daemonStart(t, sock)
+	defer daemonStop(t, sock, done)
+	daemonUp(t, sock)
+	var line string
+	for _, l := range strings.Split(logs.String(), "\n") {
+		if strings.Contains(l, "gc at startup: removed [") {
+			line = l
+		}
+	}
+	if !strings.Contains(line, "expired-empty") || !strings.Contains(line, "expired-mail") {
+		t.Fatalf("start-up sweep not logged:\n%s", logs.String())
 	}
 }
 

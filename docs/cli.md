@@ -48,7 +48,7 @@ agm [-as SESSION] <command> [args]
 | `uninstall <harness...>` | Remove adapters/hooks. Needs at least one name. |
 | `status [-json] [harness...]` | Whether the daemon is running (never starts it), the adapter install state per target, how each harness receives mail, and where each harness's agent is told that agent-mesh is installed (`TOLD`, `told` in JSON). Installed does not mean connected: `agm list` shows live sessions. |
 | `restart` | Stop the running daemon and start one from this binary. |
-| `studio [-no-open]` | Open the local read-only live board of sessions and message traffic. Use `-no-open` to print its private launch URL instead of opening the browser. |
+| `studio [-no-open]` | Launch `agm-studio`, the local read-only live board of sessions and message traffic. It passes arguments, stdio and exit code through; use `-no-open` to print its private launch URL instead of opening the browser. |
 | `daemon [-auto]` | Run the broker in the foreground. Without flags it stays up; launchers pass `-auto` to allow idle exit. |
 | `hook <harness> [--wait]` | Hook entry point for `crush`, `claude`, `codex`, `agy`, `grok`, `droid` and `muse`, called by those harnesses. Not for interactive use. |
 | `link [-name NAME] [-remote-socket PATH] DEST` | Serve a restricted mesh socket on a remote host over ssh (see `agm link`). |
@@ -63,7 +63,7 @@ comes before `<to>` (e.g. `agm send -- bob -json` sends the text `-json`).
 
 ## Mesh Studio
 
-Run `agm studio` on the machine that owns the socket. Studio dials the socket only
+Run `agm-studio` on the machine that owns the socket (`agm studio` launches it). Studio dials the socket only
 to read: a snapshot, one selected message, and change notices from the broker. It
 does not start a dormant mesh or bind an agent identity. An open tab receives
 events as the broker accepts messages, with no polling; that connection keeps an

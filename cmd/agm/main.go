@@ -76,7 +76,7 @@ const usage = `usage: agm [-as SESSION] <command> [args]
   link [-name NAME] [-remote-socket PATH] DEST
                                   serve DEST's remote socket from this daemon
                                   over ssh, restricted to NAME/ sessions (runs until interrupted)
-  studio [-no-open]             run the localhost Studio host
+  studio [-no-open]             launch the localhost Studio host (agm-studio)
                                   ephemeral port; opens the browser unless -no-open
 
 Common workflows:
@@ -795,7 +795,9 @@ func daemonMode(auto bool) error {
 	if err != nil {
 		return fmt.Errorf("load spool: %w", err)
 	}
-	b.Sweep() // apply elapsed mailbox and session TTLs before the first client can rebind
+	if gone := b.Sweep(); len(gone) > 0 { // apply elapsed TTLs before the first client can rebind
+		log.Printf("gc at startup: removed %v", gone)
+	}
 	w := &waker{b: b, inflight: map[string]bool{}, nudged: map[string]string{}}
 	b.Waker = w.schedule
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
