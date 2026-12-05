@@ -20,9 +20,6 @@ type SessionInfo struct {
 	Harness string `json:"harness,omitempty"`
 	Cwd     string `json:"cwd,omitempty"`
 	PID     int    `json:"pid,omitempty"`
-	Pane    string `json:"pane,omitempty"`   // herdr pane id, if the harness runs in one
-	Parent  string `json:"parent,omitempty"` // session that spawned this one (agm spawn)
-	Depth   int    `json:"depth,omitempty"`  // spawn depth: 0 = started by the user
 	// ReportsTo is the session this one reports to (agm report-to); a display label that routes no mail.
 	ReportsTo string    `json:"reports_to,omitempty"`
 	LastSeen  time.Time `json:"last_seen"`
@@ -96,7 +93,7 @@ const Protocol = 2
 
 type Request struct {
 	ID           int64        `json:"id"`
-	Op           string       `json:"op"` // protocol | hello | list | resolve | send | inbox | ack | take | hook_hold | hook_commit | history | show | wait | bye | shutdown | spawn | requeue | observe | task | role | report_to | studio_traffic | studio_watch | studio_show
+	Op           string       `json:"op"` // protocol | hello | list | resolve | send | inbox | ack | take | hook_hold | hook_commit | history | show | wait | bye | shutdown | requeue | observe | task | role | report_to | studio_traffic | studio_watch | studio_show
 	Session      *SessionInfo `json:"session,omitempty"`
 	Subscribe    bool         `json:"subscribe,omitempty"`
 	Wait         bool         `json:"wait,omitempty"`          // exclusive subscriber: replaces the previous waiter
@@ -146,8 +143,6 @@ const (
 	CodeHopLimit      = "hop_limit"
 	CodeTooManyAsks   = "too_many_asks"
 	CodeDeadlock      = "would_deadlock"
-	CodeSpawnLimit    = "spawn_limit"
-	CodeNameTaken     = "name_taken"
 	CodeTooLarge      = "too_large"
 	CodePersistence   = "persistence_failed"
 	CodeKeyConflict   = "key_conflict"

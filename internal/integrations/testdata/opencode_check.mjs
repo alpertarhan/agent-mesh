@@ -220,7 +220,7 @@ const idle = (time, outcome = 'succeeded', id = 'session-one') => ({ id, time: {
   for (let i = 0; i < 3; i++) { await tick(); h.calls[i].callback(null); }
   await tick();
   assert.equal(h.calls.length, 3, 'burst drained into one run');
-  assert.ok(h.calls.reduce((sum, call) => sum + Buffer.byteLength(body(call.args).text), 0) <= 24000);
+  assert.ok(h.calls.reduce((sum, call) => sum + Buffer.byteLength(body(call.args).text), 0) <= 16000);
   assert.equal(h.sockets[0].frames.filter(f => f.op === 'ack').length, 3, 'deferred mail ACKed');
   h.observe(idle(1)); h.observe(idle(0)); h.observe(idle(2, 'succeeded', 'foreign'));
   h.observe({ id: 'session-one', time: { updated: 100 } });

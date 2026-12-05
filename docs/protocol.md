@@ -101,7 +101,7 @@ not nested):
 
 | Field | Used by | Meaning |
 |---|---|---|
-| `session` | `hello`, `spawn` | a [SessionInfo](#types); on `spawn` only its `name` is read |
+| `session` | `hello` | a [SessionInfo](#types) |
 | `subscribe` | `hello` | make this connection a subscriber |
 | `wait` | `hello` | exclusive subscriber (see [Session binding](#session-binding)) |
 | `hook_hierarchy` | `hello` | include reporting relationships on `"always"` or first context-bearing (`"fresh"`) hello |
@@ -132,7 +132,7 @@ ones, so a reconnecting adapter just says `hello` again. The result is
 `{"id": "…", "new": true|false}`: `new` is true when this call created the record. A
 daemon from before the field omits it; read that as false.
 
-- Before `hello`, only `protocol`, `list`, `resolve`, `studio_traffic`, `studio_watch`, `studio_show`, `spawn` and `shutdown` work;
+- Before `hello`, only `protocol`, `list`, `resolve`, `studio_traffic`, `studio_watch`, `studio_show` and `shutdown` work;
   everything else fails with `not_registered`.
 - A bound connection stays bound: a later `hello` with a different session id fails
   with `bad_request` (`connection already bound`). Open a new connection to act as
@@ -167,7 +167,7 @@ daemon from before the field omits it; read that as false.
 
 ## Operations
 
-State-changing: `hello`, `send`, `ack`, `take`, `hook_hold`, `hook_commit`, `requeue`, `bye`, `shutdown`, `spawn`,
+State-changing: `hello`, `send`, `ack`, `take`, `hook_hold`, `hook_commit`, `requeue`, `bye`, `shutdown`,
 `observe` (ephemeral), and `task`/`role`/`report_to`/`seen` (durable).
 The rest only read (or, for `wait`, register a watcher).
 
@@ -255,8 +255,8 @@ mailbox, task, wake or skill state. New session IDs start with no role. Errors:
 
 Requires `report_to >= 1` and a bound session. Sets the caller's `SessionInfo.reports_to` to the full id in
 `lead` (one clean line, at most 256 bytes); an empty `lead` clears it. The target must be a
-registered session other than the caller, and following `reports_to` from it, else the spawning
-`parent`, must not lead back to the caller.
+registered session other than the caller, and following `reports_to` from it must not
+lead back to the caller.
 persists the change and rolls a failed write back. It is a display label: it changes no
 routing, mailbox, task or wake state. When a session is removed, labels that point at it
 are cleared. Errors: `bad_request` (self, or a malformed `to`), `not_registered` (the
@@ -337,7 +337,7 @@ reply handed straight to a blocking asker's live connection is pushed but not qu
 Your oldest queued messages that fit one response frame (at least one if any are
 queued). Result: array of Messages. Does not remove anything; an empty mailbox yields
 `result: null`. Pair with `ack` after handling each message. Read-only. Messages
-reserved for a delivery in flight (the Codex idle wake) are left out.
+reserved by a shell hook or a Codex idle wake are left out.
 
 ### `ack`
 
@@ -354,8 +354,8 @@ Like `inbox`, but atomically removes the returned batch (oldest first, one
 frame-sized batch; the rest stays queued for the next `take`). Concurrent deliverers
 cannot take the same queue entry twice; failed handoffs must requeue it. The removal
 is saved before the batch is returned: a failed save answers `persistence_failed`,
-nothing is taken and the mailbox is exactly as it was. Entries reserved for a delivery
-in flight (the Codex idle wake) are not returned. This is not an end-to-end
+nothing is taken and the mailbox is exactly as it was. Entries reserved by a shell
+hook or a Codex idle wake are not returned. This is not an end-to-end
 exactly-once or power-loss guarantee. State-changing.
 
 After negotiating `take_ids >= 1`, a nonempty `ids` array selects only those entries
@@ -373,8 +373,10 @@ of available messages in mailbox order, or `null` if none match. Unknown, foreig
 duplicate or already held IDs do not add results. Held messages stay queued and
 on disk but are not available to other deliverers. The hold ends on
 [`hook_commit`](#hook_commit), disconnect, or a 30-second connection read timeout.
-A daemon restart drops all holds. Older daemons without this capability leave
-shell hook mail queued rather than consuming it with `take`.
+When a hold ends without a successful commit, the messages still queued are
+pushed to current subscribers. A daemon restart drops all holds. Older daemons
+without this capability leave shell hook mail queued rather than consuming it
+with `take`.
 
 Errors: `not_registered` (no registered session), `bad_request` (no IDs or this
 connection already has an active hold).
@@ -456,19 +458,6 @@ Asks the daemon to exit (what `agm restart` sends). No fields, no result; works
 before `hello`. The response usually arrives, then the daemon closes every
 connection; treat the close as confirmation. State-changing.
 
-### `spawn`
-
-Reserves a name for an agent the caller is about to start, and records the caller as
-its parent if the connection is bound to a session (otherwise the parent is the
-user). The reserved name comes from `session.name`; empty gets a generated one.
-Result: `{"name":"...","depth":N}`; `depth` is always at least 1: 1 for a user
-spawn or a caller at depth 0 (user-started sessions are depth 0), the caller's
-depth plus 1 below that. Errors: `spawn_limit` (8 spawned agents live or pending, or
-more than 2 levels deep), `name_taken`, `not_registered` (the bound session was
-garbage-collected). The reservation expires after 2 minutes; the session that then
-says `hello` with that name is linked to the parent. State-changing; works before
-`hello`.
-
 ### `observe`
 
 Requires a bound session and `coordination >= 1` in the `protocol` result.
@@ -528,15 +517,15 @@ after an uncertain task RPC, inspect the current metadata before retrying.
 ### SessionInfo
 
 Identity fields are peer-supplied and printed everywhere, so `hello` reduces
-`name`, `harness`, `cwd` and `pane` to one clean line (every whitespace, control and
+`name`, `harness` and `cwd` to one clean line (every whitespace, control and
 format rune becomes a space, runs collapse, ends trim) and caps them; a name that is
 empty afterwards means "no name" (the generated name applies). `id` must itself be
 one clean line of at most 256 bytes, or `hello` fails with `bad_request`: ids are
 identities and are never rewritten.
 
 ```json
-{"id":"alpha-7","name":"alpha","harness":"pi","cwd":"~/app","pid":4213,"pane":"p3",
- "parent":"","depth":0,"last_seen":"2026-09-30T14:40:37+03:00","live":true,"queued":0}
+{"id":"alpha-7","name":"alpha","harness":"pi","cwd":"~/app","pid":4213,
+ "last_seen":"2026-09-30T14:40:37+03:00","live":true,"queued":0}
 ```
 
 | Field | Direction | Meaning |
@@ -546,8 +535,6 @@ identities and are never rewritten.
 | `harness` | input/output | harness tag, one clean line, at most 32 runes, kept in lower case (e.g. `pi`, `omp`, `opencode`, `claude`, `codex`, `crush`, `agy`, `grok`) |
 | `cwd` | input/output | working directory, one clean line, at most 4096 bytes; shown by `agm list` |
 | `pid` | input/output | owning harness process; non-zero input overwrites, `0` keeps |
-| `pane` | input/output | herdr pane, one clean line, at most 64 runes |
-| `parent`, `depth` | output only | set by the daemon from `spawn` reservations |
 | `last_seen` | output only | in-memory freshness used by GC; unchanged `hello` calls checkpoint it at most once per session per 30 seconds, while changes to registered identity fields are saved immediately (best effort) |
 | `live`, `queued` | output only | subscriber, observing connection or live PID; queued message count |
 | `connected` | output only | subscribed or observing connection attached |
@@ -613,8 +600,6 @@ conversation), `preview` (the first 200 code points of the text on one line) and
 | `hop_limit` | the reply chain exceeded 8 hops |
 | `too_many_asks` | the sender already has 4 pending questions (with or without `no_wait`) |
 | `would_deadlock` | a blocking ask would close a wait cycle; use `no_wait` |
-| `spawn_limit` | 8 spawned agents already live or pending, or nesting deeper than 2 |
-| `name_taken` | a live session or pending spawn already uses that name |
 | `too_large` | the encoded message exceeds 1 MiB − 4 KiB |
 | `persistence_failed` | a send/task update could not be saved; no message was published and task changes are rolled back; retry after storage recovers |
 | `report_cycle` | `report_to` would make a session report, directly or through others, to itself |
@@ -637,7 +622,6 @@ The daemon's compiled-in defaults, unchanged from the [CLI tables](cli.md#limits
 | Connection queue | 256 outgoing lines | slow readers are disconnected |
 | Connections | 256 open at once; a further one is closed without being read | connection closed (no response) |
 | First request | within 30 s of connecting | connection closed (no response) |
-| Spawn | 8 live or pending, 2 levels, reservation 2 min | `spawn_limit` / `name_taken` |
 
 A sweep runs every 30 s and removes sessions with no subscriber, no observing
 connection and no live recorded PID: at the next sweep if the recorded PID is dead and the mailbox is empty, after
@@ -703,6 +687,8 @@ firing on the started turn does not see the reserved batch.
 - New event kinds and response fields may be added without a bump: clients must
   ignore frames they do not recognize. Unknown request fields are accepted and
   silently dropped (not stored, forwarded or echoed).
+- `spawn` is gone: this daemon answers it with `bad_request`, like any unknown op. The
+  `pane`, `parent` and `depth` fields of `hello` are accepted and dropped.
 
 ## Worked example
 

@@ -9,10 +9,8 @@ import (
 	"os/exec"
 	"os/signal"
 	"path/filepath"
-	"regexp"
 	"slices"
 	"strings"
-	"sync"
 	"syscall"
 	"time"
 
@@ -20,10 +18,8 @@ import (
 	"github.com/alpertarhan/agent-mesh/internal/integrations"
 )
 
-const hookBodyMax = 2000
-const museOutputMax = 16000 // Muse rejects the entire hook answer above 16 KiB.
 // Claude caps each decoded context string; Codex's token estimate needs extra margin.
-const claudeCodexOutputMax = 8000
+const claudeCodexOutputMax = min(8000, integrations.BatchMax)
 
 // exitCode makes main exit with code without printing an error.
 type exitCode int
@@ -115,10 +111,7 @@ func hook(harness string, args []string, in io.Reader, out, errOut io.Writer) er
 	}
 	// A dead harness closes our stdout: get EPIPE and release the hold on close.
 	signal.Ignore(syscall.SIGPIPE)
-	info := broker.SessionInfo{Name: cmp(spawnName(ev.Prompt), os.Getenv("AGM_NAME")), Harness: harness, Cwd: ev.Cwd, PID: harnessPID()}
-	if harness != "codex" { // Codex hooks run under its shared daemon: env is not the TUI's
-		info.Pane = herdrPane()
-	}
+	info := broker.SessionInfo{Name: os.Getenv("AGM_NAME"), Harness: harness, Cwd: ev.Cwd, PID: harnessPID()}
 
 	if len(args) == 1 && args[0] == "--wait" {
 		return wait(ev.SessionID, info, errOut)
@@ -141,16 +134,15 @@ func hook(harness string, args []string, in io.Reader, out, errOut io.Writer) er
 		return nil
 	}
 	var hierarchy string
-	if ev.Event == "SessionStart" || ev.Event == "UserPromptSubmit" || harness == "agy" && ev.Event == "PreInvocation" {
-		if harness != "grok" {
-			hierarchy = "always"
-		}
+	if harness != "grok" && (ev.Event == "SessionStart" || ev.Event == "UserPromptSubmit" || harness == "agy" && ev.Event == "PreInvocation") {
+		hierarchy = "always"
 	}
 	if harness == "crush" && ev.Event == "PreToolUse" {
 		hierarchy = "fresh"
 	}
-	// Presence-only hooks do not count as having told the agent about the mesh.
-	c, err := helloAs(ev.SessionID, info, presenceOnly(harness, ev.Event), false, hierarchy)
+	// An agy Stop can deliver mail but not the intro, so it must not mark the session told.
+	onlyPresence := presenceOnly(harness, ev.Event) || harness == "agy" && ev.Event == "Stop"
+	c, err := helloAs(ev.SessionID, info, onlyPresence, false, hierarchy)
 	if err != nil {
 		if harness == "agy" {
 			_ = agyNoop(out, ev.Event)
@@ -170,9 +162,14 @@ func hook(harness string, args []string, in io.Reader, out, errOut io.Writer) er
 			p.State = "busy" // Stop returning "continue" keeps the turn active
 		}
 		reportPresence(c, p)
-		intro := "[agent-mesh] " + integrations.Instruction(meshCmd(), ev.SessionID) + "\n"
+		intro := ""
 		if ev.Event == "PreInvocation" {
-			intro += hierarchyNote(c.hierarchy)
+			intro = hierarchyNote(c.hierarchy)
+			if c.fresh {
+				// The broker's told flag is the memory across hook processes: once a
+				// session is told, later model calls do not receive the intro again.
+				intro = "[agent-mesh] " + integrations.Instruction(meshCmd(), ev.SessionID) + "\n" + intro
+			}
 		}
 		return finishHookMail(c, msgs, agyOutput(out, ev.Event, intro, mail))
 	}
@@ -207,7 +204,8 @@ func hook(harness string, args []string, in io.Reader, out, errOut io.Writer) er
 	case "claude", "codex":
 		limit = claudeCodexOutputMax
 	case "muse":
-		limit, tag = museOutputMax, "[agent-mesh] "
+		// Muse rejects the whole hook answer above 16 KiB; BatchMax stays below that.
+		limit, tag = integrations.BatchMax, "[agent-mesh] "
 	}
 	var mail string
 	var msgs []*broker.Message
@@ -314,19 +312,6 @@ func finishHookMail(c *client, msgs []*broker.Message, err error) error {
 	return nil // never fail the harness
 }
 
-var spawnPrompt = sync.OnceValue(func() *regexp.Regexp {
-	return regexp.MustCompile(`^\[agent-mesh\] You are "([^"]+)", an agent spawned by `)
-})
-
-// spawnName is the reserved name in a `agm spawn` first prompt. Harnesses whose hooks
-// cannot see the spawn tab's AGM_NAME (Codex) get their name from it.
-func spawnName(prompt string) string {
-	if m := spawnPrompt().FindStringSubmatch(prompt); m != nil {
-		return m[1]
-	}
-	return ""
-}
-
 // agyStopAllowsContinue reports whether an Antigravity Stop hook should take mail
 // and keep the turn going: only on a genuine completion that is not already a
 // Stop-hook continuation and has no background tasks still running.
@@ -350,18 +335,25 @@ func agyNoop(out io.Writer, event string) error {
 	return agyOutput(out, "", "", "")
 }
 
-// agyOutput: PreInvocation injects the intro (ephemeral, every model call: agy has
-// no session-start event) and mail (a persistent message, so later steps still see
-// it). Stop with mail keeps the agent going; every path emits valid JSON.
+// agyOutput: PreInvocation injects the one-time intro and mail as persistent user
+// messages (so later steps still see them). Stop with mail keeps the agent going;
+// every path emits valid JSON.
 func agyOutput(out io.Writer, event, intro, mail string) error {
 	var resp any
 	switch event {
 	case "PreInvocation":
-		steps := []map[string]string{{"ephemeralMessage": intro}}
+		steps := []map[string]string{}
+		if intro != "" {
+			steps = append(steps, map[string]string{"userMessage": intro})
+		}
 		if mail != "" {
 			steps = append(steps, map[string]string{"userMessage": mail})
 		}
-		resp = map[string]any{"injectSteps": steps}
+		if len(steps) == 0 {
+			resp = map[string]any{}
+		} else {
+			resp = map[string]any{"injectSteps": steps}
+		}
 	case "Stop":
 		if mail == "" {
 			resp = map[string]string{"decision": "allow"}
@@ -449,14 +441,6 @@ func wait(id string, info broker.SessionInfo, errOut io.Writer) error {
 	}
 }
 
-// herdrPane is the herdr pane this process runs in, if any.
-func herdrPane() string {
-	if os.Getenv("HERDR_ENV") != "1" {
-		return ""
-	}
-	return os.Getenv("HERDR_PANE_ID")
-}
-
 // binPath is the path configs and agents should use to run this binary, and whether
 // it is the `agm` on PATH. The PATH entry (brew/AUR symlink, curl or npm install
 // location) survives upgrades; the resolved versioned path (e.g. brew's Cellar) does not.
@@ -521,8 +505,6 @@ func holdMail(c *client, format func([]*broker.Message, bool) (string, int)) (st
 	return text, msgs
 }
 
-const mailMessageMax = 8000 // UTF-8 bytes, including metadata and retrieval/reply hints
-const mailBatchMax = 24000
 const queuedMailHint = "[agent-mesh] More mail remains queued for a later delivery.\n"
 
 // formatMail returns a bounded preview and the consumed prefix length. Callers must
@@ -535,8 +517,8 @@ func formatMail(msgs []*broker.Message) (string, int) {
 	var body strings.Builder
 	count := 0
 	for _, m := range msgs {
-		text := formatMailMessage(m, mailMessageMax-overhead)
-		if overhead+body.Len()+len(text) > mailBatchMax {
+		text := formatMailMessage(m, integrations.MessageMax-overhead)
+		if overhead+body.Len()+len(text) > integrations.BatchMax {
 			break
 		}
 		body.WriteString(text)
@@ -555,7 +537,7 @@ func mailHeader(count int) string {
 
 func formatBoundedMail(msgs []*broker.Message, budget int, more bool) (string, int) {
 	// Preview sizes must stay fixed when the broker returns only a subset of the selection.
-	messageBudget := min(mailMessageMax, budget) - len(mailHeader(1)) - len(queuedMailHint)
+	messageBudget := min(integrations.MessageMax, budget) - len(mailHeader(1)) - len(queuedMailHint)
 	var body strings.Builder
 	var count, end int
 	for i, m := range msgs {
@@ -609,10 +591,10 @@ func formatMailMessage(m *broker.Message, budget int) string {
 		return "Message preview omitted: metadata exceeds the budget. Inspect inbox/history for the full message before acting.\n"
 	}
 	body := indentBody(m.Text)
-	bodyCut := len(body) > min(hookBodyMax, left)
+	bodyCut := len(body) > min(integrations.BodyMax, left)
 	cut := bodyCut || metadataCut
 	if bodyCut {
-		body = broker.CutUTF8(body, min(hookBodyMax, left)-len("... (truncated)")) + "... (truncated)"
+		body = broker.CutUTF8(body, min(integrations.BodyMax, left)-len("... (truncated)")) + "... (truncated)"
 	}
 	var out strings.Builder
 	out.WriteString(head + body + "\n")

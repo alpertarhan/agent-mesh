@@ -51,7 +51,7 @@ func TestWakeCodexHandsOffWithoutRemovingFirst(t *testing.T) {
 	old := codexDeliver
 	codexDeliver = func(id, text string) error { return deliver(id, text) }
 	t.Cleanup(func() { codexDeliver = old })
-	w := &waker{b: b, inflight: map[string]bool{}, nudged: map[string]string{}}
+	w := &waker{b: b, inflight: map[string]bool{}}
 	queued := func(b *broker.Broker) []string {
 		t.Helper()
 		msgs, err := b.Inbox(info.ID)

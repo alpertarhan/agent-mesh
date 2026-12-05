@@ -267,34 +267,11 @@ func (b *Broker) SetReportsTo(id, to string) error {
 			if !ok {
 				break
 			}
-			// The lead is reports_to, else the spawner, as agm list -tree reads it: one that spawned
-			// the other and then reports to it is a cycle all the same.
-			if cur = t.info.ReportsTo; cur == "" {
-				cur = t.info.Parent
-			}
+			cur = t.info.ReportsTo
 			if cur == id {
 				return errf(CodeReportCycle, "%s would report in a cycle: %s", id, strings.Join(append(chain, id), " -> "))
 			} else if cur != "" {
 				chain = append(chain, cur)
-			}
-		}
-	}
-	if to == "" && s.info.ReportsTo != "" {
-		// Clearing falls back to the spawner as the lead: that chain must not loop either.
-		seen := map[string]bool{}
-		chain := []string{id}
-		for cur := s.info.Parent; cur != "" && !seen[cur]; {
-			seen[cur] = true
-			chain = append(chain, cur)
-			if cur == id {
-				return errf(CodeReportCycle, "%s would report in a cycle: %s", id, strings.Join(append(chain, id), " -> "))
-			}
-			t, ok := b.sessions[cur]
-			if !ok {
-				break
-			}
-			if cur = t.info.ReportsTo; cur == "" {
-				cur = t.info.Parent
 			}
 		}
 	}
