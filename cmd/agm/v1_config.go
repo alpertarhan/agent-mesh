@@ -91,11 +91,6 @@ func v1CheckBin(bin string) error {
 }
 
 func v1EditCommandHooks(doc v1JSON, host, bin string, add, stopWait bool, events []string) (bool, error) {
-	if add {
-		if err := v1CheckBin(bin); err != nil {
-			return false, err
-		}
-	}
 	hooks := v1JSON{}
 	if raw := doc["hooks"]; raw != nil {
 		if err := json.Unmarshal(raw, &hooks); err != nil {
@@ -103,6 +98,24 @@ func v1EditCommandHooks(doc v1JSON, host, bin string, add, stopWait bool, events
 		}
 		if hooks == nil {
 			hooks = v1JSON{}
+		}
+	}
+	changed, err := v1EditEvents(hooks, host, bin, add, stopWait, events)
+	if changed {
+		if len(hooks) == 0 {
+			delete(doc, "hooks")
+		} else {
+			doc["hooks"], _ = json.Marshal(hooks)
+		}
+	}
+	return changed, err
+}
+
+// v1EditEvents edits the event map itself: doc["hooks"] for most hosts, the document root for Droid.
+func v1EditEvents(hooks v1JSON, host, bin string, add, stopWait bool, events []string) (bool, error) {
+	if add {
+		if err := v1CheckBin(bin); err != nil {
+			return false, err
 		}
 	}
 	changed := false
@@ -159,13 +172,6 @@ func v1EditCommandHooks(doc v1JSON, host, bin string, add, stopWait bool, events
 			} else {
 				hooks[event], _ = json.Marshal(kept)
 			}
-		}
-	}
-	if changed {
-		if len(hooks) == 0 {
-			delete(doc, "hooks")
-		} else {
-			doc["hooks"], _ = json.Marshal(hooks)
 		}
 	}
 	return changed, nil
