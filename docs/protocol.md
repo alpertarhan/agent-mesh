@@ -145,9 +145,9 @@ daemon from before the field omits it; read that as false.
   that a harness might spawn repeatedly (the Claude Code `--wait` hook) use this.
 - `bye` ends the session: its subscribers are closed (the calling connection too, if
   it subscribed; it may close before the `bye` response), and the session is removed
-  if its mailbox is empty and it has no `reports_to`, task or role; otherwise it is
-  kept as an offline row (PID cleared) so mail and labels survive for a resumed
-  session until garbage collection. Other sessions' `reports_to` pointing at it stay. A connection that did not
+  if its mailbox is empty, it has no `reports_to`, task or role, and no session
+  reports to it; otherwise it is kept as an offline row (PID cleared) so mail, labels
+  and the reporting tree survive for a resumed session until garbage collection. A connection that did not
   subscribe survives its own `bye` and stays bound: if the session was removed, its
   later ops fail with `not_registered` until it says `hello` again with the same id;
   while queued mail still keeps the session, they keep working.
@@ -173,13 +173,9 @@ The rest only read (or, for `wait`, register a watcher).
 ### `protocol`
 
 The daemon's protocol version and capabilities. No request fields. Result:
-`{"protocol":2,"bridge":1,"coordination":1,"idempotency":1,"take_ids":1,"hook_hold":1,"task_lifecycle":1,"role":1,"report_to":1,"delivery_tracking":1,"studio_traffic":1,"studio_watch":1}`. Read-only and works before `hello`. Check it before
+`{"protocol":2,"coordination":1,"idempotency":1,"take_ids":1,"hook_hold":1,"task_lifecycle":1,"role":1,"report_to":1,"delivery_tracking":1,"studio_traffic":1,"studio_watch":1}`. Read-only and works before `hello`. Check it before
 relying on any field or op newer than protocol 1 (see [Versioning](#versioning)).
-`bridge` reports the daemon's bridge behaviors (rows with `/` in their id are kept
-until `MailTTL`, never `IdleTTL`, and are never woken locally); a daemon that does
-not report it — v0.4.x, or an upgraded binary nobody restarted — is too old for
-`agm link -bridge`, which pauses mirroring until both daemons report it. Unknown
-result fields are ignorable: the number is the version, not the field count.
+Unknown result fields are ignorable: the number is the version, not the field count.
 
 ### `hello`
 
@@ -213,8 +209,7 @@ daemon routed and still retains. Retention is that of `history` (the last 500 me
 or 4 MiB, reloaded after a restart): the op stores nothing of its own. An entry holds
 `id`, `from`, `to`, `at`, `expects_reply`, `reply_to`, a `preview` of the text (its first
 200 code points on one line) and, once the recipient marked the message `seen`,
-`seen_at`: never a name, an attachment or a path. Local only: `agm link` refuses the op.
-Read-only.
+`seen_at`: never a name, an attachment or a path. Read-only.
 
 ### `studio_watch`
 
@@ -224,13 +219,13 @@ and binds nothing. Result: `true`. From then on the daemon pushes
 and `studio_traffic` report; a `hello` that only refreshes `last_seen` changes nothing.
 A ping carries no data: read `list` and `studio_traffic` again. The daemon forgets the
 watcher when the connection closes, and an open connection counts as work for
-`agm daemon -auto`. Local only: `agm link` refuses the op.
+`agm daemon -auto`.
 
 ### `studio_show`
 
 Requires `studio_watch >= 1`. `ids` holds exactly one full message id. Works before
 `hello`, binds nothing. Result: the retained message in full, or `unknown_message` when
-the daemon no longer retains it. Local only: `agm link` refuses the op. Read-only.
+the daemon no longer retains it. Read-only.
 
 ### `role`
 
@@ -295,8 +290,7 @@ order. Keys and message acceptance are committed together and survive restart,
 ACK, history eviction and recipient removal. The ledger retains fingerprints and
 message headers, not extra body copies; the identical retry supplies the body.
 Failed sends do not reserve a key. Once a key is evicted it can create a new message:
-this is a bounded per-broker guarantee, not global exactly-once delivery. In
-particular, bridge forwarding remains at-least-once. An accepted send is not proof
+this is a bounded per-broker guarantee, not global exactly-once delivery. An accepted send is not proof
 that the receiver read it or completed a task. Clients must probe the capability;
 older daemons silently ignore this field. Downgrading a daemon can discard its ledger.
 
@@ -398,7 +392,8 @@ bound participant's local queue and delivery evidence, optional explicit
 `seen_at` and latest retained direct `reply_id`. Only retained history is tracked.
 `queued` can be true after redelivery; `delivery` is the last committed claim
 (`taken`), acknowledgement (`acked`), shell hook write (`hook_written`), or confirmed
-host handoff (`host_accepted`); otherwise `unknown`. A hook write or bridge hop does
+host handoff (`host_accepted`), `expired` when the message was still queued as its
+recipient's session was removed at MailTTL; otherwise `unknown`. A hook write does
 not prove model consumption.
 
 ### `seen`
@@ -545,7 +540,7 @@ identities and are never rewritten.
 | `presence` | output only | ephemeral observation including freshness and last-request metrics |
 | `task` | output only | explicitly published, persisted work summary/scope/blocker |
 | `role` | output only | explicitly published, persisted recurring responsibility (`{name, description}`) |
-| `reports_to` | output only | session id this session reports to (`report_to`); a display label; garbage collection keeps a lead while a kept session reports to it, and readers ignore a lead that is not listed (it said `bye`) |
+| `reports_to` | output only | session id this session reports to (`report_to`); a display label; garbage collection keeps a lead while a kept session reports to it, and readers ignore a lead that is not listed (garbage collection or an older daemon removed it) |
 | `told` | output only | agent-mesh has been said to this agent in its own context (a `hello` other than `presence_only`), so no hook need introduce it |
 
 ### Message
@@ -625,6 +620,8 @@ The daemon's compiled-in defaults, unchanged from the [CLI tables](cli.md#limits
 | Reply routing | last 4096 message ids remembered | `unknown_message` |
 | History | 500 messages / 4 MiB, full bodies | `show` fails with `unknown_message`; an evicted reply is beyond `wait` too |
 | Connection queue | 256 outgoing lines | slow readers are disconnected |
+| Connections | 256 open at once; a further one is closed without being read | connection closed (no response) |
+| First request | within 30 s of connecting | connection closed (no response) |
 | Spawn | 8 live or pending, 2 levels, reservation 2 min | `spawn_limit` / `name_taken` |
 
 A sweep runs every 30 s and removes sessions with no subscriber, no observing
@@ -657,69 +654,12 @@ the reservation), hands it to the app-server and removes it only after `turn/sta
 accepted. A daemon that dies between the two delivers that batch once more, and a hook
 firing on the started turn does not see the reserved batch.
 
-## Link sockets
-
-`agm link` serves the mesh on a remote host over ssh (`-R`), for clients on the
-remote host. The gate speaks this same protocol with three
-restrictions; `protocol` still returns 2.
-
-- **Op subset.** `protocol`, `hello`, `list`, `resolve`, `send`, `inbox`, `ack`,
-  `take`, `hook_hold`, `hook_commit`, `history`, `show`, `track`, `seen`, `wait`,
-  `bye`, `observe` and `task` are forwarded; `role` and `report_to` are not.
-  Metadata mutations act only on the bound namespaced identity; scope paths are
-  remote declarations, never local file reads. `shutdown`, `spawn`,
-  `requeue` and unknown ops are refused. Daemon frames pass through unchanged.
-- **Prefix rule.** Every session on a linked host needs an id starting with `NAME/`
-  (the link's `-name`, with something after the slash). The display name must
-  start with `NAME/` too after the usual one-clean-line normalization; an empty
-  name becomes the id (the gate sets it), so a remote session never gets a
-  local-looking generated name.
-- **Stripped `hello`.** The gate rebuilds the session from `id`, `name`, `harness`
-  and `cwd` only: `pid`, `pane`, `parent`, `depth` and the output fields are dropped;
-  a remote pid and pane mean nothing locally. A `harness` the daemon would wake
-  locally (`codex`, `crush`, `agy`) is refused, as are `ref` attachments (paths do
-  not cross hosts); content attachments pass.
-- **Refusals** come back on the same stream as `bad_request` with an `agm link:`
-  message, and nothing is forwarded. Invalid JSON gets the same error with id 0.
-  A refusal is written at once, so it can arrive before the answers to earlier
-  requests: match responses by id. A request that grows past one frame when the
-  gate re-encodes it (unescaped `<`, `>` and `&` stay one byte, but U+2028/U+2029
-  and invalid UTF-8 still grow) is refused as `too_large` instead
-  (`agm link: request too large after re-encoding`); genuinely oversized messages
-  get the daemon's own `too_large`, exactly as for a direct client.
-
-## The bridge as a client
-
-`agm link -bridge` runs a bridge in the link process: a plain client of two daemons
-(the local one directly, the remote one through the same ssh tunnel), no wire
-changes. It mirrors sessions whose id has no `/` as `PREFIX/` proxy rows, relays
-mail both ways under the sender's proxy identity, and maps `reply_to` pairs across
-restarts in `link-NAME.map`. Two behaviors a client of the bridge will observe:
-
-- **Delivery is at-least-once.** Sends are persisted before delivery; temporary
-  `persistence_failed` responses are retried rather than bounced. Each relay
-  carries its source message id as `request_key`, so a resend after a lost answer
-  (a dropped tunnel, a crash between the far send and the map write) gets the
-  original back from a daemon with `idempotency >= 1`; an older daemon, or a resend
-  past the far daemon's key window, can still deliver a message twice. A resend the
-  far daemon refuses with `key_conflict` already landed and is acked, not bounced.
-  A `reply_to` whose pair the restarted bridge no longer
-  knows is sent unlinked with a one-line note instead of dropped. And a relay over
-  a link slower than roughly 16 KiB/s is not retried while bytes keep arriving
-  (its deadline is progress-based), so a stalled-but-alive tunnel delays rather
-  than duplicates.
-- **The bridge finishes what it registered.** Rows it created are tracked in
-  `link-NAME.rows`; if a session ends while no running bridge holds its proxy (a
-  restart gap, an upgrade, a crash), the restarted bridge answers for that row's
-  queued mail — each message bounces to its sender, asks get their bounce as a
-  reply — acks it, and byes the row away. A row leaves the set only when a fresh
-  far list shows it gone, never because a `bye` returned: a bye does not delete a
-  row that still holds mail.
-
 ## Versioning
 
-- `{"op":"protocol"}` returns `{"protocol":2,"bridge":1,"coordination":1,"idempotency":1,"take_ids":1,"hook_hold":1,"task_lifecycle":1,"role":1,"report_to":1,"delivery_tracking":1,"studio_traffic":1,"studio_watch":1}`. Call it first, on every
+- `{"op":"protocol"}` returns `{"protocol":2,"coordination":1,"idempotency":1,"take_ids":1,"hook_hold":1,"task_lifecycle":1,"role":1,"report_to":1,"delivery_tracking":1,"studio_traffic":1,"studio_watch":1}`. Call it first, on every
   connection, before using anything newer than protocol 1.
+- The `bridge` field of the `protocol` answer, present from 0.5 to 0.9.1, is gone with
+  `agm link`. A missing result field is ignored, so an older client is not affected.
 - **Older daemons silently ignore unknown request fields.** Sending a newer field to
   an old daemon looks successful while doing nothing (a `ref` would vanish, filters
   would not filter). This is why the CLI fails with `daemon_outdated` instead, and why
@@ -735,7 +675,7 @@ restarts in `link-NAME.map`. Two behaviors a client of the bridge will observe:
   or `not_registered` (before it).
 - Coordination is separately negotiated with `coordination >= 1`: old clients keep
   protocol 2, while new clients refuse unsupported metadata operations rather than
-  silently losing fields. Presence/metadata support is distinct from bridge support.
+  silently losing fields.
 - Idempotent sends are separately negotiated with `idempotency >= 1`. Protocol 2
   remains compatible with clients that do not send a `request_key`.
 - Linked task fields require `task_lifecycle >= 1`; old daemons may silently ignore
