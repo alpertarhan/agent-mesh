@@ -683,7 +683,8 @@ is specified in [protocol.md](protocol.md).
   its mailbox is empty, after 10 minutes idle with an empty mailbox, and after 24
   hours even with queued mail. A session with a reporting line, task or role is kept
   like one with queued mail, also after `bye`: `agm list` shows it as `offline`,
-  and it gets its labels back when it says hello again with the same id. Sessions that only ever used the CLI have no PID, so
+  and it gets its labels back when it says hello again with the same id. A session that
+  a kept session reports to is kept too, so a reboot keeps the tree. Sessions that only ever used the CLI have no PID, so
   the 10-minute rule applies. A reply to a question a removed session asked still
   reaches it: the daemon recreates the session as an offline mailbox under the same
   id, so `wait` or `inbox` with that `-as` id find the reply later; plain sends to a

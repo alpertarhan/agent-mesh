@@ -521,7 +521,7 @@ identities and are never rewritten.
 | `presence` | output only | ephemeral observation including freshness and last-request metrics |
 | `task` | output only | explicitly published, persisted work summary/scope/blocker |
 | `role` | output only | explicitly published, persisted recurring responsibility (`{name, description}`) |
-| `reports_to` | output only | session id this session reports to (`report_to`); a display label, cleared when garbage collection removes that session; readers ignore a lead that is not listed |
+| `reports_to` | output only | session id this session reports to (`report_to`); a display label; garbage collection keeps a lead while a kept session reports to it, and readers ignore a lead that is not listed (it said `bye`) |
 | `told` | output only | agent-mesh has been said to this agent in its own context (a `hello` other than `presence_only`), so no hook need introduce it |
 
 ### Message
@@ -606,7 +606,8 @@ The daemon's compiled-in defaults, unchanged from the [CLI tables](cli.md#limits
 A sweep runs every 30 s and removes sessions with no subscriber, no observing
 connection and no live recorded PID: at the next sweep if the recorded PID is dead and the mailbox is empty, after
 10 minutes idle with an empty mailbox, and after 24 hours even with queued mail. A
-session with a `reports_to`, task or role is kept like one with queued mail.
+session with a `reports_to`, task or role is kept like one with queued mail, and so is
+any session a kept session reports to, up the line.
 
 Two consequences for clients:
 

@@ -119,6 +119,45 @@ func TestUnlabeledSessionIsRemovedAtBye(t *testing.T) {
 	}
 }
 
+// After a reboot nobody says bye: the sweep must keep an unlabeled lead (and its lead)
+// while a kept session reports to it.
+func TestSweepKeepsTheLeadOfAKeptSession(t *testing.T) {
+	now := time.Now()
+	b := newBroker(t, nil)
+	b.now = func() time.Time { return now }
+	b.alive = func(int) bool { return false }
+	for _, id := range []string{"top", "lead", "worker", "loose"} {
+		b.Hello(SessionInfo{ID: id, PID: 200}, nil, false, false)
+	}
+	if err := b.SetReportsTo("lead", "top"); err != nil {
+		t.Fatal(err)
+	}
+	if err := b.SetReportsTo("worker", "lead"); err != nil {
+		t.Fatal(err)
+	}
+	if err := b.SetTask("worker", &TaskInfo{Summary: "acme"}); err != nil {
+		t.Fatal(err)
+	}
+	b.mu.Lock()
+	b.sessions["top"].info.ReportsTo = "" // top has no labels at all
+	b.mu.Unlock()
+	if gone := b.Sweep(); !slices.Equal(gone, []string{"loose"}) {
+		t.Fatalf("sweep removed %v, want [loose]", gone)
+	}
+	if info, _ := b.Resolve("worker"); info.ReportsTo != "lead" {
+		t.Fatal("the worker lost its reporting line")
+	}
+	if _, err := b.Resolve("top"); err != nil {
+		t.Fatalf("the lead's lead was removed: %v", err)
+	}
+	now = now.Add(2 * b.lim.MailTTL)
+	gone := b.Sweep()
+	slices.Sort(gone)
+	if !slices.Equal(gone, []string{"lead", "top", "worker"}) {
+		t.Fatalf("after MailTTL removed %v, want all three", gone)
+	}
+}
+
 func TestSweepRemovesLabeledOfflineRowAfterMailTTL(t *testing.T) {
 	now := time.Now()
 	b := newBroker(t, nil)
@@ -147,7 +186,7 @@ func TestSweepRemovesLabeledOfflineRowAfterMailTTL(t *testing.T) {
 	}
 }
 
-func TestReportsToClearedBySweep(t *testing.T) {
+func TestSweepKeepsALeadWhileAWorkerReportsToIt(t *testing.T) {
 	now := time.Now()
 	b := newBroker(t, nil)
 	b.now = func() time.Time { return now }
@@ -164,11 +203,17 @@ func TestReportsToClearedBySweep(t *testing.T) {
 	b.mu.Lock()
 	b.sessions["e"].info.LastSeen = b.now() // eve stays fresh
 	b.mu.Unlock()
-	if gone := b.Sweep(); len(gone) != 1 || gone[0] != "d" {
-		t.Fatalf("sweep removed %v, want [d]", gone)
+	if gone := b.Sweep(); len(gone) != 0 {
+		t.Fatalf("sweep removed %v while eve reports to dora", gone)
 	}
-	if info, _ := b.Resolve("e"); info.ReportsTo != "" {
-		t.Fatal("sweep left a label pointing at a removed session")
+	if info, _ := b.Resolve("e"); info.ReportsTo != "d" {
+		t.Fatal("sweep cleared eve's reporting line")
+	}
+	if err := b.SetReportsTo("e", ""); err != nil {
+		t.Fatal(err)
+	}
+	if gone := b.Sweep(); len(gone) != 1 || gone[0] != "d" {
+		t.Fatalf("sweep removed %v, want [d] once nobody reports to it", gone)
 	}
 }
 

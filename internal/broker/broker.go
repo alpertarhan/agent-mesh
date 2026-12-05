@@ -376,7 +376,7 @@ func (b *Broker) Sweep() []string {
 	b.mu.Lock()
 	defer b.mu.Unlock()
 	now := b.now()
-	var gone []string
+	expired := map[string]bool{}
 	for id, s := range b.sessions {
 		if b.live(s) {
 			continue
@@ -388,19 +388,32 @@ func (b *Broker) Sweep() []string {
 			// unreachable while the session should keep receiving mail, e.g. a
 			// sleeping laptop. MailTTL still applies.
 			if idle >= b.lim.MailTTL {
-				delete(b.sessions, id)
-				gone = append(gone, id)
+				expired[id] = true
 			}
 			continue
 		}
 		dead := s.info.PID != 0 // and not alive, per live()
 		if idle >= b.lim.MailTTL || (len(s.mailbox) == 0 && !labeled(s) && (dead || idle >= b.lim.IdleTTL)) {
-			delete(b.sessions, id)
-			gone = append(gone, id)
+			expired[id] = true
 		}
 	}
+	// A kept session's lead stays too, and so on up the line: after a reboot nobody says
+	// bye, and an unlabeled lead must not vanish from under its workers. So no kept
+	// session ever points at a removed one.
+	for changed := true; changed; {
+		changed = false
+		for id, s := range b.sessions {
+			if lead := s.info.ReportsTo; !expired[id] && expired[lead] {
+				delete(expired, lead)
+				changed = true
+			}
+		}
+	}
+	gone := slices.Sorted(maps.Keys(expired))
+	for _, id := range gone {
+		delete(b.sessions, id)
+	}
 	if len(gone) > 0 {
-		b.clearLeadLocked(gone...)
 		b.save()
 	}
 	return gone
@@ -1005,7 +1018,7 @@ func (b *Broker) resolve(to string) (*session, error) {
 			desc[i] = fmt.Sprintf("%s (%s, %s)", s.info.ID, s.info.Harness, s.info.Cwd)
 		}
 		sort.Strings(desc)
-		return nil, errf(CodeAmbiguous, "%q matches %d live sessions, use an id: %s", to, len(cands), strings.Join(desc, "; "))
+		return nil, errf(CodeAmbiguous, "%q matches %d sessions, use an id: %s", to, len(cands), strings.Join(desc, "; "))
 	}
 	var live []string
 	for _, s := range b.sessions {

@@ -304,18 +304,6 @@ func (b *Broker) SetReportsTo(id, to string) error {
 	return b.commit(func() { s.info.ReportsTo = prev })
 }
 
-// clearLeadLocked drops ReportsTo labels that point at removed sessions and
-// reports whether any changed. The caller holds b.mu and persists.
-func (b *Broker) clearLeadLocked(gone ...string) bool {
-	changed := false
-	for _, s := range b.sessions {
-		if s.info.ReportsTo != "" && slices.Contains(gone, s.info.ReportsTo) {
-			s.info.ReportsTo, changed = "", true
-		}
-	}
-	return changed
-}
-
 // SetTask persists self-declared metadata without messages or file reads. Linked
 // updates retain omitted request/state/scope fields; an empty task clears it.
 func (b *Broker) SetTask(id string, value *TaskInfo) error {
