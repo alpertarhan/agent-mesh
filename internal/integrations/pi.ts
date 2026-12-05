@@ -385,11 +385,22 @@ export default function agentMesh(pi) {
 		observing = false;
 	}
 
+	// The daemon's capabilities, asked once per connection: a daemon cannot change under one.
+	let capsSock: net.Socket | undefined;
+	let caps: any;
+	async function capabilities(signal?: AbortSignal) {
+		const s = sock;
+		if (s && capsSock === s) return caps;
+		const value = await sessionRequest({ op: "protocol" }, signal);
+		if (sock === s) [capsSock, caps] = [s, value];
+		return value;
+	}
+
 	async function startObserving(s: net.Socket, id: string) {
 		try {
-			const capabilities = await sessionRequest({ op: "protocol" });
+			const offered = await capabilities();
 			if (sock !== s || sessionId !== id) return;
-			if (!(capabilities?.coordination >= 1)) return stopObserving("unsupported");
+			if (!(offered?.coordination >= 1)) return stopObserving("unsupported");
 			observationState = "active";
 			heartbeat = setInterval(() => queueObservation(), 10_000);
 			heartbeat.unref?.();
@@ -649,8 +660,7 @@ export default function agentMesh(pi) {
 				if (params.details) parts.push(params.details);
 				let attempted = false;
 				try {
-					const capabilities = await sessionRequest({ op: "protocol" }, signal);
-					if (!(capabilities?.idempotency >= 1)) throw new Error("daemon lacks idempotent sends; upgrade/restart it before using this tool");
+					if (!((await capabilities(signal))?.idempotency >= 1)) throw new Error("daemon lacks idempotent sends; upgrade/restart it before using this tool");
 					if (generation !== deliveryGeneration || connection !== sock) throw new Error("the mesh session or connection changed; retry in the current session");
 					if (signal?.aborted) throw new Error("mesh request cancelled before sending");
 					attempted = true;
