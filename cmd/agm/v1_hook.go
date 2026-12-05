@@ -31,7 +31,8 @@ type v1Message struct {
 }
 
 type v1InboxParams struct {
-	Max int `json:"max_bytes"`
+	Max    int `json:"max_bytes"`
+	WaitMS int `json:"wait_ms,omitempty"`
 }
 
 type v1Inbox struct {
@@ -75,10 +76,10 @@ func renderV1Message(m v1Message) string {
 	return text
 }
 
-func (h v1Hook) mail(intro string, limit int) (string, []string) {
+func (h v1Hook) mail(intro string, limit, waitMS int) (string, []string) {
 	const hint = "agm: more mail is queued.\n"
 	var batch v1Inbox
-	params := v1InboxParams{Max: max(4000, limit-len(intro)-len(hint))}
+	params := v1InboxParams{Max: max(4000, limit-len(intro)-len(hint)), WaitMS: waitMS}
 	if h.call("inbox", params, &batch) != nil {
 		return intro, nil
 	}
