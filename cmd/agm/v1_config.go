@@ -128,9 +128,6 @@ func v1EditEvents(hooks v1JSON, host, bin string, add, stopWait bool, events []s
 		}
 		kept := groups[:0]
 		had := false
-		// In Droid an empty root event deliberately clears the sibling settings event.
-		const emptyRoot = "agent-mesh-empty-event"
-		wasEmpty := host == "droid" && hooks[event] != nil && len(groups) == 0
 		for _, g := range groups {
 			var list []json.RawMessage
 			if err := json.Unmarshal(g["hooks"], &list); err != nil {
@@ -166,19 +163,11 @@ func v1EditEvents(hooks v1JSON, host, bin string, add, stopWait bool, events []s
 				})
 			}
 			list, _ := json.Marshal(handlers)
-			if wasEmpty {
-				kept = append(kept, v1JSON{"matcher": json.RawMessage(`"` + emptyRoot + `"`), "hooks": json.RawMessage("[]")})
-			}
 			kept = append(kept, v1JSON{"hooks": list})
-		}
-		if host == "droid" && had && !add && len(kept) == 1 && len(kept[0]) == 2 &&
-			string(kept[0]["matcher"]) == `"`+emptyRoot+`"` && string(kept[0]["hooks"]) == "[]" {
-			kept = kept[:0]
-			wasEmpty = true
 		}
 		if add || had {
 			changed = true
-			if len(kept) == 0 && !wasEmpty {
+			if len(kept) == 0 {
 				delete(hooks, event)
 			} else {
 				hooks[event], _ = json.Marshal(kept)

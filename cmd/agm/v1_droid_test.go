@@ -18,13 +18,12 @@ func TestV1DroidHook(t *testing.T) {
 		{"start", `{"session_id":"d-1","hook_event_name":"SessionStart"}`, "", "idle", []string{"hello", "inbox", "ack"}, true, true},
 		{"compact", `{"session_id":"d-1","hook_event_name":"SessionStart","source":"compact"}`, "", "", []string{"hello", "inbox", "ack"}, true, true},
 		{"prompt", `{"session_id":"d-1","hook_event_name":"UserPromptSubmit"}`, "", "busy", []string{"hello", "inbox", "ack"}, false, true},
-		{"env id", `{"hook_event_name":"UserPromptSubmit"}`, "d-1", "busy", []string{"hello", "inbox", "ack"}, false, true},
+		{"missing JSON id", `{"hook_event_name":"UserPromptSubmit"}`, "d-1", "", nil, false, false},
 		{"stop", `{"session_id":"d-1","hook_event_name":"Stop"}`, "", "idle", []string{"hello"}, false, false},
 		{"permission", `{"session_id":"d-1","hook_event_name":"Notification","notification_type":"permission_prompt"}`, "", "waiting", []string{"hello"}, false, false},
 		{"stopped turn", `{"session_id":"d-1","hook_event_name":"Notification","notification_type":"idle_prompt"}`, "", "idle", []string{"hello"}, false, false},
 		{"other notice", `{"session_id":"d-1","hook_event_name":"Notification"}`, "", "", []string{"hello"}, false, false},
 		{"end", `{"session_id":"d-1","hook_event_name":"SessionEnd"}`, "", "", []string{"hello", "bye"}, false, false},
-		{"end by env", `{"hook_event_name":"SessionEnd"}`, "d-1", "", []string{"hello", "bye"}, false, false},
 		{"no id", `{"hook_event_name":"SessionStart"}`, "", "", nil, false, false},
 		{"unknown event", `{"session_id":"d-1","hook_event_name":"PreToolUse"}`, "", "", nil, false, false},
 	} {
@@ -37,6 +36,9 @@ func TestV1DroidHook(t *testing.T) {
 				switch op {
 				case "hello":
 					p := arg.(v1Hello)
+					if len(tc.ops) == 0 {
+						t.Fatal("unexpected hello")
+					}
 					end := tc.ops[len(tc.ops)-1] == "bye"
 					if p.Protocol != 3 || p.Session != "d-1" || p.State != tc.state || p.Intro != tc.delivers ||
 						(end && p.Harness != "") || (!end && (p.Harness != "droid" || p.PID != 41)) {
@@ -114,7 +116,7 @@ func TestV1DroidInstaller(t *testing.T) {
 		}
 	}
 	body := read()
-	if n := strings.Count(body, "/opt/agm hook droid"); n != 5 || strings.Contains(body, "/other/agm") || strings.Count(body, `"hooks": []`) != 1 ||
+	if n := strings.Count(body, "/opt/agm hook droid"); n != 5 || strings.Contains(body, "/other/agm") || strings.Contains(body, `"hooks": []`) ||
 		!strings.Contains(body, `"hooksDisabled": true`) || !strings.Contains(body, `"Empty": []`) || !strings.Contains(body, `"foo": 1`) || !strings.Contains(body, `"command": "mine"`) {
 		t.Fatalf("installed: %s", body)
 	}
