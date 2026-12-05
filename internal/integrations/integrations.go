@@ -69,7 +69,7 @@ var Targets = []Target{
 			Ours:  func(v string) bool { return v == "./agent-mesh" }}}},
 	// PreToolUse and Notification only feed presence (hook.go never takes mail on them).
 	{Name: "claude", Detect: ".claude", Edits: []Edit{&hookEdit{File: ".claude/settings.json", Harness: "claude", Wait: true, Allow: true,
-		Events: append(slices.Clone(hookEvents), "PreToolUse", "Notification")}}},
+		Events: append(slices.Clone(hookEvents), "PreToolUse", "Notification", "PermissionRequest")}}},
 	// Codex sandboxes shell commands (no access to the mesh socket); this execpolicy
 	// rule runs the messaging subcommands outside the sandbox without prompting.
 	{Name: "codex", Detect: ".codex", Path: ".codex/rules/agent-mesh.rules",

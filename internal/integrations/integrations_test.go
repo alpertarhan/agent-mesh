@@ -42,6 +42,27 @@ func TestInstallLifecycle(t *testing.T) {
 	}
 }
 
+func TestClaudeInstallsPermissionRequestPresenceHook(t *testing.T) {
+	home := t.TempDir()
+	tg, _ := Find("claude")
+	if err := tg.Install(home, "/opt/agm"); err != nil {
+		t.Fatal(err)
+	}
+	data, err := os.ReadFile(filepath.Join(home, ".claude/settings.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(string(data), `"PermissionRequest"`) {
+		t.Fatalf("Claude PermissionRequest hook was not installed:\n%s", data)
+	}
+	if err := tg.Uninstall(home); err != nil {
+		t.Fatal(err)
+	}
+	if data, err := os.ReadFile(filepath.Join(home, ".claude/settings.json")); err != nil || strings.Contains(string(data), "PermissionRequest") {
+		t.Fatalf("Claude PermissionRequest hook was not removed: %v\n%s", err, data)
+	}
+}
+
 func TestOpencodeListEntry(t *testing.T) {
 	home := t.TempDir()
 	cfg := filepath.Join(home, ".config/opencode/cli.json")
@@ -431,7 +452,7 @@ func TestClaudeHooksMerge(t *testing.T) {
 			t.Fatalf("missing %s in\n%s", want, got)
 		}
 	}
-	if strings.Contains(got, "/old/agm") || strings.Contains(got, `"Bash(agm *)"`) || strings.Contains(got, "file") || strings.Count(got, "/new/agm hook claude\"") != 7 {
+	if strings.Contains(got, "/old/agm") || strings.Contains(got, `"Bash(agm *)"`) || strings.Contains(got, "file") || strings.Count(got, "/new/agm hook claude\"") != 8 {
 		t.Fatalf("stale or duplicate entries:\n%s", got)
 	}
 	if strings.Index(got, `"hooks"`) > strings.Index(got, `"theme"`) || strings.Index(got, `"theme"`) > strings.Index(got, `"permissions"`) {
