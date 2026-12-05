@@ -91,9 +91,9 @@ var Targets = []Target{
 	// loads on its own every session: a marked block in ~/.grok/AGENTS.md.
 	// Stop is there for presence: it ends the busy state UserPromptSubmit began.
 	{Name: "grok", Detect: ".grok", Edits: []Edit{
-		ownFile{&hookEdit{File: ".grok/hooks/agent-mesh.json", Harness: "grok",
+		dropWhenEmpty{&hookEdit{File: ".grok/hooks/agent-mesh.json", Harness: "grok",
 			Events: []string{"SessionStart", "UserPromptSubmit", "Stop", "SessionEnd"}}},
-		grokNote}},
+		dropWhenEmpty{grokNote}}},
 	// Droid: hooks in ~/.factory/hooks.json with events at the root. Mail is
 	// only taken on SessionStart/UserPromptSubmit, which inject additional
 	// context; SessionEnd sends bye. Stop and Notification (permission_prompt,
@@ -403,8 +403,7 @@ func applyEdit(home, bin string, e Edit, add bool) error {
 			return fmt.Errorf("%s: %w", e.file(), err)
 		}
 	}
-	_, own := e.(ownFile)
-	if _, empty := e.(remover); (own && !add && string(bytes.TrimSpace(next)) == "{}") || (empty && !add && len(bytes.TrimSpace(next)) == 0) {
+	if _, drop := e.(dropWhenEmpty); drop && !add && (len(bytes.TrimSpace(next)) == 0 || string(bytes.TrimSpace(next)) == "{}") {
 		// Nothing of the user's is left in the file ("{}" for JSON): remove it. No backup is written or
 		// removed here; one that exists was not ours to judge.
 		if err := os.Remove(p); err != nil && !errors.Is(err, os.ErrNotExist) {
@@ -415,13 +414,9 @@ func applyEdit(home, bin string, e Edit, add bool) error {
 	return writeConfig(p, prev, next)
 }
 
-// ownFile wraps an edit to a file only mesh writes (Grok loads every hooks/*.json):
-// uninstall removes the file once it holds nothing but our entries.
-type ownFile struct{ Edit }
-
-// remover is an edit on a file mesh may have created: uninstall removes the file once
-// nothing of the user's is left in it.
-type remover interface{ removeWhenEmpty() }
+// dropWhenEmpty wraps an edit to a file mesh may have created (Grok's hooks file and
+// AGENTS.md): uninstall removes the file once nothing of the user's is left in it.
+type dropWhenEmpty struct{ Edit }
 
 // editState: present = the file holds mesh entries; current = installing changes nothing.
 func editState(home, bin string, e Edit) (present, current bool) {
@@ -923,8 +918,7 @@ type blockEdit struct {
 	Block func(bin string) []string
 }
 
-func (b *blockEdit) file() string     { return b.File }
-func (b *blockEdit) removeWhenEmpty() {}
+func (b *blockEdit) file() string { return b.File }
 
 // edit keeps every other byte of the user's file: our block is found by its markers, replaced
 // whole, and appended after what the user wrote. A block whose end marker was edited away is
