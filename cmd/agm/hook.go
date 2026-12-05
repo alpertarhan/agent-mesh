@@ -159,9 +159,11 @@ func hook(harness string, args []string, in io.Reader, out, errOut io.Writer) er
 			p.State = "busy" // Stop returning "continue" keeps the turn active
 		}
 		reportPresence(c, p)
-		intro := "[agent-mesh] " + integrations.Instruction(meshCmd(), ev.SessionID) + "\n"
-		if ev.Event == "PreInvocation" {
-			intro += hierarchyNote(c, ev.SessionID)
+		intro := ""
+		if ev.Event == "PreInvocation" && c.fresh {
+			// The broker's told flag is the memory across hook processes: once a
+			// session is told, later model calls do not receive the intro again.
+			intro = "[agent-mesh] " + integrations.Instruction(meshCmd(), ev.SessionID) + "\n" + hierarchyNote(c, ev.SessionID)
 		}
 		return finishHookMail(c, msgs, agyOutput(out, ev.Event, intro, mail))
 	}
@@ -346,11 +348,18 @@ func agyOutput(out io.Writer, event, intro, mail string) error {
 	var resp any
 	switch event {
 	case "PreInvocation":
-		steps := []map[string]string{{"ephemeralMessage": intro}}
+		steps := []map[string]string{}
+		if intro != "" {
+			steps = append(steps, map[string]string{"ephemeralMessage": intro})
+		}
 		if mail != "" {
 			steps = append(steps, map[string]string{"userMessage": mail})
 		}
-		resp = map[string]any{"injectSteps": steps}
+		if len(steps) == 0 {
+			resp = map[string]any{}
+		} else {
+			resp = map[string]any{"injectSteps": steps}
+		}
 	case "Stop":
 		if mail == "" {
 			resp = map[string]string{"decision": "allow"}
