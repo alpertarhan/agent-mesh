@@ -253,12 +253,6 @@ func metricColumns(p *broker.Presence) (tps, ttft, context, age string) {
 	return
 }
 
-// printCoordination prints what a session declared and what its harness reported.
-func printCoordination(w io.Writer, s broker.SessionInfo) {
-	printDeclarations(w, s)
-	printPresence(w, s)
-}
-
 // printDeclarations prints the role and the task a session set for itself.
 func printDeclarations(w io.Writer, s broker.SessionInfo) {
 	if r := s.Role; r != nil {

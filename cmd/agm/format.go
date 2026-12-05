@@ -301,12 +301,11 @@ func printWhoami(w io.Writer, who whoami, list []broker.SessionInfo) {
 		return
 	}
 	// Identity and declarations only: presence and metrics are inspect's.
-	s := *who.Session
-	fmt.Fprintf(w, "name     %s\n", peer(s.Name))
-	if s.Harness != "" {
-		fmt.Fprintf(w, "harness  %s\n", peer(s.Harness))
+	fmt.Fprintf(w, "name     %s\n", peer(who.Session.Name))
+	if who.Session.Harness != "" {
+		fmt.Fprintf(w, "harness  %s\n", peer(who.Session.Harness))
 	}
-	printDeclarations(w, s)
+	printDeclarations(w, *who.Session)
 	byID := indexByID(list)
 	if lead, ok := leadOf(*who.Session, byID); ok {
 		fmt.Fprintf(w, "reports to %s (%s)\n", peer(lead.Name), peer(lead.ID))
@@ -437,7 +436,8 @@ func printSessionFields(w io.Writer, s broker.SessionInfo) {
 	if s.Cwd != "" {
 		fmt.Fprintf(w, "cwd      %s\n", peer(tildePath(s.Cwd)))
 	}
-	printCoordination(w, s)
+	printDeclarations(w, s)
+	printPresence(w, s)
 }
 
 // ackResult is the output of `agm ack -json`.
