@@ -239,14 +239,17 @@ func cmdList(cmd string, args []string) error {
 			return (*role != "" && (s.Role == nil || !strings.EqualFold(s.Role.Name, *role))) || (*byHarness != "" && !strings.EqualFold(s.Harness, *byHarness))
 		})
 	}
+	if *asJSON {
+		if list == nil {
+			list = []broker.SessionInfo{}
+		}
+		return encodeOut(list)
+	}
 	if len(list) == 0 && (*activity != "" || *role != "" || *byHarness != "") {
 		return writeOut(func(w io.Writer) error {
 			_, err := fmt.Fprintln(w, "no sessions match the filter")
 			return err
 		})
-	}
-	if *asJSON {
-		return encodeOut(list)
 	}
 	if *tree {
 		return writeOut(func(w io.Writer) error { printTree(w, os.Stderr, list); return nil })
@@ -269,19 +272,17 @@ func cmdWhoami(as string, args []string) error {
 		return err
 	}
 	defer c.nc.Close()
-	id, source, _, err := c.identify(as)
-	if err != nil {
-		return err
-	}
 	var list []broker.SessionInfo
 	if err := c.call(broker.Request{Op: "list"}, &list); err != nil {
 		return err
 	}
+	id, source, _, err := c.identify(as, &list)
+	if err != nil {
+		return err
+	}
 	who := whoami{ID: id, Source: source}
-	for i := range list {
-		if list[i].ID == id {
-			who.Registered, who.Session = true, &list[i]
-		}
+	if i := slices.IndexFunc(list, func(s broker.SessionInfo) bool { return s.ID == id }); i >= 0 {
+		who.Registered, who.Session = true, &list[i]
 	}
 	if *asJSON {
 		return encodeOut(who)
@@ -316,7 +317,7 @@ func cmdInspect(args []string) error {
 	if err := c.call(broker.Request{Op: "resolve", SendReq: broker.SendReq{To: fs.Arg(0)}}, &info); err != nil {
 		return err
 	}
-	mode := delivery[info.Harness]
+	mode := harnessStatus[info.Harness].delivery
 	if *asJSON {
 		return encodeOut(struct {
 			broker.SessionInfo
@@ -428,7 +429,7 @@ func cmdSend(cmd, as string, args []string) error {
 		}
 	}
 	var m broker.Message
-	if verb != "reply" {
+	if verb != "reply" && !*asJSON {
 		noteMail(c, fs.Arg(0))
 	}
 	if err := c.call(broker.Request{Op: "send", SendReq: req}, &m); err != nil {
@@ -689,11 +690,7 @@ func cmdInbox(cmd, as string, args []string) error {
 	if err != nil || !*ack || len(msgs) == 0 {
 		return err // not acked unless the messages were really written
 	}
-	ids := make([]string, len(msgs))
-	for i, m := range msgs {
-		ids[i] = m.ID
-	}
-	return c.call(broker.Request{Op: "ack", IDs: ids}, nil)
+	return c.call(broker.Request{Op: "ack", IDs: messageIDs(msgs)}, nil)
 }
 
 // printReply prints a reply like `ask`: the text on stdout and attachments on stderr,

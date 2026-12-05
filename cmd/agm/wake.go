@@ -8,6 +8,7 @@ import (
 
 	"github.com/alpertarhan/agent-mesh/internal/broker"
 	"github.com/alpertarhan/agent-mesh/internal/codex"
+	"github.com/alpertarhan/agent-mesh/internal/integrations"
 )
 
 // waker pushes mail to sessions without a subscriber when the harness has a way in:
@@ -23,19 +24,7 @@ type waker struct {
 	last    time.Time // when a delivery last handed mail over
 }
 
-// wakesHere: only some harnesses have a way in.
-func wakesHere(info broker.SessionInfo) bool {
-	return wakesLocally(info.Harness)
-}
-
-// wakesLocally: the harnesses this host can start a turn in.
-func wakesLocally(h string) bool {
-	switch h {
-	case "codex":
-		return true
-	}
-	return false
-}
+func wakesHere(info broker.SessionInfo) bool { return info.Harness == "codex" }
 
 // schedule launches a wake and counts it before its goroutine exists, so an idle
 // exit cannot slip in between.
@@ -139,16 +128,12 @@ func (w *waker) codex(info broker.SessionInfo) bool {
 	if err != nil || len(msgs) == 0 {
 		return false
 	}
-	_, count := formatMail(msgs)
+	_, count := formatMail(msgs, integrations.BatchMax, false)
 	more := count < len(msgs)
-	ids := make([]string, count)
-	for i := range ids {
-		ids[i] = msgs[i].ID
-	}
 	if count == 0 {
 		return false
 	}
-	held, err := w.b.Hold(info.ID, ids...)
+	held, err := w.b.Hold(info.ID, messageIDs(msgs[:count])...)
 	if err != nil {
 		return false
 	}
@@ -157,9 +142,10 @@ func (w *waker) codex(info broker.SessionInfo) bool {
 		held.Release()
 		return false
 	}
-	text, _ := formatMail(msgs)
-	if more {
-		text += queuedMailHint
+	text, n := formatMail(msgs, integrations.BatchMax, more)
+	if n != len(msgs) {
+		held.Release()
+		return false
 	}
 	if err := codexDeliver(info.ID, text); err != nil {
 		held.Release() // still queued and on disk: the next sweep tries again

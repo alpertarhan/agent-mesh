@@ -4,7 +4,6 @@ import (
 	"flag"
 	"fmt"
 	"io"
-	"os"
 	"path/filepath"
 	"strings"
 	"time"
@@ -13,47 +12,22 @@ import (
 )
 
 func (c *client) needCoordination() error {
-	if err := c.needProtocol("coordination"); err != nil {
-		return err
-	}
-	if c.coordination < broker.CoordinationSupport {
-		exe, _ := os.Executable()
-		return coded(codeOutdated, fmt.Errorf("the running daemon lacks coordination support; restart it with this binary: %s restart", shellQuote(cmp(exe, "agm"))))
-	}
-	return nil
+	return c.needCapability(&c.coordination, broker.CoordinationSupport, "coordination", "coordination support")
 }
 
 func (c *client) needTaskLifecycle() error {
 	if err := c.needCoordination(); err != nil {
 		return err
 	}
-	if c.taskLifecycle < broker.TaskLifecycleSupport {
-		exe, _ := os.Executable()
-		return coded(codeOutdated, fmt.Errorf("the running daemon lacks linked task states; restart it with this binary: %s restart", shellQuote(cmp(exe, "agm"))))
-	}
-	return nil
+	return c.needCapability(&c.taskLifecycle, broker.TaskLifecycleSupport, "linked task states", "linked task states")
 }
 
 func (c *client) needRole() error {
-	if err := c.needProtocol("session roles"); err != nil {
-		return err
-	}
-	if c.roleSupport < broker.RoleSupport {
-		exe, _ := os.Executable()
-		return coded(codeOutdated, fmt.Errorf("the running daemon lacks session roles; restart it with this binary: %s restart", shellQuote(cmp(exe, "agm"))))
-	}
-	return nil
+	return c.needCapability(&c.roleSupport, broker.RoleSupport, "session roles", "session roles")
 }
 
 func (c *client) needReportTo() error {
-	if err := c.needProtocol("agm report-to"); err != nil {
-		return err
-	}
-	if c.reportTo < broker.ReportToSupport {
-		exe, _ := os.Executable()
-		return coded(codeOutdated, fmt.Errorf("the running daemon lacks agm report-to; restart it with this binary: %s restart", shellQuote(cmp(exe, "agm"))))
-	}
-	return nil
+	return c.needCapability(&c.reportTo, broker.ReportToSupport, "agm report-to", "agm report-to")
 }
 
 func roleCommand(as string, args []string) error {
@@ -146,12 +120,12 @@ func reportToCommand(as string, args []string) error {
 	if err := c.call(broker.Request{Op: "report_to", Lead: lead.ID}, nil); err != nil {
 		return err
 	}
+	if *asJSON {
+		return encodeOut(map[string]any{"session": c.id, "reports_to": lead.ID, "cleared": *clear})
+	}
 	var self broker.SessionInfo
 	if err := c.call(broker.Request{Op: "resolve", SendReq: broker.SendReq{To: c.id}}, &self); err != nil {
 		return err
-	}
-	if *asJSON {
-		return encodeOut(map[string]any{"session": c.id, "reports_to": lead.ID, "cleared": *clear})
 	}
 	if *clear {
 		return printlnOut(peer(self.Name) + " reports to no one")

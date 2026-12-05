@@ -21,21 +21,13 @@ func name(s broker.SessionInfo) string {
 	return s.ID
 }
 
-// reached is the state a session shows: what its harness reported while the daemon reaches it, else offline.
-func reached(s broker.SessionInfo) string {
-	if !s.Live && !s.Connected {
-		return "offline"
-	}
-	return cmp(s.Activity, "unknown")
-}
-
 // untilMet reports whether a session is in the state waited for. "offline" is one the daemon cannot reach; "done"
 // is its own claim that the work linked to its task is finished. Neither is proof about the work itself.
 func untilMet(state string, s broker.SessionInfo) bool {
 	if state == "done" {
 		return s.Task != nil && s.Task.State == "done"
 	}
-	return reached(s) == state
+	return stateOf(s) == state
 }
 
 // waitUntil blocks until the target shows the state asked for, looking once a second as `watch` does. It reads
@@ -64,7 +56,7 @@ func waitUntil(state, target string, timeout time.Duration, asJSON bool) error {
 		if last.ID == "" {
 			message = fmt.Sprintf("%s has not come up", peer(target))
 		} else {
-			message = fmt.Sprintf("%s is still %s", peer(target), reached(last))
+			message = fmt.Sprintf("%s is still %s", peer(target), stateOf(last))
 		}
 		return &cliError{Code: codeTimeout, Err: fmt.Errorf("%s after %s; run it again to keep waiting", message, timeout)}
 	}
@@ -111,7 +103,7 @@ func waitUntil(state, target string, timeout time.Duration, asJSON bool) error {
 					_, err := fmt.Fprintf(w, "%s done · %s\n", peer(name(info)), peer(cmp(info.Task.Summary, "no summary")))
 					return err
 				}
-				_, err := fmt.Fprintf(w, "%s %s\n", peer(name(info)), reached(info))
+				_, err := fmt.Fprintf(w, "%s %s\n", peer(name(info)), stateOf(info))
 				return err
 			})
 		}

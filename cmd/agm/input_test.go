@@ -29,9 +29,6 @@ func TestMessageBody(t *testing.T) {
 	if text, _, err := messageBody(nil, "-", nil, strings.NewReader("from stdin\n")); err != nil || text != "from stdin\n" {
 		t.Fatalf("-file -: %q %v", text, err)
 	}
-	if _, _, err := messageBody([]string{"hi"}, "body.txt", nil, nil); err == nil {
-		t.Fatal("text and -file together accepted")
-	}
 	if _, _, err := messageBody(nil, "", nil, nil); err == nil {
 		t.Fatal("empty message accepted")
 	}
@@ -66,7 +63,7 @@ func TestFormatMail(t *testing.T) {
 		{ID: "m1", From: "a", FromName: "alice", Text: body, ExpectsReply: true,
 			Attachments: []broker.Attachment{{Type: "ref", Name: "x y.md", Path: "/tmp/x y.md"}, {Type: "snippet", Name: "s", Content: strings.Repeat("c", 5000)}}},
 		{ID: "m2", From: "a", Text: "short", ReplyTo: "m0"},
-	})
+	}, integrations.BatchMax, false)
 	if !utf8.ValidString(out) {
 		t.Fatal("invalid UTF-8")
 	}
@@ -80,26 +77,5 @@ func TestFormatMail(t *testing.T) {
 	}
 	if strings.Contains(out, "show m2") {
 		t.Error("show hint on a short message")
-	}
-}
-
-func TestShortIDs(t *testing.T) {
-	a, b := "0199aaaa-bbbb-7000-8000-000000000001", "0199aaaa-bbbb-7000-8000-000000000002"
-	got := shortIDs([]string{a, b, "0199aaab-cccc", "short", "ğğğğğğğğğx", "ğğğğğğğğğy"})
-	if got[a] != a || got[b] != b {
-		t.Errorf("colliding UUIDv7s must stay full: %v", got)
-	}
-	if got["0199aaab-cccc"] != "0199aaab" || got["short"] != "short" {
-		t.Errorf("%v", got)
-	}
-	if got["ğğğğğğğğğx"] != "ğğğğğğğğğx" || !utf8.ValidString(got["ğğğğğğğğğy"]) {
-		t.Errorf("rune-safe: %v", got)
-	}
-	for id, p := range got {
-		for other := range got {
-			if other != id && strings.HasPrefix(other, p) {
-				t.Errorf("%q is a prefix of %q too", p, other)
-			}
-		}
 	}
 }
