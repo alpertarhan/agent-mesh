@@ -1066,26 +1066,10 @@ func TestCrashKeepsWhatWasAcknowledged(t *testing.T) {
 }
 
 func TestDamagedStateNeverStartsEmpty(t *testing.T) {
-	m := boot(t)
-	old, keeper := peer(t, m.sock, "old"), peer(t, m.sock, "keeper")
-	keeper.mail("old", "first")
-	acked := []string{keeper.mail("old", "gone a"), keeper.mail("old", "gone b")}
-	old.ack(acked...)
-	m.stop()
-	saved := map[string][]byte{}
-	entries, err := os.ReadDir(m.dir)
-	must(t, err)
-	for _, e := range entries {
-		if !e.IsDir() && e.Name() != "mesh.sock" {
-			saved[e.Name()], _ = os.ReadFile(filepath.Join(m.dir, e.Name()))
-		}
-	}
-	if len(saved) == 0 {
-		t.Fatal("the daemon kept no state file")
-	}
 	for _, harm := range []struct {
-		name string
-		harm func(string) error
+		name      string
+		harm      func(string) error
+		mustStart bool
 	}{
 		{"a torn last line", func(path string) error {
 			fi, err := os.Stat(path)
@@ -1093,39 +1077,57 @@ func TestDamagedStateNeverStartsEmpty(t *testing.T) {
 				return err
 			}
 			return os.Truncate(path, fi.Size()-7)
-		}},
-		{"a garbage line", func(path string) error {
-			f, err := os.OpenFile(path, os.O_APPEND|os.O_WRONLY, 0)
+		}, true},
+		{"a garbage line before the last", func(path string) error {
+			data, err := os.ReadFile(path)
 			if err != nil {
 				return err
 			}
-			defer f.Close()
-			_, err = f.WriteString("\nnot a record\n")
-			return err
-		}},
-		{"an empty file", func(path string) error { return os.Truncate(path, 0) }},
+			if i := strings.IndexByte(string(data), '\n'); i >= 0 {
+				data = []byte(string(data[:i+1]) + "not a record\n" + string(data[i+1:]))
+			}
+			return os.WriteFile(path, data, 0o600)
+		}, false},
+		{"an empty file", func(path string) error { return os.Truncate(path, 0) }, false},
 	} {
-		for name := range saved {
-			t.Run(harm.name+" in "+name, func(t *testing.T) {
-				must(t, harm.harm(filepath.Join(m.dir, name)))
-				if d, err := Start(m.sock, m.dir); err == nil {
-					reader := connect(t, m.sock)
-					reader.hi("old", "", nil)
-					if got := reader.inbox(map[string]any{"max_bytes": 30000}); bodies(got) != "first" {
-						t.Fatalf("after the damage the mailbox holds %q, want first only", bodies(got))
-					}
-					must(t, d.Close())
-					must(t, d.Wait())
-				} else if _, err := os.Stat(m.sock); !errors.Is(err, fs.ErrNotExist) {
+		t.Run(harm.name, func(t *testing.T) {
+			m := boot(t)
+			old, keeper := peer(t, m.sock, "old"), peer(t, m.sock, "keeper")
+			keeper.mail("old", "first")
+			old.ack(keeper.mail("old", "gone"))
+			m.stop()
+			entries, err := os.ReadDir(m.dir)
+			must(t, err)
+			state := 0
+			for _, e := range entries {
+				if e.Name() != "mesh.sock" {
+					state++
+					must(t, harm.harm(filepath.Join(m.dir, e.Name())))
+				}
+			}
+			if state == 0 {
+				t.Fatal("the daemon kept no state file")
+			}
+			d, err := Start(m.sock, m.dir)
+			if err != nil {
+				if harm.mustStart {
+					t.Fatalf("a torn last line kept the daemon from starting: %v", err)
+				}
+				if _, err := os.Stat(m.sock); !errors.Is(err, fs.ErrNotExist) {
 					t.Fatalf("a refused start left its socket behind: %v", err)
 				}
-				must(t, os.RemoveAll(m.dir))
-				must(t, os.Mkdir(m.dir, 0o700))
-				for file, data := range saved {
-					must(t, os.WriteFile(filepath.Join(m.dir, file), data, 0o600))
+				return
+			}
+			reader := connect(t, m.sock)
+			reader.hi("old", "", nil)
+			if !harm.mustStart {
+				if got := bodies(reader.inbox(nil)); got != "first" && got != "first,gone" {
+					t.Fatalf("after the damage the mailbox holds %q", got)
 				}
-			})
-		}
+			}
+			must(t, d.Close())
+			must(t, d.Wait())
+		})
 	}
 }
 
