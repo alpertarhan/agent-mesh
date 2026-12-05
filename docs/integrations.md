@@ -31,8 +31,7 @@ Two more targets install only the agent-facing skill (usage instructions, no del
 Every target has one place where its agent meets the intro: the standing text that says agent-mesh
 is installed and how to use it. What each row means for an agent's attention over a session,
 and what the user adds to it, is in [Agents on the mesh](agents.md#attention-how-the-mesh-stays-in-an-agents-mind).
-`agm status` prints the same list as its `TOLD` table (`told` with
-`-json`).
+`agm status` prints the same list (see [cli.md](cli.md#commands)).
 
 | Target | Where the agent meets the intro |
 |---|---|
@@ -202,9 +201,7 @@ approve the agent-mesh hooks in `/hooks`. Until then no hook runs, including
   inbox (read without consuming), history → full message (and reply to a question),
   identity (paste the session id or `agm -as <id>` into the editor on request; the
   paste inserts rather than replacing your draft), quiet toggle, status.
-  `/mesh quiet on|off` and `/mesh status` work without a UI. A /mesh ask does not
-  check the daemon's protocol: unlike the native tool and the CLI, it would not refuse
-  a protocol 1 daemon (v0.1.x), which ignores `no_wait`.
+  `/mesh quiet on|off` and `/mesh status` work without a UI.
 - `/lead <name>` records who this session reports to: it runs `agm -as <session> report-to <name>`
   and shows the CLI's line (`acme-designer reports to acme-techlead`) or its error.
   Each turn the system note also says who the session reports to and, with at most
@@ -223,18 +220,13 @@ approve the agent-mesh hooks in `/hooks`. Until then no hook runs, including
   broker and footer without starting a model turn: pi's `session_info_changed`
   (pi 0.80.3 and later) or omp's `onSessionNameChanged`. On hosts with neither, a
   rename is sent at the next turn. Failed updates retry on reconnect. Name watchers are removed on session switch/shutdown.
-- Presence: after negotiating `coordination >= 1`, publish model, activity, active
-  tool names and context estimates at most once/second, with a 10-second heartbeat.
-  Native UI-prompt events report `waiting`; missing host events stay unknown rather
-  than guessing a stall. Prompts, reasoning, tool arguments and outputs are never
-  copied into observations. `/mesh status` includes reporting capability/state.
-- Metrics describe the last completed model request: OMP's native duration/TTFT when
-  available, or Pi's duration plus locally observed first content delta. Missing
-  timings stay null. Response-model provenance distinguishes a resolved response
-  model from a request alias. Heartbeats preserve the metric's original timestamp
-  and do not count as work progress. Timers/metrics reset on session switch/shutdown.
-- Older daemons keep messaging without observations. A metadata rejection disables
-  reporting for that connection without breaking mail; reconnect negotiates again.
+- Presence and metrics (after negotiating `coordination >= 1`; meaning, timings and
+  heartbeat in [cli.md](cli.md#coordination-and-metric-meaning)). Prompts, reasoning,
+  tool arguments and outputs are never copied into observations. Timers and metrics
+  reset on session switch/shutdown. `/mesh status` includes reporting
+  capability/state. A daemon without the capability keeps messaging; a metadata
+  rejection disables reporting for that connection without breaking mail, and a
+  reconnect negotiates again.
 - Socket handshakes and menu requests time out after 10 s instead of hanging. A
   timed-out send has an unknown outcome: check history before resending.
 - The system prompt gets a short native-tool or CLI note, matching tool availability.
@@ -317,8 +309,7 @@ approve the agent-mesh hooks in `/hooks`. Until then no hook runs, including
   `PreToolUse` for delivery. `PreToolUse` adds pending mail as `context` on the next tool
   call and auto-approves plain messaging commands (see the table above).
 - The first tool call that tells the session about the mesh includes the intro and
-  lead/reports note. If the daemon predates the `new` field in its `hello` response,
-  the agent learns about the mesh from the skill alone.
+  lead/reports note.
 - No idle wake: an idle crush takes in its mail at its next tool call.
 - One crush process can switch sessions. The CLI then picks the most recently seen one;
   pass `-as` when that is wrong.
@@ -339,11 +330,6 @@ approve the agent-mesh hooks in `/hooks`. Until then no hook runs, including
 - No idle wake: mail arrives before the next model call.
 
 ### Factory Droid (droid)
-
-Verified with Factory CLI 1.19.0 and a scripted loopback model: of two sessions in
-one workspace, only the addressed session received the ask on resume. Its `Execute`
-call ran `agm reply` without `-as`; the sender received the reply from that session.
-No hosted provider or API key was used.
 
 - `SessionStart` and `UserPromptSubmit` hooks return the mesh intro / mail as
   `hookSpecificOutput.additionalContext`; only those two hooks take mail.
