@@ -1,6 +1,0 @@
-{
-  "ignore": [
-    "**/internal/studio/dist/**",
-    "**/studio/public/licenses/**"
-  ]
-}
