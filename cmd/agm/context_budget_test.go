@@ -132,7 +132,7 @@ func TestHookHoldBudgetRetainsSuffixAndRefusesOldCapability(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer c.nc.Close()
-	c.proto = broker.Protocol // emulate a protocol-2 daemon without hook hold support
+	c.hookHold = 0 // emulate a protocol-2 daemon without hook hold support
 	if text, msgs := hold(c); text != "" || len(msgs) != 0 {
 		t.Fatal("bounded delivery consumed mail without a negotiated capability")
 	}

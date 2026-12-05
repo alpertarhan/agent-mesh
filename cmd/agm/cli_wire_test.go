@@ -64,3 +64,13 @@ func TestReportToJSONDoesNotResolveAfterCommit(t *testing.T) {
 		t.Fatalf("report-to -json: exit %d, stdout %q, stderr %q", code, out, stderr)
 	}
 }
+
+func TestKeyedAskReadsCapabilitiesOnce(t *testing.T) {
+	scriptCLI(t, wireStep{"protocol", map[string]int{"protocol": broker.Protocol, "idempotency": 1}},
+		wireStep{"resolve", broker.SessionInfo{ID: "worker"}}, wireStep{"hello", nil},
+		wireStep{"send", broker.Message{ID: "0123456789abcdef", To: "lead"}})
+	out, stderr, code := agm(t, "worker", "ask", "-key", "try-once", "-no-wait", "-json", "lead", "please check")
+	if code != 0 || stderr != "" || !strings.Contains(out, "0123456789abcdef") {
+		t.Fatalf("keyed ask: exit %d, stdout %q, stderr %q", code, out, stderr)
+	}
+}
