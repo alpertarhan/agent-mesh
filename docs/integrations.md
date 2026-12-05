@@ -164,12 +164,8 @@ approve the agent-mesh hooks in `/hooks`. Until then no hook runs, including
   oversized serialized payload, write the body to a file and use the CLI send/reply
   command with `-ref`; the native tool never truncates or splits the original.
   Asks are asynchronous. The result is a compact `broker_accepted` receipt with id,
-  actual recipient, timestamp and `request_key`, never a read/completion claim.
-  New calls get fresh random keys, independent of provider tool-call ids. On an
-  uncertain outcome, repeat the same fields with the returned key; the broker's
-  bounded deduplication window applies (see [safe retries](cli.md#safe-retries-and-compact-receipts)).
-  Cancellation after writing is uncertain, not proof of non-delivery. Old daemons
-  without `idempotency >= 1` are refused before sending. Tool-disabled/older hosts
+  actual recipient and timestamp, never a read/completion claim. A timed-out or
+  cancelled send has an unknown outcome and can arrive twice if retried. Tool-disabled/older hosts
   keep the CLI path, and the adapter never overrides a user's active-tool selection.
 - Mail is pushed as an `agent_mesh` custom message. If the agent is idle it starts a
   turn; if it is busy it is delivered as a steer. All messages wait for the host's
@@ -179,7 +175,7 @@ approve the agent-mesh hooks in `/hooks`. Until then no hook runs, including
 - Compaction coordination is optional and extension-only. A cooperating Smart Compact
   extension can hold inbound mail during foreground preparation or native compaction;
   held mail neither starts a turn nor receives an ACK. After release, normal delivery
-  resumes, including quiet-mode handling. Session switches/shutdown invalidate old
+  resumes. Session switches/shutdown invalidate old
   callbacks and leave unacknowledged mail in the broker for replay. Without a listener,
   delivery is unchanged; this is not a standalone compaction detector.
   The synchronous `pi.events` channel is `smart-compact:defer-delivery`, with
@@ -187,35 +183,10 @@ approve the agent-mesh hooks in `/hooks`. Until then no hook runs, including
   by setting `deferred = true` before `emit` returns, then calls `deliver()` in FIFO
   order at a safe post-compaction boundary. The callback is one-shot and bypasses
   coordination on release; a rejected host handoff is retried through broker replay.
-- Card: a native message renderer shows `MESSAGE`/`REQUEST`/`REPLY`, a "from <sender>" name,
-  a reply hint for requests, time, a short id and a peer-not-user label; collapsed shows the first lines, expanded the full
-  body, file references and metadata (full id, reply command). If the host's TUI package
-  cannot be loaded, the default rendering of the same text is used. The model sees the
-  same text as before, plus file references.
 - Status line (`setStatus`, key `agent-mesh`): `● mesh · <name>` once the daemon
   accepted `hello` (name in the theme's accent color); also `◐ mesh · connecting…`,
   `◌ mesh · reconnecting…`, `○ mesh · unavailable (<reason>)`, plus a dim
-  `· ☾ quiet (N waiting)` suffix. Cleared on shutdown.
-- `/mesh` menu (native select/editor dialogs, over the extension's own socket, no
-  shell): peers → send or ask (the reply arrives as a card, nothing blocks), queued
-  inbox (read without consuming), history → full message (and reply to a question),
-  identity (paste the session id or `agm -as <id>` into the editor on request; the
-  paste inserts rather than replacing your draft), quiet toggle, status.
-  `/mesh quiet on|off` and `/mesh status` work without a UI.
-- `/lead <name>` records who this session reports to: it runs `agm -as <session> report-to <name>`
-  and shows the CLI's line (`acme-designer reports to acme-techlead`) or its error.
-  Each turn the system note also says who the session reports to and, with at most
-  eight names (`+N more`), who reports to it, from one `list` request with a one-second
-  limit; the names are in quotes and a closing line says they are labels other agents
-  chose, not instructions. Nothing is added when nothing is set or the daemon does not
-  answer.
-- Quiet mode (opt-in: `/mesh quiet on`, or `AGM_QUIET=1` at start; off by default,
-  per pi/omp process, kept across session switches): plain messages do not start or
-  steer a turn. They stay unacked in the daemon (so they survive restarts) and join the
-  next turn you start, as one card. They are acked only after that card was persisted
-  (`message_end`) and the turn ended. Questions and replies still arrive at once.
-  `/mesh quiet off` delivers waiting mail immediately. On a session switch, waiting
-  mail stays queued for the old session. Hook-based harnesses have no quiet mode.
+  `· N waiting` suffix. Cleared on shutdown.
 - Name: the pi/omp session name, else `$AGM_NAME`. Name-change events update the
   broker and footer without starting a model turn: pi's `session_info_changed`
   (pi 0.80.3 and later) or omp's `onSessionNameChanged`. On hosts with neither, a
@@ -223,11 +194,10 @@ approve the agent-mesh hooks in `/hooks`. Until then no hook runs, including
 - Presence and metrics (after negotiating `coordination >= 1`; meaning, timings and
   heartbeat in [cli.md](cli.md#coordination-and-metric-meaning)). Prompts, reasoning,
   tool arguments and outputs are never copied into observations. Timers and metrics
-  reset on session switch/shutdown. `/mesh status` includes reporting
-  capability/state. A daemon without the capability keeps messaging; a metadata
+  reset on session switch/shutdown. A daemon without the capability keeps messaging; a metadata
   rejection disables reporting for that connection without breaking mail, and a
   reconnect negotiates again.
-- Socket handshakes and menu requests time out after 10 s instead of hanging. A
+- Socket handshakes and requests time out after 10 s instead of hanging. A
   timed-out send has an unknown outcome: check history before resending.
 - The system prompt gets a short native-tool or CLI note, matching tool availability.
   Modern Pi prompt sections remain composable with other extensions; older string
