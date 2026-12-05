@@ -55,14 +55,6 @@ type diskSummary struct {
 	keyTail     string
 }
 
-func (d diskSummary) clone() diskSummary {
-	return diskSummary{
-		seq: d.seq, sessions: maps.Clone(d.sessions), mailboxes: maps.Clone(d.mailboxes),
-		asks: maps.Clone(d.asks), evidence: maps.Clone(d.evidence),
-		historyTail: d.historyTail, seenTail: d.seenTail, keyTail: d.keyTail,
-	}
-}
-
 func hashOf(parts ...string) uint64 {
 	h := fnv.New64a()
 	for _, p := range parts {

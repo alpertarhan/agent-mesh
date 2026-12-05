@@ -236,7 +236,7 @@ func (b *Broker) SetRole(id string, value *RoleInfo) error {
 	}
 	s.info.Role = role
 	s.dirty()
-	return b.commit(func() { s.info.Role = prev })
+	return b.commit(func() { s.info.Role = prev; s.dirty() })
 }
 
 // SetReportsTo records which session id reports to. Like a role it is a display
@@ -304,7 +304,7 @@ func (b *Broker) SetReportsTo(id, to string) error {
 	}
 	s.info.ReportsTo = to
 	s.dirty()
-	return b.commit(func() { s.info.ReportsTo = prev })
+	return b.commit(func() { s.info.ReportsTo = prev; s.dirty() })
 }
 
 // SetTask persists self-declared metadata without messages or file reads. Linked
@@ -373,7 +373,7 @@ func (b *Broker) SetTask(id string, value *TaskInfo) error {
 	prev := s.info.Task
 	s.info.Task = task
 	s.dirty()
-	return b.commit(func() { s.info.Task = prev })
+	return b.commit(func() { s.info.Task = prev; s.dirty() })
 }
 
 // sessionInfo is a detached read snapshot. Caller holds b.mu.

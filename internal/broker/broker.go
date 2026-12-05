@@ -272,9 +272,6 @@ func (b *Broker) Hello(info SessionInfo, sink Sink, subscribe, exclusive bool) e
 	if info.Pane != "" {
 		s.info.Pane = info.Pane
 	}
-	if s.info != before {
-		s.dirty()
-	}
 	if subscribe && sink != nil {
 		if exclusive {
 			for old, ex := range s.subs {
