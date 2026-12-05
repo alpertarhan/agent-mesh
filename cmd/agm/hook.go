@@ -140,7 +140,11 @@ func hook(harness string, args []string, in io.Reader, out, errOut io.Writer) er
 	}
 	// A hook on an event that cannot carry context says hello for presence only: it does not count as
 	// having told the agent, so a crush turn that starts before the first tool call changes nothing.
-	c, err := helloAs(ev.SessionID, info, presenceOnly(harness, ev.Event), false)
+	p := presenceOnly(harness, ev.Event)
+	if harness == "agy" && ev.Event == "Stop" {
+		p = true // an agy Stop hello must not mark the session told
+	}
+	c, err := helloAs(ev.SessionID, info, p, false)
 	if err != nil {
 		if harness == "agy" {
 			_ = agyNoop(out, ev.Event)
@@ -161,10 +165,13 @@ func hook(harness string, args []string, in io.Reader, out, errOut io.Writer) er
 		}
 		reportPresence(c, p)
 		intro := ""
-		if ev.Event == "PreInvocation" && c.fresh {
-			// The broker's told flag is the memory across hook processes: once a
-			// session is told, later model calls do not receive the intro again.
-			intro = "[agent-mesh] " + integrations.Instruction(meshCmd(), ev.SessionID) + "\n" + hierarchyNote(c, ev.SessionID)
+		if ev.Event == "PreInvocation" {
+			intro = hierarchyNote(c, ev.SessionID)
+			if c.fresh {
+				// The broker's told flag is the memory across hook processes: once a
+				// session is told, later model calls do not receive the intro again.
+				intro = "[agent-mesh] " + integrations.Instruction(meshCmd(), ev.SessionID) + "\n" + intro
+			}
 		}
 		return finishHookMail(c, msgs, agyOutput(out, ev.Event, intro, mail))
 	}
@@ -344,16 +351,16 @@ func agyNoop(out io.Writer, event string) error {
 	return agyOutput(out, "", "", "")
 }
 
-// agyOutput: PreInvocation injects the intro (ephemeral, every model call: agy has
-// no session-start event) and mail (a persistent message, so later steps still see
-// it). Stop with mail keeps the agent going; every path emits valid JSON.
+// agyOutput: PreInvocation injects the one-time intro and mail as persistent user
+// messages (so later steps still see them). Stop with mail keeps the agent going;
+// every path emits valid JSON.
 func agyOutput(out io.Writer, event, intro, mail string) error {
 	var resp any
 	switch event {
 	case "PreInvocation":
 		steps := []map[string]string{}
 		if intro != "" {
-			steps = append(steps, map[string]string{"ephemeralMessage": intro})
+			steps = append(steps, map[string]string{"userMessage": intro})
 		}
 		if mail != "" {
 			steps = append(steps, map[string]string{"userMessage": mail})

@@ -802,6 +802,13 @@ func TestAgyHook(t *testing.T) {
 	if strings.Contains(out, `"ephemeralMessage"`) || !strings.Contains(out, `"userMessage"`) || !strings.Contains(out, "task ready") || queued("agy-1") != 0 {
 		t.Fatalf("PreInvocation intro was repeated or mail lost: out=%q queued=%d", out, queued("agy-1"))
 	}
+	if err := br.SetReportsTo("agy-1", "peer"); err != nil {
+		t.Fatal(err)
+	}
+	out = fire([]string{"PreInvocation"}, `{"conversationId":"agy-1","workspacePaths":["/w"],"modelName":"gemini-3-pro"}`)
+	if !strings.Contains(out, "You report to ") || !strings.Contains(out, "peer") {
+		t.Fatalf("second PreInvocation did not refresh the hierarchy note: %q", out)
+	}
 
 	// Stop without mail: emits valid JSON allowing stop and reports idle.
 	out = fire([]string{"Stop"}, `{"conversationId":"agy-1","modelName":"gemini-3-pro","executionNum":0,"terminationReason":"NO_TOOL_CALL","fullyIdle":true,"continuationActive":false}`)
