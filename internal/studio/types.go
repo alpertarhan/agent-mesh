@@ -28,7 +28,7 @@ type MessageView struct {
 }
 
 // SessionView is the part of broker.SessionInfo the browser sees. It has no
-// cwd, pid or pane. The last five fields are copied from a present presence.
+// cwd or pid. The last five fields are copied from a present presence.
 type SessionView struct {
 	ID          string           `json:"id"`
 	Name        string           `json:"name,omitempty"`

@@ -1,4 +1,4 @@
-// Package integrations installs mesh into harnesses (herdr-style). A target is an
+// Package integrations installs mesh into harnesses. A target is an
 // optional file fully owned by mesh plus edits to shared config files, where mesh only
 // adds/removes its own entries (recognized by content, so a moved binary is still ours).
 package integrations
@@ -634,7 +634,7 @@ func (h *hookEdit) ours(x any) bool {
 }
 
 // claudeAllow is the Claude Code permissions.allow set for the mesh CLI: only the
-// messaging and read-only verbs (no install, spawn, *-file, daemon, ...).
+// messaging and read-only verbs (no install, *-file, daemon, ...).
 func claudeAllow(bin string) []any {
 	var out []any
 	for _, p := range slices.Compact([]string{bin, "agm"}) {

@@ -26,7 +26,6 @@ Two more targets install only the agent-facing skill (usage instructions, no del
 | `skill` | `~/.agents/skills/agent-mesh/SKILL.md` | harnesses that read `~/.agents/skills` (crush, pi, omp, Codex, opencode, Grok Build) |
 | `claude-skill` | `~/.claude/skills/agent-mesh/SKILL.md` | Claude Code, which reads only `~/.claude/skills` |
 
-
 ## How an agent learns that agent-mesh is installed
 
 Every target has one place where its agent meets the intro: the standing text that says agent-mesh
@@ -155,7 +154,7 @@ approve the agent-mesh hooks in `/hooks`. Until then no hook runs, including
 ### pi and omp
 
 - One extension, `agent-mesh.ts`, for both. It registers on `session_start` with the
-  harness PID, cwd and herdr pane, and sends `bye` on `session_shutdown`. It reconnects
+  harness PID and cwd, and sends `bye` on `session_shutdown`. It reconnects
   with backoff (up to 10 s) and starts the daemon if the socket is missing.
 - Native tool `agent_mesh`: `action` is `send`, `ask` or `reply`; `to` selects a
   recipient for send/ask, while `reply_to` selects the original message for replies.

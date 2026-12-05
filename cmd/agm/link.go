@@ -220,7 +220,7 @@ type linkOpts struct {
 
 // link connects DEST's remote socket to the local daemon through a restricted
 // gate: remote clients may only act as NAME/-prefixed sessions, and the gate
-// refuses everything that would reach outside that namespace (shutdown, spawn,
+// refuses everything that would reach outside that namespace (shutdown,
 // requeue, ref attachments, locally-woken harnesses). With -bridge, the same
 // process also mirrors sessions between the two daemons: the bridge connects
 // to the local daemon directly and to DEST's daemon through a -L forward on
@@ -491,8 +491,8 @@ func checkLinkRequest(name string, req *broker.Request, br *Bridge, held string)
 		out := *req
 		return &out, "", nil
 	}
-	// shutdown (would stop the local daemon), spawn (would run a local agent),
-	// requeue (takes client-supplied message objects), and unknown ops.
+	// shutdown (would stop the local daemon), requeue (takes client-supplied message
+	// objects), and unknown ops.
 	return nil, "", linkErr("op %q is not allowed over agm link", req.Op)
 }
 

@@ -20,7 +20,6 @@ type SessionInfo struct {
 	Harness string `json:"harness,omitempty"`
 	Cwd     string `json:"cwd,omitempty"`
 	PID     int    `json:"pid,omitempty"`
-	Pane    string `json:"pane,omitempty"` // herdr pane id, if the harness runs in one
 	// ReportsTo is the session this one reports to (agm report-to); a display label that routes no mail.
 	ReportsTo string    `json:"reports_to,omitempty"`
 	LastSeen  time.Time `json:"last_seen"`

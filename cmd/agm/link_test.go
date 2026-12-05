@@ -33,7 +33,7 @@ func TestCheckLinkRequest(t *testing.T) {
 		return &broker.Request{ID: 7, Op: "hello", Subscribe: true, Wait: true,
 			Session: &broker.SessionInfo{
 				ID: id, Name: name, Harness: harness, Cwd: "/tmp",
-				PID: 99, Pane: "p9",
+				PID: 99,
 			}}
 	}
 	send := func(atts ...broker.Attachment) *broker.Request {
@@ -71,7 +71,7 @@ func TestCheckLinkRequest(t *testing.T) {
 	if rerr != nil {
 		t.Fatalf("hello: %s", rerr.Message)
 	}
-	if s := got.Session; s.PID != 0 || s.Pane != "" {
+	if s := got.Session; s.PID != 0 {
 		t.Fatalf("hello keeps stripped fields: %+v", s)
 	}
 	if s := got.Session; s.ID != "srv/x" || s.Name != "srv/x" || s.Harness != "shell" || s.Cwd != "/tmp" {
@@ -241,10 +241,10 @@ func TestLinkEndToEnd(t *testing.T) {
 
 	r := dialLink(t, linkSock)
 
-	// 1. hello with pid and pane set: list shows neither.
+	// 1. hello with pid set: list shows none of it.
 	r.say(map[string]any{"id": 1, "op": "hello", "subscribe": true,
 		"session": map[string]any{"id": "srv/x", "name": "srv/x", "harness": "shell", "cwd": "/tmp",
-			"pid": 12345, "pane": "p9"}})
+			"pid": 12345}})
 	r.ok(1)
 	r.say(map[string]any{"id": 2, "op": "list"})
 	var list []broker.SessionInfo
@@ -255,7 +255,7 @@ func TestLinkEndToEnd(t *testing.T) {
 	for _, s := range list {
 		if s.ID == "srv/x" {
 			found = true
-			if s.PID != 0 || s.Pane != "" {
+			if s.PID != 0 {
 				t.Fatalf("stripped fields leak: %+v", s)
 			}
 		}

@@ -112,9 +112,6 @@ func hook(harness string, args []string, in io.Reader, out, errOut io.Writer) er
 	// A dead harness closes our stdout: get EPIPE (and requeue) instead of dying by SIGPIPE.
 	signal.Ignore(syscall.SIGPIPE)
 	info := broker.SessionInfo{Name: os.Getenv("AGM_NAME"), Harness: harness, Cwd: ev.Cwd, PID: harnessPID()}
-	if harness != "codex" { // Codex hooks run under its shared daemon: env is not the TUI's
-		info.Pane = herdrPane()
-	}
 
 	if len(args) == 1 && args[0] == "--wait" {
 		return wait(ev.SessionID, info, errOut)
@@ -422,14 +419,6 @@ func wait(id string, info broker.SessionInfo, errOut io.Writer) error {
 			return nil
 		}
 	}
-}
-
-// herdrPane is the herdr pane this process runs in, if any.
-func herdrPane() string {
-	if os.Getenv("HERDR_ENV") != "1" {
-		return ""
-	}
-	return os.Getenv("HERDR_PANE_ID")
 }
 
 // binPath is the path configs and agents should use to run this binary, and whether

@@ -422,7 +422,7 @@ func printSessionFields(w io.Writer, s broker.SessionInfo) {
 	if s.Live {
 		state = "live"
 	}
-	fmt.Fprintf(w, "name     %s\nharness  %s\nstate    %s\nqueued   %d\npane     %s\ncwd      %s\n", peer(s.Name), peer(cmp(s.Harness, "-")), state, s.Queued, peer(cmp(s.Pane, "-")), peer(tildePath(s.Cwd)))
+	fmt.Fprintf(w, "name     %s\nharness  %s\nstate    %s\nqueued   %d\ncwd      %s\n", peer(s.Name), peer(cmp(s.Harness, "-")), state, s.Queued, peer(tildePath(s.Cwd)))
 	printCoordination(w, s)
 }
 

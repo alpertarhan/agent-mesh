@@ -8,6 +8,7 @@ import (
 	"net"
 	"os"
 	"path/filepath"
+	"strings"
 	"sync"
 	"sync/atomic"
 	"testing"
@@ -112,5 +113,47 @@ func TestServerConcurrentMesh(t *testing.T) {
 	readers.Wait()
 	if err := <-served; err != nil {
 		t.Fatal(err)
+	}
+}
+
+// A client from 0.9 still sends pane, parent and depth in its hello. The daemon
+// keeps the fields it knows and ignores the others instead of failing the hello.
+func TestHelloIgnoresRemovedFields(t *testing.T) {
+	dir, err := os.MkdirTemp("", "mesh")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer os.RemoveAll(dir)
+	sock := filepath.Join(dir, "m.sock")
+	b, _ := New(DefaultLimits(), "")
+	ln, err := Listen(sock)
+	if err != nil {
+		t.Fatal(err)
+	}
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	go Serve(ctx, ln, b)
+	nc, err := net.Dial("unix", sock)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer nc.Close()
+	fmt.Fprintln(nc, `{"id":1,"op":"hello","session":{"id":"old","name":"old","harness":"pi","pane":"p3","parent":"mom","depth":1}}`)
+	var res Response
+	if err := json.NewDecoder(nc).Decode(&res); err != nil || res.Error != nil || res.ID != 1 {
+		t.Fatalf("hello: %+v %v", res, err)
+	}
+	info, err := b.Resolve("old")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if info.ID != "old" || info.Name != "old" || info.Harness != "pi" {
+		t.Fatalf("the fields a 0.9 client sends were not kept: %+v", info)
+	}
+	raw, _ := json.Marshal(info)
+	for _, gone := range []string{"pane", "parent", "depth"} {
+		if strings.Contains(string(raw), gone) {
+			t.Fatalf("%q came back: %s", gone, raw)
+		}
 	}
 }

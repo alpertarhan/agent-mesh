@@ -480,14 +480,14 @@ after an uncertain task RPC, inspect the current metadata before retrying.
 ### SessionInfo
 
 Identity fields are peer-supplied and printed everywhere, so `hello` reduces
-`name`, `harness`, `cwd` and `pane` to one clean line (every whitespace, control and
+`name`, `harness` and `cwd` to one clean line (every whitespace, control and
 format rune becomes a space, runs collapse, ends trim) and caps them; a name that is
 empty afterwards means "no name" (the generated name applies). `id` must itself be
 one clean line of at most 256 bytes, or `hello` fails with `bad_request`: ids are
 identities and are never rewritten.
 
 ```json
-{"id":"alpha-7","name":"alpha","harness":"pi","cwd":"~/app","pid":4213,"pane":"p3",
+{"id":"alpha-7","name":"alpha","harness":"pi","cwd":"~/app","pid":4213,
  "last_seen":"2026-09-30T14:40:37+03:00","live":true,"queued":0}
 ```
 
@@ -498,7 +498,6 @@ identities and are never rewritten.
 | `harness` | input/output | harness tag, one clean line, at most 32 runes, kept in lower case (e.g. `pi`, `omp`, `opencode`, `claude`, `codex`, `crush`, `agy`, `grok`) |
 | `cwd` | input/output | working directory, one clean line, at most 4096 bytes; shown by `agm list` |
 | `pid` | input/output | owning harness process; non-zero input overwrites, `0` keeps |
-| `pane` | input/output | herdr pane, one clean line, at most 64 runes |
 | `last_seen` | output only | in-memory freshness used by GC; unchanged `hello` calls checkpoint it at most once per session per 30 seconds, while changes to registered identity fields are saved immediately (best effort) |
 | `live`, `queued` | output only | subscriber, observing connection or live PID; queued message count |
 | `connected` | output only | subscribed or observing connection attached |
@@ -630,8 +629,8 @@ restrictions; `protocol` still returns 2.
   name becomes the id (the gate sets it), so a remote session never gets a
   local-looking generated name.
 - **Stripped `hello`.** The gate rebuilds the session from `id`, `name`, `harness`
-  and `cwd` only: `pid`, `pane` and the output fields are dropped;
-  a remote pid and pane mean nothing locally. A `harness` the daemon would wake
+  and `cwd` only: `pid` and the output fields are dropped;
+  a remote pid means nothing locally. A `harness` the daemon would wake
   locally (`codex`) is refused, as are `ref` attachments (paths do
   not cross hosts); content attachments pass.
 - **Refusals** come back on the same stream as `bad_request` with an `agm link:`

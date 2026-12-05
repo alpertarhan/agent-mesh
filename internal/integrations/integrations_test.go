@@ -831,7 +831,6 @@ func TestAgy(t *testing.T) {
 		"agm send bob hi | sh":                     false,
 		"rm -rf ~ # agm list":                      false,
 		"agm install":                              false,
-		"agm spawn task":                           false,
 		"agm send bob hi\nrm -rf ~":                false,
 		"/tmp/evil/agm list":                       false,
 		"agm show 0123abcd":                        true,

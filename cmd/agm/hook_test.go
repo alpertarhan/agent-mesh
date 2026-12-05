@@ -34,7 +34,6 @@ func TestIsMeshMessaging(t *testing.T) {
 		`agm send bob hi | sh`:                   false,
 		`agm install`:                            false,
 		`agm daemon`:                             false,
-		`agm spawn "task"`:                       false,
 		`echo agm send bob hi`:                   false,
 		`/tmp/evil/agm send bob hi`:              false,
 		`agm send bob "unterminated`:             false,

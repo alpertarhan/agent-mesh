@@ -11,8 +11,8 @@ import (
 func TestViewSessionsMail(t *testing.T) {
 	got := ViewSessions([]broker.SessionInfo{
 		{ID: "a", Harness: "pi"},
-		{ID: "b", Harness: "grok", Cwd: "/secret", Pane: "7"},
-		{ID: "c", Harness: "crush", Pane: "7"},
+		{ID: "b", Harness: "grok", Cwd: "/secret"},
+		{ID: "c", Harness: "crush"},
 		{ID: "d"},
 	})
 	for i, want := range []string{"push", "inbox", "prompt", ""} {
@@ -20,12 +20,12 @@ func TestViewSessionsMail(t *testing.T) {
 			t.Errorf("session %d: mail %q, want %q", i, got[i].Mail, want)
 		}
 	}
-	// Neither the working directory nor the pane goes over the wire.
+	// The working directory does not go over the wire.
 	b, err := json.Marshal(got)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if strings.Contains(string(b), "/secret") || strings.Contains(string(b), "\"pane\"") {
-		t.Errorf("the browser view leaks a path or a pane: %s", b)
+	if strings.Contains(string(b), "/secret") {
+		t.Errorf("the browser view leaks a path: %s", b)
 	}
 }

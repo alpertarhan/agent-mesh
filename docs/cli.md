@@ -391,7 +391,7 @@ case-insensitive, harness-qualified
 
 `list` shows live sessions first, then by name. Columns: name, harness, link state,
 activity, selected model, queued count, id, working directory (`~` for your home),
-and a short task summary. `inspect` shows the pane and full details. Ids longer than 12 characters are cut to the shortest prefix of at least 8
+and a short task summary. `inspect` shows full details. Ids longer than 12 characters are cut to the shortest prefix of at least 8
 characters that no other listed id starts with (usable as a target); an id is shown in
 full only when no shorter such prefix exists. `list -json` prints full records
 unchanged. With no sessions it prints nothing on stdout and a hint on stderr. Inbox
@@ -475,7 +475,7 @@ Display names, in order of precedence:
   used by other sessions. Explicit names are used as given, even if another session
   already has that name.
 
-Names, harness tags, working directories and pane ids that adapters and hooks register
+Names, harness tags and working directories that adapters and hooks register
 are normalized to one clean line (control and format characters collapse to single
 spaces; names are capped at 64 runes), and a session id that is not one clean line is
 refused. Message text is never touched by this.
@@ -730,7 +730,7 @@ still returns 2); the client view of a link socket is specified in
   `history`, `show`, `track`, `seen`, `wait`, `bye`, plus the read-only `protocol`/`list`/`resolve`)
   and refuses `shutdown`, `requeue`, unknown ops, `ref` attachments, and
   `hello` with a locally-woken harness (`codex`). `hello` is rebuilt
-  from id, name, harness and cwd: pid and pane are dropped. Refusals
+  from id, name, harness and cwd: pid is dropped. Refusals
   are `bad_request` with an `agm link:` message.
 - Requirements: key-based ssh (`BatchMode`, no prompts), the server's
   `AllowStreamLocalForwarding` not set to `no`, and the remote client running as the
