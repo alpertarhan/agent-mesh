@@ -395,31 +395,9 @@ the reply command. Sessions registered only through the CLI show
 `offline`: a session is live while an adapter connection is subscribed to it or while its
 recorded harness process is running.
 
-Ask and reply:
-
-```console
-$ agm -as alice-1 ask bob 'LGTM?'          # blocks
-                                           # meanwhile, as bob:
-$ agm -as bob-1 inbox
-[ASK 1c31ad06a92209ff] from alice (alice-1) at 14:03
-LGTM?
--> The sender asked for a reply. Run: `agm reply 1c31ad06a92209ff '<answer>'`
-$ agm -as bob-1 reply 1c31ad06a92209ff 'yes, ship it'
-3764b83d4cbd018a
-                                           # alice's ask prints:
-yes, ship it
-```
-
-Errors go to stderr with exit status 1, or 2 for usage errors. Broker errors include a symbolic error code:
-
-```console
-$ agm -as alice-1 send nobody hi
-agm: unknown_target: no session "nobody"; live sessions: ...
-$ agm -as bob-1 ask alice 'reverse?'       # while alice is waiting on bob
-agm: would_deadlock: "alice-1" is already waiting on "bob-1"; use ask -no-wait (the reply arrives as a message)
-$ agm -as alice-1 ask -timeout 1s bob 'anyone?'
-agm: no reply to 5d0f... within 1s; the question stays answerable: agm wait -reply-to 5d0f... (or check agm inbox)
-```
+Asks and replies are in [Asks](#asks); errors go to stderr with exit status 1, or 2 for
+usage errors, with the symbolic codes listed under
+[JSON output and errors](#json-output-and-errors).
 
 ## Session identity
 
@@ -507,6 +485,8 @@ message ids; older ids fail with `unknown_message`.
 - An ask that would close a wait cycle (A waits on B, B asks A) is refused with
   `would_deadlock`.
 - A sender can have at most 4 pending asks (`too_many_asks`).
+- If the client `-timeout` expires first, `ask` fails with `timeout`; the question stays
+  answerable with `agm wait -reply-to <id>` (or `inbox`).
 
 ### Asking without waiting
 
