@@ -275,6 +275,51 @@ func TestFactoryLifecycle(t *testing.T) {
 	}
 }
 
+func TestFactoryRefusesToShadowSettingsHooks(t *testing.T) {
+	home := t.TempDir()
+	dir := filepath.Join(home, ".factory")
+	if err := os.MkdirAll(dir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	settings := []byte(`{"hooks":{"Stop":[{"hooks":[{"type":"command","command":"user-stop"}]}]}}`)
+	if err := os.WriteFile(filepath.Join(dir, "settings.json"), settings, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	tg, _ := Find("droid")
+	err := tg.Install(home, "/opt/agm")
+	if err == nil || !strings.Contains(err.Error(), "Stop") || !strings.Contains(err.Error(), "settings.json") {
+		t.Fatalf("install shadowed user hooks without naming them: %v", err)
+	}
+	if _, err := os.Stat(filepath.Join(dir, "hooks.json")); !os.IsNotExist(err) {
+		t.Fatalf("refused install wrote hooks.json: %v", err)
+	}
+	if data, _ := os.ReadFile(filepath.Join(dir, "settings.json")); string(data) != string(settings) {
+		t.Fatalf("refused install changed settings.json: %s", data)
+	}
+	if err := os.WriteFile(filepath.Join(dir, "hooks.json"), []byte(`{"Stop":[]}`), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := tg.Install(home, "/opt/agm"); err != nil {
+		t.Fatalf("already shadowed settings hooks blocked install: %v", err)
+	}
+}
+
+func TestInstallRefusesExecutablePathWithShellCharacters(t *testing.T) {
+	home := t.TempDir()
+	tg, _ := Find("claude")
+	err := tg.Install(home, "/tmp/with space/agm")
+	if err == nil || !strings.Contains(err.Error(), "shell metacharacter") {
+		t.Fatalf("unsafe executable path was not refused: %v", err)
+	}
+	err = tg.Install(home, "/tmp/agm;rm")
+	if err == nil || !strings.Contains(err.Error(), "shell metacharacter") {
+		t.Fatalf("shell character was not refused: %v", err)
+	}
+	if _, statErr := os.Stat(filepath.Join(home, ".claude/settings.json")); statErr == nil {
+		t.Fatal("refused install wrote settings.json")
+	}
+}
+
 // TestFactoryLeavesUnrelatedRootValuesAlone: unrelated root keys - including
 // empty arrays, arrays of non-hook objects, null members and foreign events -
 // are never rewritten by install or uninstall.
