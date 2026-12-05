@@ -206,7 +206,6 @@ export default function agentMesh(pi) {
 	let sentName: string | undefined;
 	let myName: string | undefined;
 	let nameSyncing = false;
-	let namePoll: ReturnType<typeof setInterval> | undefined;
 	let stopNameWatch: (() => void) | undefined;
 	let state = "off"; // connecting | connected | reconnecting | unavailable | off
 	let reason = "";
@@ -594,7 +593,6 @@ export default function agentMesh(pi) {
 		observationDirty = progressPending = false;
 		lastObservation = 0;
 		clearTimeout(retry);
-		clearInterval(namePoll);
 		stopNameWatch?.();
 		stopNameWatch = undefined;
 		nameSyncing = false;
@@ -691,11 +689,6 @@ export default function agentMesh(pi) {
 		setState("connecting");
 		connect();
 		stopNameWatch = c.sessionManager.onSessionNameChanged?.(() => void syncName());
-		if (!stopNameWatch) {
-			// Older hosts expose no name event; this reads memory, sending only on change.
-			namePoll = setInterval(() => void syncName(), 500);
-			namePoll.unref?.();
-		}
 	});
 
 	pi.on("session_info_changed", () => void syncName());
