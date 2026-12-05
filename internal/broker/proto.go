@@ -46,6 +46,18 @@ type RoleInfo struct {
 	Description string `json:"description"`
 }
 
+// HookHierarchy carries only the relationships shown in a hook's context.
+type HookHierarchy struct {
+	Lead    *HookPeer  `json:"lead,omitempty"`
+	Reports []HookPeer `json:"reports,omitempty"`
+	More    int        `json:"more,omitempty"`
+}
+
+type HookPeer struct {
+	Name  string `json:"name"`
+	State string `json:"state"`
+}
+
 type Attachment struct {
 	Type     string `json:"type"` // file | snippet | context | ref
 	Name     string `json:"name"`
@@ -109,6 +121,8 @@ type Request struct {
 	Task         *TaskInfo    `json:"task,omitempty"`     // task: self-declared work; empty object clears
 	Role         *RoleInfo    `json:"role,omitempty"`     // role: self-declared responsibility; empty object clears
 	SendReq
+
+	HookHierarchy string `json:"hook_hierarchy,omitempty"` // "always" or only on the "fresh" hello
 }
 
 type Response struct {

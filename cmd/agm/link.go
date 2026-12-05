@@ -480,7 +480,7 @@ func checkLinkRequest(name string, req *broker.Request, br *Bridge, held string)
 			Session: &broker.SessionInfo{
 				ID: id, Name: name, Harness: req.Session.Harness, Cwd: req.Session.Cwd,
 			},
-			Subscribe: req.Subscribe, Wait: req.Wait,
+			Subscribe: req.Subscribe, Wait: req.Wait, HookHierarchy: req.HookHierarchy,
 		}, claim, nil
 	case "send":
 		for _, a := range req.Attachments {

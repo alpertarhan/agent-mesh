@@ -192,6 +192,12 @@ the session is new, or every hello so far was `presence_only`). Errors:
 id). Effects: may replay the mailbox as events, and may close a previous exclusive
 subscriber.
 
+Hooks can request `hook_hierarchy:"always"` or `"fresh"` to get an optional
+`hierarchy` result in the same response, on every or only the first context-bearing
+hello respectively. It contains the lead and up to eight direct reports (names and
+states only), plus the number of omitted reports. Older daemons omit the note; hooks
+do not use a full session list to deliver mail.
+
 ### `list`
 
 All sessions, sorted by id. Result: an array of [SessionInfo](#types) (with the

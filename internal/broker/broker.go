@@ -430,6 +430,58 @@ func (b *Broker) list() []SessionInfo {
 	return out
 }
 
+func (b *Broker) hookHierarchy(id string) *HookHierarchy {
+	const shown = 8
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	self := b.sessions[id]
+	if self == nil {
+		return nil
+	}
+	leadOf := func(s *session) *session {
+		for _, id := range []string{s.info.ReportsTo, s.info.Parent} {
+			if l := b.sessions[id]; l != nil && l != s {
+				return l
+			}
+		}
+		return nil
+	}
+	label := func(s *session) HookPeer {
+		info := b.sessionInfo(s)
+		state := info.Activity
+		if !info.Live && !info.Connected {
+			state = "offline"
+		}
+		if state == "" {
+			state = "unknown"
+		}
+		return HookPeer{Name: info.Name, State: state}
+	}
+	note := HookHierarchy{}
+	if lead := leadOf(self); lead != nil {
+		peer := label(lead)
+		note.Lead = &peer
+	}
+	var reports []*session
+	for _, s := range b.sessions {
+		if leadOf(s) == self {
+			reports = append(reports, s)
+		}
+	}
+	if len(reports) == 0 && note.Lead == nil {
+		return nil
+	}
+	sort.Slice(reports, func(i, j int) bool {
+		a, b := strings.ToLower(reports[i].info.Name), strings.ToLower(reports[j].info.Name)
+		return a < b || a == b && reports[i].info.ID < reports[j].info.ID
+	})
+	note.More = max(0, len(reports)-shown)
+	for _, s := range reports[:min(shown, len(reports))] {
+		note.Reports = append(note.Reports, label(s))
+	}
+	return &note
+}
+
 // Send routes a message from session `from`. sink is the caller's connection; it
 // receives the reply directly if r.ExpectsReply and the connection is still alive.
 func (b *Broker) Send(from string, r SendReq, sink Sink) (*Message, error) {

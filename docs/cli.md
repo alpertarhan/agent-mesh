@@ -586,7 +586,9 @@ Defaults compiled into the daemon (`broker.DefaultLimits`). None of them can be 
 
 Hook/Codex deliveries use at most **8000 UTF-8 bytes per message** and **24000 bytes
 per batch**, including headers, attachment previews, reference notes and retrieval/
-reply hints. These are byte budgets, not token counts. Body previews retain the
+reply hints. Claude and Codex hook answers are capped at 9500 UTF-8 bytes including
+the intro and hierarchy, so excess mail stays queued. The app-server wake is not a
+hook answer. These are byte budgets, not token counts. Body previews retain the
 2000-byte cap; inline attachments retain short previews. Reference paths appear
 whole or are omitted, never partially rendered. Cut messages point to `agm show`.
 Pathological metadata that cannot fit uses an inbox/history retrieval notice.

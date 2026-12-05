@@ -348,7 +348,13 @@ func dispatch(b *Broker, c *conn, self *string, req *Request) (any, error) {
 			b.Tell(req.Session.ID)
 		}
 		*self = req.Session.ID
-		return map[string]any{"id": *self, "new": fresh}, nil
+		result := map[string]any{"id": *self, "new": fresh}
+		if req.HookHierarchy == "always" || req.HookHierarchy == "fresh" && fresh {
+			if hierarchy := b.hookHierarchy(*self); hierarchy != nil {
+				result["hierarchy"] = hierarchy
+			}
+		}
+		return result, nil
 	}
 	if *self == "" {
 		return nil, errf(CodeNotRegistered, "say hello first")

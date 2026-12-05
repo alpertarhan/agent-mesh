@@ -20,7 +20,8 @@ import (
 )
 
 const hookBodyMax = 2000
-const museOutputMax = 16000 // Muse rejects the entire hook answer above 16 KiB.
+const museOutputMax = 16000       // Muse rejects the entire hook answer above 16 KiB.
+const claudeCodexOutputMax = 9500 // below 10,000 Claude characters or roughly 2,500 Codex tokens
 
 // exitCode makes main exit with code without printing an error.
 type exitCode int
@@ -128,7 +129,7 @@ func hook(harness string, args []string, in io.Reader, out, errOut io.Writer) er
 		defer func() { rpcDeadline = time.Time{} }() // a caller that runs hooks in-process keeps its own
 	}
 	if ev.Event == "SessionEnd" {
-		if c, err := helloAs(ev.SessionID, broker.SessionInfo{}, true, false); err == nil { // it only says bye
+		if c, err := helloAs(ev.SessionID, broker.SessionInfo{}, true, false, ""); err == nil { // it only says bye
 			_ = c.call(broker.Request{Op: "bye"}, nil)
 		}
 		if harness == "agy" {
@@ -136,9 +137,17 @@ func hook(harness string, args []string, in io.Reader, out, errOut io.Writer) er
 		}
 		return nil
 	}
-	// A hook on an event that cannot carry context says hello for presence only: it does not count as
-	// having told the agent, so a crush turn that starts before the first tool call changes nothing.
-	c, err := helloAs(ev.SessionID, info, presenceOnly(harness, ev.Event), false)
+	var hierarchy string
+	if ev.Event == "SessionStart" || ev.Event == "UserPromptSubmit" || harness == "agy" && ev.Event == "PreInvocation" {
+		if harness != "grok" {
+			hierarchy = "always"
+		}
+	}
+	if harness == "crush" && ev.Event == "PreToolUse" {
+		hierarchy = "fresh"
+	}
+	// Presence-only hooks do not count as having told the agent about the mesh.
+	c, err := helloAs(ev.SessionID, info, presenceOnly(harness, ev.Event), false, hierarchy)
 	if err != nil {
 		if harness == "agy" {
 			_ = agyNoop(out, ev.Event)
@@ -159,7 +168,7 @@ func hook(harness string, args []string, in io.Reader, out, errOut io.Writer) er
 		reportPresence(c, p)
 		intro := "[agent-mesh] " + integrations.Instruction(meshCmd(), ev.SessionID) + "\n"
 		if ev.Event == "PreInvocation" {
-			intro += hierarchyNote(c, ev.SessionID)
+			intro += hierarchyNote(c.hierarchy)
 		}
 		return requeueOnErr(c, msgs, agyOutput(out, ev.Event, intro, mail))
 	}
@@ -183,35 +192,42 @@ func hook(harness string, args []string, in io.Reader, out, errOut io.Writer) er
 	// crush has no session-start event: the tool call that first registers the session is where its
 	// agent is told, once.
 	first := harness == "crush" && c.fresh
-	// The hierarchy is told where context can be injected each turn, never on other events
-	// (a Stop with context would block the agent).
-	var note string
-	if ev.Event == "SessionStart" || ev.Event == "UserPromptSubmit" || first {
-		note = hierarchyNote(c, ev.SessionID)
-	}
+	note := hierarchyNote(c.hierarchy)
 	prefix := note
 	if ev.Event == "SessionStart" || first {
 		prefix = intro + note
 	}
-	if harness == "muse" {
-		const tag = "[agent-mesh] "
-		if len(prefix) > museOutputMax-mailMessageMax {
-			// A long executable path can inflate the instructions; leave room for one message.
+	var limit int
+	var tag string
+	switch harness {
+	case "claude", "codex":
+		limit = claudeCodexOutputMax
+	case "muse":
+		limit, tag = museOutputMax, "[agent-mesh] "
+	}
+	var mail string
+	var msgs []*broker.Message
+	if limit != 0 {
+		if len(prefix) > limit/2 {
+			// A long executable path can inflate the instructions; leave room for mail.
 			prefix = "You are on agent-mesh as session " + ev.SessionID + ". The full setup instructions did not fit.\n" + note
 		}
-		budget := museOutputMax - len(strings.TrimPrefix(prefix, tag))
+		budget := limit - len(strings.TrimPrefix(prefix, tag))
 		if prefix == "" {
 			budget += len(tag)
 		}
-		mail, msgs := takeMail(c, func(msgs []*broker.Message, more bool) (string, int) {
-			return formatMuseMail(msgs, budget, more)
+		mail, msgs = takeMail(c, func(msgs []*broker.Message, more bool) (string, int) {
+			return formatBoundedMail(msgs, budget, more)
 		})
+	} else {
+		mail, msgs = take(c)
+	}
+	ctx := prefix + mail
+	if harness == "muse" {
 		// Muse treats a leading "[" as JSON rather than plain context.
-		_, err := fmt.Fprint(out, strings.TrimPrefix(prefix+mail, tag))
+		_, err := fmt.Fprint(out, strings.TrimPrefix(ctx, tag))
 		return requeueOnErr(c, msgs, err)
 	}
-	mail, msgs := take(c)
-	ctx := prefix + mail
 	// crush has no command-level allow list: pre-approve plain mesh messaging commands.
 	allow := harness == "crush" && ev.ToolName == "bash" && isMeshMessaging(ev.ToolInput.Command, ev.SessionID)
 	if ctx == "" && !allow {
@@ -239,35 +255,26 @@ func hook(harness string, args []string, in io.Reader, out, errOut io.Writer) er
 	return requeueOnErr(c, msgs, enc.Encode(resp))
 }
 
-const hierarchyNames = 8 // reports named in the note; the rest is "+N more"
-
-// hierarchyNote is the lead and reports sentences for one session, one line, or ""
-// when nothing is set or the daemon cannot say.
-func hierarchyNote(c *client, id string) string {
-	var list []broker.SessionInfo
-	if c.call(broker.Request{Op: "list"}, &list) != nil {
+func hierarchyNote(h *broker.HookHierarchy) string {
+	if h == nil {
 		return ""
 	}
-	byID := indexByID(list)
 	// A name is another agent's text: quoted, without quote marks of its own.
-	label := func(s broker.SessionInfo) string {
+	label := func(s broker.HookPeer) string {
 		name := strings.Join(strings.Fields(strings.ReplaceAll(termSafe(s.Name), `"`, "")), " ")
-		return fmt.Sprintf("%q (%s)", name, stateOf(s))
+		return fmt.Sprintf("%q (%s)", name, s.State)
 	}
 	var parts []string
-	if me, ok := byID[id]; ok {
-		if lead, ok := leadOf(me, byID); ok {
-			parts = append(parts, integrations.LeadNote(label(lead)))
-		}
+	if h.Lead != nil {
+		parts = append(parts, integrations.LeadNote(label(*h.Lead)))
 	}
-	if rs := reportsOf(id, list, byID); len(rs) > 0 {
-		var names []string
-		for i, s := range rs {
-			if i == hierarchyNames {
-				names = append(names, fmt.Sprintf("+%d more", len(rs)-i))
-				break
-			}
+	if len(h.Reports) > 0 {
+		names := make([]string, 0, len(h.Reports)+1)
+		for _, s := range h.Reports {
 			names = append(names, label(s))
+		}
+		if h.More > 0 {
+			names = append(names, fmt.Sprintf("+%d more", h.More))
 		}
 		parts = append(parts, integrations.ReportsNote(strings.Join(names, ", ")))
 	}
@@ -414,11 +421,13 @@ func wait(id string, info broker.SessionInfo, errOut io.Writer) error {
 			if !ok {
 				return nil
 			}
-			t, err := helloAs(id, broker.SessionInfo{}, false, false)
+			t, err := helloAs(id, broker.SessionInfo{}, false, false, "")
 			if err != nil {
 				return nil
 			}
-			ctx, msgs := take(t)
+			ctx, msgs := takeMail(t, func(msgs []*broker.Message, more bool) (string, int) {
+				return formatBoundedMail(msgs, claudeCodexOutputMax, more)
+			})
 			if ctx != "" { // empty: another hook took it first
 				_, err := fmt.Fprint(errOut, ctx)
 				_ = requeueOnErr(t, msgs, err)
@@ -540,9 +549,9 @@ func mailHeader(count int) string {
 	return fmt.Sprintf("[agent-mesh] %d message(s) from other agents. %s\n", count, integrations.Frame())
 }
 
-func formatMuseMail(msgs []*broker.Message, budget int, more bool) (string, int) {
+func formatBoundedMail(msgs []*broker.Message, budget int, more bool) (string, int) {
 	// Preview sizes must stay fixed when the broker returns only a subset of the selection.
-	messageBudget := mailMessageMax - len(mailHeader(1)) - len(queuedMailHint)
+	messageBudget := min(mailMessageMax, budget) - len(mailHeader(1)) - len(queuedMailHint)
 	var body strings.Builder
 	var count, end int
 	for i, m := range msgs {
