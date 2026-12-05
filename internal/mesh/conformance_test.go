@@ -934,6 +934,23 @@ func TestInbox(t *testing.T) {
 		if got := answered(t, plain); bodies(got) != "for the latest" {
 			t.Fatalf("the latest waiter got %q", bodies(got))
 		}
+		// bye on another connection ends the agent's blocking inbox, and its mail stays queued
+		replaced, blocking := pair(map[string]any{"wait_ms": 5000}, map[string]any{"wait_ms": 5000})
+		if got := answered(t, replaced); len(got.Messages) != 0 {
+			t.Fatalf("the replaced inbox waited for mail: %q", bodies(got))
+		}
+		quitter := connect(t, m.sock)
+		quitter.hi("sam", "", nil)
+		quitter.ok("bye", nil)
+		if got := answered(t, blocking); len(got.Messages) != 0 {
+			t.Fatalf("the blocking inbox outlived bye: %q", bodies(got))
+		}
+		tina.mail("sam", "after bye")
+		fresh := connect(t, m.sock)
+		fresh.hi("sam", "", nil)
+		if got := bodies(fresh.inbox(nil)); got != "after bye" {
+			t.Fatalf("the mail did not stay queued across bye: %q", got)
+		}
 	})
 }
 
