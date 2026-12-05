@@ -51,7 +51,7 @@ type Edit interface {
 func piLike(harness string) func(string) string {
 	return func(bin string) string {
 		return header(harness) + strings.NewReplacer("__MESH_HARNESS__", harness, "__MESH_BIN__", bin,
-			textToken, textJSON(), contextToken, contextHelper).Replace(piAdapter)
+			contextToken, contextHelper).Replace(piAdapter)
 	}
 }
 
@@ -62,7 +62,7 @@ var Targets = []Target{
 	{Name: "opencode", Detect: ".config/opencode", Path: ".config/opencode/agent-mesh/tui.js",
 		render: func(bin string) string {
 			return header("opencode") + strings.NewReplacer("__MESH_BIN__", bin,
-				textToken, textJSON(), contextToken, contextHelper).Replace(opencodeAdapter)
+				contextToken, contextHelper).Replace(opencodeAdapter)
 		},
 		Edits: []Edit{&listEdit{File: ".config/opencode/cli.json", Path: []string{"plugins"},
 			Value: func(string) string { return "./agent-mesh" },
