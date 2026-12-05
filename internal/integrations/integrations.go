@@ -206,61 +206,31 @@ func symlinkConfigErr(p string) error {
 	return fmt.Errorf("%s is a symbolic link; refusing to replace it with a regular file: update the linked config manually, or replace the link itself with a regular file, to let agent-mesh manage it", p)
 }
 
-// preflightEdits refuses before install/uninstall touch any file when a
-// shared config that would change is symlinked. Without it the owned
-// adapter would be written or removed first and the refusal would leave it
-// orphaned or missing. A config whose edit changes nothing is not refused,
-// matching applyEdit's no-ops.
-func (t *Target) preflightEdits(home, bin string, add bool) error {
+// checkEdits runs every edit before install or uninstall touches a file: a malformed config,
+// hooks Droid would shadow, or a symlinked config that would change refuses the whole
+// operation, so the owned adapter is never written or removed on its own. A symlinked config
+// whose edit changes nothing is left alone, matching applyEdit's no-ops.
+func (t *Target) checkEdits(home, bin string, add bool) error {
 	for _, e := range t.Edits {
 		p := filepath.Join(home, e.file())
-		info, err := os.Lstat(p)
-		if errors.Is(err, os.ErrNotExist) {
-			continue
-		}
-		if err != nil {
-			return err
-		}
-		if info.Mode()&os.ModeSymlink == 0 {
-			continue
-		}
-		prev, rerr := os.ReadFile(p)
-		if errors.Is(rerr, os.ErrNotExist) {
-			prev, rerr = nil, nil
-		}
-		if rerr != nil {
-			return rerr
-		}
-		next, had, eerr := e.edit(prev, bin, add)
-		if eerr != nil {
-			return fmt.Errorf("%s: %w", e.file(), eerr)
-		}
-		if (!add && !had) || bytes.Equal(next, prev) {
-			continue // nothing would change: leave the link alone
-		}
-		return symlinkConfigErr(p)
-	}
-	return nil
-}
-
-func (t *Target) validateEdits(home, bin string, add bool) error {
-	for _, e := range t.Edits {
-		prev, err := os.ReadFile(filepath.Join(home, e.file()))
+		prev, err := os.ReadFile(p)
 		if errors.Is(err, os.ErrNotExist) {
 			prev, err = nil, nil
 		}
 		if err != nil {
 			return err
 		}
-		if add {
-			if h, ok := e.(*hookEdit); ok && h.Root && h.Harness == "droid" {
-				if err := refuseDroidShadowedHooks(home, h, prev); err != nil {
-					return err
-				}
+		if h, ok := e.(*hookEdit); ok && add && h.Root && h.Harness == "droid" {
+			if err := refuseDroidShadowedHooks(home, h, prev); err != nil {
+				return err
 			}
 		}
-		if _, _, err := e.edit(prev, bin, add); err != nil {
+		next, had, err := e.edit(prev, bin, add)
+		if err != nil {
 			return fmt.Errorf("%s: %w", e.file(), err)
+		}
+		if info, err := os.Lstat(p); err == nil && info.Mode()&os.ModeSymlink != 0 && (add || had) && !bytes.Equal(next, prev) {
+			return symlinkConfigErr(p)
 		}
 	}
 	return nil
@@ -311,10 +281,7 @@ func (t *Target) Install(home, bin string) error {
 	if strings.ContainsAny(bin, " \t\n\r\f\v$;'\"\\`&|<>*?[]{}()!#") {
 		return fmt.Errorf("executable path %q contains a shell metacharacter or whitespace; install the binary at a simpler path first", bin)
 	}
-	if err := t.preflightEdits(home, bin, true); err != nil {
-		return err
-	}
-	if err := t.validateEdits(home, bin, true); err != nil {
+	if err := t.checkEdits(home, bin, true); err != nil {
 		return err
 	}
 	if t.Path != "" {
@@ -338,10 +305,7 @@ func (t *Target) Install(home, bin string) error {
 }
 
 func (t *Target) Uninstall(home string) error {
-	if err := t.preflightEdits(home, "", false); err != nil {
-		return err
-	}
-	if err := t.validateEdits(home, "", false); err != nil {
+	if err := t.checkEdits(home, "", false); err != nil {
 		return err
 	}
 	if t.Path != "" {
