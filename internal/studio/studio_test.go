@@ -62,24 +62,6 @@ func request(t *testing.T, s string, method, path string, headers map[string]str
 	return resp
 }
 
-func TestSnapshotRequiresBearerAndReturnsBrokerRows(t *testing.T) {
-	s, _ := testServer(t, func(context.Context) (Snapshot, error) {
-		return Snapshot{Sessions: []SessionView{{ID: "alice", Name: "alice"}}, Traffic: []TrafficRow{}, TrafficSupported: true}, nil
-	})
-	r := request(t, s, http.MethodGet, "/api/snapshot", nil)
-	if r.StatusCode != http.StatusOK {
-		t.Fatalf("snapshot status %d", r.StatusCode)
-	}
-	var got Snapshot
-	defer r.Body.Close()
-	if err := json.NewDecoder(r.Body).Decode(&got); err != nil {
-		t.Fatal(err)
-	}
-	if len(got.Sessions) != 1 || got.Sessions[0].ID != "alice" || !got.TrafficSupported {
-		t.Fatalf("snapshot %+v", got)
-	}
-}
-
 // The fonts the page loads travel inside the binary: served as a font, or a browser refuses them under nosniff.
 func TestAssetsServeFontsAsFonts(t *testing.T) {
 	s, _ := testServer(t, nil)
@@ -98,19 +80,6 @@ func TestAssetsServeFontsAsFonts(t *testing.T) {
 	r.Body.Close()
 	if r.StatusCode != http.StatusOK || r.Header.Get("Content-Type") != "text/plain; charset=utf-8" {
 		t.Fatalf("font licence: status %d, type %q", r.StatusCode, r.Header.Get("Content-Type"))
-	}
-}
-
-func TestSnapshotDaemonOfflineIs503(t *testing.T) {
-	s, _ := testServer(t, func(context.Context) (Snapshot, error) { return Snapshot{}, errors.New("daemon offline") })
-	r := request(t, s, http.MethodGet, "/api/snapshot", nil)
-	defer r.Body.Close()
-	if r.StatusCode != http.StatusServiceUnavailable {
-		t.Fatalf("offline status %d", r.StatusCode)
-	}
-	var body struct{ Error string }
-	if err := json.NewDecoder(r.Body).Decode(&body); err != nil || body.Error == "" {
-		t.Fatalf("offline body %+v err=%v", body, err)
 	}
 }
 
@@ -265,7 +234,7 @@ func TestLeaseStreamsUntilClientCloses(t *testing.T) {
 
 func TestAPIRequiresLaunchToken(t *testing.T) {
 	host, _ := testServer(t, nil)
-	for _, route := range []string{"snapshot", "lease", "close", "events", "message"} {
+	for _, route := range []string{"lease", "close", "events", "message"} {
 		resp, err := http.Get("http://" + host + "/api/" + route)
 		if err != nil {
 			t.Fatal(err)

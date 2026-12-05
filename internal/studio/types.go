@@ -82,7 +82,7 @@ func ViewSessions(in []broker.SessionInfo) []SessionView {
 	return out
 }
 
-// Snapshot is the HTTP API response shape for GET /api/snapshot.
+// Snapshot is one board state: the payload of an /api/events frame.
 type Snapshot struct {
 	Sessions         []SessionView `json:"sessions"`
 	Traffic          []TrafficRow  `json:"traffic"`
