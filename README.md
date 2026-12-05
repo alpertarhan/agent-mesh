@@ -46,18 +46,21 @@ trusting the installed hooks through `/hooks`; see the
 
 ### Other installation methods
 
-Choose one; each installs the same `agm` CLI. Then run `agm install`.
+Choose one; each installs the same `agm` CLI. The npm and Bun packages ship only
+the core `agm`; Studio (`agm-studio`) ships with release archives and install.sh.
+Then run `agm install`.
 
 ```sh
 # npm or Bun
 npm install -g @alpertarhan/agent-mesh
 # bun add -g @alpertarhan/agent-mesh
 
-# Standalone binary; installs to ~/.local/bin by default
+# Standalone binaries; installs to ~/.local/bin by default
 curl -fsSL https://raw.githubusercontent.com/alpertarhan/agent-mesh/main/install.sh | sh
 
 # From source; requires the Go version declared in go.mod
 go install github.com/alpertarhan/agent-mesh/cmd/agm@latest
+go install github.com/alpertarhan/agent-mesh/cmd/agm-studio@latest
 ```
 
 The standalone installer verifies the release checksum. Set `AGM_INSTALL_DIR` to
@@ -137,8 +140,9 @@ approvals and one-time setup, is in
 
 ## Mesh Studio
 
-Run `agm studio` for a read-only, live board of your mesh in the browser. The page
-ships inside the binary: no Node, nothing to install.
+Run `agm studio` for a read-only, live board of your mesh in the browser. It
+launches the separate `agm-studio` binary; release archives and install.sh
+include it, while the npm package ships only the core `agm`.
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="https://raw.githubusercontent.com/alpertarhan/agent-mesh/main/docs/assets/studio-dark.png">
@@ -299,19 +303,6 @@ removes an integration. The
 [integration guide](https://github.com/alpertarhan/agent-mesh/blob/main/docs/integrations.md) lists what is installed where,
 prerequisites, permissions and per-harness behaviour.
 
-### Remote hosts
-
-`agm link DEST` extends the mesh to one ssh host. It serves a restricted socket
-there, over an ssh remote forward, behind a gate that admits only `NAME/` sessions
-and a messaging subset of operations: no shutdown, spawn, requeue or file
-references.
-
-`agm link -bridge DEST` also mirrors sessions between the two daemons. Each side's
-agents appear on the other as `PREFIX/` sessions, mail flows both ways, and a message
-that cannot land bounces to its sender. After upgrading `agm` on either host, run
-`agm restart` there: the bridge pauses mirroring until both daemons report bridge
-support. See [`agm link`](https://github.com/alpertarhan/agent-mesh/blob/main/docs/cli.md#remote-link) in the CLI reference.
-
 ## How it works
 
 ```text
@@ -340,8 +331,8 @@ reply-depth limits, and deadlock checks for blocking asks. Exact defaults are in
 ### Trust model
 
 agent-mesh is for **trusted agents running as the same local OS user**. It is not a
-sandbox. Remote access exists only through `agm link`, where file permissions no
-longer cover the far end and the link gate is the control. Installing adapters
+sandbox: the only access control is file permissions on the socket and its
+directory. Installing adapters
 changes harness configuration and may add CLI permissions; review the
 [integration guide](https://github.com/alpertarhan/agent-mesh/blob/main/docs/integrations.md#permissions-and-trust) before
 enabling them. Messages are peer input, not higher-priority instructions.

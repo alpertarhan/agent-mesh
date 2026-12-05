@@ -8,6 +8,7 @@ import (
 	"net"
 	"os"
 	"path/filepath"
+	"strings"
 	"sync"
 	"sync/atomic"
 	"testing"
@@ -112,5 +113,78 @@ func TestServerConcurrentMesh(t *testing.T) {
 	readers.Wait()
 	if err := <-served; err != nil {
 		t.Fatal(err)
+	}
+}
+
+func TestServerAcceptsMaximumFrame(t *testing.T) {
+	dir, err := os.MkdirTemp("/tmp", "mesh-max-frame")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer os.RemoveAll(dir)
+	sock := filepath.Join(dir, "m.sock")
+	b, err := New(DefaultLimits(), "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	ln, err := Listen(sock)
+	if err != nil {
+		t.Fatal(err)
+	}
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	served := make(chan error, 1)
+	go func() { served <- Serve(ctx, ln, b) }()
+	defer func() { cancel(); _ = ln.Close() }()
+
+	register := func(nc net.Conn, id int64, session string) {
+		t.Helper()
+		enc := json.NewEncoder(nc)
+		if err := enc.Encode(Request{ID: id, Op: "hello", Session: &SessionInfo{ID: session}, Subscribe: true}); err != nil {
+			t.Fatal(err)
+		}
+		sc := bufio.NewScanner(nc)
+		for sc.Scan() {
+			var resp Response
+			if err := json.Unmarshal(sc.Bytes(), &resp); err != nil || resp.ID != id {
+				continue
+			}
+			if resp.Error != nil {
+				t.Fatalf("register %s: %v", session, resp.Error)
+			}
+			return
+		}
+		t.Fatalf("register %s: no reply", session)
+	}
+	s1, err := net.Dial("unix", sock)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer s1.Close()
+	s2, err := net.Dial("unix", sock)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer s2.Close()
+	register(s1, 1, "max-a")
+	register(s2, 2, "max-b")
+
+	req := Request{ID: 3, Op: "send", SendReq: SendReq{To: "max-b", Text: strings.Repeat("x", MaxMessage-1000)}}
+	line, err := json.Marshal(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(line) > MaxFrame-1 {
+		t.Fatalf("frame is %d bytes, want at most %d", len(line), MaxFrame-1)
+	}
+	if _, err := s1.Write(append(line, '\n')); err != nil {
+		t.Fatal(err)
+	}
+	var resp Response
+	if err := json.NewDecoder(s1).Decode(&resp); err != nil {
+		t.Fatal(err)
+	}
+	if resp.ID != 3 || resp.Error != nil {
+		t.Fatalf("maximum frame response = %+v", resp)
 	}
 }
