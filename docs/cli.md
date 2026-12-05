@@ -19,8 +19,8 @@ agm [-as SESSION] <command> [args]
 | Command | Purpose |
 |---|---|
 | `list [-state STATE] [-role NAME] [-harness H] [-metrics] [-tree] [-json]` | Discover known sessions and current work. Activity filter: `idle`, `busy`, `waiting`, `error`, `unknown`. `-role` and `-harness` keep the sessions whose role name, or harness, matches either way round in case. A filter nothing matches prints `no sessions match the filter` (`-json`: `[]`). `-metrics` adds last-request TPS/TTFT, context usage and metric age. `-tree` prints the reporting tree instead of the table (see [report-to](#report-to)); it cannot be combined with `-metrics`, and with `-json` the plain list is printed. No identity needed. |
-| `inspect [-json] <target>` | Full identity, task/scope/blocker, selected model, observed activity/freshness, context and last-request metrics. Read-only; no identity needed. |
-| `watch [-json]` | Initial snapshot, then changed snapshots (one read-only poll/second). Ctrl+C stops it. JSON mode is an NDJSON stream of `{event:"snapshot",at,sessions}`; replace the previous snapshot rather than merging it. Exits on a transport error; rerun to reconnect. |
+| `inspect [-json] <target>` | The session a message to `<target>` would reach (full id and details, by the daemon's own rules, see Targets), in full: identity, task/scope/blocker, selected model, observed activity/freshness, context and last-request metrics. Read-only; no identity needed. |
+| `watch [-json]` | Initial snapshot, then changed snapshots (one read-only poll/second); for people, since only Ctrl+C stops it, and in no pre-approved command list. Ctrl+C stops it. JSON mode is an NDJSON stream of `{event:"snapshot",at,sessions}`; replace the previous snapshot rather than merging it. Exits on a transport error; rerun to reconnect. |
 | `task set [-json] [-request MSG] [-state STATE] [-scope PATH]... [-waiting-for TEXT] <summary...>` | Publish this session's current work. Scope is a declaration, not a lock; paths become absolute, but files are not read. Up to eight paths. Persists across daemon restarts. |
 | `task clear [-json]` | Clear this session's published task. Does not finish, cancel or ACK a peer's request. |
 | `report-to [-of SESSION] [-json] <lead>` | Declare which session this one reports to; `<lead>` is an id, name or unique prefix, resolved like a `send` recipient. Prints `<name> reports to <lead name>`. Display only: routes no mail and grants nothing. |
@@ -29,7 +29,6 @@ agm [-as SESSION] <command> [args]
 | `role set [-json] NAME 'DESCRIPTION'` | Publish this session's recurring responsibility. Name and description are required clean single lines, at most 64 and 256 bytes. Display only; not access, address, availability, mailbox, task or wake state. |
 | `role clear [-json]` | Clear this session's published role. New session IDs start roleless. |
 | `whoami [-json]` | The session this command acts as and where that came from (`flag -as`, `env AGM_SESSION`, `env CODEX_SESSION_ID`, `env CODEX_THREAD_ID`, `env ANTIGRAVITY_CONVERSATION_ID`, `env GROK_SESSION_ID`, `env MUSE_SESSION_ID`, `env PI_SESSION_ID`, `process ancestry (harness pid N)`), plus its record if registered. Read-only: never registers or refreshes a session. |
-| `resolve [-json] <target>` | The session a message to `<target>` would reach (full id and details), by the daemon's own rules (see Targets), or the same `unknown_target`/`ambiguous_target` error. Read-only; needs no identity. |
 | `send [-json] [-receipt] [-key TOKEN] [-ref PATH]... <to> [text...]` | Queue a message for `<to>` and print its message id (`-json`: the queued message). |
 | `ask [-json] [-no-wait] [-receipt] [-key TOKEN] [-timeout 120s] [-ref PATH]... <to> [text...]` | By default, wait for a reply and print its text (`-json`: the complete reply, references included). With `-no-wait`, return immediately with the question id (`-json`: the queued question). Without `-json`, reply attachments and interactive waiting progress go to stderr. Successful JSON mode writes nothing to stderr. |
 | `wait [-json] [-timeout 120s] -reply-to <question-id>` | The reply to a question you sent (usually with `ask -no-wait`): printed at once if it already arrived, even if an adapter already acked it, else when it arrives. Output like `ask`. Acks and removes nothing. |
@@ -204,8 +203,9 @@ not copy roles onto mirrored session rows. This is not a privacy boundary: a dir
 adds no role rule to the Claude Code or Codex allowances, so the harness's normal
 approval policy applies to `role` there. The crush hook and the Antigravity rule do
 pre-approve `role` (it acts on the calling session only), together with `list`,
-`inspect`, `watch`, `task`, `send`, `ask`, `reply`, `inbox`, `history`, `show`, `whoami`,
-`resolve`, `wait` and `ack`; the Antigravity rule also `track` and `seen`. `report-to` is
+`inspect`, `task`, `send`, `ask`, `reply`, `inbox`, `history`, `show`, `whoami`,
+`wait` and `ack`; the Antigravity rule also `track` and `seen`. `watch` is for people: no
+allow list includes it, since an agent cannot stop a stream. `report-to` is
 pre-approved nowhere: `report-to -of` changes another session's lead.
 Use `task` for one-off work.
 
@@ -222,7 +222,7 @@ agm task set -state done 'Review complete'
 ```
 
 `accepted`, `working`, `blocked`, and `done` are explicit owner claims, separate from
-measured `activity`. `list`/`watch` show the state beside the task; `inspect` includes
+measured `activity`. `list` shows the state beside the task; `inspect` includes
 the request link. Updates retain the linked request and omitted scope/state; summary
 and `waiting_for` are replaced. A different request needs its own explicit state.
 `task clear` removes the snapshot; it does not notify the requester.
@@ -253,7 +253,7 @@ retrievable. No files are read and scope is not a lock.
 
 ## JSON output and errors
 
-`-json` (on `list`, `inspect`, `whoami`, `resolve`, `send`, `ask`, `wait`, `reply`, `ack`, the `*-file` verbs,
+`-json` (on `list`, `inspect`, `whoami`, `send`, `ask`, `wait`, `reply`, `ack`, the `*-file` verbs,
 `inbox`, `history`, `show`, `task set/clear`, `role set/clear`, `report-to` and `status`) prints one JSON value on stdout.
 `watch -json` instead streams one snapshot per line. Session records have additive
 coordination fields; default messaging JSON shapes are unchanged (`-receipt` opts
@@ -299,7 +299,7 @@ at its next prompt or tool call (Droid, Muse, crush and agy outside herdr) or on
 harness's documented behaviour, not a receipt. Such an `ask` may wait until its whole `-timeout`, so
 there prefer `-no-wait` and let the reply arrive as mail.
 
-`whoami` and `resolve` start the daemon if needed, like other commands, but change no session.
+`whoami` and `inspect` start the daemon if needed, like other commands, but change no session.
 
 ## Did my message arrive?
 

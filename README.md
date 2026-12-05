@@ -240,7 +240,7 @@ arguments.
 
 ```sh
 agm whoami -json
-agm resolve -json reviewer
+agm inspect -json reviewer
 question_id=$(agm ask -no-wait reviewer 'Review the diff and report blockers.')
 # Do other work, then fetch the reply, or wait for it:
 agm wait -json -timeout 5m -reply-to "$question_id"

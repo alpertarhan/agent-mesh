@@ -29,8 +29,10 @@ const usage = `usage: agm [-as SESSION] <command> [args]
   list [-state STATE] [-role NAME] [-harness H] [-metrics] [-tree] [-json]
                                   discover sessions and current work
                                   -tree: the reporting tree (lead, else spawner) instead of the table
-  inspect [-json] <target>         identity, presence, task and last-request metrics
-  watch [-json]                   changed snapshots every second (Ctrl+C to stop)
+  inspect [-json] <target>         identity, presence, task and metrics of <target>:
+                                  the session a message to <target> would reach
+  watch [-json]                   changed snapshots every second until Ctrl+C (for people;
+                                  not pre-approved: use wait in a harness)
   task set [-request MSG] [-state STATE] [-scope PATH]... [-waiting-for TEXT] <summary...>
   task clear                      publish/clear this session's current task
   role set [-json] NAME DESCRIPTION | role clear [-json]
@@ -41,7 +43,6 @@ const usage = `usage: agm [-as SESSION] <command> [args]
                                   (-of SESSION sets it for another session by id, name or prefix;
                                   so does agm -as SESSION report-to ...)
   whoami [-json]                  the session this command acts as, and why
-  resolve [-json] <target>        the session a message to <target> would reach
   send [-ref PATH]... <to> <text...>   fire-and-forget message (prints its id)
   ask [-timeout 120s] [-no-wait] [-ref PATH]... <to> <text...>
                                   send and wait for the reply (prints the reply);
@@ -161,8 +162,8 @@ func run(as, cmd string, args []string) error {
 		return cmdList(cmd, args)
 	case "whoami":
 		return cmdWhoami(as, args)
-	case "resolve", "inspect":
-		return cmdResolve(cmd, args)
+	case "inspect":
+		return cmdInspect(args)
 	case "hello":
 		return cmdHello(cmd, as, args)
 	case "send", "ask", "reply", "send-file", "ask-file", "reply-file":
@@ -315,8 +316,9 @@ func cmdWhoami(as string, args []string) error {
 	return writeOut(func(w io.Writer) error { printWhoami(w, who, list); return nil })
 }
 
-// cmdResolve is resolve and inspect, which share everything but the delivery hint.
-func cmdResolve(cmd string, args []string) error {
+// cmdInspect is inspect: the session a message to the target would reach, in full.
+func cmdInspect(args []string) error {
+	const cmd = "inspect"
 	fs := flag.NewFlagSet(cmd, flag.ContinueOnError)
 	asJSON := jsonFlag(fs)
 	if err := parse(fs, args); err != nil {
@@ -334,21 +336,16 @@ func cmdResolve(cmd string, args []string) error {
 	if err := c.needProtocol(cmd); err != nil {
 		return err
 	}
-	if cmd == "inspect" {
-		if err := c.needCoordination(); err != nil {
-			return err
-		}
+	if err := c.needCoordination(); err != nil {
+		return err
 	}
 	var info broker.SessionInfo
 	if err := c.call(broker.Request{Op: "resolve", SendReq: broker.SendReq{To: fs.Arg(0)}}, &info); err != nil {
 		return err
 	}
-	mode := ""
-	if cmd == "inspect" {
-		mode = delivery[info.Harness]
-		if strings.Contains(info.ID, "/") {
-			mode = "linked identity; final host delivery is not observed here"
-		}
+	mode := delivery[info.Harness]
+	if strings.Contains(info.ID, "/") {
+		mode = "linked identity; final host delivery is not observed here"
 	}
 	if *asJSON {
 		return encodeOut(struct {

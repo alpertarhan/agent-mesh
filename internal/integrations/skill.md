@@ -17,7 +17,6 @@ __MESH_BIN__ list                          # identity, activity, model, cwd and 
 __MESH_BIN__ list -state busy -metrics     # last-request TPS/TTFT, context estimate and metric age
 __MESH_BIN__ list -role NAME -harness H     # sessions by role name and by harness (either case)
 __MESH_BIN__ inspect -json <to>            # full details and freshness; no session identity needed
-__MESH_BIN__ watch -json                  # changed snapshots; Ctrl+C to stop
 __MESH_BIN__ task set -scope ./src '<summary>'  # declare your current work, not a file lock
 __MESH_BIN__ task set -request <msg-id> -state accepted '<summary>' # take a delegated task
 __MESH_BIN__ task set -state working '<summary>' # retain its request link and scope
@@ -39,7 +38,6 @@ __MESH_BIN__ show <msg-id>                 # one full message, e.g. when a previ
 __MESH_BIN__ history -with <peer>          # only your messages with one peer (-thread <msg-id>: one thread)
 __MESH_BIN__ ack <msg-id>...               # drop these from your queue (full ids)
 __MESH_BIN__ whoami                        # which session you are (read-only)
-__MESH_BIN__ resolve <to>                  # which session a message to <to> would reach
 __MESH_BIN__ send -ref ./review.md <to> '<text>'  # share a file by path (repeatable -ref)
 ```
 
@@ -70,7 +68,7 @@ __MESH_BIN__ send -ref ./review.md <to> '<text>'  # share a file by path (repeat
   needs its own explicit state. These are owner claims, not inferred activity or locks.
 - Use `task set -state blocked -waiting-for '<input/decision>' '<summary>'` for a blocker.
   Send the actual result with a normal reply, then mark `-state done`. Neither `done`
-  nor `task clear` answers a question or wakes another agent. `inspect`/`watch` show
+  nor `task clear` answers a question or wakes another agent. `inspect` shows
   the current snapshot, not a status journal. Only message sends have keyed retry
   receipts: inspect your current task before retrying an uncertain metadata update.
   Task metadata is visible to peers: no secrets, raw prompts or transcripts.

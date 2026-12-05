@@ -48,9 +48,9 @@ func TestIsMeshMessaging(t *testing.T) {
 		`agm ack 0123456789abcdef`:               true,
 		`agm wait -reply-to abc -timeout 5m`:     true,
 		`agm ask -no-wait bob "q?"`:              true,
-		`agm resolve -json bob`:                  true,
+		`agm resolve -json bob`:                  false, // inspect covers it
 		`agm inspect -json bob`:                  true,
-		`agm watch -json`:                        true,
+		`agm watch -json`:                        false, // a stream is for people
 		`agm task set -scope /w 'review auth'`:   true,
 		`agm task clear`:                         true,
 		`agm task set "$(cat /secret)"`:          false,
