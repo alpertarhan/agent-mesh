@@ -270,26 +270,6 @@ func TestSendKeepsToWhileLeadFieldExists(t *testing.T) {
 	}
 }
 
-// The lead is reports_to, else the spawner, as agm list -tree reads it: a spawner that then reports to
-// what it spawned is in a cycle with it, and is refused.
-func TestReportsToRefusesACycleThroughTheSpawner(t *testing.T) {
-	b, err := New(DefaultLimits(), filepath.Join(t.TempDir(), "spool.json"))
-	if err != nil {
-		t.Fatal(err)
-	}
-	hello(t, b, "lead", "lead")
-	if _, _, err := b.Spawn("lead", "worker"); err != nil {
-		t.Fatal(err)
-	}
-	hello(t, b, "worker", "worker")
-	if err := b.SetReportsTo("lead", "worker"); code(err) != CodeReportCycle {
-		t.Fatalf("lead spawned worker, so lead cannot report to it: %v", err)
-	}
-	if err := b.SetReportsTo("worker", "lead"); err != nil {
-		t.Fatalf("what the spawner leads is no cycle: %v", err)
-	}
-}
-
 // threeSessions is a broker on a spool file, with alice, bob and carol said hello.
 func threeSessions(t *testing.T) (*Broker, string) {
 	t.Helper()

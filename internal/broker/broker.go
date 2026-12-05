@@ -33,10 +33,6 @@ type Limits struct {
 	// empty mailbox (immediately if their PID is known dead), after MailTTL otherwise.
 	IdleTTL time.Duration
 	MailTTL time.Duration
-	// Spawned sessions: at most SpawnMax live (or pending) at once, nested at most
-	// SpawnDepth deep (user-started agents are depth 0).
-	SpawnMax   int
-	SpawnDepth int
 	// Open daemon connections at once; a further one is closed without being read.
 	MaxConns int
 }
@@ -47,7 +43,7 @@ const DefaultMaxConns = 256
 
 func DefaultLimits() Limits {
 	return Limits{MailboxCap: 256, MailboxBytes: 8 << 20, MailBytesTotal: 64 << 20, SendPerMin: 20, SendBurst: 10, MaxHops: 8, AskTimeout: 120 * time.Second, AsksInFlight: 4,
-		IdleTTL: 10 * time.Minute, MailTTL: 24 * time.Hour, SpawnMax: 8, SpawnDepth: 2, MaxConns: DefaultMaxConns}
+		IdleTTL: 10 * time.Minute, MailTTL: 24 * time.Hour, MaxConns: DefaultMaxConns}
 }
 
 // Sink receives pushed messages. Push must not block; false means the sink is gone.
@@ -111,6 +107,16 @@ func (s *session) fingerprintValue() uint64 {
 	return s.fingerprint
 }
 
+// pushToSubscribers drops dead sinks. Caller holds the broker mutex.
+func (s *session) pushToSubscribers(m *Message) {
+	push := &eventPush{m: m}
+	for sink := range s.subs {
+		if !push.push(sink) {
+			delete(s.subs, sink)
+		}
+	}
+}
+
 type pendingAsk struct {
 	From     string    `json:"from"`
 	To       string    `json:"to"`
@@ -140,7 +146,6 @@ type Broker struct {
 	spool       string
 	now         func() time.Time
 	alive       func(pid int) bool
-	spawns      map[string]*spawnRec // pending spawns by lowercased name
 	quit        chan struct{}
 	quitOnce    sync.Once
 	// history: capped copies of routed messages, oldest first (see history.go).
@@ -190,7 +195,6 @@ func New(lim Limits, spool string) (*Broker, error) {
 		spool:          spool,
 		now:            time.Now,
 		alive:          pidAlive,
-		spawns:         map[string]*spawnRec{},
 		watchers:       map[string]map[Sink]string{},
 		studioWatchers: map[studioWatcher]bool{},
 		quit:           make(chan struct{}),
@@ -244,7 +248,7 @@ func (b *Broker) Hello(info SessionInfo, sink Sink, subscribe, exclusive bool) e
 	// Identity fields are peer-supplied and printed everywhere: one clean line each.
 	// A harness is matched in lower case everywhere (mail mode, waking, Studio), so that is how it is kept.
 	info.Name, info.Harness = CleanLine(info.Name, 64), strings.ToLower(CleanLine(info.Harness, 32))
-	info.Cwd, info.Pane = CutUTF8(CleanLine(info.Cwd, 0), 4096), CleanLine(info.Pane, 64)
+	info.Cwd = CutUTF8(CleanLine(info.Cwd, 0), 4096)
 	b.mu.Lock()
 	defer b.mu.Unlock()
 	s := b.ensure(info.ID)
@@ -254,14 +258,6 @@ func (b *Broker) Hello(info SessionInfo, sink Sink, subscribe, exclusive bool) e
 	}
 	if info.Name != "" {
 		s.info.Name = info.Name
-	}
-	if rec, ok := b.spawns[strings.ToLower(s.info.Name)]; ok {
-		if b.now().Sub(rec.At) > spawnPendingTTL {
-			delete(b.spawns, strings.ToLower(s.info.Name)) // stale: a late hello is not the reserved spawn
-		} else if s.info.Name != "" && s.info.Parent == "" && s.info.Depth == 0 {
-			s.info.Parent, s.info.Depth = rec.Parent, rec.Depth
-			delete(b.spawns, strings.ToLower(s.info.Name))
-		}
 	}
 	if s.info.Name == "" {
 		s.info.Name = genName(s.info.ID, func(n string) bool {
@@ -278,9 +274,6 @@ func (b *Broker) Hello(info SessionInfo, sink Sink, subscribe, exclusive bool) e
 	}
 	if info.PID != 0 {
 		s.info.PID = info.PID
-	}
-	if info.Pane != "" {
-		s.info.Pane = info.Pane
 	}
 	if subscribe && sink != nil {
 		if exclusive {
@@ -641,26 +634,13 @@ func (b *Broker) Send(from string, r SendReq, sink Sink) (*Message, error) {
 		}
 	}
 	dst.mailbox = append(dst.mailbox, m)
-	push := &eventPush{m: m}
-	for s := range dst.subs {
-		if !push.push(s) {
-			delete(dst.subs, s)
-		}
-	}
+	dst.pushToSubscribers(m)
 	if len(dst.subs) == 0 {
 		info := dst.info
 		wake = &info
 	}
 	return m, nil
 }
-
-type spawnRec struct {
-	Parent string
-	Depth  int
-	At     time.Time
-}
-
-const spawnPendingTTL = 2 * time.Minute // a spawned agent must register within this
 
 // resurrect recreates session id (an asker that GC collected before the reply arrived)
 // as an offline mailbox with a generated name, so the reply is queued until that id
@@ -682,61 +662,6 @@ func (b *Broker) resurrect(id string) (created bool) {
 	})
 	s.dirty()
 	return true
-}
-
-// Spawn reserves name for an agent that parent (a session id, or "" for the user)
-// is about to start. An empty name gets a generated one. The session that later
-// says hello with this name is linked to parent. Returns the name and depth.
-func (b *Broker) Spawn(parent, name string) (string, int, error) {
-	b.mu.Lock()
-	defer b.mu.Unlock()
-	name = CleanLine(name, 64) // same rule as hello, so the later hello still matches
-	depth := 1
-	if parent != "" {
-		p, ok := b.sessions[parent]
-		if !ok {
-			return "", 0, errf(CodeNotRegistered, "session %q has not said hello", parent)
-		}
-		depth = p.info.Depth + 1
-	}
-	if depth > b.lim.SpawnDepth {
-		return "", 0, errf(CodeSpawnLimit, "spawn depth %d exceeds %d (spawned agents may spawn only %d level(s) deep)", depth, b.lim.SpawnDepth, b.lim.SpawnDepth-1)
-	}
-	now := b.now()
-	n := 0
-	for k, rec := range b.spawns {
-		if now.Sub(rec.At) > spawnPendingTTL {
-			delete(b.spawns, k)
-			continue
-		}
-		n++
-	}
-	for _, s := range b.sessions {
-		if s.info.Depth > 0 && b.live(s) {
-			n++
-		}
-	}
-	if n >= b.lim.SpawnMax {
-		return "", 0, errf(CodeSpawnLimit, "%d spawned agents already running (max %d)", n, b.lim.SpawnMax)
-	}
-	taken := func(n string) bool {
-		if _, ok := b.spawns[strings.ToLower(n)]; ok {
-			return true
-		}
-		for _, s := range b.sessions {
-			if strings.EqualFold(s.info.Name, n) && b.live(s) {
-				return true
-			}
-		}
-		return false
-	}
-	if name == "" {
-		name = genName(newID(), taken)
-	} else if taken(name) {
-		return "", 0, errf(CodeNameTaken, "a live session or pending spawn is already named %q", name)
-	}
-	b.spawns[strings.ToLower(name)] = &spawnRec{Parent: parent, Depth: depth, At: now}
-	return name, depth, nil
 }
 
 // Requeue puts msgs back at the front of session id's mailbox after a failed delivery.
@@ -950,6 +875,7 @@ type Handoff struct {
 	b    *Broker
 	s    *session // as it was when held: a replaced session is never touched through it
 	msgs []*Message
+	done bool // protected by b.mu
 }
 
 // Hold reserves the given queued messages of session id for one delivery. While they
@@ -991,7 +917,7 @@ func (h *Handoff) Remaining() int {
 	return len(unheld(h.s))
 }
 
-// Release ends the handoff without removing anything: the host did not take the mail.
+// Release ends the handoff without removing anything and notifies subscribers.
 func (h *Handoff) Release() {
 	h.b.mu.Lock()
 	defer h.b.mu.Unlock()
@@ -1007,6 +933,9 @@ func (h *Handoff) Commit() error {
 func (h *Handoff) commit(delivery string) error {
 	h.b.mu.Lock()
 	defer h.b.mu.Unlock()
+	if h.done {
+		return nil
+	}
 	defer h.unhold()
 	if h.b.sessions[h.s.info.ID] != h.s {
 		return nil // the session was replaced meanwhile: its mailbox is not ours to change
@@ -1015,10 +944,22 @@ func (h *Handoff) commit(delivery string) error {
 	return h.b.dropMailbox(h.s, delivery, func(m *Message) bool { return slices.Contains(h.msgs, m) })
 }
 
-// unhold drops the reservation. Caller holds b.mu.
+// unhold drops the reservation and replays any still-queued mail. Caller holds b.mu.
 func (h *Handoff) unhold() {
+	if h.done {
+		return
+	}
+	h.done = true
 	for _, m := range h.msgs {
 		delete(h.s.held, m.ID)
+	}
+	if len(h.msgs) == 0 || len(h.s.subs) == 0 || h.b.sessions[h.s.info.ID] != h.s {
+		return
+	}
+	for _, m := range h.s.mailbox {
+		if slices.Contains(h.msgs, m) {
+			h.s.pushToSubscribers(m)
+		}
 	}
 }
 
@@ -1455,8 +1396,7 @@ func (b *Broker) Tail(id string) string {
 // Idle reports whether a daemon exit now would cut nothing short: the grace has
 // passed since the last connection handler or wake delivery ended; no connection is
 // accepted and not handled yet (a client that never says hello and a watch-only
-// subscriber count); no unexpired ask or spawn reservation (one that expired but
-// was not purged yet does not); and no queued mail that work still owes a wake.
+// subscriber count); no unexpired ask; and no queued mail that work still owes a wake.
 // Offline mail and history alone are not work. Everything is checked under the
 // broker lock, so nothing starts or ends between the question and the answer.
 func (b *Broker) Idle(now time.Time, grace time.Duration, work WakeWork) bool {
@@ -1475,11 +1415,6 @@ func (b *Broker) idleLocked(now time.Time, grace time.Duration, work WakeWork) b
 	}
 	for _, a := range b.asks {
 		if a.Deadline.After(now) {
-			return false
-		}
-	}
-	for _, rec := range b.spawns {
-		if now.Sub(rec.At) < spawnPendingTTL {
 			return false
 		}
 	}
