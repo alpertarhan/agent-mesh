@@ -309,18 +309,9 @@ Release notes and upgrade steps per version are in
 
 ## Development
 
-Use the Go version declared in [go.mod](https://github.com/alpertarhan/agent-mesh/blob/main/go.mod), then:
-
-```sh
-make build        # ./agm
-make test-short   # go test -short ./...: the fast local loop
-make check        # gofmt check, go vet, go test -race
-make lint         # golangci-lint
-make studio       # Studio unit tests and the bundle in internal/studio/dist
-```
-
-See [CONTRIBUTING.md](https://github.com/alpertarhan/agent-mesh/blob/main/CONTRIBUTING.md) for the project layout, the browser
-check and the pull request checklist.
+Use the Go version declared in [go.mod](https://github.com/alpertarhan/agent-mesh/blob/main/go.mod). `make build` builds `./agm`,
+`make check` is the full check. [CONTRIBUTING.md](https://github.com/alpertarhan/agent-mesh/blob/main/CONTRIBUTING.md) has the project
+layout, the other make targets, the browser check and the pull request checklist.
 
 ## License
 
