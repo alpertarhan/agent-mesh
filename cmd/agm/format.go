@@ -300,7 +300,13 @@ func printWhoami(w io.Writer, who whoami, list []broker.SessionInfo) {
 		fmt.Fprintln(w, "state    not registered with the daemon")
 		return
 	}
-	printSessionFields(w, *who.Session)
+	// Identity and declarations only: presence and metrics are inspect's.
+	s := *who.Session
+	fmt.Fprintf(w, "name     %s\n", peer(s.Name))
+	if s.Harness != "" {
+		fmt.Fprintf(w, "harness  %s\n", peer(s.Harness))
+	}
+	printDeclarations(w, s)
 	byID := indexByID(list)
 	if lead, ok := leadOf(*who.Session, byID); ok {
 		fmt.Fprintf(w, "reports to %s (%s)\n", peer(lead.Name), peer(lead.ID))
@@ -424,7 +430,13 @@ func printSessionFields(w io.Writer, s broker.SessionInfo) {
 	if s.Live {
 		state = "live"
 	}
-	fmt.Fprintf(w, "name     %s\nharness  %s\nstate    %s\nqueued   %d\npane     %s\ncwd      %s\n", peer(s.Name), peer(cmp(s.Harness, "-")), state, s.Queued, peer(cmp(s.Pane, "-")), peer(tildePath(s.Cwd)))
+	fmt.Fprintf(w, "name     %s\nstate    %s\nqueued   %d\n", peer(s.Name), state, s.Queued)
+	if s.Harness != "" {
+		fmt.Fprintf(w, "harness  %s\n", peer(s.Harness))
+	}
+	if s.Cwd != "" {
+		fmt.Fprintf(w, "cwd      %s\n", peer(tildePath(s.Cwd)))
+	}
 	printCoordination(w, s)
 }
 
