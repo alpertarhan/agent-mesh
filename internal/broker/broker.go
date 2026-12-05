@@ -401,6 +401,7 @@ func (b *Broker) Sweep() []string {
 	}
 	gone := slices.Sorted(maps.Keys(expired))
 	for _, id := range gone {
+		b.expireMailLocked(b.sessions[id])
 		delete(b.sessions, id)
 	}
 	if len(gone) > 0 {
@@ -411,6 +412,26 @@ func (b *Broker) Sweep() []string {
 
 func labeled(s *session) bool {
 	return s.info.ReportsTo != "" || s.info.Task != nil || s.info.Role != nil
+}
+
+// expireMailLocked records that the session's queued mail died with it, so a sender's
+// track says expired and not unknown. The broker knows only that no client took it.
+// Caller holds b.mu and saves.
+func (b *Broker) expireMailLocked(s *session) {
+	if len(s.mailbox) == 0 {
+		return
+	}
+	queued := make(map[string]bool, len(s.mailbox))
+	for _, m := range s.mailbox {
+		queued[m.ID] = true
+	}
+	for _, m := range b.history {
+		if m.To == s.info.ID && queued[m.ID] {
+			ev := b.evidence[m.ID]
+			ev.Delivery = "expired"
+			b.evidence[m.ID] = ev
+		}
+	}
 }
 
 // ponytail: kill(pid, 0) is fooled by PID reuse; a reused PID only delays GC, it never deletes a live session.

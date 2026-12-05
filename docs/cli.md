@@ -309,7 +309,9 @@ Read the fields independently. `queued` tells you whether this broker still hold
 the message in the recipient's mailbox. `delivery` reports the evidence it has:
 `taken` means a client claimed the message, `acked` means it acknowledged removal,
 `hook_written` means a shell hook wrote its output, and `host_accepted` means a host
-confirmed handoff. None means that a model or human read it. `unknown` is not evidence of failure. Only an explicit recipient action
+confirmed handoff. `expired` means nobody did: the
+message was still queued when the recipient's session hit MailTTL and was removed.
+None means that a model or human read it. `unknown` is not evidence of failure. Only an explicit recipient action
 sets `seen_at`; `reply_id`, when present, identifies a retained direct reply.
 For current work, use
 `agm inspect TARGET`: task, blocker, host observations and their ages are distinct
