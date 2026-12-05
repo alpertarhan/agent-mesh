@@ -397,14 +397,12 @@ func TestMessageEndpoint(t *testing.T) {
 }
 
 // fakeDaemon answers protocol and list only, and records every op it sees.
-func fakeDaemon(t *testing.T, sock string, caps map[string]int) func() []string {
+func fakeDaemon(t *testing.T, sock string, caps map[string]int) {
 	t.Helper()
 	ln, err := net.Listen("unix", sock)
 	if err != nil {
 		t.Fatal(err)
 	}
-	var mu sync.Mutex
-	var ops []string
 	go func() {
 		for {
 			c, err := ln.Accept()
@@ -419,9 +417,6 @@ func fakeDaemon(t *testing.T, sock string, caps map[string]int) func() []string 
 					if json.Unmarshal(sc.Bytes(), &req) != nil {
 						return
 					}
-					mu.Lock()
-					ops = append(ops, req.Op)
-					mu.Unlock()
 					res := any([]string{})
 					if req.Op == "protocol" {
 						res = caps
@@ -433,10 +428,9 @@ func fakeDaemon(t *testing.T, sock string, caps map[string]int) func() []string 
 		}
 	}()
 	t.Cleanup(func() { ln.Close() })
-	return func() []string { mu.Lock(); defer mu.Unlock(); return append([]string(nil), ops...) }
 }
 
-func signals(t *testing.T, sock string, poll time.Duration) (chan struct{}, context.CancelFunc) {
+func signals(t *testing.T, sock string) (chan struct{}, context.CancelFunc) {
 	t.Helper()
 	ch := make(chan struct{}, 16)
 	w := NewWatcher(sock, func() {
@@ -445,7 +439,6 @@ func signals(t *testing.T, sock string, poll time.Duration) (chan struct{}, cont
 		default:
 		}
 	})
-	w.poll = poll
 	ctx, cancel := context.WithCancel(context.Background())
 	done := make(chan struct{})
 	go func() { w.Run(ctx); close(done) }()
@@ -476,7 +469,7 @@ func TestWatcherSignalsBrokerChangesWithoutBinding(t *testing.T) {
 	done := make(chan error, 1)
 	go func() { done <- broker.Serve(ctx, ln, b) }()
 	defer func() { cancel(); <-done }()
-	ch, _ := signals(t, sock, time.Hour)
+	ch, _ := signals(t, sock)
 	time.Sleep(200 * time.Millisecond) // let the watch connection register
 	snap, err := FetchSnapshot(context.Background(), sock)
 	if err != nil || len(snap.Sessions) != 0 {
@@ -490,22 +483,9 @@ func TestWatcherSignalsBrokerChangesWithoutBinding(t *testing.T) {
 	}
 }
 
-func TestWatcherPollsOldDaemonAndOnlySendsReadOps(t *testing.T) {
-	sock := filepath.Join(sockDir(t), "s.sock")
-	ops := fakeDaemon(t, sock, map[string]int{})
-	ch, _ := signals(t, sock, 20*time.Millisecond)
-	waitSignal(t, ch, 2*time.Second)
-	waitSignal(t, ch, 2*time.Second)
-	for _, op := range ops() {
-		if op != "protocol" {
-			t.Fatalf("unexpected op %q", op)
-		}
-	}
-}
-
 func TestWatcherSignalsWhenDaemonBecomesReachable(t *testing.T) {
 	sock := filepath.Join(sockDir(t), "s.sock")
-	ch, _ := signals(t, sock, time.Hour)
+	ch, _ := signals(t, sock)
 	waitSignal(t, ch, 2*time.Second) // unreachable
 	time.Sleep(100 * time.Millisecond)
 	fakeDaemon(t, sock, map[string]int{"studio_watch": 1})

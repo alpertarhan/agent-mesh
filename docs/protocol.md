@@ -625,6 +625,7 @@ firing on the started turn does not see the reserved batch.
 - Each capability is negotiated separately; the op or field that needs one says so
   ("Requires ..."). A daemon without a capability may silently ignore its fields, or
   answer a Studio op with `bad_request` (unknown op), so check `protocol` before use.
+  Studio itself requires `studio_watch` (v0.8.0 and later).
 - New event kinds and response fields may be added without a bump: clients must
   ignore frames they do not recognize. Unknown request fields are accepted and
   silently dropped (not stored, forwarded or echoed).

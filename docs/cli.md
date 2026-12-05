@@ -72,8 +72,9 @@ transcripts; missing messages and private subagents are not reconstructed. The
 full text is fetched only for the selected message and never includes attachment
 paths. A message reaches the feed once its plane has reached the receiver. Select an
 agent to see its traffic, or a message to follow retained replies. Freeze view
-holds the display without stopping delivery. Older daemons show sessions only, with a
-hint to restart the daemon from the current build.
+holds the display without stopping delivery. Studio needs a daemon with `studio_watch`
+(v0.8.0 and later); an older one shows its sessions once, with a hint to restart it,
+and the board does not update.
 
 Local socket users can see traffic metadata; do not forward the HTTP port or share the
 private launch link. The browser is opened through a private file in the mesh's

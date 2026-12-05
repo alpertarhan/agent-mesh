@@ -129,7 +129,7 @@ func FetchSnapshot(ctx context.Context, socketPath string) (Snapshot, error) {
 		sessions = []broker.SessionInfo{}
 	}
 	snap := Snapshot{Sessions: ViewSessions(sessions), Traffic: []TrafficRow{}}
-	if caps["studio_traffic"] >= TrafficSupport {
+	if caps["studio_watch"] >= broker.StudioWatchSupport {
 		snap.TrafficSupported = true
 		raw, err = c.call(broker.Request{Op: "studio_traffic"})
 		if err != nil {
@@ -175,16 +175,15 @@ func FetchMessage(ctx context.Context, socketPath, id string) (*broker.Message, 
 type Watcher struct {
 	socketPath string
 	changed    func()
-	poll       time.Duration
 }
 
 func NewWatcher(socketPath string, changed func()) *Watcher {
-	return &Watcher{socketPath: socketPath, changed: changed, poll: 2 * time.Second}
+	return &Watcher{socketPath: socketPath, changed: changed}
 }
 
-// Run blocks until ctx ends. It signals on a pushed studio_changed, on every
-// poll tick when the daemon lacks studio_watch, and when the daemon appears
-// or disappears.
+// Run blocks until ctx ends. It signals on a pushed studio_changed and when the
+// daemon appears or disappears. A daemon without studio_watch refuses the op,
+// so the watcher keeps retrying and never signals a change.
 func (w *Watcher) Run(ctx context.Context) {
 	backoff := time.Second
 	down := false
@@ -221,47 +220,23 @@ func (w *Watcher) session(ctx context.Context, wasDown bool) (connected bool, er
 		return false, err
 	}
 	defer c.close()
-	caps, err := c.capabilities()
-	if err != nil {
+	if _, err := c.call(broker.Request{Op: "studio_watch"}); err != nil {
 		return false, err
-	}
-	watch := caps["studio_watch"] >= broker.StudioWatchSupport
-	if watch {
-		if _, err := c.call(broker.Request{Op: "studio_watch"}); err != nil {
-			return false, err
-		}
 	}
 	if wasDown {
 		w.changed()
 	}
-	if watch {
-		_ = c.conn.SetDeadline(time.Time{})
-		for {
-			line, err := c.readFrame()
-			if err != nil {
-				return true, err
-			}
-			var ev struct {
-				Event string `json:"event"`
-			}
-			if json.Unmarshal(line, &ev) == nil && ev.Event == "studio_changed" {
-				w.changed()
-			}
-		}
-	}
-	// Old daemon: the poll doubles as a liveness probe of the connection.
-	tick := time.NewTicker(w.poll)
-	defer tick.Stop()
+	_ = c.conn.SetDeadline(time.Time{})
 	for {
-		select {
-		case <-ctx.Done():
-			return true, ctx.Err()
-		case <-tick.C:
-		}
-		_ = c.conn.SetDeadline(time.Now().Add(5 * time.Second))
-		if _, err := c.capabilities(); err != nil {
+		line, err := c.readFrame()
+		if err != nil {
 			return true, err
 		}
-		w.changed()
+		var ev struct {
+			Event string `json:"event"`
+		}
+		if json.Unmarshal(line, &ev) == nil && ev.Event == "studio_changed" {
+			w.changed()
+		}
 	}
 }
