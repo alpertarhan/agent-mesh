@@ -10,9 +10,7 @@ test("watch a live mesh, read a thread in full and exit only Studio", async ({ p
 		const daemon = m.start(["daemon"]);
 		await expect.poll(() => existsSync(m.sock)).toBeTruthy();
 		const lead = await m.peer("lead", "Release lead", "pi");
-		await lead("spawn", { session: { name: "Compiler" } });
 		const dev = await m.peer("dev", "Compiler", "codex");
-		await lead("spawn", { session: { name: "Reviewer" } });
 		const review = await m.peer("review", "Reviewer", "omp");
 		const rest: Record<string, Awaited<ReturnType<typeof m.peer>>> = {};
 		for (const [i, n, h] of [
@@ -23,8 +21,9 @@ test("watch a live mesh, read a thread in full and exit only Studio", async ({ p
 			["ops", "Packaging", "shell"],
 		])
 			rest[i] = await m.peer(i, n, h);
-		// Self-declared lead, no spawn: it groups with the spawned reports all the same.
 		await rest.qa("report_to", { lead: "lead" });
+		await dev("report_to", { lead: "lead" });
+		await review("report_to", { lead: "lead" });
 		await dev("observe", { presence: { state: "busy", active_tools: ["bash", "read", "edit"] } });
 		await dev("task", { task: { summary: "fix the build" } });
 		await rest.ui("observe", { presence: { state: "busy", active_tools: ["edit", "grep"] } });
@@ -160,13 +159,12 @@ test("watch a live mesh, read a thread in full and exit only Studio", async ({ p
 		await expect(page.locator(".crew .caption")).toHaveText(["pi", "shell", "codex", "droid", "muse", "omp"]);
 		await arrange.getByRole("button", { name: "Team" }).click();
 		await expect(page.locator(".figure[data-lead] .name")).toHaveText("Release lead");
-		// By the whole tree: a lead, each that reports to it or that it spawned, in one crew; a line runs from the lead to each.
+		// By the whole tree: a lead, each that reports to it, in one crew; a line runs from the lead to each.
 		const tree = page.locator('.crew[aria-label="Release lead\'s tree"]');
 		await arrange.getByRole("button", { name: "Tree" }).click();
 		await expect(tree.locator(".name")).toHaveText(["Release lead", "Compiler", "Reviewer", "Test lab"]);
 		// The lines lie on the board above the shelves, not in a crew.
-		await expect(page.locator(".tie:not(.spawn)")).toHaveCount(1);
-		await expect(page.locator(".tie.spawn")).toHaveCount(2);
+		await expect(page.locator(".tie")).toHaveCount(3);
 		await arrange.getByRole("button", { name: "Team" }).click();
 		// A crew folds behind its lead and opens again.
 		const crew = page.locator(".crew").first();
