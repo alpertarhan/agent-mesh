@@ -279,35 +279,6 @@ func TestSweep(t *testing.T) {
 
 // A daemon without the link and the bridge still sweeps the NAME/ rows an older
 // daemon mirrored: an empty one at IdleTTL, one with mail at MailTTL, like any session.
-func TestSweepReapsUnloadedCodexThreads(t *testing.T) {
-	b := newBroker(t, nil)
-	now := time.Now()
-	b.now = func() time.Time { return now }
-	b.alive = func(int) bool { return true }
-	old := codexLoaded
-	codexLoaded = func() ([]string, error) { return []string{"live-thread"}, nil }
-	t.Cleanup(func() { codexLoaded = old })
-	b.Hello(SessionInfo{ID: "live-thread", Harness: "codex", PID: 100}, nil, false, false)
-	b.Hello(SessionInfo{ID: "gone-thread", Harness: "codex", PID: 100}, nil, false, false)
-	b.Hello(SessionInfo{ID: "mail-thread", Harness: "codex", PID: 100}, nil, false, false)
-	hello(t, b, "sender", "sender")
-	if _, err := b.Send("sender", SendReq{To: "mail-thread", Text: "keep this"}, nil); err != nil {
-		t.Fatal(err)
-	}
-	gone := b.Sweep()
-	if len(gone) != 1 || gone[0] != "gone-thread" {
-		t.Fatalf("sweep removed %v, want only the unloaded empty Codex thread", gone)
-	}
-	if in, err := b.Inbox("mail-thread"); err != nil || len(in) != 1 {
-		t.Fatalf("queued mail was not preserved: %v %v", in, err)
-	}
-
-	codexLoaded = func() ([]string, error) { return nil, errors.New("socket unavailable") }
-	if gone := b.Sweep(); len(gone) != 0 {
-		t.Fatalf("failed snapshot reaped codex threads: %v", gone)
-	}
-}
-
 func TestSweepCollectsOldLinkIDs(t *testing.T) {
 	b := newBroker(t, nil)
 	now := time.Now()

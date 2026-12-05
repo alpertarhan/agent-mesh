@@ -60,16 +60,6 @@ func Deliver(id, text string) error {
 
 var ErrNotLoaded = errors.New("codex thread not loaded")
 
-// LoadedThreadIDs returns the threads currently loaded in the app-server.
-func LoadedThreadIDs() ([]string, error) {
-	c, err := dial()
-	if err != nil {
-		return nil, err
-	}
-	defer c.nc.Close()
-	return c.loaded()
-}
-
 func (c *client) loaded() ([]string, error) {
 	var r struct {
 		Data []string `json:"data"`

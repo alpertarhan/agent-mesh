@@ -410,21 +410,9 @@ func (b *Broker) Sweep() []string {
 	b.mu.Lock()
 	defer b.mu.Unlock()
 	now := b.now()
-	codexLoadedThreads := codexThreadSnapshotFunc()
 	expired := map[string]bool{}
 	for id, s := range b.sessions {
-		if s.info.Harness == "codex" {
-			if codexLoadedThreads.known {
-				if codexLoadedThreads.loaded[id] {
-					continue
-				}
-				if len(s.mailbox) > 0 && now.Sub(s.info.LastSeen) < b.lim.MailTTL {
-					continue // preserve queued mail for an unloaded thread
-				}
-			} else if b.live(s) {
-				continue // unknown snapshot is not proof the thread closed
-			}
-		} else if b.live(s) {
+		if b.live(s) {
 			continue
 		}
 		idle := now.Sub(s.info.LastSeen)
