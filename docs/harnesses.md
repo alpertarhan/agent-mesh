@@ -46,7 +46,7 @@ Edits `.claude/settings.json`: hooks `SessionStart`, `UserPromptSubmit`, `PreToo
 - Before use, accept Claude's [workspace trust](https://code.claude.com/docs/en/hooks#workspace-trust) dialog for the folder; settings-file hooks wait for it in interactive sessions.
 - Register: hooks register with the session id in their payload.
 - Deliver: `SessionStart`, `UserPromptSubmit` and `PostToolUse` add mail as `additionalContext`, at most 8,000 bytes per answer, acked once the hook has written its output. `PreToolUse`, `Notification`, `PermissionRequest` and a sync `Stop` report state only; idle mail comes from the waiter below.
-- Wake: the `--wait` `Stop` hook blocks until mail arrives, prints it to stderr and exits 2, which wakes Claude. A newer waiter replaces an older one. It exits after 55 minutes or when Claude is gone.
+- Wake: the `--wait` `Stop` hook blocks until mail arrives, prints it to stderr and exits 2, which wakes Claude. It exits after 55 minutes, when a newer waiter replaces it, or when the session ends.
 
 ## Codex
 
