@@ -331,7 +331,7 @@ func serveLinkConn(remote net.Conn, name string, br *Bridge) {
 			br.gateRelease(1, held)
 		}
 	}()
-	dc, err := dialDaemon()
+	dc, err := dialDaemon(time.Time{})
 	if err != nil {
 		log.Printf("link %s: daemon dial: %v", name, err)
 		remote.Close()

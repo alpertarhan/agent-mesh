@@ -34,12 +34,11 @@ type client struct {
 	reportTo         int
 	taskLifecycle    int  // linked, explicitly declared task states
 	fresh            bool // session() created the session: nothing has told this agent about the mesh yet
+
+	deadline time.Time
 }
 
-// rpcDeadline, if set (by `wait -timeout`), bounds all I/O on connections dialed
-// afterwards. Connecting and starting the daemon are not covered. A command that sets
-// none gets idleDeadline and a hook hookDeadline, so a daemon that stops answering can
-// hang neither.
+// rpcDeadline, when set, is the shared budget for daemon startup, dial and RPCs.
 var rpcDeadline time.Time
 
 // idleDeadline is the I/O deadline of a connection whose command sets none.
@@ -47,13 +46,13 @@ var idleDeadline = 30 * time.Second
 
 // dial connects to the daemon, starting it if the socket is not answering.
 func dial() (*client, error) {
-	nc, err := dialDaemon()
-	if err != nil {
-		return nil, coded(codeUnavailable, err)
-	}
-	deadline := rpcDeadline // every RPC on this connection, identity lookup and hello included
+	deadline := rpcDeadline
 	if deadline.IsZero() {
 		deadline = time.Now().Add(idleDeadline)
+	}
+	nc, err := dialDaemon(deadline)
+	if err != nil {
+		return nil, coded(codeUnavailable, err)
 	}
 	if err := nc.SetDeadline(deadline); err != nil {
 		nc.Close()
@@ -61,22 +60,31 @@ func dial() (*client, error) {
 	}
 	sc := bufio.NewScanner(nc)
 	sc.Buffer(make([]byte, 64<<10), broker.MaxFrame)
-	return &client{nc: nc, sc: sc}, nil
+	return &client{nc: nc, sc: sc, deadline: deadline}, nil
 }
 
 // Only retry before connecting: a failed RPC may already have committed.
-func dialDaemon() (net.Conn, error) {
+func dialDaemon(deadline time.Time) (net.Conn, error) {
 	sock := socketPath()
-	nc, err := net.Dial("unix", sock)
+	d := net.Dialer{Deadline: deadline}
+	nc, err := d.Dial("unix", sock)
 	for i := 0; err != nil && i < 40; i++ {
+		if !deadline.IsZero() && time.Until(deadline) <= 0 {
+			err = os.ErrDeadlineExceeded
+			break
+		}
 		// The first starter can lose the socket lock to a daemon draining its handlers.
 		if i == 0 || i == 20 {
 			if err := startDaemon(sock); err != nil {
 				return nil, err
 			}
 		}
-		time.Sleep(50 * time.Millisecond)
-		nc, err = net.Dial("unix", sock)
+		pause := 50 * time.Millisecond
+		if !deadline.IsZero() {
+			pause = min(pause, time.Until(deadline))
+		}
+		time.Sleep(pause)
+		nc, err = d.Dial("unix", sock)
 	}
 	if err != nil {
 		return nil, fmt.Errorf("daemon did not come up on %s: %w; see %s", sock, err, filepath.Join(filepath.Dir(sock), "daemon.log"))
