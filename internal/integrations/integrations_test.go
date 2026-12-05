@@ -362,8 +362,8 @@ func TestClaudeHooksMerge(t *testing.T) {
 	home := t.TempDir()
 	cfg := filepath.Join(home, ".claude/settings.json")
 	os.MkdirAll(filepath.Dir(cfg), 0o755)
-	// Old installs added broad rules; the user owns Bash(agm spawn *).
-	orig := `{"hooks":{"SessionStart":[{"matcher":"x","hooks":[{"type":"command","command":"bash herdr.sh"}]}]},"theme":"auto","permissions":{"allow":["Bash(ls:*)","Bash(agm *)","Bash(/old/agm:*)","Bash(agm spawn *)"]}}`
+	// Old installs added broad rules; the user owns Bash(agm restart *).
+	orig := `{"hooks":{"SessionStart":[{"matcher":"x","hooks":[{"type":"command","command":"bash herdr.sh"}]}]},"theme":"auto","permissions":{"allow":["Bash(ls:*)","Bash(agm *)","Bash(/old/agm:*)","Bash(agm restart *)"]}}`
 	os.WriteFile(cfg, []byte(orig), 0o644)
 	tg, _ := Find("claude")
 
@@ -381,7 +381,7 @@ func TestClaudeHooksMerge(t *testing.T) {
 	tg.Install(home, "/new/agm") // binary moved: old entries replaced, not duplicated
 	data, _ := os.ReadFile(cfg)
 	got := string(data)
-	for _, want := range []string{"bash herdr.sh", "Bash(ls:*)", `"/new/agm hook claude --wait"`, `"asyncRewake": true`, "Bash(agm send *)", "Bash(/new/agm list)", "Bash(agm show *)", "Bash(agm whoami)", "Bash(agm resolve *)", "Bash(agm inspect *)", "Bash(agm watch)", "Bash(agm task *)", "Bash(agm wait *)", "Bash(agm ack *)", "Bash(agm spawn *)"} {
+	for _, want := range []string{"bash herdr.sh", "Bash(ls:*)", `"/new/agm hook claude --wait"`, `"asyncRewake": true`, "Bash(agm send *)", "Bash(/new/agm list)", "Bash(agm show *)", "Bash(agm whoami)", "Bash(agm resolve *)", "Bash(agm inspect *)", "Bash(agm watch)", "Bash(agm task *)", "Bash(agm wait *)", "Bash(agm ack *)", "Bash(agm restart *)"} {
 		if !strings.Contains(got, want) {
 			t.Fatalf("missing %s in\n%s", want, got)
 		}
@@ -398,7 +398,7 @@ func TestClaudeHooksMerge(t *testing.T) {
 	}
 	data, _ = os.ReadFile(cfg)
 	got = string(data)
-	if strings.Contains(got, "mesh") || strings.Contains(got, "agm send") || !strings.Contains(got, "bash herdr.sh") || !strings.Contains(got, "Bash(ls:*)") || !strings.Contains(got, "Bash(agm spawn *)") {
+	if strings.Contains(got, "mesh") || strings.Contains(got, "agm send") || !strings.Contains(got, "bash herdr.sh") || !strings.Contains(got, "Bash(ls:*)") || !strings.Contains(got, "Bash(agm restart *)") {
 		t.Fatalf("uninstall must leave only foreign entries:\n%s", got)
 	}
 	if s := tg.Status(home, "/new/agm"); s != "not installed" {
@@ -429,7 +429,7 @@ func TestSupportedBinaryNameAndOursAllow(t *testing.T) {
 			t.Fatalf("oursAllow(%q) = false", rule)
 		}
 	}
-	for _, rule := range []string{"Bash(my-agm send *)", "Bash(/old/agm-linux-386 send *)", "Bash(/old/agm-linux-x64x send *)", "Bash(agm spawn *)", "Bash(notagm send *)"} {
+	for _, rule := range []string{"Bash(my-agm send *)", "Bash(/old/agm-linux-386 send *)", "Bash(/old/agm-linux-x64x send *)", "Bash(agm restart *)", "Bash(notagm send *)"} {
 		if oursAllow(rule) {
 			t.Fatalf("oursAllow(%q) = true", rule)
 		}
