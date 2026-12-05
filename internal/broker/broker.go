@@ -780,7 +780,7 @@ func (b *Broker) Inbox(id string) ([]*Message, error) {
 	if !ok {
 		return nil, errf(CodeNotRegistered, "session %q has not said hello", id)
 	}
-	return append([]*Message(nil), batch(unheld(s))...), nil
+	return batch(unheld(s)), nil
 }
 
 // unheld returns the queued messages no Handoff has reserved. Caller holds b.mu.
@@ -817,15 +817,16 @@ func (b *Broker) Take(id string, ids ...string) ([]*Message, error) {
 		for _, id := range ids {
 			wanted[id] = true
 		}
-		candidates = make([]*Message, 0, min(len(ids), len(candidates)))
-		for _, m := range unheld(s) {
+		free := candidates
+		candidates = make([]*Message, 0, min(len(ids), len(free)))
+		for _, m := range free {
 			if wanted[m.ID] {
 				candidates = append(candidates, m)
 				delete(wanted, m.ID)
 			}
 		}
 	}
-	msgs := append([]*Message(nil), batch(candidates)...)
+	msgs := batch(candidates)
 	if len(msgs) == 0 {
 		return msgs, nil
 	}
@@ -933,8 +934,8 @@ func (b *Broker) Hold(id string, ids ...string) (*Handoff, error) {
 		return nil, errf(CodeNotRegistered, "session %q has not said hello", id)
 	}
 	h := &Handoff{b: b, s: s}
-	for _, m := range s.mailbox {
-		if s.held[m.ID] || !slices.Contains(ids, m.ID) {
+	for _, m := range unheld(s) {
+		if !slices.Contains(ids, m.ID) {
 			continue
 		}
 		h.msgs = append(h.msgs, m)
