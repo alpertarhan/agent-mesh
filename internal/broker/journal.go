@@ -253,6 +253,20 @@ var journalOpen = func(path string) (io.WriteCloser, error) {
 	return os.OpenFile(path, os.O_CREATE|os.O_APPEND|os.O_WRONLY, 0o600)
 }
 
+// syncDir makes the newest rename in dir durable. Compaction renames the snapshot over
+// the old one and truncates the journal right after; without this a power loss can keep
+// the truncation and lose the rename, and with it every change the old snapshot lacks.
+// Journal appends stay unsynced: power loss loses the journal tail since the last
+// compaction and nothing else.
+var syncDir = func(dir string) error {
+	d, err := os.Open(dir)
+	if err != nil {
+		return err
+	}
+	defer d.Close()
+	return d.Sync()
+}
+
 // appendJournalLocked assigns sequence numbers and appends the records in one
 // write. On failure the journal is truncated back to its previous size, so a
 // failed commit leaves no complete record behind. Caller holds b.mu.

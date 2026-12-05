@@ -9,6 +9,7 @@ import (
 	"log"
 	"maps"
 	"os"
+	"path/filepath"
 	"slices"
 	"sort"
 	"strings"
@@ -1238,6 +1239,12 @@ func (b *Broker) store() error {
 		}
 		if err == nil {
 			err = os.Rename(tmp, b.spool)
+		}
+		if err == nil {
+			// Not fatal: a filesystem that cannot sync a directory must not fail the save.
+			if derr := syncDir(filepath.Dir(b.spool)); derr != nil {
+				log.Printf("mesh: syncing %s after the snapshot: %v", filepath.Dir(b.spool), derr)
+			}
 		}
 	}
 	if err != nil {

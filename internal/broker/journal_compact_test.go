@@ -267,3 +267,42 @@ func TestJournalCompactionBacksOffAfterFailure(t *testing.T) {
 		t.Fatal("compaction did not run again after 1000 more records")
 	}
 }
+
+// Compaction syncs the spool directory between the snapshot rename and the journal
+// truncation. Only then does a power loss lose no more than the unsynced journal tail:
+// without it the truncation can survive while the rename does not, and the old snapshot
+// then lacks every journaled change.
+func TestCompactionSyncsDirBeforeTruncating(t *testing.T) {
+	b, spool := journalBroker(t)
+	journalOps(t, b)
+	_, logBytes, _ := journalFiles(t, spool)
+	if logBytes == 0 {
+		t.Fatal("no journal to truncate")
+	}
+	var syncs int
+	inner := syncDir
+	syncDir = func(dir string) error {
+		syncs++
+		snapBytes, _, seq := journalFiles(t, spool)
+		if snapBytes == 0 || seq == 0 {
+			t.Errorf("directory synced before the new snapshot was in place: %d bytes, seq %d", snapBytes, seq)
+		}
+		if _, logNow, _ := journalFiles(t, spool); logNow < logBytes { // the trigger's own record made it longer
+			t.Errorf("journal is %d bytes at the directory sync, was %d: truncated too early", logNow, logBytes)
+		}
+		return inner(dir)
+	}
+	t.Cleanup(func() { syncDir = inner })
+	b.mu.Lock()
+	b.journalCount = 10001 // the next commit folds the journal away
+	b.mu.Unlock()
+	if err := b.SetTask("b", &TaskInfo{Summary: "trigger"}); err != nil {
+		t.Fatal(err)
+	}
+	if syncs == 0 {
+		t.Fatal("the spool directory was not synced")
+	}
+	if _, logBytes, _ := journalFiles(t, spool); logBytes != 0 {
+		t.Fatalf("journal not truncated: %d bytes", logBytes)
+	}
+}
