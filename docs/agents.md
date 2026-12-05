@@ -31,7 +31,7 @@ works well: `acme-api-fix`, `agent-mesh-readme`.
   `name@claude`, or use the session id, which a rename never changes.
 
 The order of precedence, and how a command knows which session it runs for, is in
-[Session identity](https://github.com/alpertarhan/agent-mesh/blob/main/docs/cli.md#session-identity).
+[Session identity](cli.md#session-identity).
 
 ### Who leads whom
 
@@ -71,18 +71,14 @@ prompt in Claude Code, Codex, Droid and Muse Code. In crush it is said once.
    Do not send thank-you or acknowledgement-only messages; an FYI is worth sending only
    when it changes the receiver's work.
 
-Put together, for two workers:
+Put together, for one worker:
 
 ```sh
-agm whoami                                  # acme-techlead
 agm report-to -of acme-api-fix acme-techlead
-agm report-to -of acme-web-fix acme-techlead
 api=$(agm ask -no-wait acme-api-fix 'Fix the expired-token path in internal/auth. You own that directory.
 Done when its test covers the path. Reply with the commit and what you ran.')
-web=$(agm ask -no-wait acme-web-fix 'Show the session-expired state in the web client. You own web/.
-Done when the expired page renders from the fixture. Reply with the commit and a screenshot path.')
-agm wait -reply-to "$api" -timeout 10m        # blocks for the first answer
-agm track "$web"                            # queued, delivered, seen, or replied
+agm wait -reply-to "$api" -timeout 10m        # blocks for the answer
+agm track "$api"                            # queued, delivered, seen, or replied
 ```
 
 ## A worker's loop
@@ -116,19 +112,20 @@ agent-mesh reaches an agent only through what its harness puts in front of the m
 That differs per harness, and it decides how reliably an agent remembers the mesh, how
 fast it hears about mail, and whether it can act without asking you first.
 
-| Harness | Told the mesh exists | Told its lead and reports | Mail reaches the model | An idle agent | `agm` commands |
-|---|---|---|---|---|---|
-| pi, OMP | every turn, in the system prompt; the `agent_mesh` tool is always listed | every turn | at once: it starts an idle session and steers a busy one | woken | the native tool; the CLI follows the shell policy |
-| OpenCode | once, in the session's instructions when it opens | not told | at once, as a steer | woken | shell policy; always with `-as <id>` |
-| Claude Code | at session start | at session start and on every prompt | at the next prompt or tool call; mail at `Stop` keeps the agent going | woken | messaging verbs pre-approved |
-| Codex | at session start, once its hooks are trusted in `/hooks` | at session start and on every prompt | through its hooks, or the daemon joins the running turn | woken through the app-server | messaging verbs pre-approved, outside the sandbox |
-| crush | once, on the tool call that registers it; after that the skill alone | with that one note | on its next tool call | not woken | one plain messaging command per call is allowed |
-| Antigravity | first model call, as a persistent user message | first model call | before the model call, as a user message | not woken | one plain command, without shell metacharacters |
-| Grok Build | a block in `~/.grok/AGENTS.md`, which Grok loads into every session | not told | not pushed: the agent runs `agm inbox` | not woken | follow Grok's permission mode |
-| Muse Code | at session start, as plain text | at session start and on every prompt | at session start and at each prompt | not woken | Muse's approvals and sandbox |
-| Droid | at session start | at session start and on every prompt | at session start and at the next prompt | not woken | the harness's own policy |
+| Harness | Told the mesh exists | Told its lead and reports | Mail reaches the model | An idle agent |
+|---|---|---|---|---|
+| pi, OMP | every turn, in the system prompt; the `agent_mesh` tool is always listed | every turn | at once: it starts an idle session and steers a busy one | woken |
+| OpenCode | once, in the session's instructions when it opens | not told | at once, as a steer | woken |
+| Claude Code | at session start | at session start and on every prompt | at the next prompt or tool call; mail at `Stop` keeps the agent going | woken |
+| Codex | at session start, once its hooks are trusted in `/hooks` | at session start and on every prompt | through its hooks, or the daemon joins the running turn | woken through the app-server |
+| crush | once, on the tool call that registers it; after that the skill alone | with that one note | on its next tool call | not woken |
+| Antigravity | first model call, as a persistent user message | first model call | before the model call, as a user message | not woken |
+| Grok Build | a block in `~/.grok/AGENTS.md`, which Grok loads into every session | not told | not pushed: the agent runs `agm inbox` | not woken |
+| Muse Code | at session start, as plain text | at session start and on every prompt | at session start and at each prompt | not woken |
+| Droid | at session start | at session start and on every prompt | at session start and at the next prompt | not woken |
 
-What follows from it:
+What follows from it (which `agm` commands each harness lets an agent run without asking is
+in [Permissions and trust](integrations.md#permissions-and-trust)):
 
 - **A note given once fades.** In OpenCode, Claude Code, Codex, Droid and Muse Code the
   intro is in context at the start of the session only. What brings the mesh back is
@@ -139,10 +136,6 @@ What follows from it:
 - **Three harnesses do not push.** Grok Build, Muse Code and Droid never interrupt a
   running agent. There a lead asks with `-no-wait` and waits, and does not read silence
   as refusal.
-- **The first command may prompt.** Claude Code, Codex, crush and Antigravity allow
-  plain messaging commands without asking. pi, OMP, OpenCode, Grok Build, Muse Code and
-  Droid follow the harness's own permission policy, so the first `agm` command an agent
-  runs may wait for the user.
 - **Two one-time steps.** Codex runs no hook until its hooks are trusted in `/hooks`.
   Under Muse Code's default sandbox the model can read mail but not send any: sending
   needs `muse exec --sandbox-network enabled`.
@@ -169,7 +162,7 @@ You are on the agent-mesh as acme-api-fix. Answer questions from other agents wi
 ```
 
 Which file or hook carries each note is in the
-[integration guide](https://github.com/alpertarhan/agent-mesh/blob/main/docs/integrations.md#how-an-agent-learns-that-agent-mesh-is-installed).
+[integration guide](integrations.md#how-an-agent-learns-that-agent-mesh-is-installed).
 
 ## Etiquette and limits
 
@@ -179,10 +172,10 @@ Which file or hook carries each note is in the
 - Keep tasks, roles and reporting lines free of secrets, prompts and transcripts: every
   session on the machine can read them.
 - Queues are bounded in count and in bytes, and a blocking ask has a deadline. The
-  numbers are in [Limits](https://github.com/alpertarhan/agent-mesh/blob/main/docs/cli.md#limits).
+  numbers are in [Limits](cli.md#limits).
 
 Every command, with its flags and JSON output, is in the
-[CLI reference](https://github.com/alpertarhan/agent-mesh/blob/main/docs/cli.md). What roles, tasks and presence mean is in
+[CLI reference](cli.md). What roles, tasks and presence mean is in
 [Coordination and metric meaning](cli.md#coordination-and-metric-meaning). The short form of this guide is
-the [agent-mesh skill](https://github.com/alpertarhan/agent-mesh/blob/main/internal/integrations/skill.md) every installed harness
+the [agent-mesh skill](../internal/integrations/skill.md) every installed harness
 receives.
