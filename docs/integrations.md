@@ -440,6 +440,10 @@ Codex and `inbox` output; `reply to <id>` in the pi/omp and opencode adapters). 
 Codex deliveries cut the body at 4000 UTF-8 bytes and keep short attachment previews,
 with an aggregate ceiling of 8000 bytes per message and 16000 per delivery batch.
 Headers and retrieval/reply hints count too; reference paths are whole or omitted.
+Claude and Codex hook context uses a lower 8000-byte ceiling for the whole delivery,
+counting the intro and hierarchy but not JSON framing; Codex app-server wakes use the
+16000-byte batch limit. These are byte budgets, not token counts, and metadata that
+cannot fit is replaced by an inbox/history retrieval notice.
 Shell hooks negotiate `hook_hold` and reserve a fitting batch before writing it.
 Closing the connection before committing leaves that mail queued. Older daemons
 without this capability retain queued mail until upgraded. Codex wakes

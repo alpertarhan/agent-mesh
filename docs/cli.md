@@ -575,37 +575,9 @@ Defaults compiled into the daemon (`broker.DefaultLimits`). None of them can be 
 | Session cwd | at most 4096 bytes | longer values are cut at hello |
 | Task scope paths | up to 8 paths, 4096 bytes each and summed | `bad_request` |
 
-A message body is cut at **4000 UTF-8 bytes**, a whole message stays within
-**8000 bytes**, and a delivery batch within **16000 bytes**, including headers,
-attachment previews, reference notes and retrieval/reply hints. Claude and Codex
-hook context uses the lower **8000-byte** ceiling, counting the intro and hierarchy
-but not JSON framing. Excess mail stays queued. Codex app-server wakes use the
-shared batch limit, not the hook limit. These are byte budgets, not token counts.
-Reference paths appear whole or are omitted, and cut messages point to `agm show`.
-Pathological metadata that cannot fit uses an inbox/history retrieval notice.
-
-Shell hooks reserve only the selected IDs (`hook_hold >= 1`) and remove them from the
-queue only after writing their output. An interrupted hook releases its unread batch;
-excess mail stays queued for later. Unsupported old daemons keep the mail queued until
-upgraded; the CLI's explicit `inbox` command still works. Codex wakes deliver one
-bounded batch per wake rather than draining the backlog in an immediate loop. A wake
-keeps its batch queued until the app-server accepted the turn; a daemon that dies in
-between delivers it once more.
-Pi/OMP and OpenCode also cap complete message previews at 8000 UTF-8 bytes,
-including attachment headings and hints.
-
-Pi/OMP share a 16000-byte budget across immediate messages and deferred batches
-in a harness run. Pending steers count toward the next run; excess remains unacked.
-A non-aborted `agent_settled` event can release the next batch when the host is idle.
-Hosts without this event resume excess on the next natural run; silence never resets
-the budget. Quiet FYI messages still require a natural run.
-
-OpenCode limits synthetic-input attempts to 16000 bytes between observed completed
-runs (`Session.Info.time.idle` plus `outcome`). Retries count too because a failed
-CLI response may hide successful admission. Interrupted runs do not restart queued
-work. Stale/foreign/unknown state never releases quota; hosts without these fields
-retain excess until session reselection. These limits apply to automatic peer
-previews, not the whole conversation history or an explicit full-message read.
+Delivery to a model has its own byte budgets (4000 per body, 8000 per message, 16000 per
+batch, and the per-harness run budgets). They are in
+[Agent-facing text](integrations.md#agent-facing-text).
 
 History is recorded when a message is sent, so a body stays retrievable after it was
 acked, taken by a hook, or cut. It is kept in `spool.json` (same `0600` file and `0700`
