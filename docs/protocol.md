@@ -104,6 +104,7 @@ not nested):
 | `session` | `hello` | a [SessionInfo](#types) |
 | `subscribe` | `hello` | make this connection a subscriber |
 | `wait` | `hello` | exclusive subscriber (see [Session binding](#session-binding)) |
+| `hook_hierarchy` | `hello` | include reporting relationships on `"always"` or first context-bearing (`"fresh"`) hello |
 | `to` | `send`, `resolve` | target: id, id prefix, name, or `name@harness` |
 | `text` | `send` | the body; required (non-blank) |
 | `attachments` | `send` | see [Attachment](#types) |
@@ -188,6 +189,20 @@ the session is new, or every hello so far was `presence_only`). Errors:
 256 bytes, or the connection is already bound to another
 id). Effects: may replay the mailbox as events, and may close a previous exclusive
 subscriber.
+
+The optional request field `hook_hierarchy` is `"always"` or `"fresh"`. The former
+asks for reporting relationships on every such hello; the latter asks only when
+`new` is true. If any relationships exist, the result includes an object such as:
+
+```json
+{"id":"worker","new":true,"hierarchy":{"lead":{"name":"lead","state":"busy"},"reports":[{"name":"helper","state":"idle"}]}}
+```
+
+Each peer has a `name` and a `state` (its activity, `unknown`, or `offline`). The
+`lead` and `reports` fields are omitted if empty. At most eight reports are included;
+`more` counts omitted reports and is absent when none were omitted. Older daemons
+ignore `hook_hierarchy`; hooks omit the note until the daemon is upgraded and
+restarted. They never fetch the full session list for this note.
 
 ### `list`
 

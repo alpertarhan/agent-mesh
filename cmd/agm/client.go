@@ -34,6 +34,7 @@ type client struct {
 	reportTo         int
 	taskLifecycle    int  // linked, explicitly declared task states
 	fresh            bool // session() created the session: nothing has told this agent about the mesh yet
+	hierarchy        *broker.HookHierarchy
 
 	deadline time.Time
 }
@@ -220,14 +221,14 @@ func (c *client) identify(as string) (id, source, harness string, err error) {
 // session dials and says hello as the identified session: a command, or a hook on an event that can
 // carry context. It counts as having told the agent about the mesh.
 func session(id string, info broker.SessionInfo) (*client, error) {
-	return helloAs(id, info, false, true)
+	return helloAs(id, info, false, true, "")
 }
 
 // helloAs is session for a hook on an event that cannot carry context when presenceOnly is set: the
 // daemon then keeps the session untold, and the first hello that can carry context still gets new.
 // given: id was typed (-as or $AGM_SESSION) and may not be the name or prefix of a listed
 // session; a hook's id is the one its harness chose.
-func helloAs(id string, info broker.SessionInfo, presenceOnly, given bool) (*client, error) {
+func helloAs(id string, info broker.SessionInfo, presenceOnly, given bool, hierarchy string) (*client, error) {
 	c, err := dial()
 	if err != nil {
 		return nil, err
@@ -249,14 +250,16 @@ func helloAs(id string, info broker.SessionInfo, presenceOnly, given bool) (*cli
 		info.Harness = harness
 	}
 	var res struct {
-		ID  string `json:"id"`
-		New bool   `json:"new"` // absent from a daemon that predates it: then false
+		ID        string                `json:"id"`
+		New       bool                  `json:"new"` // absent from a daemon that predates it: then false
+		Hierarchy *broker.HookHierarchy `json:"hierarchy"`
 	}
-	if err := c.call(broker.Request{Op: "hello", Session: &info, PresenceOnly: presenceOnly}, &res); err != nil {
+	req := broker.Request{Op: "hello", Session: &info, PresenceOnly: presenceOnly, HookHierarchy: hierarchy}
+	if err := c.call(req, &res); err != nil {
 		c.nc.Close()
 		return nil, err
 	}
-	c.id, c.fresh = id, res.New
+	c.id, c.fresh, c.hierarchy = id, res.New, res.Hierarchy
 	return c, nil
 }
 

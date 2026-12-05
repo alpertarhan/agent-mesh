@@ -277,7 +277,8 @@ approve the agent-mesh hooks in `/hooks`. Until then no hook runs, including
   `decision: "block"` with the mail as the reason so Claude continues. Claude Code shows this
   to the user as a hook error, but the turn continues. The
   [default cap](https://code.claude.com/docs/en/hooks#stop) is eight consecutive continuations,
-  resetting each time Claude calls a tool. `SessionEnd` sends `bye`.
+  resetting each time Claude calls a tool. Agent-mesh caps each hook answer at
+  8000 UTF-8 bytes of decoded context, below Claude Code's per-field limit. `SessionEnd` sends `bye`.
 - Idle wake: the `--wait` `Stop` hook (`asyncRewake`) blocks until mail arrives, prints
   it to stderr and exits 2, which wakes Claude. A newer waiter replaces the older one.
   A waiter exits after 55 minutes or when the Claude process is gone.
@@ -289,7 +290,8 @@ approve the agent-mesh hooks in `/hooks`. Until then no hook runs, including
   [default hook output limit](https://developers.openai.com/codex/hooks#large-hook-output)
   is about 2,500 tokens per model-visible message. Above that threshold, Codex saves
   the full output to a file and gives the model the beginning and end plus the file path.
-  Agent-mesh formats up to 16,000 bytes of mail in one batch, so long batches may hit that limit.
+  Agent-mesh caps Codex hook context at 8000 UTF-8 bytes including the intro and
+  hierarchy, leaving excess mail queued.
 - The CLI identifies the session through `CODEX_SESSION_ID`, or `CODEX_THREAD_ID` when
   only that is set, because Codex runs hooks and shell commands under a shared app-server
   process.

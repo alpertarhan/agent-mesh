@@ -576,12 +576,13 @@ Defaults compiled into the daemon (`broker.DefaultLimits`). None of them can be 
 | Session cwd | at most 4096 bytes | longer values are cut at hello |
 | Task scope paths | up to 8 paths, 4096 bytes each and summed | `bad_request` |
 
-Every harness uses one rule: a message body is cut at **4000 UTF-8 bytes**, a whole
-message stays within **8000 bytes** and a delivery batch within **16000 bytes**,
-including headers, attachment previews, reference notes and retrieval/reply hints.
-These are byte budgets, not token counts. The header, the reply hint, reference paths
-and the `agm show` hint are kept outside the body cut. Hooks show short attachment
-previews. Reference paths appear whole or are omitted, never partially rendered. Cut messages point to `agm show`.
+A message body is cut at **4000 UTF-8 bytes**, a whole message stays within
+**8000 bytes**, and a delivery batch within **16000 bytes**, including headers,
+attachment previews, reference notes and retrieval/reply hints. Claude and Codex
+hook context uses the lower **8000-byte** ceiling, counting the intro and hierarchy
+but not JSON framing. Excess mail stays queued. Codex app-server wakes use the
+shared batch limit, not the hook limit. These are byte budgets, not token counts.
+Reference paths appear whole or are omitted, and cut messages point to `agm show`.
 Pathological metadata that cannot fit uses an inbox/history retrieval notice.
 
 Shell hooks reserve only the selected IDs (`hook_hold >= 1`) and remove them from the
