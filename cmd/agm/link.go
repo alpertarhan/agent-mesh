@@ -22,13 +22,13 @@ import (
 	"github.com/alpertarhan/agent-mesh/internal/broker"
 )
 
-// wakesLocally reports the harnesses the daemon wakes on this machine: Codex
-// delivery, crush/agy herdr nudges. waker.wake and the link gate share it, so the
-// two lists cannot drift apart: a remote hello with one of these would make the
-// daemon type into a local pane or deliver mail into a local thread.
+// wakesLocally reports the harnesses the daemon wakes on this machine: Codex,
+// through its app-server. waker.wake and the link gate share it, so the two lists
+// cannot drift apart: a remote hello with one of these would make the daemon
+// deliver mail into a local thread.
 func wakesLocally(h string) bool {
 	switch h {
-	case "codex", "crush", "agy":
+	case "codex":
 		return true
 	}
 	return false

@@ -185,10 +185,6 @@ func TestOwedSkipsLinkSessions(t *testing.T) {
 	if w.Owed(broker.SessionInfo{ID: "host/c1", Harness: "codex"}, "m1") {
 		t.Fatal("a link session is owed a wake")
 	}
-	w.nudged = map[string]string{"host/c2": "m2"}
-	if w.Owed(broker.SessionInfo{ID: "host/c2", Harness: "codex"}, "m2") {
-		t.Fatal("a link session is owed a nudge")
-	}
 }
 
 func TestWakerForgetsSessionsThatAreGone(t *testing.T) {
@@ -197,33 +193,24 @@ func TestWakerForgetsSessionsThatAreGone(t *testing.T) {
 	ids := queue(t, b, "peer", "c1", "bye")
 	w := refusedWaker(t, b, nil)
 	w.wake(c1)
-	if err := b.Hello(broker.SessionInfo{ID: "crush", Name: "crush", Harness: "crush", Pane: "pane-1", PID: os.Getpid()}, nil, false, false); err != nil {
-		t.Fatal(err)
+	join(t, b, "c2", "codex")
+	ids2 := queue(t, b, "peer", "c2", "bye too")
+	w.wake(mustResolve(t, b, "c2"))
+	if len(w.settled) != 2 {
+		t.Fatalf("markers before prune: settled %v", w.settled)
 	}
-	queue(t, b, "peer", "crush", "bye too")
-	// both paths leave markers: one refused Codex wake, one nudge that is refused
-	oldGet, oldRun := herdrOutput, herdrRun
-	herdrOutput = func(args ...string) ([]byte, error) {
-		return []byte("{\"result\":{\"pane\":{\"agent\":\"crush\",\"agent_status\":\"idle\",\"focused\":false,\"tab_id\":\"tab-1\",\"workspace_id\":\"ws-1\"}}}"), nil
-	}
-	herdrRun = func(args ...string) error { return nil } // typed
-	t.Cleanup(func() { herdrOutput, herdrRun = oldGet, oldRun })
-	w.wake(mustResolve(t, b, "crush"))
-	if len(w.settled) != 2 || len(w.nudged) != 1 {
-		t.Fatalf("markers before prune: settled %v, nudged %v", w.settled, w.nudged)
-	}
-	for _, id := range []string{"c1", "crush"} {
+	for _, id := range []string{"c1", "c2"} {
 		if _, err := b.Take(id); err != nil {
 			t.Fatal(err)
 		}
 	}
 	b.Ack("c1", ids)
-	b.Ack("crush", mustMailIDs(t, b, "crush"))
+	b.Ack("c2", ids2)
 	b.Bye("c1")
-	b.Bye("crush")
+	b.Bye("c2")
 	w.prune()
-	if len(w.settled) != 0 || len(w.nudged) != 0 {
-		t.Fatalf("markers after prune: settled %v, nudged %v", w.settled, w.nudged)
+	if len(w.settled) != 0 {
+		t.Fatalf("markers after prune: settled %v", w.settled)
 	}
 }
 

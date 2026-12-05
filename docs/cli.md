@@ -91,8 +91,7 @@ amber ring until its reply comes back along the way it went. Work its taker link
 `agm task set -request` is said on the tape: Accepted, Working, Blocked or Done, no reply, until the
 reply arrives. A figure that mail keeps coming to glows in its own colour and jumps; one that
 waits for the user steps out of the line under an amber mark. A figure idle in a harness that
-nothing wakes (Grok Build, Droid, Muse; crush and agy outside herdr)
-sleeps, with a letterbox in its nameplate: its mail is not caught, the plane drops under the
+nothing wakes (Grok Build, Droid, Muse, crush and agy) sleeps, with a letterbox in its nameplate: its mail is not caught, the plane drops under the
 name and the note waits there for a prompt. With reduced motion on, a note starts where it
 lands and nothing moves.
 
@@ -291,7 +290,7 @@ prints:
 ```
 
 `send` and `ask` say at once, on stderr, when nothing will wake the recipient: its harness takes in mail only
-at its next prompt or tool call (Droid, Muse, crush and agy outside herdr) or only when the agent runs
+at its next prompt or tool call (Droid, Muse, crush and agy) or only when the agent runs
 `agm inbox` (Grok Build). The line names the session and when it reads, for example
 `note: bob (grok) takes in mail only when it runs \`agm inbox\`; nothing wakes it when idle`. It is the
 harness's documented behaviour, not a receipt. Such an `ask` may wait until its whole `-timeout`, so
@@ -730,7 +729,7 @@ still returns 2); the client view of a link socket is specified in
 - The gate forwards the op subset (`hello`, `send`, `inbox`, `ack`, `take`,
   `history`, `show`, `track`, `seen`, `wait`, `bye`, plus the read-only `protocol`/`list`/`resolve`)
   and refuses `shutdown`, `requeue`, unknown ops, `ref` attachments, and
-  `hello` with a locally-woken harness (`codex`, `crush`, `agy`). `hello` is rebuilt
+  `hello` with a locally-woken harness (`codex`). `hello` is rebuilt
   from id, name, harness and cwd: pid and pane are dropped. Refusals
   are `bad_request` with an `agm link:` message.
 - Requirements: key-based ssh (`BatchMode`, no prompts), the server's
@@ -756,8 +755,8 @@ still returns 2); the client view of a link socket is specified in
   - A `NAME/` id belongs either to the bridge's mirror or to a gate session, never
     both: a gate `hello` for a mirrored id is refused, and a session whose `NAME/`
     row a live gate session holds is not mirrored (logged once).
-- It has to keep running: the forward dies with the command, so run it in a herdr
-  or tmux pane. It reconnects with backoff (1 s, doubling, 30 s cap). `SIGINT` or
+- It has to keep running: the forward dies with the command, so run it in a tmux
+  pane. It reconnects with backoff (1 s, doubling, 30 s cap). `SIGINT` or
   `SIGTERM` stops ssh, removes the local `link-NAME.sock`, and exits 0.
 - On the server's sshd, `ClientAliveInterval 15` and `ClientAliveCountMax 3` are
   recommended: a dead session (the local machine asleep past a NAT timeout, a changed

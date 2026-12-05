@@ -632,7 +632,7 @@ restrictions; `protocol` still returns 2.
 - **Stripped `hello`.** The gate rebuilds the session from `id`, `name`, `harness`
   and `cwd` only: `pid`, `pane` and the output fields are dropped;
   a remote pid and pane mean nothing locally. A `harness` the daemon would wake
-  locally (`codex`, `crush`, `agy`) is refused, as are `ref` attachments (paths do
+  locally (`codex`) is refused, as are `ref` attachments (paths do
   not cross hosts); content attachments pass.
 - **Refusals** come back on the same stream as `bad_request` with an `agm link:`
   message, and nothing is forwarded. Invalid JSON gets the same error with id 0.

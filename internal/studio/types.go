@@ -59,7 +59,7 @@ func ViewSessions(in []broker.SessionInfo) []SessionView {
 	for _, s := range in {
 		v := SessionView{ID: s.ID, Name: s.Name, Harness: s.Harness, ReportsTo: s.ReportsTo,
 			Live: s.Live, Connected: s.Connected, Queued: s.Queued, Activity: s.Activity,
-			Presence: s.Presence, Task: s.Task, Role: s.Role, Mail: broker.MailMode(s.Harness, s.Pane != "")}
+			Presence: s.Presence, Task: s.Task, Role: s.Role, Mail: broker.MailMode(s.Harness)}
 		if s.Task != nil {
 			// The scope holds paths, and no path leaves for the browser.
 			task := *s.Task

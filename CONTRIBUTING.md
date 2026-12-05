@@ -60,7 +60,7 @@ cmd/agm/                  CLI and daemon entry point
   input.go, format.go     message text/-ref/stdin input; human output formats
   hook.go                 hook dispatch and delivery for supported harnesses
   install.go              integration install, refresh, uninstall and status
-  wake.go                 waking idle sessions (Codex app-server, herdr nudge)
+  wake.go                 waking idle sessions (Codex app-server)
 internal/broker/          router, NDJSON socket protocol, session names, spool
   history.go              message history, show, filters, reply wait
 internal/codex/           delivery into Codex through its app-server

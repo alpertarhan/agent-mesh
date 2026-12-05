@@ -15,12 +15,12 @@ func TestViewSessionsMail(t *testing.T) {
 		{ID: "c", Harness: "crush", Pane: "7"},
 		{ID: "d"},
 	})
-	for i, want := range []string{"push", "inbox", "push", ""} {
+	for i, want := range []string{"push", "inbox", "prompt", ""} {
 		if got[i].Mail != want {
 			t.Errorf("session %d: mail %q, want %q", i, got[i].Mail, want)
 		}
 	}
-	// The pane decided the mode; neither it nor the working directory goes over the wire.
+	// Neither the working directory nor the pane goes over the wire.
 	b, err := json.Marshal(got)
 	if err != nil {
 		t.Fatal(err)

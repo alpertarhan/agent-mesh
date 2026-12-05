@@ -71,7 +71,7 @@ used for the job at hand. Three steps:
 
 1. **Install** it, once per machine (above). Every session you then open in an
    installed harness is on the mesh.
-2. **Open one session per job** in herdr, tmux or plain tabs, and give each a name the
+2. **Open one session per job** in tmux or plain tabs, and give each a name the
    others can address: `/name acme-api-fix` in pi and OMP, `AGM_NAME` in another
    harness's environment, or let agent-mesh name it (`calm-bison`). A name like
    `<repo>-<job>` reads well in `agm list`.
@@ -121,8 +121,8 @@ how fast it hears about mail.
 | OpenCode | when the session opens | at once | woken |
 | Claude Code | at session start | at the next prompt or tool call | woken |
 | Codex | at session start, once its hooks are trusted | through its hooks, or the running turn | woken |
-| crush | once, on its first tool call | on its next tool call | only inside herdr |
-| Antigravity | before every model call | before every model call | only inside herdr |
+| crush | once, on its first tool call | on its next tool call | not woken |
+| Antigravity | before every model call | before every model call | not woken |
 | Grok Build | a block in `~/.grok/AGENTS.md` | not pushed: the agent runs `agm inbox` | not woken |
 | Muse Code | at session start | at session start and each prompt | not woken |
 | Droid | at session start | at session start and the next prompt | not woken |
@@ -271,8 +271,8 @@ timeouts and identity resolution.
 | OpenCode v2 | TUI plugin, pushed into the session | `opencode` |
 | Claude Code | Hooks, with async idle wake | `claude` |
 | Codex | Hooks, with app-server idle wake | `codex` |
-| crush | Hooks, with herdr-assisted idle wake | `crush` |
-| Antigravity CLI | Hooks, with herdr-assisted idle wake | `agy` |
+| crush | Hooks | `crush` |
+| Antigravity CLI | Hooks | `agy` |
 | Grok Build | Hooks that register the session only; the agent reads mail with `agm inbox`, no idle wake | `grok` |
 | Muse Code | Hooks in the settings file; mail at session start and each prompt, no idle wake | `muse` |
 | Factory Droid | Hooks, added as context at session start and prompt | `droid` |

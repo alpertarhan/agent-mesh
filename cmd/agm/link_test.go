@@ -97,9 +97,8 @@ func TestCheckLinkRequest(t *testing.T) {
 	allowed("no harness", hello("srv/x", "", ""))
 	allowed("openclaw harness", hello("srv/x", "", "openclaw"))
 	allowed("codexpad harness", hello("srv/x", "", "codexpad"))
-	for _, h := range []string{"codex", "crush", "agy"} {
-		refused("harness "+h, hello("srv/x", "", h), "woken locally")
-	}
+	refused("harness codex", hello("srv/x", "", "codex"), "woken locally")
+	allowed("harness crush", hello("srv/x", "", "crush"))
 	// The daemon stores the cleaned harness and wakes on that: a raw check would let
 	// "codex\n" through as stored "codex".
 	for _, h := range []string{" codex", "codex\n", "codex\x7f", "\u200bcodex", "codex\u200b"} {

@@ -793,7 +793,7 @@ func daemonMode(auto bool) error {
 		return fmt.Errorf("load spool: %w", err)
 	}
 	b.Sweep() // apply elapsed mailbox and session TTLs before the first client can rebind
-	w := &waker{b: b, inflight: map[string]bool{}, nudged: map[string]string{}}
+	w := &waker{b: b, inflight: map[string]bool{}}
 	b.Waker = w.schedule
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
