@@ -173,6 +173,24 @@ func TestPresenceWaitingFor(t *testing.T) {
 
 // Hook reporters connect for one event: their observation survives the connection,
 // keeps the last model, and expires with the harness or after HookPresenceTTL.
+func TestMuseBusyPresenceExpiresSooner(t *testing.T) {
+	b := newBroker(t, nil)
+	now := time.Now()
+	b.now = func() time.Time { return now }
+	pidAlive := true
+	b.alive = func(int) bool { return pidAlive }
+	conn := hello(t, b, "muse-1", "Muse")
+	b.Hello(SessionInfo{ID: "muse-1", Harness: "muse", PID: 4242}, conn, false, false)
+	if err := b.ObserveDetached("muse-1", &Presence{State: "busy", Model: "muse-spark"}, true, conn); err != nil {
+		t.Fatal(err)
+	}
+	b.Detach("muse-1", conn)
+	now = now.Add(PresenceTTL + time.Second)
+	if info, _ := b.Resolve("muse-1"); info.Activity != "unknown" || !info.Presence.Stale {
+		t.Fatalf("cancelled Muse turn should expire sooner: %+v", info)
+	}
+}
+
 func TestPresenceDetachedFromHooks(t *testing.T) {
 	b := newBroker(t, nil)
 	now := time.Now()

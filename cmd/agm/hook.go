@@ -285,7 +285,7 @@ func hierarchyNote(c *client, id string) string {
 func presenceOnly(harness, event string) bool {
 	switch harness {
 	case "claude":
-		return event == "PreToolUse" || event == "Notification" || event == "PermissionRequest"
+		return event == "PreToolUse" || event == "Notification" || event == "PermissionRequest" || event == "Stop"
 	case "droid":
 		return event == "Notification"
 	case "codex":

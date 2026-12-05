@@ -16,7 +16,9 @@ const PresenceTTL = 30 * time.Second
 
 // HookPresenceTTL bounds a hook-reported state: hooks fire only on events, so a long
 // tool call or an idle prompt sends nothing for minutes. A dead harness ends it sooner.
+// Muse has no Stop event for a cancelled turn, so its busy evidence expires sooner.
 const HookPresenceTTL = 2 * time.Hour
+const MusePresenceTTL = PresenceTTL
 
 // WaitingForMax is the longest waiting_for, in characters.
 const WaitingForMax = 80
@@ -384,7 +386,11 @@ func (b *Broker) sessionInfo(s *session) SessionInfo {
 	if p := info.Presence; p != nil {
 		age := b.now().Sub(p.UpdatedAt)
 		if s.presenceHook {
-			p.Stale = !b.live(s) || age >= HookPresenceTTL
+			ttl := HookPresenceTTL
+			if s.info.Harness == "muse" {
+				ttl = MusePresenceTTL
+			}
+			p.Stale = !b.live(s) || age >= ttl
 		} else {
 			p.Stale = s.presenceOwner == nil || age >= PresenceTTL
 		}
