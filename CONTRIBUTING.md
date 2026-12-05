@@ -4,7 +4,7 @@ Open an issue before anything larger than a small fix.
 
 ## Build and check
 
-You need the Go version in `go.mod` and make. Node 22.18 or later runs the pi, omp and opencode adapter checks; without it they are skipped. No third-party Go modules.
+You need the Go version in `go.mod` and make. Node 22.18+ or 23.6+ runs the pi, omp and opencode adapter checks; without it they are skipped. No third-party Go modules.
 
 ```sh
 make build       # ./agm
@@ -31,9 +31,7 @@ internal/integrations/  the harness adapters, the shared JS and the embedded ski
 docs/protocol.md        the contract
 ```
 
-## Protocol
-
-[docs/protocol.md](docs/protocol.md) is the contract between the daemon and its clients. A change to it needs the owner's approval.
+A change to the protocol needs the owner's approval.
 
 ## Integrations
 

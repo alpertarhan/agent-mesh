@@ -5,5 +5,5 @@
 - [README](README.md): install, quick start, trust model
 - [Harnesses](docs/harnesses.md): how each harness connects, what agm install changes
 - [Protocol](docs/protocol.md): the wire contract
-- [Skill](internal/integrations/skill.md): the text every installed harness gives its agent
+- [Skill](internal/integrations/skill.md): the text that harnesses with a skills folder give their agent
 - [Contributing](CONTRIBUTING.md): build, checks, rules
