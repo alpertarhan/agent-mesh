@@ -317,7 +317,7 @@ func cmdInspect(args []string) error {
 	if err := c.call(broker.Request{Op: "resolve", SendReq: broker.SendReq{To: fs.Arg(0)}}, &info); err != nil {
 		return err
 	}
-	mode := delivery[info.Harness]
+	mode := harnessStatus[info.Harness].delivery
 	if *asJSON {
 		return encodeOut(struct {
 			broker.SessionInfo

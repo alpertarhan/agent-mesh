@@ -235,12 +235,27 @@ func TestInboxAckNeedsOutput(t *testing.T) {
 func TestStatusJSONNoDaemon(t *testing.T) {
 	dir := t.TempDir()
 	t.Setenv("HOME", dir)
+	if err := os.MkdirAll(filepath.Join(dir, ".pi", "agent"), 0o700); err != nil {
+		t.Fatal(err)
+	}
 	sock := filepath.Join(dir, "none", "s.sock")
 	t.Setenv("AGM_SOCKET", sock)
 	out, _, code := agm(t, "", "status", "-json", "pi", "claude")
 	var st statusJSON
-	if code != 0 || json.Unmarshal([]byte(out), &st) != nil || st.Daemon.Running || st.Daemon.Socket != sock || len(st.Targets) != 2 || st.Targets[0].Name != "pi" || st.Targets[0].Delivery == "" {
+	if code != 0 || json.Unmarshal([]byte(out), &st) != nil || st.Daemon.Running || st.Daemon.Socket != sock ||
+		len(st.Targets) != 2 || st.Targets[0].Name != "pi" || st.Targets[0].Delivery == "" || !st.Targets[0].HarnessFound || st.Targets[1].HarnessFound {
 		t.Fatalf("status -json: %q", out)
+	}
+	table := mustRun(t, "", "status", "pi", "claude")
+	for _, x := range st.Targets {
+		state := x.Adapter
+		if !x.HarnessFound {
+			state += " (harness not found)"
+		}
+		if !strings.Contains(table, fmt.Sprintf("%-12s %-34s %s", x.Name, state, x.Delivery)) ||
+			!strings.Contains(table, fmt.Sprintf("%-12s %s", x.Name, x.Told)) {
+			t.Errorf("status table disagrees with JSON for %s: %q", x.Name, table)
+		}
 	}
 	if _, err := os.Stat(filepath.Dir(sock)); !os.IsNotExist(err) {
 		t.Fatal("status started a daemon")
