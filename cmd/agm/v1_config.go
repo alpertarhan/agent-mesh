@@ -14,29 +14,42 @@ import (
 
 type v1JSON map[string]json.RawMessage
 
-func v1EditSettings(path string, add bool, edit func(v1JSON) (bool, error)) error {
+var errDropConfig = errors.New("remove empty config")
+
+func v1EditSettings(path string, add, create bool, edit func(v1JSON) (bool, error)) error {
 	st, err := os.Lstat(path)
-	if !add && errors.Is(err, os.ErrNotExist) {
-		return nil
-	}
-	if err != nil {
-		return err
-	}
-	if !st.Mode().IsRegular() {
-		return fmt.Errorf("refusing to replace non-regular file %s", path)
-	}
-	prev, err := os.ReadFile(path)
-	if err != nil {
-		return err
-	}
-	var doc v1JSON
-	if err := json.Unmarshal(prev, &doc); err != nil {
-		return err
-	}
-	if doc == nil {
-		return fmt.Errorf("%s: expected a JSON object", path)
+	mode := os.FileMode(0o600)
+	doc := v1JSON{}
+	var prev []byte
+	if errors.Is(err, os.ErrNotExist) {
+		if !add {
+			return nil
+		}
+		if !create {
+			return err
+		}
+	} else {
+		if err != nil {
+			return err
+		}
+		if !st.Mode().IsRegular() {
+			return fmt.Errorf("refusing to replace non-regular file %s", path)
+		}
+		mode = st.Mode().Perm()
+		if prev, err = os.ReadFile(path); err != nil {
+			return err
+		}
+		if err := json.Unmarshal(prev, &doc); err != nil {
+			return err
+		}
+		if doc == nil {
+			return fmt.Errorf("%s: expected a JSON object", path)
+		}
 	}
 	changed, err := edit(doc)
+	if err == errDropConfig {
+		return os.Remove(path)
+	}
 	if err != nil || !changed {
 		return err
 	}
@@ -45,12 +58,20 @@ func v1EditSettings(path string, add bool, edit func(v1JSON) (bool, error)) erro
 	if err != nil || bytes.Equal(prev, data) {
 		return err
 	}
-	f, err := os.CreateTemp(filepath.Dir(path), ".agm-*")
+	return v1WriteFile(path, mode, data)
+}
+
+func v1WriteFile(path string, mode os.FileMode, data []byte) error {
+	dir := filepath.Dir(path)
+	if err := os.MkdirAll(dir, 0o700); err != nil {
+		return err
+	}
+	f, err := os.CreateTemp(dir, ".agm-*")
 	if err != nil {
 		return err
 	}
 	defer func() { _ = os.Remove(f.Name()) }()
-	if err := f.Chmod(st.Mode().Perm()); err != nil {
+	if err := f.Chmod(mode); err != nil {
 		return errors.Join(err, f.Close())
 	}
 	_, err = f.Write(data)
@@ -60,12 +81,16 @@ func v1EditSettings(path string, add bool, edit func(v1JSON) (bool, error)) erro
 	return os.Rename(f.Name(), path)
 }
 
-func v1EditCommandHooks(doc v1JSON, host, bin string, add bool, events []string) (bool, error) {
-	if add && (bin == "" || strings.ContainsFunc(bin, func(r rune) bool {
+func v1CheckBin(bin string) error {
+	if bin == "" || strings.ContainsFunc(bin, func(r rune) bool {
 		return unicode.IsSpace(r) || unicode.IsControl(r) || strings.ContainsRune("\\`$\"';&|<>()*?[]{}!#", r)
-	})) {
-		return false, fmt.Errorf("install the executable at a path without shell metacharacters or whitespace: %q", bin)
+	}) {
+		return fmt.Errorf("install the executable at a path without shell metacharacters or whitespace: %q", bin)
 	}
+	return nil
+}
+
+func v1EditCommandHooks(doc v1JSON, host, bin string, add, stopWait bool, events []string) (bool, error) {
 	hooks := v1JSON{}
 	if raw := doc["hooks"]; raw != nil {
 		if err := json.Unmarshal(raw, &hooks); err != nil {
@@ -73,6 +98,24 @@ func v1EditCommandHooks(doc v1JSON, host, bin string, add bool, events []string)
 		}
 		if hooks == nil {
 			hooks = v1JSON{}
+		}
+	}
+	changed, err := v1EditEvents(hooks, host, bin, add, stopWait, events)
+	if changed {
+		if len(hooks) == 0 {
+			delete(doc, "hooks")
+		} else {
+			doc["hooks"], _ = json.Marshal(hooks)
+		}
+	}
+	return changed, err
+}
+
+// v1EditEvents edits the event map itself: doc["hooks"] for most hosts, the document root for Droid.
+func v1EditEvents(hooks v1JSON, host, bin string, add, stopWait bool, events []string) (bool, error) {
+	if add {
+		if err := v1CheckBin(bin); err != nil {
+			return false, err
 		}
 	}
 	changed := false
@@ -95,7 +138,8 @@ func v1EditCommandHooks(doc v1JSON, host, bin string, add bool, events []string)
 				var h struct{ Type, Command string }
 				_ = json.Unmarshal(raw, &h)
 				f := strings.Fields(h.Command)
-				return h.Type == "command" && len(f) == 3 && v1OurBinary(f[0], bin) && f[1] == "hook" && f[2] == host
+				ours := len(f) == 3 || (stopWait && len(f) == 4 && f[3] == "--wait")
+				return h.Type == "command" && ours && v1OurBinary(f[0], bin) && f[1] == "hook" && f[2] == host
 			})
 			if n != len(list) {
 				had = true
@@ -111,7 +155,14 @@ func v1EditCommandHooks(doc v1JSON, host, bin string, add bool, events []string)
 			if event == "SessionEnd" {
 				timeout = 3
 			}
-			list, _ := json.Marshal([]map[string]any{{"type": "command", "command": bin + " hook " + host, "timeout": timeout}})
+			cmd := bin + " hook " + host
+			handlers := []map[string]any{{"type": "command", "command": cmd, "timeout": timeout}}
+			if stopWait && event == "Stop" {
+				handlers = append(handlers, map[string]any{
+					"type": "command", "command": cmd + " --wait", "timeout": 3600, "asyncRewake": true,
+				})
+			}
+			list, _ := json.Marshal(handlers)
 			kept = append(kept, v1JSON{"hooks": list})
 		}
 		if add || had {
@@ -121,13 +172,6 @@ func v1EditCommandHooks(doc v1JSON, host, bin string, add bool, events []string)
 			} else {
 				hooks[event], _ = json.Marshal(kept)
 			}
-		}
-	}
-	if changed {
-		if len(hooks) == 0 {
-			delete(doc, "hooks")
-		} else {
-			doc["hooks"], _ = json.Marshal(hooks)
 		}
 	}
 	return changed, nil

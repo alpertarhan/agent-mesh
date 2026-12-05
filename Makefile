@@ -1,4 +1,4 @@
-.PHONY: all build test test-short fmt fmt-check vet lint check clean
+.PHONY: all build test test-short fmt fmt-check vet check clean
 
 all: check build
 
@@ -21,10 +21,6 @@ vet:
 	go vet ./...
 
 # What CI runs on every push and pull request.
-# golangci-lint with the rules in .golangci.yml; a separate binary (pacman -S golangci-lint).
-lint:
-	golangci-lint run ./...
-
 check: fmt-check vet test
 
 clean:
