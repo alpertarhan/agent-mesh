@@ -41,7 +41,7 @@ Every method except `hello` and `list` acts as the agent the connection said hel
 
 **list** → `{agents: [{name, harness, state, since}]}`. `state` adds `offline`: after `bye`, once its `pid` no longer runs, or after 12 hours without `hello` and without an open connection. `since` is when the state last changed.
 
-**bye** → `{}`. Marks the agent offline. Its mail stays queued.
+**bye** → `{}`. Marks the agent offline; a blocking `inbox` of the agent returns at once with no messages. Its mail stays queued.
 
 ## Errors
 
