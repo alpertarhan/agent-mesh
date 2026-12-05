@@ -85,7 +85,11 @@ func reportPresence(c *client, p *broker.Presence) {
 		return
 	}
 	// Sent and not waited for: the daemon takes what it can read.
-	_ = c.nc.SetWriteDeadline(time.Now().Add(200 * time.Millisecond))
+	deadline := time.Now().Add(200 * time.Millisecond)
+	if !c.deadline.IsZero() && c.deadline.Before(deadline) {
+		deadline = c.deadline
+	}
+	_ = c.nc.SetWriteDeadline(deadline)
 	_, _ = c.nc.Write(append(data, '\n'))
-	_ = c.nc.SetWriteDeadline(time.Time{})
+	_ = c.nc.SetWriteDeadline(c.deadline)
 }

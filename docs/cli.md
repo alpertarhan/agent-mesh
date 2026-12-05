@@ -534,10 +534,9 @@ returns the reply.
   ids) and `wait` still finds it; only the mailbox-full bypass for pending asks ends.
 - `wait` is a passive observer: it is not an ask and never enters the deadlock graph.
   Deadlock detection only guards blocking `ask`s (A blocks on B while B blocks on A).
-  A positive `-timeout` sets one deadline before connecting. Identity lookup,
-  registration, the protocol check, reply lookup and waiting all use its remaining
-  budget. Connecting and auto-starting the daemon are not interrupted by this deadline,
-  so total elapsed time can exceed it; setup time does not grant a fresh timeout.
+  A positive `-timeout` sets one deadline before connecting. Connection attempts,
+  daemon startup waits, identity lookup, registration, the protocol check, reply
+  lookup and waiting all use its remaining budget.
 - The `/mesh` menu in pi/omp asks with `no_wait`: the reply arrives as a card.
 - `wait` only accepts questions you sent (`unknown_message` otherwise, or when the
   question id is too old). On timeout it fails with `timeout` and changes nothing; run it
@@ -553,8 +552,9 @@ agm wait -json -timeout 10m -until offline worker-7
 
 `-until` takes `idle`, `busy`, `waiting`, `unknown`, `offline` or `done`, and one target, resolved like a
 `send` recipient. It looks once a second, as `watch` does, and registers nothing. It prints `<name> <state>`,
-or `<name> done · <summary>` (`-json`: the session). Ctrl+C stops it; a timeout fails with `timeout`, so run
-A target that has not said hello yet is waited for like any other (`agm spawn` returns before the new session is up); one that leaves the mesh fails with `unknown_target`.
+or `<name> done · <summary>` (`-json`: the session). Ctrl+C stops it; a timeout fails with `timeout`.
+A target that has not said hello yet is waited for. Once resolved, a session that leaves
+the mesh counts as offline; other state waits fail with `unknown_target` if the target disappears.
 
 The state is what the target's harness reported, and `done` is the target's own claim. Neither proves the work
 is right or finished: read the reply. `offline` means the daemon cannot reach the session now; its mail stays queued.
