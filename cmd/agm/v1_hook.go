@@ -1,10 +1,14 @@
 package main
 
 import (
+	"encoding/json"
 	"fmt"
 	"io"
 	"strings"
+	"time"
 )
+
+const v1Wait = 55 * time.Minute
 
 type v1Hello struct {
 	Protocol int    `json:"protocol"`
@@ -74,6 +78,20 @@ func renderV1Message(m v1Message) string {
 		text += fmt.Sprintf("To reply: agm reply %s %s '<answer>'\n", m.From, m.ID)
 	}
 	return text
+}
+
+func (h v1Hook) hookContext(event, text string, ids []string) {
+	if text == "" {
+		return
+	}
+	payload := map[string]any{"hookSpecificOutput": map[string]string{
+		"hookEventName": event, "additionalContext": text,
+	}}
+	enc := json.NewEncoder(h.out)
+	enc.SetEscapeHTML(false)
+	if err := enc.Encode(payload); err == nil && len(ids) > 0 {
+		_ = h.call("ack", v1Ack{IDs: ids}, nil)
+	}
 }
 
 func (h v1Hook) mail(intro string, limit, waitMS int) (string, []string) {
