@@ -16,7 +16,6 @@ const TEXT = /*__MESH_TEXT__*/ null;
 // fill replaces the {cli}/{session}/{msg} placeholders in one pass, known keys only;
 // never run it over peer text (a peer could send "{cli}").
 const fill = (t: string, kv: Record<string, string>) => t.replace(/\{(cli|session|msg)\}/g, (_, k) => kv[k] ?? "");
-const PROTOCOL = 2; // broker.Protocol this adapter needs for /mesh Ask (no_wait)
 const SOCKET = process.env.AGM_SOCKET || path.join(os.homedir(), ".agent-mesh", "mesh.sock");
 const BATCH_MAX = 24_000; // UTF-8 bytes, including separators and deferred-mail notice
 const MAX_FRAME = 1 << 20; // daemon protocol line limit (bytes)
@@ -916,13 +915,6 @@ export default function agentMesh(pi) {
 		// A /mesh ask never blocks (the reply arrives as a card): no_wait keeps it out of
 		// the daemon's deadlock graph, so the peer can still ask back.
 		const ask = how.startsWith("Ask");
-		if (ask) {
-			// An older daemon would ignore no_wait (a false deadlock edge): check first. It
-			// answers the unknown op with bad_request (or not_registered before hello).
-			const old = (e: any) => (e?.code === "bad_request" || e?.code === "not_registered" ? { protocol: 1 } : Promise.reject(e));
-			const p = await request({ op: "protocol" }).catch(old);
-			if (!(p?.protocol >= PROTOCOL)) return notify(c, `Not sent: the running agent-mesh daemon is older than this adapter. Restart it with the new binary: ${shq(MESH)} restart`);
-		}
 		const m = await request({ op: "send", to: to.id, text, expects_reply: ask, no_wait: ask || undefined });
 		notify(c, `Queued for ${to.name} (#${m.id.slice(0, 8)}). Queued is not read${how.startsWith("Ask") ? "; the reply shows up here" : ""}.`);
 	};

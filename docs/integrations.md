@@ -212,7 +212,9 @@ trust dialog. Start the harness there once yourself, accept the prompt, then spa
   inbox (read without consuming), history → full message (and reply to a question),
   identity (paste the session id or `agm -as <id>` into the editor on request; the
   paste inserts rather than replacing your draft), quiet toggle, status.
-  `/mesh quiet on|off` and `/mesh status` work without a UI.
+  `/mesh quiet on|off` and `/mesh status` work without a UI. A /mesh ask does not
+  check the daemon's protocol: unlike the native tool and the CLI, it would not refuse
+  a protocol 1 daemon (v0.1.x), which ignores `no_wait`.
 - `/lead <name>` records who this session reports to: it runs `agm -as <session> report-to <name>`
   and shows the CLI's line (`acme-designer reports to acme-techlead`) or its error.
   Each turn the system note also says who the session reports to and, with at most
