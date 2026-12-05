@@ -569,6 +569,12 @@ func TestHello(t *testing.T) {
 		if _, got := bind(map[string]any{"pids": []int{parent}}); got.Name != "late" {
 			t.Fatalf("a pid still belonged to the agent that registered it first: %+v", got)
 		}
+		hal.ok("bye", nil)
+		again := connect(t, m.sock)
+		again.ok("hello", map[string]any{"protocol": 3, "session": "h"})
+		if got := connect(t, m.sock).list()["hal"].State; got != "offline" {
+			t.Fatalf("a bind after bye brought the agent back: %s", got)
+		}
 		none := connect(t, m.sock)
 		none.fail("hello", map[string]any{"protocol": 3, "pids": []int{parent + 1, parent + 2}}, unknownAgent)
 		none.fail("hello", map[string]any{"protocol": 3, "session": "nobody"}, unknownAgent)
@@ -945,11 +951,17 @@ func TestInbox(t *testing.T) {
 		if got := answered(t, blocking); len(got.Messages) != 0 {
 			t.Fatalf("the blocking inbox outlived bye: %q", bodies(got))
 		}
+		// an offline agent does not block a reader: a bound inbox with a wait returns at once, and one without takes the mail
 		tina.mail("sam", "after bye")
-		fresh := connect(t, m.sock)
-		fresh.hi("sam", "", nil)
-		if got := bodies(fresh.inbox(nil)); got != "after bye" {
-			t.Fatalf("the mail did not stay queued across bye: %q", got)
+		offline := connect(t, m.sock)
+		offline.ok("hello", map[string]any{"protocol": 3, "session": "sam"})
+		start = time.Now()
+		offline.request("inbox", map[string]any{"wait_ms": 5000})
+		if got := answered(t, offline); len(got.Messages) != 0 || time.Since(start) > time.Second {
+			t.Fatalf("the waiting inbox of an offline agent took %q or waited %v", bodies(got), time.Since(start))
+		}
+		if got := bodies(offline.inbox(nil)); got != "after bye" {
+			t.Fatalf("an inbox without a wait did not take the queued mail: %q", got)
 		}
 	})
 }
