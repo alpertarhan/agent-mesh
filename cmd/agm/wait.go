@@ -51,58 +51,75 @@ func waitUntil(state, target string, timeout time.Duration, asJSON bool) error {
 	defer stop()
 	deadline := time.Now().Add(timeout) // one budget: dial, lookup and the wait
 	rpcDeadline = deadline
+	var last broker.SessionInfo
+	finish := func(err error) error {
+		if ctx.Err() != nil {
+			return nil
+		}
+		var ne net.Error
+		if !errors.As(err, &ne) || !ne.Timeout() {
+			return err
+		}
+		var message string
+		if last.ID == "" {
+			message = fmt.Sprintf("%s has not come up", peer(target))
+		} else {
+			message = fmt.Sprintf("%s is still %s", peer(target), reached(last))
+		}
+		return &cliError{Code: codeTimeout, Err: fmt.Errorf("%s after %s; run it again to keep waiting", message, timeout)}
+	}
 	c, err := dial()
 	if err != nil {
-		return err
+		return finish(err)
 	}
 	defer c.nc.Close()
 	stopClose := context.AfterFunc(ctx, func() { c.nc.Close() })
 	defer stopClose()
 	if err := c.needCoordination(); err != nil {
-		return err
+		return finish(err)
 	}
 	tick := time.NewTicker(time.Second)
 	defer tick.Stop()
-	last := ""
-	seen := false // resolved once: from then on, losing the target is an error and not "not up yet"
+	timer := time.NewTimer(time.Until(deadline))
+	defer timer.Stop()
 	for {
 		var info broker.SessionInfo
-		if err := c.call(broker.Request{Op: "resolve", SendReq: broker.SendReq{To: target}}, &info); err != nil {
-			if ctx.Err() != nil {
-				return nil // Ctrl+C closed the socket: a quiet stop, not a transport error
+		query := target
+		pinned := state == "offline" && last.ID != ""
+		if pinned {
+			query = last.ID // a replacement with the same name is not the session we were waiting on
+		}
+		err := c.call(broker.Request{Op: "resolve", SendReq: broker.SendReq{To: query}}, &info)
+		var be *broker.Error
+		unknown := errors.As(err, &be) && be.Code == broker.CodeUnknownTarget
+		switch {
+		case err == nil && (!pinned || info.ID == query):
+			last = info
+		case pinned && (err == nil || unknown || be != nil && be.Code == broker.CodeAmbiguous):
+			info = broker.SessionInfo{ID: last.ID, Name: last.Name, Harness: last.Harness, LastSeen: last.LastSeen}
+		case last.ID == "" && unknown:
+			// A session that has not registered yet is not known to be offline.
+		default:
+			return finish(err)
+		}
+		if info.ID != "" && untilMet(state, info) {
+			if asJSON {
+				return encodeOut(info)
 			}
-			var ne net.Error
-			var be *broker.Error
-			switch {
-			case !seen && errors.As(err, &be) && be.Code == broker.CodeUnknownTarget:
-				// Not up yet: agm spawn returns before the new session says hello. Keep looking.
-			case last != "" && errors.As(err, &ne) && ne.Timeout():
-				return coded(codeTimeout, fmt.Errorf("%s is still %s after %s; run it again to keep waiting", peer(target), last, timeout))
-			case !seen && errors.As(err, &ne) && ne.Timeout():
-				return coded(codeTimeout, fmt.Errorf("%s has not come up after %s; run it again to keep waiting", peer(target), timeout))
-			default:
-				return err
-			}
-		} else {
-			seen = true
-			last = reached(info)
-			if untilMet(state, info) {
-				if asJSON {
-					return encodeOut(info)
-				}
-				return writeOut(func(w io.Writer) error {
-					if state == "done" {
-						_, err := fmt.Fprintf(w, "%s done · %s\n", peer(name(info)), peer(cmp(info.Task.Summary, "no summary")))
-						return err
-					}
-					_, err := fmt.Fprintf(w, "%s %s\n", peer(name(info)), last)
+			return writeOut(func(w io.Writer) error {
+				if state == "done" {
+					_, err := fmt.Fprintf(w, "%s done · %s\n", peer(name(info)), peer(cmp(info.Task.Summary, "no summary")))
 					return err
-				})
-			}
+				}
+				_, err := fmt.Fprintf(w, "%s %s\n", peer(name(info)), reached(info))
+				return err
+			})
 		}
 		select {
 		case <-ctx.Done():
 			return nil
+		case <-timer.C:
+			return finish(os.ErrDeadlineExceeded)
 		case <-tick.C:
 		}
 	}

@@ -1,5 +1,5 @@
 // Embedded into each standalone adapter by the installer; no runtime dependency.
-const MESH_CONTEXT_MAX = 8000; // UTF-8 bytes, including metadata and all hints
+const MESH_CONTEXT_MAX = TEXT.messageMax; // UTF-8 bytes, including metadata and all hints
 const meshBytes = (text) => Buffer.byteLength(String(text), "utf8");
 
 function meshCutUtf8(text, maxBytes) {
@@ -11,8 +11,8 @@ function meshCutUtf8(text, maxBytes) {
 }
 
 // Reserve trust/retrieval/reply text first, then whole blocks (reference paths),
-// which are included intact or omitted; the body and attachments are cut to what is
-// left, so a long body never crowds out a path. Headings never appear partially.
+// which are included intact or omitted; the body is cut at TEXT.bodyMax and attachments
+// fill what is left, so a long body never crowds out a path. Headings never appear partially.
 function meshContext(prefix, blocks, suffix, fullHint, maxBytes = MESH_CONTEXT_MAX) {
 	let left = maxBytes - meshBytes(prefix + suffix + fullHint);
 	if (left < 0) {
@@ -39,18 +39,15 @@ function meshContext(prefix, blocks, suffix, fullHint, maxBytes = MESH_CONTEXT_M
 			continue;
 		}
 		const size = meshBytes(header + text);
-		if (size <= left) {
-			output += header + text;
-			left -= size;
-			continue;
+		const room = block.header ? left : Math.min(left, TEXT.bodyMax); // no header: the body
+		let shown = header + text;
+		if (block.whole || size > room) {
+			cut = true;
+			const textRoom = room - meshBytes(header + marker);
+			shown = !block.whole && textRoom > 0 ? header + meshCutUtf8(text, textRoom) + marker : "";
 		}
-		cut = true;
-		const room = left - meshBytes(header + marker);
-		if (!block.whole && room > 0) {
-			const clipped = header + meshCutUtf8(text, room) + marker;
-			output += clipped;
-			left -= meshBytes(clipped);
-		}
+		output += shown;
+		left -= meshBytes(shown);
 	}
 	return output + (cut ? fullHint : "") + suffix;
 }

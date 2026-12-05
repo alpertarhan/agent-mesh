@@ -16,7 +16,7 @@ func TestWhoamiReportsLine(t *testing.T) {
 	list := []broker.SessionInfo{
 		{ID: "l", Name: "Lead"},
 		{ID: "b", Name: "bravo", ReportsTo: "l"},
-		{ID: "a", Name: "Alpha", Parent: "l"},
+		{ID: "a", Name: "Alpha", ReportsTo: "l"},
 		{ID: "x", Name: "other"},
 	}
 	var buf bytes.Buffer

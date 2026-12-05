@@ -347,12 +347,10 @@ func indexByID(list []broker.SessionInfo) map[string]broker.SessionInfo {
 }
 
 // leadOf is the one rule for who leads a session: reports_to when it names a known
-// session, else the spawning parent when that is known, else nobody.
+// session, else nobody.
 func leadOf(s broker.SessionInfo, byID map[string]broker.SessionInfo) (broker.SessionInfo, bool) {
-	for _, id := range []string{s.ReportsTo, s.Parent} {
-		if l, ok := byID[id]; ok && id != "" && id != s.ID {
-			return l, true
-		}
+	if l, ok := byID[s.ReportsTo]; ok && s.ReportsTo != "" && s.ReportsTo != s.ID {
+		return l, true
 	}
 	return broker.SessionInfo{}, false
 }
@@ -405,7 +403,7 @@ func printTree(w, errOut io.Writer, list []broker.SessionInfo) {
 	for _, r := range roots {
 		walk(r, "")
 	}
-	// A cycle in the parent chain has no root: its first member by name becomes one.
+	// A cycle in the reporting chain has no root: its first member by name becomes one.
 	for _, s := range sorted {
 		if !seen[s.ID] {
 			walk(s, "")
@@ -424,7 +422,7 @@ func printSessionFields(w io.Writer, s broker.SessionInfo) {
 	if s.Live {
 		state = "live"
 	}
-	fmt.Fprintf(w, "name     %s\nharness  %s\nstate    %s\nqueued   %d\npane     %s\ncwd      %s\n", peer(s.Name), peer(cmp(s.Harness, "-")), state, s.Queued, peer(cmp(s.Pane, "-")), peer(tildePath(s.Cwd)))
+	fmt.Fprintf(w, "name     %s\nharness  %s\nstate    %s\nqueued   %d\ncwd      %s\n", peer(s.Name), peer(cmp(s.Harness, "-")), state, s.Queued, peer(tildePath(s.Cwd)))
 	printCoordination(w, s)
 }
 
