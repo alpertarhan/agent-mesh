@@ -116,15 +116,15 @@ different allowance:
 
 | Harness | Pre-approved | Scope |
 |---|---|---|
-| Claude Code | `Bash(<p> <verb> *)` for `list`, `send`, `ask`, `reply`, `inbox`, `history`, `show`, `whoami`, `resolve`, `wait`, `ack` (plus bare `list`/`inbox`/`history`/`whoami`), `<p>` = `agm` and `<bin>` | those verbs only. `install`, `uninstall`, `restart`, `daemon` and the `*-file` verbs go through Claude's normal permission policy |
-| Codex | `.codex/rules/agent-mesh.rules` `prefix_rule` | `agm`/`<bin>` followed by `list`, `send`, `ask`, `reply`, `inbox`, `history`, `show`, `whoami`, `resolve`, `wait` or `ack`; these run outside the Codex sandbox (the sandbox blocks the socket) |
-| crush | decided per call by `agm hook crush` (`"decision": "allow"`) | exactly one `agm [-as ID] list\|inspect\|watch\|task\|send\|ask\|reply\|inbox\|history\|show\|whoami\|resolve\|wait\|ack\|role ...` command, where `-as ID` names the session whose hook runs (any other ID goes through crush's prompt). Pipes, chaining, redirects, substitutions or globs outside quotes fall back to crush's normal permission prompt |
-| Antigravity CLI | anchored regex in `permissions.allow` | a single `agm`/`<bin>` `list\|inspect\|watch\|task\|send\|ask\|reply\|inbox\|history\|show\|whoami\|resolve\|wait\|ack\|track\|seen\|role ...` command with any number of arguments, each a bare word (a path may start with `~`) or a quoted string; chaining, pipes, redirects, comments and substitutions never match |
+| Claude Code | `Bash(<p> <verb> *)` for `list`, `send`, `ask`, `reply`, `inbox`, `history`, `show`, `whoami`, `wait`, `ack` (plus bare `list`/`inbox`/`history`/`whoami`), `<p>` = `agm` and `<bin>` | those verbs only. `install`, `uninstall`, `restart`, `daemon`, `watch` and the `*-file` verbs go through Claude's normal permission policy |
+| Codex | `.codex/rules/agent-mesh.rules` `prefix_rule` | `agm`/`<bin>` followed by `list`, `send`, `ask`, `reply`, `inbox`, `history`, `show`, `whoami`, `wait` or `ack`; these run outside the Codex sandbox (the sandbox blocks the socket) |
+| crush | decided per call by `agm hook crush` (`"decision": "allow"`) | exactly one `agm [-as ID] list\|inspect\|task\|send\|ask\|reply\|inbox\|history\|show\|whoami\|wait\|ack\|role ...` command, where `-as ID` names the session whose hook runs (any other ID goes through crush's prompt). Pipes, chaining, redirects, substitutions or globs outside quotes fall back to crush's normal permission prompt |
+| Antigravity CLI | anchored regex in `permissions.allow` | a single `agm`/`<bin>` `list\|inspect\|task\|send\|ask\|reply\|inbox\|history\|show\|whoami\|wait\|ack\|track\|seen\|role ...` command with any number of arguments, each a bare word (a path may start with `~`) or a quoted string; chaining, pipes, redirects, comments and substitutions never match |
 | Grok Build | nothing: `agm` commands follow Grok's permission mode (`ask` by default) | allow rules live in `~/.grok/config.toml` (`[permission] rules`), which agent-mesh does not edit |
 | Muse Code | nothing: Muse's own approvals and sandbox apply to the `agm` commands the model runs | no allow list is edited; permission profiles are the user's choice |
 | pi, omp, opencode | nothing | the harness's own shell-tool policy applies |
 
-Claude Code, Codex, crush and Antigravity also include `inspect`, `watch` and
+Claude Code, Codex, crush and Antigravity also include `inspect` and
 `task` in their managed command allowances; crush and Antigravity `role`; and
 Antigravity `track` and `seen`. Elsewhere the newer `track` and `seen` commands follow
 host permissions, as `role` does outside crush and Antigravity; using them may require

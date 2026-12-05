@@ -685,5 +685,5 @@ func isMeshMessaging(cmd, self string) bool {
 		args = args[2:]
 	}
 	// Not the *-file verbs: they read local files and need normal approval.
-	return len(args) > 0 && slices.Contains([]string{"list", "inspect", "watch", "task", "send", "ask", "reply", "inbox", "history", "show", "whoami", "resolve", "wait", "ack", "role"}, args[0])
+	return len(args) > 0 && slices.Contains([]string{"list", "inspect", "task", "send", "ask", "reply", "inbox", "history", "show", "whoami", "wait", "ack", "role"}, args[0])
 }

@@ -411,7 +411,7 @@ func printTree(w, errOut io.Writer, list []broker.SessionInfo) {
 	}
 }
 
-// printSession prints one session in full (`agm resolve`): the full id, never a prefix.
+// printSession prints one session in full (`agm inspect`): the full id, never a prefix.
 func printSession(w io.Writer, s broker.SessionInfo) {
 	fmt.Fprintf(w, "session  %s\n", peer(s.ID))
 	printSessionFields(w, s)

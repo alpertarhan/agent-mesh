@@ -75,7 +75,7 @@ var Targets = []Target{
 	{Name: "codex", Detect: ".codex", Path: ".codex/rules/agent-mesh.rules",
 		render: func(bin string) string {
 			return strings.ReplaceAll(header("codex"), "//", "#") + fmt.Sprintf(`prefix_rule(
-    pattern = [[%q, "agm"], ["list", "inspect", "watch", "task", "send", "ask", "reply", "inbox", "history", "show", "whoami", "resolve", "wait", "ack"]],
+    pattern = [[%q, "agm"], ["list", "inspect", "task", "send", "ask", "reply", "inbox", "history", "show", "whoami", "wait", "ack"]],
     decision = "allow",
     justification = "agent-mesh: talk to the local agm daemon (unix socket outside the sandbox)",
     match = ["agm send peer hi", %q],
@@ -693,7 +693,7 @@ func claudeAllow(bin string) []any {
 	var out []any
 	for _, p := range slices.Compact([]string{bin, "agm"}) {
 		for _, v := range meshVerbs {
-			if v == "list" || v == "watch" || v == "inbox" || v == "history" || v == "whoami" {
+			if v == "list" || v == "inbox" || v == "history" || v == "whoami" {
 				out = append(out, "Bash("+p+" "+v+")")
 			}
 			out = append(out, "Bash("+p+" "+v+" *)")
@@ -703,22 +703,25 @@ func claudeAllow(bin string) []any {
 }
 
 // meshVerbs may run without a prompt: they only talk to the daemon, never read files.
-var meshVerbs = []string{"list", "inspect", "watch", "task", "send", "ask", "reply", "inbox", "history", "show", "whoami", "resolve", "wait", "ack"}
+// watch is left out on purpose: it is a stream for people, which an agent cannot stop.
+var meshVerbs = []string{"list", "inspect", "task", "send", "ask", "reply", "inbox", "history", "show", "whoami", "wait", "ack"}
 
 // The agy allow rule. agyVerbs: the verbs that only talk to the daemon or act on the
 // calling session, the ones the skill tells agents to run (report-to is not among them:
 // -of changes another session's lead); agyBare and agyQuoted: one argument, a bare word
-// or a quoted string without substitution. The *Before names spell the rule that is
-// already installed: agm still recognizes it, so a refresh replaces it and uninstall
-// removes it.
+// or a quoted string without substitution. agyVerbsBefore and agyVerbsStreams are the
+// verb lists of the rules earlier releases installed; agm still recognizes them, so a
+// refresh replaces the rule and uninstall removes it. agyVerbs has no watch (a stream
+// an agent cannot stop) and no resolve (inspect covers it).
 const (
-	agyVerbsBefore = "list|send|ask|reply|inbox|history|show|whoami|resolve|wait|ack|inspect|watch|task"
-	agyVerbs       = agyVerbsBefore + "|track|seen|role"
-	agyBare        = "[-A-Za-z0-9_./:=,+@%^!~]+"
-	agyBareBefore  = "[-A-Za-z0-9_./:=,+@%^!]+"
-	agyQuoted      = `|'[^']*'|"[^"$` + "`" + `\\]*"`
-	agyAtom        = agyBare + agyQuoted
-	agyAtomBefore  = agyBareBefore + agyQuoted
+	agyVerbsBefore  = "list|send|ask|reply|inbox|history|show|whoami|resolve|wait|ack|inspect|watch|task"
+	agyVerbsStreams = agyVerbsBefore + "|track|seen|role"
+	agyVerbs        = "list|send|ask|reply|inbox|history|show|whoami|wait|ack|inspect|task|track|seen|role"
+	agyBare         = "[-A-Za-z0-9_./:=,+@%^!~]+"
+	agyBareBefore   = "[-A-Za-z0-9_./:=,+@%^!]+"
+	agyQuoted       = `|'[^']*'|"[^"$` + "`" + `\\]*"`
+	agyAtom         = agyBare + agyQuoted
+	agyAtomBefore   = agyBareBefore + agyQuoted
 )
 
 // agyRuleOurs tells the rule agm install agy writes from a user's own regex rule by
@@ -735,7 +738,7 @@ func agyRuleOurs(v string) bool {
 		return false
 	}
 	switch verbs {
-	case agyVerbs:
+	case agyVerbs, agyVerbsStreams:
 		return args == "( ("+agyAtom+"))*$)"
 	case agyVerbsBefore: // up to two arguments, bare words without ~
 		return args == "( ("+agyAtomBefore+")( ("+agyAtomBefore+")*)?)?$)"
@@ -744,7 +747,8 @@ func agyRuleOurs(v string) bool {
 }
 
 // oursAllow matches allow rules we install now or installed before (the broad
-// Bash(agm *) / Bash(agm:*) forms); other agm rules belong to the user.
+// Bash(agm *) / Bash(agm:*) forms, and the resolve and watch rules earlier releases
+// wrote, so a refresh removes them); other agm rules belong to the user.
 var oursAllowRe = sync.OnceValue(func() *regexp.Regexp {
 	return regexp.MustCompile(`^Bash\((\S*/)?` + meshBinaryName + `( \*|:\*| (list|send|ask|reply|inbox|history|show|whoami|resolve|wait|ack|inspect|watch|task)( \*)?)\)$`)
 })

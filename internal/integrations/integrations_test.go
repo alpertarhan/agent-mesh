@@ -429,7 +429,7 @@ func TestClaudeHooksMerge(t *testing.T) {
 	cfg := filepath.Join(home, ".claude/settings.json")
 	os.MkdirAll(filepath.Dir(cfg), 0o755)
 	// Old installs added broad rules; the user owns Bash(agm restart *).
-	orig := `{"hooks":{"SessionStart":[{"matcher":"x","hooks":[{"type":"command","command":"bash herdr.sh"}]}]},"theme":"auto","permissions":{"allow":["Bash(ls:*)","Bash(agm *)","Bash(/old/agm:*)","Bash(agm restart *)"]}}`
+	orig := `{"hooks":{"SessionStart":[{"matcher":"x","hooks":[{"type":"command","command":"bash herdr.sh"}]}]},"theme":"auto","permissions":{"allow":["Bash(ls:*)","Bash(agm *)","Bash(/old/agm:*)","Bash(agm restart *)","Bash(agm watch)","Bash(agm resolve *)","Bash(/old/agm watch)"]}}`
 	os.WriteFile(cfg, []byte(orig), 0o644)
 	tg, _ := Find("claude")
 
@@ -447,13 +447,19 @@ func TestClaudeHooksMerge(t *testing.T) {
 	tg.Install(home, "/new/agm") // binary moved: old entries replaced, not duplicated
 	data, _ := os.ReadFile(cfg)
 	got := string(data)
-	for _, want := range []string{"bash herdr.sh", "Bash(ls:*)", `"/new/agm hook claude --wait"`, `"asyncRewake": true`, "Bash(agm send *)", "Bash(/new/agm list)", "Bash(agm show *)", "Bash(agm whoami)", "Bash(agm resolve *)", "Bash(agm inspect *)", "Bash(agm watch)", "Bash(agm task *)", "Bash(agm wait *)", "Bash(agm ack *)", "Bash(agm restart *)"} {
+	for _, want := range []string{"bash herdr.sh", "Bash(ls:*)", `"/new/agm hook claude --wait"`, `"asyncRewake": true`, "Bash(agm send *)", "Bash(/new/agm list)", "Bash(agm show *)", "Bash(agm whoami)", "Bash(agm inspect *)", "Bash(agm task *)", "Bash(agm wait *)", "Bash(agm ack *)", "Bash(agm restart *)"} {
 		if !strings.Contains(got, want) {
 			t.Fatalf("missing %s in\n%s", want, got)
 		}
 	}
 	if strings.Contains(got, "/old/agm") || strings.Contains(got, `"Bash(agm *)"`) || strings.Contains(got, "file") || strings.Count(got, "/new/agm hook claude\"") != 8 {
 		t.Fatalf("stale or duplicate entries:\n%s", got)
+	}
+	// Rules earlier releases wrote for commands that are no longer pre-approved go too.
+	for _, stale := range []string{`"Bash(agm watch)"`, `"Bash(agm resolve *)"`, `"Bash(/old/agm watch)"`} {
+		if strings.Contains(got, stale) {
+			t.Fatalf("stale rule %s kept:\n%s", stale, got)
+		}
 	}
 	if strings.Index(got, `"hooks"`) > strings.Index(got, `"theme"`) || strings.Index(got, `"theme"`) > strings.Index(got, `"permissions"`) {
 		t.Fatalf("top-level key order changed:\n%s", got)
@@ -903,7 +909,8 @@ func TestAgy(t *testing.T) {
 		"agm history -n 5":                         true,
 		"agm send-file bob x.md":                   false,
 		"agm whoami -json":                         true,
-		"agm resolve bob":                          true,
+		"agm resolve bob":                          false, // inspect covers it
+		"agm watch -json":                          false, // a stream is for people
 		"agm wait -reply-to abc":                   true,
 		"agm ack 0123456789abcdef":                 true,
 		"agm ask-file bob -":                       false,
@@ -1011,6 +1018,29 @@ func TestAgyOldRuleIsReplaced(t *testing.T) {
 	st, _ := os.ReadFile(settings)
 	var cfg struct{ Permissions struct{ Allow []string } }
 	if json.Unmarshal(st, &cfg) != nil || len(cfg.Permissions.Allow) != 1 || !strings.Contains(cfg.Permissions.Allow[0], "/opt/agm") || !strings.Contains(cfg.Permissions.Allow[0], "|track|seen|role)") || strings.Contains(cfg.Permissions.Allow[0], "report-to") {
+		t.Fatalf("settings.json after install:\n%s", st)
+	}
+	if s := tg.Status(home, "/opt/agm"); s != "current" {
+		t.Fatalf("status: %q", s)
+	}
+}
+
+// TestAgyStreamRuleIsReplaced: the rule 0.9 wrote (watch and resolve still in it) is
+// ours too, with any binary: install replaces it instead of adding a second rule.
+func TestAgyStreamRuleIsReplaced(t *testing.T) {
+	home := t.TempDir()
+	settings := filepath.Join(home, ".gemini/antigravity-cli/settings.json")
+	os.MkdirAll(filepath.Dir(settings), 0o755)
+	const streamRule = "command(regex:^(agm|/usr/local/bin/agm) (" + agyVerbsStreams + ")( (" + agyAtom + "))*$)"
+	before, _ := json.Marshal(map[string]any{"permissions": map[string]any{"allow": []string{streamRule}}})
+	os.WriteFile(settings, append(before, '\n'), 0o644)
+	tg, _ := Find("agy")
+	if err := tg.Install(home, "/opt/agm"); err != nil {
+		t.Fatal(err)
+	}
+	st, _ := os.ReadFile(settings)
+	var cfg struct{ Permissions struct{ Allow []string } }
+	if json.Unmarshal(st, &cfg) != nil || len(cfg.Permissions.Allow) != 1 || !strings.Contains(cfg.Permissions.Allow[0], "|task|track|seen|role") || strings.Contains(cfg.Permissions.Allow[0], "watch") {
 		t.Fatalf("settings.json after install:\n%s", st)
 	}
 	if s := tg.Status(home, "/opt/agm"); s != "current" {
