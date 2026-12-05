@@ -412,7 +412,7 @@ $ agm -as alice-1 ask bob 'LGTM?'          # blocks
 $ agm -as bob-1 inbox
 [ASK 1c31ad06a92209ff] from alice (alice-1) at 14:03
 LGTM?
--> The sender asked for a reply (it may be waiting for it). Answer by running this with your shell tool (printing it is not enough): `agm reply 1c31ad06a92209ff '<answer>'` (single quotes; '"'"' for an apostrophe)
+-> The sender asked for a reply. Run: `agm reply 1c31ad06a92209ff '<answer>'`
 $ agm -as bob-1 reply 1c31ad06a92209ff 'yes, ship it'
 3764b83d4cbd018a
                                            # alice's ask prints:
