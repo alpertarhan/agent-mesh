@@ -576,6 +576,8 @@ Defaults compiled into the daemon (`broker.DefaultLimits`). None of them can be 
 | Ask lifetime | 120 s | reply falls back to the mailbox |
 | Pending asks per sender | 4 | `too_many_asks` |
 | Protocol frame | 1 MiB per NDJSON line | connection error |
+| Open connections | 256 at once; a further one is closed without being read | connection error |
+| First request on a connection | within 30 s; then the connection is closed | connection error |
 | Message size | encoded message ≤ 1 MiB − 4 KiB (JSON escaping counts) | `too_large` |
 | `inbox` / `take` batch | oldest messages that fit one frame; the rest stays queued | - |
 | History | last 500 messages and at most 4 MiB in total, full bodies | oldest dropped; `show` then fails with `unknown_message` |
@@ -639,7 +641,8 @@ is specified in [protocol.md](protocol.md).
 - **Idle exit.** With `-auto`, the daemon can sleep after about two minutes
   without work (checked every 30 seconds). An open connection, including
   `watch`, a pending ask, a spawn reservation or an outstanding wake can keep it
-  running. Offline mail alone does not. The daemon saves state before exiting;
+  running; a connection must send its first request within 30 seconds, or the daemon
+  closes it. Offline mail alone does not. The daemon saves state before exiting;
   if the save fails it stays up. The next client starts a successor and reads
   the retained mail, subject to normal expiry. A daemon started explicitly
   with `agm daemon` stays up regardless of idleness.

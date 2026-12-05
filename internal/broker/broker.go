@@ -37,11 +37,13 @@ type Limits struct {
 	// SpawnDepth deep (user-started agents are depth 0).
 	SpawnMax   int
 	SpawnDepth int
+	// Open daemon connections at once; a further one is closed without being read.
+	MaxConns int
 }
 
 func DefaultLimits() Limits {
 	return Limits{MailboxCap: 256, MailboxBytes: 8 << 20, MailBytesTotal: 64 << 20, SendPerMin: 20, SendBurst: 10, MaxHops: 8, AskTimeout: 120 * time.Second, AsksInFlight: 4,
-		IdleTTL: 10 * time.Minute, MailTTL: 24 * time.Hour, SpawnMax: 8, SpawnDepth: 2}
+		IdleTTL: 10 * time.Minute, MailTTL: 24 * time.Hour, SpawnMax: 8, SpawnDepth: 2, MaxConns: 256}
 }
 
 // Sink receives pushed messages. Push must not block; false means the sink is gone.
@@ -152,14 +154,18 @@ type Broker struct {
 	compactRetryAt int // journalCount at which a failed compaction is retried
 
 	// Daemon lifecycle: see Activity, Idle and DrainIfIdle.
-	draining bool
-	conns    int       // accepted connections whose handler has not returned
-	lastDone time.Time // when the last handler returned; the start before the first
-	finished uint64    // handlers returned so far
+	draining  bool
+	conns     int       // accepted connections whose handler has not returned
+	capLogged bool      // the connection cap was reached and logged, and not gone below since
+	lastDone  time.Time // when the last handler returned; the start before the first
+	finished  uint64    // handlers returned so far
 }
 
 // New creates a broker. If spool is non-empty, state is loaded from and saved to it.
 func New(lim Limits, spool string) (*Broker, error) {
+	if lim.MaxConns <= 0 {
+		lim.MaxConns = 256 // a hand-built Limits would otherwise refuse every connection
+	}
 	b := &Broker{
 		evidence:       map[string]DeliveryEvidence{},
 		lim:            lim,
@@ -1325,13 +1331,20 @@ func (b *Broker) load() error {
 	return nil
 }
 
-// admit counts a connection the daemon accepted. It refuses once the broker drains:
-// that connection is then closed without being read, so no request reaches a daemon
-// on its way out.
+// admit counts a connection the daemon accepted. It refuses once the broker drains,
+// and past MaxConns: that connection is then closed without being read, so no request
+// reaches a daemon on its way out, and silent connections cannot pile up.
 func (b *Broker) admit() bool {
 	b.mu.Lock()
 	defer b.mu.Unlock()
 	if b.draining {
+		return false
+	}
+	if b.conns >= b.lim.MaxConns {
+		if !b.capLogged { // once per time the cap is reached, not once per connection
+			log.Printf("mesh: %d connections open, closing new ones without reading them", b.lim.MaxConns)
+			b.capLogged = true
+		}
 		return false
 	}
 	b.conns++
@@ -1344,6 +1357,9 @@ func (b *Broker) release() {
 	b.mu.Lock()
 	defer b.mu.Unlock()
 	b.conns--
+	if b.conns < b.lim.MaxConns {
+		b.capLogged = false
+	}
 	b.finished++
 	b.lastDone = time.Now()
 }
