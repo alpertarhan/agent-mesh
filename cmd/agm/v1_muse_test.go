@@ -66,7 +66,8 @@ func TestV1MuseHook(t *testing.T) {
 				t.Fatalf("ops = %v, want %v", ops, tc.ops)
 			}
 			s := out.String()
-			if strings.HasPrefix(s, "{") || strings.HasPrefix(s, "[") || strings.Contains(s, introName) != tc.intro {
+			wantIntro := tc.intro || tc.event == "SessionStart"
+			if strings.HasPrefix(s, "{") || strings.HasPrefix(s, "[") || strings.Contains(s, introName) != wantIntro {
 				t.Fatalf("invalid Muse output %q", s)
 			}
 			if slices.Contains(tc.ops, "ack") {
@@ -75,7 +76,7 @@ func TestV1MuseHook(t *testing.T) {
 						t.Errorf("output missing %q: %q", want, s)
 					}
 				}
-			} else if !tc.intro && s != "" {
+			} else if !wantIntro && s != "" {
 				t.Fatalf("non-delivery printed %q", s)
 			}
 		})

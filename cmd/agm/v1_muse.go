@@ -42,7 +42,7 @@ func museHook(h v1Hook, in io.Reader) {
 		return // Muse only accepts plain output at start or prompt, not at Stop.
 	}
 	var intro string
-	if me.Intro {
+	if me.Intro || ev.Event == "SessionStart" { // compact, clear or resume may have dropped the intro
 		intro = v1Intro(me.Name, h.bin)
 	}
 	text, ids := h.mail(intro, 16_000)
