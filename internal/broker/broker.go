@@ -9,7 +9,6 @@ import (
 	"log"
 	"maps"
 	"os"
-	"path/filepath"
 	"slices"
 	"sort"
 	"strings"
@@ -1240,12 +1239,6 @@ func (b *Broker) store() error {
 		if err == nil {
 			err = os.Rename(tmp, b.spool)
 		}
-		if err == nil {
-			// Not fatal: a filesystem that cannot sync a directory must not fail the save.
-			if derr := syncDir(filepath.Dir(b.spool)); derr != nil {
-				log.Printf("mesh: syncing %s after the snapshot: %v", filepath.Dir(b.spool), derr)
-			}
-		}
 	}
 	if err != nil {
 		return errf(CodePersistence, "message state could not be saved: %v", err)
@@ -1322,10 +1315,16 @@ func (b *Broker) load() error {
 		// Fold a replayed journal into the snapshot once, so the next start is
 		// cheap; a legacy snapshot must gain journal_seq now, or the journal
 		// written from here on would be discarded as stale at the next start.
-		if cerr := b.compactLocked(); cerr != nil {
-			if legacy {
-				return cerr // serving would lose the journal at the next start
-			}
+		// Only a snapshot that cannot be written stops a legacy start: a directory
+		// that cannot be synced just keeps the journal, and replay handles that.
+		cerr := b.store()
+		if legacy && cerr != nil {
+			return cerr // serving would lose the journal at the next start
+		}
+		if cerr == nil {
+			cerr = b.truncateJournalLocked()
+		}
+		if cerr != nil {
 			log.Printf("mesh: spool compaction at startup: %v", cerr)
 		}
 	}

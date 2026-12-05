@@ -254,8 +254,8 @@ var journalOpen = func(path string) (io.WriteCloser, error) {
 }
 
 // syncDir makes the newest rename in dir durable. Compaction renames the snapshot over
-// the old one and truncates the journal right after; without this a power loss can keep
-// the truncation and lose the rename, and with it every change the old snapshot lacks.
+// the old one before it truncates the journal; without this a power loss can keep the
+// truncation and lose the rename, and with it every change the old snapshot lacks.
 // Journal appends stay unsynced: power loss loses the journal tail since the last
 // compaction and nothing else.
 var syncDir = func(dir string) error {
@@ -317,14 +317,26 @@ func (b *Broker) journalCommitLocked() error {
 }
 
 // compactLocked writes the snapshot (with journal_seq set to the last appended
-// record) and then truncates the journal. A crash between the two is safe:
-// replay skips records the snapshot already includes. Caller holds b.mu.
+// record), makes the rename durable and truncates the journal. A crash between
+// the snapshot and the truncation is safe: replay skips records the snapshot
+// already includes. Caller holds b.mu.
 func (b *Broker) compactLocked() error {
 	if b.spool == "" {
 		return nil
 	}
 	if err := b.store(); err != nil {
 		return err
+	}
+	return b.truncateJournalLocked()
+}
+
+// truncateJournalLocked truncates the journal once the snapshot rename is durable.
+// When the directory cannot be synced nothing is truncated: the journal stays whole
+// and replay skips what the snapshot has, so the caller can try again later.
+// Caller holds b.mu.
+func (b *Broker) truncateJournalLocked() error {
+	if err := syncDir(filepath.Dir(b.spool)); err != nil {
+		return errf(CodePersistence, "snapshot directory could not be synced: %v", err)
 	}
 	if err := os.Truncate(b.journalPath(), 0); err != nil && !errors.Is(err, os.ErrNotExist) {
 		return err
