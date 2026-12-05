@@ -84,6 +84,8 @@ func (p *eventPush) push(s Sink) bool {
 
 type session struct {
 	info          SessionInfo
+	fingerprint   uint64
+	fingerprintOK bool
 	helloSaved    time.Time // last successful hello checkpoint, not the last connection
 	mailbox       []*Message
 	held          map[string]bool // message ids reserved for a Handoff: left out of inbox, take, ack and replay
@@ -93,6 +95,14 @@ type session struct {
 	presence      *Presence // ephemeral: never serialized into the spool
 	presenceOwner Sink
 	presenceHook  bool // reported by hooks: no owning connection, longer expiry
+}
+
+func (s *session) dirty() { s.fingerprint, s.fingerprintOK = 0, false }
+func (s *session) fingerprintValue() uint64 {
+	if !s.fingerprintOK {
+		s.fingerprint, s.fingerprintOK = sessionFP(s.info), true
+	}
+	return s.fingerprint
 }
 
 type pendingAsk struct {
@@ -262,6 +272,9 @@ func (b *Broker) Hello(info SessionInfo, sink Sink, subscribe, exclusive bool) e
 	if info.Pane != "" {
 		s.info.Pane = info.Pane
 	}
+	if s.info != before {
+		s.dirty()
+	}
 	if subscribe && sink != nil {
 		if exclusive {
 			for old, ex := range s.subs {
@@ -310,6 +323,7 @@ func (b *Broker) Tell(id string) {
 	defer b.mu.Unlock()
 	if s := b.sessions[id]; s != nil && !s.info.Told {
 		s.info.Told = true
+		s.dirty()
 		b.save() // with the hello checkpoint, so a restart does not report the session as new again
 	}
 }
@@ -321,6 +335,7 @@ func (b *Broker) ensure(id string) *session {
 		b.sessions[id] = s
 	}
 	s.info.LastSeen = b.now()
+	s.dirty()
 	return s
 }
 
@@ -334,6 +349,7 @@ func (b *Broker) Detach(id string, sink Sink) {
 			s.presenceOwner = nil
 		}
 		s.info.LastSeen = b.now()
+		s.dirty()
 	}
 	for _, a := range b.asks {
 		if a.sink == sink {
@@ -367,6 +383,7 @@ func (b *Broker) Bye(id string) {
 		delete(b.sessions, id)
 	} else {
 		s.info.PID = 0
+		s.dirty()
 	}
 	b.save()
 }
@@ -635,6 +652,7 @@ func (b *Broker) resurrect(id string) (created bool) {
 		}
 		return false
 	})
+	s.dirty()
 	return true
 }
 
@@ -1154,11 +1172,18 @@ func (b *Broker) persistSend(m *Message, ask *pendingAsk, answered string, key *
 		return nil
 	}
 	staged := &Broker{
-		evidence: maps.Clone(b.evidence), spool: b.spool, sessions: maps.Clone(b.sessions), asks: maps.Clone(b.asks),
-		disk: b.disk.clone(), journalSize: b.journalSize, journalCount: b.journalCount, snapSize: b.snapSize, compactRetryAt: b.compactRetryAt,
+		evidence: b.evidence, spool: b.spool, sessions: maps.Clone(b.sessions), asks: b.asks,
+		disk: b.disk, journalSize: b.journalSize, journalCount: b.journalCount, snapSize: b.snapSize, compactRetryAt: b.compactRetryAt,
 		seen: maps.Clone(b.seen), seenRing: slices.Clone(b.seenRing),
 		history: slices.Clone(b.history), historyBytes: b.historyBytes,
 		sendKeys: b.sendKeys, sendKeyRing: b.sendKeyRing,
+	}
+	// Change containers only when this staged commit writes them.
+	if ask != nil || answered != "" {
+		staged.asks = maps.Clone(b.asks)
+	}
+	if len(b.history)+1 > HistoryMax || b.historyBytes+msgSize(m) > HistoryBytes {
+		staged.evidence = maps.Clone(b.evidence)
 	}
 	if key != nil {
 		staged.sendKeys = maps.Clone(b.sendKeys)

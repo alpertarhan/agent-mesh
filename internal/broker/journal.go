@@ -115,7 +115,7 @@ func (b *Broker) summarizeLocked(seq int64) diskSummary {
 		asks: map[string]uint64{}, evidence: map[string]uint64{},
 	}
 	for id, s := range b.sessions {
-		sum.sessions[id] = sessionFP(s.info)
+		sum.sessions[id] = s.fingerprintValue()
 		if len(s.mailbox) > 0 {
 			sum.mailboxes[id] = mailboxFP(s.mailbox)
 		}

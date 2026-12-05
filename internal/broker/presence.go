@@ -207,6 +207,7 @@ func (b *Broker) observe(id string, value *Presence, progress bool, owner Sink, 
 	}
 	s.presence, s.presenceOwner, s.presenceHook = p, owner, detached
 	s.info.LastSeen = now
+	s.dirty()
 	return nil
 }
 
@@ -234,6 +235,7 @@ func (b *Broker) SetRole(id string, value *RoleInfo) error {
 		return nil
 	}
 	s.info.Role = role
+	s.dirty()
 	return b.commit(func() { s.info.Role = prev })
 }
 
@@ -301,6 +303,7 @@ func (b *Broker) SetReportsTo(id, to string) error {
 		return nil
 	}
 	s.info.ReportsTo = to
+	s.dirty()
 	return b.commit(func() { s.info.ReportsTo = prev })
 }
 
@@ -369,6 +372,7 @@ func (b *Broker) SetTask(id string, value *TaskInfo) error {
 	}
 	prev := s.info.Task
 	s.info.Task = task
+	s.dirty()
 	return b.commit(func() { s.info.Task = prev })
 }
 
