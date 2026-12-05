@@ -14,6 +14,8 @@ import (
 
 type v1JSON map[string]json.RawMessage
 
+var errDropConfig = errors.New("remove empty config")
+
 func v1EditSettings(path string, add, create bool, edit func(v1JSON) (bool, error)) error {
 	st, err := os.Lstat(path)
 	mode := os.FileMode(0o600)
@@ -45,6 +47,9 @@ func v1EditSettings(path string, add, create bool, edit func(v1JSON) (bool, erro
 		}
 	}
 	changed, err := edit(doc)
+	if err == errDropConfig {
+		return os.Remove(path)
+	}
 	if err != nil || !changed {
 		return err
 	}
@@ -76,12 +81,16 @@ func v1WriteFile(path string, mode os.FileMode, data []byte) error {
 	return os.Rename(f.Name(), path)
 }
 
-func v1EditCommandHooks(doc v1JSON, host, bin string, add, stopWait bool, events []string) (bool, error) {
-	if add && (bin == "" || strings.ContainsFunc(bin, func(r rune) bool {
+func v1CheckBin(bin string) error {
+	if bin == "" || strings.ContainsFunc(bin, func(r rune) bool {
 		return unicode.IsSpace(r) || unicode.IsControl(r) || strings.ContainsRune("\\`$\"';&|<>()*?[]{}!#", r)
-	})) {
-		return false, fmt.Errorf("install the executable at a path without shell metacharacters or whitespace: %q", bin)
+	}) {
+		return fmt.Errorf("install the executable at a path without shell metacharacters or whitespace: %q", bin)
 	}
+	return nil
+}
+
+func v1EditCommandHooks(doc v1JSON, host, bin string, add, stopWait bool, events []string) (bool, error) {
 	hooks := v1JSON{}
 	if raw := doc["hooks"]; raw != nil {
 		if err := json.Unmarshal(raw, &hooks); err != nil {
@@ -89,6 +98,24 @@ func v1EditCommandHooks(doc v1JSON, host, bin string, add, stopWait bool, events
 		}
 		if hooks == nil {
 			hooks = v1JSON{}
+		}
+	}
+	changed, err := v1EditEvents(hooks, host, bin, add, stopWait, events)
+	if changed {
+		if len(hooks) == 0 {
+			delete(doc, "hooks")
+		} else {
+			doc["hooks"], _ = json.Marshal(hooks)
+		}
+	}
+	return changed, err
+}
+
+// v1EditEvents edits the event map itself: doc["hooks"] for most hosts, the document root for Droid.
+func v1EditEvents(hooks v1JSON, host, bin string, add, stopWait bool, events []string) (bool, error) {
+	if add {
+		if err := v1CheckBin(bin); err != nil {
+			return false, err
 		}
 	}
 	changed := false
@@ -145,13 +172,6 @@ func v1EditCommandHooks(doc v1JSON, host, bin string, add, stopWait bool, events
 			} else {
 				hooks[event], _ = json.Marshal(kept)
 			}
-		}
-	}
-	if changed {
-		if len(hooks) == 0 {
-			delete(doc, "hooks")
-		} else {
-			doc["hooks"], _ = json.Marshal(hooks)
 		}
 	}
 	return changed, nil
