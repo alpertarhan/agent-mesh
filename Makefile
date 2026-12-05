@@ -4,6 +4,7 @@ all: check build
 
 build:
 	go build -o agm ./cmd/agm
+	go build -o agm-studio ./cmd/agm-studio
 
 test:
 	go test -race -timeout 30m ./...
@@ -28,7 +29,7 @@ lint:
 check: fmt-check vet test
 
 clean:
-	rm -f agm
+	rm -f agm agm-studio
 
 .PHONY: studio
 studio:
