@@ -156,7 +156,7 @@ func hook(harness string, args []string, in io.Reader, out, errOut io.Writer) er
 			_ = agyNoop(out, ev.Event)
 			return nil
 		}
-		mail, msgs := hold(c)
+		mail, msgs := holdMail(c, integrations.BatchMax)
 		p := hookPresence(harness, ev)
 		if ev.Event == "Stop" && mail != "" && p != nil {
 			p.State = "busy" // Stop returning "continue" keeps the turn active
@@ -207,23 +207,18 @@ func hook(harness string, args []string, in io.Reader, out, errOut io.Writer) er
 		// Muse rejects the whole hook answer above 16 KiB; BatchMax stays below that.
 		limit, tag = integrations.BatchMax, "[agent-mesh] "
 	}
-	var mail string
-	var msgs []*broker.Message
+	budget := integrations.BatchMax
 	if limit != 0 {
 		if len(prefix) > limit/2 {
 			// A long executable path can inflate the instructions; leave room for mail.
 			prefix = "You are on agent-mesh as session " + ev.SessionID + ". The full setup instructions did not fit.\n" + note
 		}
-		budget := limit - len(strings.TrimPrefix(prefix, tag))
+		budget = limit - len(strings.TrimPrefix(prefix, tag))
 		if prefix == "" {
 			budget += len(tag)
 		}
-		mail, msgs = holdMail(c, func(msgs []*broker.Message, more bool) (string, int) {
-			return formatBoundedMail(msgs, budget, more)
-		})
-	} else {
-		mail, msgs = hold(c)
 	}
+	mail, msgs := holdMail(c, budget)
 	ctx := prefix + mail
 	if harness == "muse" {
 		// Muse treats a leading "[" as JSON rather than plain context.
@@ -421,9 +416,7 @@ func wait(id string, info broker.SessionInfo, errOut io.Writer) error {
 			if err != nil {
 				return nil
 			}
-			ctx, msgs := holdMail(t, func(msgs []*broker.Message, more bool) (string, int) {
-				return formatBoundedMail(msgs, claudeCodexOutputMax, more)
-			})
+			ctx, msgs := holdMail(t, claudeCodexOutputMax)
 			if ctx != "" { // empty: another hook held or delivered it first
 				_, err := fmt.Fprint(errOut, ctx)
 				_ = finishHookMail(t, msgs, err)
@@ -472,18 +465,8 @@ func meshCmd() string {
 	return "agm"
 }
 
-func hold(c *client) (string, []*broker.Message) {
-	return holdMail(c, func(msgs []*broker.Message, more bool) (string, int) {
-		text, count := formatMail(msgs)
-		if more {
-			text += queuedMailHint
-		}
-		return text, count
-	})
-}
-
 // Inspect first, then reserve only the messages that fit this delivery.
-func holdMail(c *client, format func([]*broker.Message, bool) (string, int)) (string, []*broker.Message) {
+func holdMail(c *client, budget int) (string, []*broker.Message) {
 	var msgs []*broker.Message
 	if c.call(broker.Request{Op: "inbox"}, &msgs) != nil || len(msgs) == 0 {
 		return "", nil
@@ -491,46 +474,52 @@ func holdMail(c *client, format func([]*broker.Message, bool) (string, int)) (st
 	if c.needProtocol("hook handoff") != nil || c.hookHold < broker.HookHoldSupport {
 		return "", nil // leave mail queued instead of falling back to a destructive take
 	}
-	_, count := format(msgs, false)
-	ids := make([]string, count)
-	for i := range ids {
-		ids[i] = msgs[i].ID
-	}
+	_, count := formatMail(msgs, budget, false)
 	var held struct {
 		Messages []*broker.Message `json:"messages"`
 		Queued   int               `json:"queued"`
 	}
-	if count == 0 || c.call(broker.Request{Op: "hook_hold", IDs: ids}, &held) != nil || len(held.Messages) == 0 {
+	if count == 0 || c.call(broker.Request{Op: "hook_hold", IDs: messageIDs(msgs[:count])}, &held) != nil || len(held.Messages) == 0 {
 		return "", nil
 	}
-	msgs = held.Messages
-	more := held.Queued > 0 || count < len(msgs)
 	c.events = c.events[:0]
-	text, _ := format(msgs, more)
-	return text, msgs
+	text, n := formatMail(held.Messages, budget, held.Queued > 0)
+	if n != len(held.Messages) {
+		return "", nil // do not commit messages we couldn't render
+	}
+	return text, held.Messages
+}
+
+func messageIDs(msgs []*broker.Message) []string {
+	ids := make([]string, len(msgs))
+	for i, m := range msgs {
+		ids[i] = m.ID
+	}
+	return ids
 }
 
 const queuedMailHint = "[agent-mesh] More mail remains queued for a later delivery.\n"
 
-// formatMail returns a bounded preview and the consumed prefix length. Callers must
-// leave the suffix queued; truncating output must never silently consume its mail.
-func formatMail(msgs []*broker.Message) (string, int) {
-	if len(msgs) == 0 {
-		return "", 0
-	}
+// Keep previews stable if another deliverer claims part of the selection. Leave room
+// for the hint even when the first wire frame doesn't show the full inbox.
+func formatMail(msgs []*broker.Message, budget int, more bool) (string, int) {
+	messageBudget := min(integrations.MessageMax, budget) - len(mailHeader(1)) - len(queuedMailHint)
 	overhead := len(mailHeader(len(msgs))) + len(queuedMailHint)
 	var body strings.Builder
 	count := 0
 	for _, m := range msgs {
-		text := formatMailMessage(m, integrations.MessageMax-overhead)
-		if overhead+body.Len()+len(text) > integrations.BatchMax {
+		preview := formatMailMessage(m, messageBudget)
+		if overhead+body.Len()+len(preview) > budget {
 			break
 		}
-		body.WriteString(text)
+		body.WriteString(preview)
 		count++
 	}
+	if count == 0 {
+		return "", 0
+	}
 	text := mailHeader(count) + body.String()
-	if count < len(msgs) {
+	if more || count < len(msgs) {
 		text += queuedMailHint
 	}
 	return text, count
@@ -538,35 +527,6 @@ func formatMail(msgs []*broker.Message) (string, int) {
 
 func mailHeader(count int) string {
 	return fmt.Sprintf("[agent-mesh] %d message(s) from other agents. %s\n", count, integrations.Frame())
-}
-
-func formatBoundedMail(msgs []*broker.Message, budget int, more bool) (string, int) {
-	// Preview sizes must stay fixed when the broker returns only a subset of the selection.
-	messageBudget := min(integrations.MessageMax, budget) - len(mailHeader(1)) - len(queuedMailHint)
-	var body strings.Builder
-	var count, end int
-	for i, m := range msgs {
-		preview := formatMailMessage(m, messageBudget)
-		size := len(mailHeader(i+1)) + body.Len() + len(preview)
-		if size > budget {
-			break
-		}
-		body.WriteString(preview)
-		if more || i+1 < len(msgs) {
-			size += len(queuedMailHint)
-		}
-		if size <= budget {
-			count, end = i+1, body.Len()
-		}
-	}
-	if count == 0 {
-		return "", 0
-	}
-	text := mailHeader(count) + body.String()[:end]
-	if more || count < len(msgs) {
-		text += queuedMailHint
-	}
-	return text, count
 }
 
 func formatMailMessage(m *broker.Message, budget int) string {

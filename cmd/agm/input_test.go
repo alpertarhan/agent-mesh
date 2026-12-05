@@ -66,7 +66,7 @@ func TestFormatMail(t *testing.T) {
 		{ID: "m1", From: "a", FromName: "alice", Text: body, ExpectsReply: true,
 			Attachments: []broker.Attachment{{Type: "ref", Name: "x y.md", Path: "/tmp/x y.md"}, {Type: "snippet", Name: "s", Content: strings.Repeat("c", 5000)}}},
 		{ID: "m2", From: "a", Text: "short", ReplyTo: "m0"},
-	})
+	}, integrations.BatchMax, false)
 	if !utf8.ValidString(out) {
 		t.Fatal("invalid UTF-8")
 	}

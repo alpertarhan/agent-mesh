@@ -690,11 +690,7 @@ func cmdInbox(cmd, as string, args []string) error {
 	if err != nil || !*ack || len(msgs) == 0 {
 		return err // not acked unless the messages were really written
 	}
-	ids := make([]string, len(msgs))
-	for i, m := range msgs {
-		ids[i] = m.ID
-	}
-	return c.call(broker.Request{Op: "ack", IDs: ids}, nil)
+	return c.call(broker.Request{Op: "ack", IDs: messageIDs(msgs)}, nil)
 }
 
 // printReply prints a reply like `ask`: the text on stdout and attachments on stderr,
