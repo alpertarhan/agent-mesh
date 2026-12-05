@@ -299,18 +299,8 @@ message) and the **receiver reads that file itself**, seeing its content at read
 The CLI only produces `ref` attachments (`agm -ref`); the other types are rendered by
 receivers as inline attachments. Malformed refs fail with `bad_request`.
 
-Checks and errors, as a client must handle them: `bad_request` (blank text, sending to
-yourself, bad refs, `no_wait` without `expects_reply`), `unknown_message` (unknown
-`reply_to`), `unknown_target`/`ambiguous_target` (unresolvable `to`; several matches
-list `id (harness, cwd)`, live sessions preferred), `mailbox_full` (256 queued or
-8 MiB of text plus inline attachment content for the target, or 64 MiB across all
-mailboxes; a reply to a question the target is still waiting on is still accepted),
-`rate_limited` (20 messages/min per sender, burst 10), `too_many_asks` (4 questions
-pending, `no_wait` ones included), `would_deadlock` (a blocking ask that closes a wait
-cycle; `no_wait` asks never do), `too_large` (encoded message event over 1 MiB − 4 KiB
-with JSON escaping included; share big content as a `ref`), `persistence_failed`
-(storage failed before publishing; retry after recovery), `key_conflict` (the
-sender already used this request key with different send fields).
+Errors are listed under [Error codes](#error-codes); `too_large` means share big
+content as a `ref`.
 
 An accepted `send` is queued, pushed, archived in history, remembered for reply
 routing, and counted against the rate limit, in that one request. One exception: a
