@@ -152,8 +152,6 @@ func (s *Server) handle(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	switch r.URL.EscapedPath() {
-	case "/api/snapshot":
-		s.handleSnapshot(w, r)
 	case "/api/events":
 		s.handleEvents(w, r)
 	case "/api/message":
@@ -179,25 +177,6 @@ func (s *Server) authorized(r *http.Request) bool {
 	}
 	got := strings.TrimSpace(auth[len(prefix):])
 	return subtle.ConstantTimeCompare([]byte(got), []byte(s.secret)) == 1
-}
-
-func (s *Server) handleSnapshot(w http.ResponseWriter, r *http.Request) {
-	if r.Method != http.MethodGet {
-		writeJSON(w, http.StatusMethodNotAllowed, map[string]string{"error": "method not allowed"})
-		return
-	}
-	snap, err := s.fetch(r.Context())
-	if err != nil {
-		writeJSON(w, http.StatusServiceUnavailable, map[string]string{"error": "daemon unavailable"})
-		return
-	}
-	if snap.Sessions == nil {
-		snap.Sessions = []SessionView{}
-	}
-	if snap.Traffic == nil {
-		snap.Traffic = []TrafficRow{}
-	}
-	writeJSON(w, http.StatusOK, snap)
 }
 
 func (s *Server) handleEvents(w http.ResponseWriter, r *http.Request) {

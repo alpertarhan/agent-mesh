@@ -69,14 +69,12 @@ __MESH_BIN__ send -ref ./review.md <to> '<text>'  # share a file by path (repeat
   the current snapshot, not a status journal. Only message sends have keyed retry
   receipts: inspect your current task before retrying an uncertain metadata update.
   Task metadata is visible to peers: no secrets, raw prompts or transcripts.
-- Check freshness before choosing a peer: `unknown` is not `stuck`, and TPS/TTFT
-  describe the last request, not live speed (`~` marks a locally observed timing).
+- `unknown` activity is not `stuck`; TPS/TTFT describe the last request, not live speed.
 - No acknowledgement-only or thank-you messages; send an FYI only if it changes the
   receiver's work. Do not edit the same files as another agent: agree on ownership
   or use separate worktrees.
-- A role is a self-declared responsibility, shown by `list`/`inspect`: not an address,
-  an access rule or availability. Set one only when it recurs (else `task`), and never
-  for another session or in a system prompt.
+- A role is a label, not an address or access rule. Set one only when it recurs (else
+  `task`), never for another session.
 - Keep messages readable; share large content with `-ref PATH`: the peer
   gets the absolute path and reads the file itself (current content, not a snapshot).
   Too large to send as text: write the body to a file and send it with `-ref` from

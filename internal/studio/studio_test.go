@@ -62,24 +62,6 @@ func request(t *testing.T, s string, method, path string, headers map[string]str
 	return resp
 }
 
-func TestSnapshotRequiresBearerAndReturnsBrokerRows(t *testing.T) {
-	s, _ := testServer(t, func(context.Context) (Snapshot, error) {
-		return Snapshot{Sessions: []SessionView{{ID: "alice", Name: "alice"}}, Traffic: []TrafficRow{}, TrafficSupported: true}, nil
-	})
-	r := request(t, s, http.MethodGet, "/api/snapshot", nil)
-	if r.StatusCode != http.StatusOK {
-		t.Fatalf("snapshot status %d", r.StatusCode)
-	}
-	var got Snapshot
-	defer r.Body.Close()
-	if err := json.NewDecoder(r.Body).Decode(&got); err != nil {
-		t.Fatal(err)
-	}
-	if len(got.Sessions) != 1 || got.Sessions[0].ID != "alice" || !got.TrafficSupported {
-		t.Fatalf("snapshot %+v", got)
-	}
-}
-
 // The fonts the page loads travel inside the binary: served as a font, or a browser refuses them under nosniff.
 func TestAssetsServeFontsAsFonts(t *testing.T) {
 	s, _ := testServer(t, nil)
@@ -98,19 +80,6 @@ func TestAssetsServeFontsAsFonts(t *testing.T) {
 	r.Body.Close()
 	if r.StatusCode != http.StatusOK || r.Header.Get("Content-Type") != "text/plain; charset=utf-8" {
 		t.Fatalf("font licence: status %d, type %q", r.StatusCode, r.Header.Get("Content-Type"))
-	}
-}
-
-func TestSnapshotDaemonOfflineIs503(t *testing.T) {
-	s, _ := testServer(t, func(context.Context) (Snapshot, error) { return Snapshot{}, errors.New("daemon offline") })
-	r := request(t, s, http.MethodGet, "/api/snapshot", nil)
-	defer r.Body.Close()
-	if r.StatusCode != http.StatusServiceUnavailable {
-		t.Fatalf("offline status %d", r.StatusCode)
-	}
-	var body struct{ Error string }
-	if err := json.NewDecoder(r.Body).Decode(&body); err != nil || body.Error == "" {
-		t.Fatalf("offline body %+v err=%v", body, err)
 	}
 }
 
@@ -265,7 +234,7 @@ func TestLeaseStreamsUntilClientCloses(t *testing.T) {
 
 func TestAPIRequiresLaunchToken(t *testing.T) {
 	host, _ := testServer(t, nil)
-	for _, route := range []string{"snapshot", "lease", "close", "events", "message"} {
+	for _, route := range []string{"lease", "close", "events", "message"} {
 		resp, err := http.Get("http://" + host + "/api/" + route)
 		if err != nil {
 			t.Fatal(err)
@@ -428,14 +397,12 @@ func TestMessageEndpoint(t *testing.T) {
 }
 
 // fakeDaemon answers protocol and list only, and records every op it sees.
-func fakeDaemon(t *testing.T, sock string, caps map[string]int) func() []string {
+func fakeDaemon(t *testing.T, sock string, caps map[string]int) {
 	t.Helper()
 	ln, err := net.Listen("unix", sock)
 	if err != nil {
 		t.Fatal(err)
 	}
-	var mu sync.Mutex
-	var ops []string
 	go func() {
 		for {
 			c, err := ln.Accept()
@@ -450,9 +417,6 @@ func fakeDaemon(t *testing.T, sock string, caps map[string]int) func() []string 
 					if json.Unmarshal(sc.Bytes(), &req) != nil {
 						return
 					}
-					mu.Lock()
-					ops = append(ops, req.Op)
-					mu.Unlock()
 					res := any([]string{})
 					if req.Op == "protocol" {
 						res = caps
@@ -464,10 +428,9 @@ func fakeDaemon(t *testing.T, sock string, caps map[string]int) func() []string 
 		}
 	}()
 	t.Cleanup(func() { ln.Close() })
-	return func() []string { mu.Lock(); defer mu.Unlock(); return append([]string(nil), ops...) }
 }
 
-func signals(t *testing.T, sock string, poll time.Duration) (chan struct{}, context.CancelFunc) {
+func signals(t *testing.T, sock string) (chan struct{}, context.CancelFunc) {
 	t.Helper()
 	ch := make(chan struct{}, 16)
 	w := NewWatcher(sock, func() {
@@ -476,7 +439,6 @@ func signals(t *testing.T, sock string, poll time.Duration) (chan struct{}, cont
 		default:
 		}
 	})
-	w.poll = poll
 	ctx, cancel := context.WithCancel(context.Background())
 	done := make(chan struct{})
 	go func() { w.Run(ctx); close(done) }()
@@ -507,7 +469,7 @@ func TestWatcherSignalsBrokerChangesWithoutBinding(t *testing.T) {
 	done := make(chan error, 1)
 	go func() { done <- broker.Serve(ctx, ln, b) }()
 	defer func() { cancel(); <-done }()
-	ch, _ := signals(t, sock, time.Hour)
+	ch, _ := signals(t, sock)
 	time.Sleep(200 * time.Millisecond) // let the watch connection register
 	snap, err := FetchSnapshot(context.Background(), sock)
 	if err != nil || len(snap.Sessions) != 0 {
@@ -521,22 +483,9 @@ func TestWatcherSignalsBrokerChangesWithoutBinding(t *testing.T) {
 	}
 }
 
-func TestWatcherPollsOldDaemonAndOnlySendsReadOps(t *testing.T) {
-	sock := filepath.Join(sockDir(t), "s.sock")
-	ops := fakeDaemon(t, sock, map[string]int{})
-	ch, _ := signals(t, sock, 20*time.Millisecond)
-	waitSignal(t, ch, 2*time.Second)
-	waitSignal(t, ch, 2*time.Second)
-	for _, op := range ops() {
-		if op != "protocol" {
-			t.Fatalf("unexpected op %q", op)
-		}
-	}
-}
-
 func TestWatcherSignalsWhenDaemonBecomesReachable(t *testing.T) {
 	sock := filepath.Join(sockDir(t), "s.sock")
-	ch, _ := signals(t, sock, time.Hour)
+	ch, _ := signals(t, sock)
 	waitSignal(t, ch, 2*time.Second) // unreachable
 	time.Sleep(100 * time.Millisecond)
 	fakeDaemon(t, sock, map[string]int{"studio_watch": 1})
@@ -552,10 +501,10 @@ func TestViewSessionsCopiesPresenceAndDropsPaths(t *testing.T) {
 		{ID: "y", Cwd: "/secret/dir"},
 	}
 	out := ViewSessions(in)
-	if !out[0].Stale || out[0].StateSince == nil || !out[0].StateSince.Equal(at) || out[0].UpdatedAt == nil || len(out[0].ActiveTools) != 8 || out[0].WaitingFor != "permission" {
+	if !out[0].Stale || out[0].StateSince == nil || !out[0].StateSince.Equal(at) || len(out[0].ActiveTools) != 8 || out[0].WaitingFor != "permission" {
 		t.Fatalf("presence fields %+v", out[0])
 	}
-	if out[1].Stale || out[1].StateSince != nil || out[1].UpdatedAt != nil || out[1].ActiveTools != nil {
+	if out[1].Stale || out[1].StateSince != nil || out[1].ActiveTools != nil {
 		t.Fatalf("no presence must carry nothing: %+v", out[1])
 	}
 	raw, err := json.Marshal(out)

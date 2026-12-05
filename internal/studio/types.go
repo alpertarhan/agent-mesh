@@ -6,9 +6,6 @@ import (
 	"github.com/alpertarhan/agent-mesh/internal/broker"
 )
 
-// TrafficSupport is the negotiated broker capability for the Studio traffic op.
-const TrafficSupport = broker.StudioTrafficSupport
-
 // TrafficRow is broker.TrafficEntry, the exact content-free row sent by
 // the broker studio_traffic op. It carries only identity, direction, time and
 // reply metadata, never a body, name, attachment or path.
@@ -28,7 +25,7 @@ type MessageView struct {
 }
 
 // SessionView is the part of broker.SessionInfo the browser sees. It has no
-// cwd or pid. The last five fields are copied from a present presence.
+// cwd or pid. The last four fields are copied from a present presence.
 type SessionView struct {
 	ID          string           `json:"id"`
 	Name        string           `json:"name,omitempty"`
@@ -43,7 +40,6 @@ type SessionView struct {
 	Role        *broker.RoleInfo `json:"role,omitempty"`
 	Stale       bool             `json:"stale,omitempty"`
 	StateSince  *time.Time       `json:"state_since,omitempty"`
-	UpdatedAt   *time.Time       `json:"updated_at,omitempty"`
 	ActiveTools []string         `json:"active_tools,omitempty"`
 	WaitingFor  string           `json:"waiting_for,omitempty"`
 	// How its harness takes in mail, when known: push, prompt or inbox (broker.MailMode).
@@ -71,9 +67,6 @@ func ViewSessions(in []broker.SessionInfo) []SessionView {
 			if !p.StateSince.IsZero() {
 				v.StateSince = &p.StateSince
 			}
-			if !p.UpdatedAt.IsZero() {
-				v.UpdatedAt = &p.UpdatedAt
-			}
 			v.ActiveTools = p.ActiveTools[:min(len(p.ActiveTools), maxActiveTools)]
 			v.WaitingFor = p.WaitingFor
 		}
@@ -82,7 +75,7 @@ func ViewSessions(in []broker.SessionInfo) []SessionView {
 	return out
 }
 
-// Snapshot is the HTTP API response shape for GET /api/snapshot.
+// Snapshot is one board state: the payload of an /api/events frame.
 type Snapshot struct {
 	Sessions         []SessionView `json:"sessions"`
 	Traffic          []TrafficRow  `json:"traffic"`

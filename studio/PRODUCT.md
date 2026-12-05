@@ -38,7 +38,7 @@ messages as a tape below, and a tray for the selection. It observes; it never im
   1.4s); the tape row, queue counts and totals update when it lands. The first snapshot is history and flies nothing.
 - **Freeze and resume.** Freeze holds the display, notes included; Resume shows how many messages arrived meanwhile. Freezing does not stop delivery.
 - **Full text on demand.** Only the selected message's full text is fetched; it never includes attachment paths (attachments show as a count).
-- **Older daemon.** The board works with sessions only and shows a hint that traffic needs a daemon from the current build.
+- **Older daemon.** Studio needs `studio_watch` (v0.8.0 and later). An older daemon shows its sessions once, with a hint that traffic needs a daemon from the current build, and the board does not update.
 - **Offline.** If no daemon is running Studio says so and never starts one; it returns when the mesh does.
 - **The reader's arrangement is the reader's own.** The arrangement keys, the pins and the folds live in the browser's
   local storage; nothing about them is told to the daemon or the host.
