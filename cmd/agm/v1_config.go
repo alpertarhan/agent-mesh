@@ -53,6 +53,10 @@ func v1EditSettings(path string, add, create bool, edit func(v1JSON) (bool, erro
 	if err != nil || bytes.Equal(prev, data) {
 		return err
 	}
+	return v1WriteFile(path, mode, data)
+}
+
+func v1WriteFile(path string, mode os.FileMode, data []byte) error {
 	dir := filepath.Dir(path)
 	if err := os.MkdirAll(dir, 0o700); err != nil {
 		return err
