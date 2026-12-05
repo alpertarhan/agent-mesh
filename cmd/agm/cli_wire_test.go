@@ -40,7 +40,11 @@ func scriptCLI(t *testing.T, steps ...wireStep) {
 					err = fmt.Errorf("received %s, want %s", req.Op, step.op)
 					break
 				}
-				if err = enc.Encode(broker.Response{ID: req.ID, Result: step.result}); err != nil {
+				resp := broker.Response{ID: req.ID, Result: step.result}
+				if e, ok := step.result.(*broker.Error); ok {
+					resp.Result, resp.Error = nil, e
+				}
+				if err = enc.Encode(resp); err != nil {
 					break
 				}
 			}
