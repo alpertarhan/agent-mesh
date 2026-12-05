@@ -724,7 +724,7 @@ func TestDaemonStartErrorNamesTheLog(t *testing.T) {
 	oldExe := executable
 	executable = func() (string, error) { return trueBin, nil } // a "daemon" that exits at once
 	t.Cleanup(func() { executable = oldExe })
-	_, err = dialDaemon()
+	_, err = dialDaemon(time.Time{})
 	if err == nil || !strings.HasSuffix(err.Error(), filepath.Join(filepath.Dir(sock), "daemon.log")) {
 		t.Fatalf("want the error to end with the daemon.log path, got %v", err)
 	}

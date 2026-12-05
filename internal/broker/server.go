@@ -21,7 +21,11 @@ const outQueue = 256                  // per-connection write buffer; overflow d
 const outBytes = 32 << 20             // at most this many queued bytes: four times the per-session mailbox cap, so a mailbox replay whose frames outgrow the counted bytes cannot close a healthy connection
 const writeTimeout = 30 * time.Second // a write that stalls this long closes the connection
 
-const hookHoldTimeout = 30 * time.Second // do not pin mail if the hook stops writing without disconnecting
+var hookHoldTimeout = 30 * time.Second // do not pin mail if the hook stops writing without disconnecting
+
+// A connection is closed when it has not sent its first line by then: every real client
+// speaks at once, and a silent one holds its buffers and counts as work for `agm daemon -auto`.
+var firstRequestTimeout = 30 * time.Second
 
 // lockedListener owns its lock files: an unreachable os.File is closed by Go's GC.
 type lockedListener struct {
@@ -134,15 +138,27 @@ func Serve(ctx context.Context, ln net.Listener, b *Broker) error {
 			if ctx.Err() != nil {
 				return nil
 			}
+			if temporaryAcceptError(err) {
+				time.Sleep(5 * time.Millisecond) // as net/http does: the condition clears as connections close
+				continue
+			}
 			return err
 		}
 		if !b.admit() {
-			nc.Close() // draining: closed without being read
+			nc.Close() // draining or at the connection cap: closed without being read
 			continue
 		}
 		wg.Add(1)
 		go func() { defer wg.Done(); handle(ctx, nc, b); b.release() }()
 	}
+}
+
+// temporaryAcceptError names the accept errors that pass by themselves: the file
+// descriptor limit while another connection is closing, or a client that went away
+// before the accept. Returning on one would end the daemon, and with it every
+// waiter, presence and handoff it holds.
+func temporaryAcceptError(err error) bool {
+	return errors.Is(err, syscall.EMFILE) || errors.Is(err, syscall.ENFILE) || errors.Is(err, syscall.ECONNABORTED)
 }
 
 type conn struct {
@@ -261,7 +277,13 @@ func handle(ctx context.Context, nc net.Conn, b *Broker) {
 
 	sc := bufio.NewScanner(nc)
 	sc.Buffer(make([]byte, 4<<10), MaxFrame)
+	_ = nc.SetReadDeadline(time.Now().Add(firstRequestTimeout))
+	spoke := false
 	for sc.Scan() {
+		if !spoke {
+			spoke = true
+			_ = nc.SetReadDeadline(time.Time{}) // from here the connection may stay silent as long as it likes
+		}
 		var req Request
 		var result any
 		var err error
@@ -284,6 +306,10 @@ func handle(ctx context.Context, nc net.Conn, b *Broker) {
 		if !c.write(resp) {
 			return
 		}
+	}
+	var ne net.Error
+	if !spoke && errors.As(sc.Err(), &ne) && ne.Timeout() {
+		log.Printf("mesh: closed a connection that sent no request for %s", firstRequestTimeout)
 	}
 }
 
@@ -422,7 +448,7 @@ func dispatch(b *Broker, c *conn, self *string, req *Request) (any, error) {
 			return nil, errf(CodeBadRequest, "show needs exactly one id")
 		}
 		return b.Show(*self, req.IDs[0])
-	case "requeue": // hook could not hand taken mail to its harness; own mailbox only
+	case "requeue": // restore taken mail for older clients; own mailbox only
 		return nil, b.Requeue(*self, req.Messages)
 	case "bye":
 		log.Printf("bye %s", *self)

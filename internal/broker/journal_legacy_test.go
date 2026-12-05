@@ -1,6 +1,7 @@
 package broker
 
 import (
+	"errors"
 	"os"
 	"testing"
 )
@@ -52,5 +53,37 @@ func TestJournalLegacyCompactionFailureFailsStart(t *testing.T) {
 	}
 	if _, err := New(DefaultLimits(), spool); err == nil {
 		t.Fatal("startup served on a legacy snapshot it could not compact")
+	}
+}
+
+// A directory that cannot be synced must not stop that start: the snapshot is written
+// and gains journal_seq, the journal is kept, and the next start replays it.
+func TestJournalLegacySnapshotStartsWithoutDirSync(t *testing.T) {
+	b, spool := journalBroker(t)
+	journalOps(t, b)
+	b.mu.Lock()
+	if err := b.compactLocked(); err != nil {
+		t.Fatal(err)
+	}
+	b.mu.Unlock()
+	makeLegacy(t, spool)
+	inner := syncDir
+	syncDir = func(string) error { return errors.New("operation not supported") }
+	t.Cleanup(func() { syncDir = inner })
+	upgraded, err := New(DefaultLimits(), spool)
+	if err != nil {
+		t.Fatalf("a legacy start on a directory that cannot be synced: %v", err)
+	}
+	m, err := upgraded.Send("a", SendReq{To: "b", Text: "written after the upgrade"}, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	restarted, err := New(DefaultLimits(), spool)
+	if err != nil {
+		t.Fatal(err)
+	}
+	shown, err := restarted.Show("b", m.ID)
+	if err != nil || shown.Text != "written after the upgrade" {
+		t.Fatalf("the post-upgrade send was lost at the next start: %v, %v", shown, err)
 	}
 }

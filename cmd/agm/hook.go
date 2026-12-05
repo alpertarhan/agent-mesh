@@ -20,9 +20,6 @@ import (
 	"github.com/alpertarhan/agent-mesh/internal/integrations"
 )
 
-const hookBodyMax = 2000
-const museOutputMax = 16000 // Muse rejects the entire hook answer above 16 KiB.
-
 // exitCode makes main exit with code without printing an error.
 type exitCode int
 
@@ -197,12 +194,13 @@ func hook(harness string, args []string, in io.Reader, out, errOut io.Writer) er
 		prefix = intro + note
 	}
 	if harness == "muse" {
+		// Muse rejects the whole hook answer above 16 KiB; BatchMax stays below that.
 		const tag = "[agent-mesh] "
-		if len(prefix) > museOutputMax-mailMessageMax {
+		if len(prefix) > integrations.BatchMax-integrations.MessageMax {
 			// A long executable path can inflate the instructions; leave room for one message.
 			prefix = "You are on agent-mesh as session " + ev.SessionID + ". The full setup instructions did not fit.\n" + note
 		}
-		budget := museOutputMax - len(strings.TrimPrefix(prefix, tag))
+		budget := integrations.BatchMax - len(strings.TrimPrefix(prefix, tag))
 		if prefix == "" {
 			budget += len(tag)
 		}
@@ -511,8 +509,6 @@ func holdMail(c *client, format func([]*broker.Message, bool) (string, int)) (st
 	return text, msgs
 }
 
-const mailMessageMax = 8000 // UTF-8 bytes, including metadata and retrieval/reply hints
-const mailBatchMax = 24000
 const queuedMailHint = "[agent-mesh] More mail remains queued for a later delivery.\n"
 
 // formatMail returns a bounded preview and the consumed prefix length. Callers must
@@ -525,8 +521,8 @@ func formatMail(msgs []*broker.Message) (string, int) {
 	var body strings.Builder
 	count := 0
 	for _, m := range msgs {
-		text := formatMailMessage(m, mailMessageMax-overhead)
-		if overhead+body.Len()+len(text) > mailBatchMax {
+		text := formatMailMessage(m, integrations.MessageMax-overhead)
+		if overhead+body.Len()+len(text) > integrations.BatchMax {
 			break
 		}
 		body.WriteString(text)
@@ -545,7 +541,7 @@ func mailHeader(count int) string {
 
 func formatMuseMail(msgs []*broker.Message, budget int, more bool) (string, int) {
 	// Preview sizes must stay fixed when the broker returns only a subset of the selection.
-	messageBudget := mailMessageMax - len(mailHeader(1)) - len(queuedMailHint)
+	messageBudget := integrations.MessageMax - len(mailHeader(1)) - len(queuedMailHint)
 	var body strings.Builder
 	var count, end int
 	for i, m := range msgs {
@@ -599,10 +595,10 @@ func formatMailMessage(m *broker.Message, budget int) string {
 		return "Message preview omitted: metadata exceeds the budget. Inspect inbox/history for the full message before acting.\n"
 	}
 	body := indentBody(m.Text)
-	bodyCut := len(body) > min(hookBodyMax, left)
+	bodyCut := len(body) > min(integrations.BodyMax, left)
 	cut := bodyCut || metadataCut
 	if bodyCut {
-		body = broker.CutUTF8(body, min(hookBodyMax, left)-len("... (truncated)")) + "... (truncated)"
+		body = broker.CutUTF8(body, min(integrations.BodyMax, left)-len("... (truncated)")) + "... (truncated)"
 	}
 	var out strings.Builder
 	out.WriteString(head + body + "\n")

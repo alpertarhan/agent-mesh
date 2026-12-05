@@ -145,9 +145,9 @@ daemon from before the field omits it; read that as false.
   that a harness might spawn repeatedly (the Claude Code `--wait` hook) use this.
 - `bye` ends the session: its subscribers are closed (the calling connection too, if
   it subscribed; it may close before the `bye` response), and the session is removed
-  if its mailbox is empty and it has no `reports_to`, task or role; otherwise it is
-  kept as an offline row (PID cleared) so mail and labels survive for a resumed
-  session until garbage collection. Other sessions' `reports_to` pointing at it stay. A connection that did not
+  if its mailbox is empty, it has no `reports_to`, task or role, and no session
+  reports to it; otherwise it is kept as an offline row (PID cleared) so mail, labels
+  and the reporting tree survive for a resumed session until garbage collection. A connection that did not
   subscribe survives its own `bye` and stays bound: if the session was removed, its
   later ops fail with `not_registered` until it says `hello` again with the same id;
   while queued mail still keeps the session, they keep working.
@@ -322,7 +322,7 @@ reply handed straight to a blocking asker's live connection is pushed but not qu
 Your oldest queued messages that fit one response frame (at least one if any are
 queued). Result: array of Messages. Does not remove anything; an empty mailbox yields
 `result: null`. Pair with `ack` after handling each message. Read-only. Messages
-reserved for a delivery in flight (the Codex idle wake) are left out.
+reserved by a shell hook or a Codex idle wake are left out.
 
 ### `ack`
 
@@ -339,8 +339,8 @@ Like `inbox`, but atomically removes the returned batch (oldest first, one
 frame-sized batch; the rest stays queued for the next `take`). Concurrent deliverers
 cannot take the same queue entry twice; failed handoffs must requeue it. The removal
 is saved before the batch is returned: a failed save answers `persistence_failed`,
-nothing is taken and the mailbox is exactly as it was. Entries reserved for a delivery
-in flight (the Codex idle wake) are not returned. This is not an end-to-end
+nothing is taken and the mailbox is exactly as it was. Entries reserved by a shell
+hook or a Codex idle wake are not returned. This is not an end-to-end
 exactly-once or power-loss guarantee. State-changing.
 
 After negotiating `take_ids >= 1`, a nonempty `ids` array selects only those entries
@@ -358,8 +358,10 @@ of available messages in mailbox order, or `null` if none match. Unknown, foreig
 duplicate or already held IDs do not add results. Held messages stay queued and
 on disk but are not available to other deliverers. The hold ends on
 [`hook_commit`](#hook_commit), disconnect, or a 30-second connection read timeout.
-A daemon restart drops all holds. Older daemons without this capability leave
-shell hook mail queued rather than consuming it with `take`.
+When a hold ends without a successful commit, the messages still queued are
+pushed to current subscribers. A daemon restart drops all holds. Older daemons
+without this capability leave shell hook mail queued rather than consuming it
+with `take`.
 
 Errors: `not_registered` (no registered session), `bad_request` (no IDs or this
 connection already has an active hold).
@@ -392,7 +394,8 @@ bound participant's local queue and delivery evidence, optional explicit
 `seen_at` and latest retained direct `reply_id`. Only retained history is tracked.
 `queued` can be true after redelivery; `delivery` is the last committed claim
 (`taken`), acknowledgement (`acked`), shell hook write (`hook_written`), or confirmed
-host handoff (`host_accepted`); otherwise `unknown`. A hook write does
+host handoff (`host_accepted`), `expired` when the message was still queued as its
+recipient's session was removed at MailTTL; otherwise `unknown`. A hook write does
 not prove model consumption.
 
 ### `seen`
@@ -539,7 +542,7 @@ identities and are never rewritten.
 | `presence` | output only | ephemeral observation including freshness and last-request metrics |
 | `task` | output only | explicitly published, persisted work summary/scope/blocker |
 | `role` | output only | explicitly published, persisted recurring responsibility (`{name, description}`) |
-| `reports_to` | output only | session id this session reports to (`report_to`); a display label; garbage collection keeps a lead while a kept session reports to it, and readers ignore a lead that is not listed (it said `bye`) |
+| `reports_to` | output only | session id this session reports to (`report_to`); a display label; garbage collection keeps a lead while a kept session reports to it, and readers ignore a lead that is not listed (garbage collection or an older daemon removed it) |
 | `told` | output only | agent-mesh has been said to this agent in its own context (a `hello` other than `presence_only`), so no hook need introduce it |
 
 ### Message
@@ -619,6 +622,8 @@ The daemon's compiled-in defaults, unchanged from the [CLI tables](cli.md#limits
 | Reply routing | last 4096 message ids remembered | `unknown_message` |
 | History | 500 messages / 4 MiB, full bodies | `show` fails with `unknown_message`; an evicted reply is beyond `wait` too |
 | Connection queue | 256 outgoing lines | slow readers are disconnected |
+| Connections | 256 open at once; a further one is closed without being read | connection closed (no response) |
+| First request | within 30 s of connecting | connection closed (no response) |
 | Spawn | 8 live or pending, 2 levels, reservation 2 min | `spawn_limit` / `name_taken` |
 
 A sweep runs every 30 s and removes sessions with no subscriber, no observing

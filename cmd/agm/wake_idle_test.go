@@ -110,7 +110,7 @@ func TestWakerSettlesOnTheTailReadBeforeTheAttempt(t *testing.T) {
 func TestWakerSettlesALongQueueByItsTail(t *testing.T) {
 	b := wakerBroker(t)
 	c1 := join(t, b, "c1", "codex")
-	long := strings.Repeat("x", 7000)
+	long := strings.Repeat("x", 5000) // three fit one batch, so ids[3] is never attempted first
 	ids := queue(t, b, "peer", "c1", long, long, long, long)
 	if got := b.Tail("c1"); got != ids[3] {
 		t.Fatalf("tail %q, want %q", got, ids[3])
@@ -120,8 +120,9 @@ func TestWakerSettlesALongQueueByItsTail(t *testing.T) {
 	if w.Owed(c1, ids[3]) {
 		t.Fatal("a long refused queue is still owed")
 	}
-	// The next sweep delivers the rest: the host takes the mail this time.
+	// The next sweeps deliver the rest, one batch each: the host takes the mail this time.
 	codexDeliver = func(id, text string) error { return nil }
+	w.wake(c1)
 	w.wake(c1)
 	if mail, _ := b.Inbox("c1"); len(mail) != 0 {
 		t.Fatalf("%d messages left after the second wake", len(mail))
