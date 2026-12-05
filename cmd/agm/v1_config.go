@@ -49,7 +49,7 @@ func v1EditSettings(path string, add bool, edit func(v1JSON) (bool, error)) erro
 	if err != nil {
 		return err
 	}
-	defer os.Remove(f.Name())
+	defer func() { _ = os.Remove(f.Name()) }()
 	if err := f.Chmod(st.Mode().Perm()); err != nil {
 		return errors.Join(err, f.Close())
 	}
