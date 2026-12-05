@@ -45,7 +45,7 @@ func museHook(h v1Hook, in io.Reader) {
 	if me.Intro || ev.Event == "SessionStart" { // compact, clear or resume may have dropped the intro
 		intro = v1Intro(me.Name, h.bin)
 	}
-	text, ids := h.mail(intro, 16_000)
+	text, ids := h.mail(intro, 16_000, 0)
 	if n, err := io.WriteString(h.out, text); err == nil && n == len(text) && len(ids) > 0 {
 		_ = h.call("ack", v1Ack{IDs: ids}, nil)
 	}
@@ -53,10 +53,10 @@ func museHook(h v1Hook, in io.Reader) {
 
 func museInstall(home, bin string, add bool) error {
 	path := filepath.Join(home, ".config", "muse", "settings.json")
-	return v1EditSettings(path, add, func(doc v1JSON) (bool, error) {
+	return v1EditSettings(path, add, false, func(doc v1JSON) (bool, error) {
 		if add && len(doc["schema_version"]) == 0 {
 			return false, errors.New("start Muse before installing: settings.json is missing schema_version")
 		}
-		return v1EditCommandHooks(doc, "muse", bin, add, []string{"SessionStart", "UserPromptSubmit", "Stop", "SessionEnd"})
+		return v1EditCommandHooks(doc, "muse", bin, add, false, []string{"SessionStart", "UserPromptSubmit", "Stop", "SessionEnd"})
 	})
 }
