@@ -82,11 +82,6 @@ func v1WriteFile(path string, mode os.FileMode, data []byte) error {
 }
 
 func v1EditCommandHooks(doc v1JSON, host, bin string, add, stopWait bool, events []string) (bool, error) {
-	if add && (bin == "" || strings.ContainsFunc(bin, func(r rune) bool {
-		return unicode.IsSpace(r) || unicode.IsControl(r) || strings.ContainsRune("\\`$\"';&|<>()*?[]{}!#", r)
-	})) {
-		return false, fmt.Errorf("install the executable at a path without shell metacharacters or whitespace: %q", bin)
-	}
 	hooks := v1JSON{}
 	if raw := doc["hooks"]; raw != nil {
 		if err := json.Unmarshal(raw, &hooks); err != nil {
@@ -95,6 +90,24 @@ func v1EditCommandHooks(doc v1JSON, host, bin string, add, stopWait bool, events
 		if hooks == nil {
 			hooks = v1JSON{}
 		}
+	}
+	changed, err := v1EditEvents(hooks, host, bin, add, stopWait, events)
+	if changed {
+		if len(hooks) == 0 {
+			delete(doc, "hooks")
+		} else {
+			doc["hooks"], _ = json.Marshal(hooks)
+		}
+	}
+	return changed, err
+}
+
+// v1EditEvents edits the event map itself: doc["hooks"] for most hosts, the document root for Droid.
+func v1EditEvents(hooks v1JSON, host, bin string, add, stopWait bool, events []string) (bool, error) {
+	if add && (bin == "" || strings.ContainsFunc(bin, func(r rune) bool {
+		return unicode.IsSpace(r) || unicode.IsControl(r) || strings.ContainsRune("\\`$\"';&|<>()*?[]{}!#", r)
+	})) {
+		return false, fmt.Errorf("install the executable at a path without shell metacharacters or whitespace: %q", bin)
 	}
 	changed := false
 	for _, event := range events {
@@ -106,6 +119,9 @@ func v1EditCommandHooks(doc v1JSON, host, bin string, add, stopWait bool, events
 		}
 		kept := groups[:0]
 		had := false
+		// In Droid an empty root event deliberately clears the sibling settings event.
+		const emptyRoot = "agent-mesh-empty-event"
+		wasEmpty := host == "droid" && hooks[event] != nil && len(groups) == 0
 		for _, g := range groups {
 			var list []json.RawMessage
 			if err := json.Unmarshal(g["hooks"], &list); err != nil {
@@ -141,22 +157,23 @@ func v1EditCommandHooks(doc v1JSON, host, bin string, add, stopWait bool, events
 				})
 			}
 			list, _ := json.Marshal(handlers)
+			if wasEmpty {
+				kept = append(kept, v1JSON{"matcher": json.RawMessage(`"` + emptyRoot + `"`), "hooks": json.RawMessage("[]")})
+			}
 			kept = append(kept, v1JSON{"hooks": list})
+		}
+		if host == "droid" && had && !add && len(kept) == 1 && len(kept[0]) == 2 &&
+			string(kept[0]["matcher"]) == `"`+emptyRoot+`"` && string(kept[0]["hooks"]) == "[]" {
+			kept = kept[:0]
+			wasEmpty = true
 		}
 		if add || had {
 			changed = true
-			if len(kept) == 0 {
+			if len(kept) == 0 && !wasEmpty {
 				delete(hooks, event)
 			} else {
 				hooks[event], _ = json.Marshal(kept)
 			}
-		}
-	}
-	if changed {
-		if len(hooks) == 0 {
-			delete(doc, "hooks")
-		} else {
-			doc["hooks"], _ = json.Marshal(hooks)
 		}
 	}
 	return changed, nil
