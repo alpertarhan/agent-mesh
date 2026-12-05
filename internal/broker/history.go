@@ -123,7 +123,7 @@ func (b *Broker) History(id string, limit int, f HistoryFilter) ([]Summary, erro
 		return nil, err
 	}
 	var out []Summary
-	size := 64 // response envelope
+	account := newFrameAccount()
 	for i := len(b.history) - 1; i >= 0 && len(out) < limit; i-- {
 		m := b.history[i]
 		if (m.From != id && m.To != id) || !match(m) {
@@ -144,7 +144,7 @@ func (b *Broker) History(id string, limit int, f HistoryFilter) ([]Summary, erro
 		}
 		// Names are peer-controlled: measure, so the response always fits one frame.
 		data, _ := json.Marshal(s)
-		if size += len(data) + 1; size > MaxMessage {
+		if !batchItemFits(account, len(data)) {
 			break
 		}
 		out = append(out, s)
@@ -292,14 +292,23 @@ func checkSize(m *Message) error {
 // batch returns the oldest messages whose encoded list fits one response frame
 // (at least one: every accepted message fits by checkSize).
 func batch(msgs []*Message) []*Message {
-	size := 64
+	account := newFrameAccount()
 	for i, m := range msgs {
 		data, _ := json.Marshal(m)
-		if size += len(data) + 1; size > MaxMessage && i > 0 {
+		if !batchItemFits(account, len(data)) && i > 0 {
 			return msgs[:i]
 		}
 	}
 	return msgs
+}
+
+type frameAccount struct{ size int }
+
+func newFrameAccount() *frameAccount { return &frameAccount{size: 64} }
+
+func batchItemFits(a *frameAccount, n int) bool {
+	a.size += n + 1
+	return a.size <= MaxMessage
 }
 
 // Wait returns the reply to question qid that session id asked, if one was already

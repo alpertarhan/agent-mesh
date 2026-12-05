@@ -55,6 +55,12 @@ type diskSummary struct {
 	keyTail     string
 }
 
+func fnvOf(data []byte) uint64 {
+	h := fnv.New64a()
+	h.Write(data)
+	return h.Sum64()
+}
+
 func hashOf(parts ...string) uint64 {
 	h := fnv.New64a()
 	for _, p := range parts {
@@ -66,9 +72,7 @@ func hashOf(parts ...string) uint64 {
 
 func sessionFP(info SessionInfo) uint64 {
 	data, _ := json.Marshal(info)
-	h := fnv.New64a()
-	h.Write(data)
-	return h.Sum64()
+	return fnvOf(data)
 }
 
 // Messages are immutable once routed, so length plus the end ids fingerprint a
