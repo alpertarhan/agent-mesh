@@ -620,6 +620,8 @@ The daemon's compiled-in defaults, unchanged from the [CLI tables](cli.md#limits
 | Reply routing | last 4096 message ids remembered | `unknown_message` |
 | History | 500 messages / 4 MiB, full bodies | `show` fails with `unknown_message`; an evicted reply is beyond `wait` too |
 | Connection queue | 256 outgoing lines | slow readers are disconnected |
+| Connections | 256 open at once; a further one is closed without being read | connection closed (no response) |
+| First request | within 30 s of connecting | connection closed (no response) |
 | Spawn | 8 live or pending, 2 levels, reservation 2 min | `spawn_limit` / `name_taken` |
 
 A sweep runs every 30 s and removes sessions with no subscriber, no observing
