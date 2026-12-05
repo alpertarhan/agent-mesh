@@ -137,9 +137,7 @@ Metric age is the sample's age, not the heartbeat age; `clock-skew` means its ti
 is ahead of this machine's clock. A request-model alias is not a verified resolved
 response model: `metrics.model_source` distinguishes `request`, `response`, `unknown`.
 
-The new commands/flags negotiate `coordination >= 1`; an older daemon gives
-`daemon_outdated`, not a misleading empty result. Other harnesses remain
-visible with unknown observations until they report them.
+Harnesses that report nothing remain visible with unknown observations.
 
 ## report-to
 
@@ -188,14 +186,9 @@ Publishing, updating and clearing only changes that session's metadata: it sends
 message, does not ack mail, does not wake a model, and does not fulfill an ask. It is
 not the session's address and must not be treated as access or availability. New
 session IDs start roleless. This is not a privacy boundary: a direct
-`list` or `inspect` of the publishing daemon can show the role. The installer
-adds no role rule to the Claude Code or Codex allowances, so the harness's normal
-approval policy applies to `role` there. The crush hook and the Antigravity rule do
-pre-approve `role` (it acts on the calling session only), together with `list`,
-`inspect`, `task`, `send`, `ask`, `reply`, `inbox`, `history`, `show`, `whoami`,
-`wait` and `ack`; the Antigravity rule also `track` and `seen`. `watch` is for people: no
-allow list includes it, since an agent cannot stop a stream. `report-to` is
-pre-approved nowhere: `report-to -of` changes another session's lead.
+`list` or `inspect` of the publishing daemon can show the role. Which harnesses
+pre-approve `role`, and why `report-to` is pre-approved nowhere, is in
+[Permissions and trust](integrations.md#permissions-and-trust).
 Use `task` for one-off work.
 
 ### Linked task states
@@ -246,11 +239,9 @@ retrievable. No files are read and scope is not a lock.
 `inbox`, `history`, `show`, `task set/clear`, `role set/clear`, `report-to` and `status`) prints one JSON value on stdout.
 `watch -json` instead streams one snapshot per line. Session records have additive
 coordination fields; default messaging JSON shapes are unchanged (`-receipt` opts
-into the compact acceptance shape). Like every flag, it goes **before** the positional arguments:
-a word after `<to>`/`<msg-id>` matching one of the command's flags (such as `-json`)
-is a `usage` error, not text; `agm send -- bob -json` sends the text `-json`
-(and so does `agm send -json -- bob -json`, with JSON output);
-`-ref -json` references a file named `-json`.
+into the compact acceptance shape). Like every flag, it goes **before** the positional
+arguments (see [Commands](#commands)); `agm send -json -- bob -json` sends the text
+`-json` with JSON output, and `-ref -json` references a file named `-json`.
 
 `list`, `hello`, `inbox`, `history` and `whoami` take no positional arguments; extra ones
 are a `usage` error rather than being ignored.
@@ -338,9 +329,8 @@ agm send -key review-42 -receipt bob 'Review the cancellation fix.'
 # If the outcome is uncertain, repeat that exact send with the same key.
 ```
 
-The deduplication window is the broker's last **4096 accepted keyed sends** across
-all senders. It survives restart, ACK and history eviction, but not ledger eviction
-or a downgrade that discards the ledger.
+The broker remembers the last 4096 accepted keyed sends, across restarts; see
+[protocol.md](protocol.md#send) for the exact guarantee.
 
 ## Files: content vs reference
 
