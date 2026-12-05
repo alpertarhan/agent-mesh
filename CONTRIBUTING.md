@@ -108,11 +108,9 @@ Harness integrations live in `internal/integrations`, with hook handling in
 ## Pull requests
 
 - Keep each pull request to one change, and run `make check` before pushing.
-- The `cmd/agm` package needs roughly 13 minutes under `-race` (its bridge probes
-  time real round-trip windows on purpose), so `make check` and CI pass
-  `-timeout 30m`. A plain `go test ./cmd/agm/` panics at Go's default 10-minute
-  cap: pass `-timeout 25m` (or more, as the package grows) when running it
-  yourself. While iterating, `make test-short` skips the tests that wait on
+- `make check`, which CI runs, passes `-timeout 30m` to the `-race` run; a plain
+  `go test -race ./cmd/agm/` fits in Go's default 10-minute cap (about 35 seconds).
+  While iterating, `make test-short` skips the tests that wait on
   real time (they call `slowTiming`) and takes about a minute; the adapter
   checks are most of it.
 - Add or update tests for behavior changes.

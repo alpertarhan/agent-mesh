@@ -55,11 +55,16 @@ func TestRoleSetClearPersistenceAndValidation(t *testing.T) {
 		t.Fatal("failed role update was not rolled back")
 	}
 	unblock()
-	if err := b.SetRole("a", &RoleInfo{}); err != nil {
+	hello(t, b, "b", "bob")
+	if _, err := b.Send("b", SendReq{To: "a", Text: "unrelated"}, nil); err != nil {
 		t.Fatal(err)
 	}
-	info, _ = b.Resolve("a")
-	if info.Role != nil {
-		t.Fatal("role clear did not remove role")
+	if err := b.SetRole("a", &RoleInfo{Name: "x", Description: "y"}); err != nil {
+		t.Fatal(err)
+	}
+	restored, _ = New(DefaultLimits(), spool)
+	info, _ = restored.Resolve("a")
+	if info.Role == nil || info.Role.Name != "x" || info.Role.Description != "y" {
+		t.Fatalf("role was not persisted after the failed update and retry: %+v", info.Role)
 	}
 }

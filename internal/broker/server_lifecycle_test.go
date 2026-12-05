@@ -222,7 +222,7 @@ func TestServerRetainsLocksUntilHandlersFinish(t *testing.T) {
 }
 
 // TestListenDaemonOnePerDirectory: a daemon on a second socket in the directory is
-// refused and leaves no socket behind; a plain listener (a link gate) there is not, as
+// refused and leaves no socket behind; a plain listener there is not, as
 // it keeps no state; Close releases the state for the next daemon.
 func TestListenDaemonOnePerDirectory(t *testing.T) {
 	dir, err := os.MkdirTemp("/tmp", "agm-state-")

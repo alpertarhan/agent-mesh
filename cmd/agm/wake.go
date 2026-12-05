@@ -32,10 +32,18 @@ type waker struct {
 	last    time.Time // when a delivery last handed mail over
 }
 
-// wakesHere: link and bridge sessions are never woken on this host, and only some
-// harnesses have a way in.
+// wakesHere: only some harnesses have a way in.
 func wakesHere(info broker.SessionInfo) bool {
-	return !strings.Contains(info.ID, "/") && wakesLocally(info.Harness)
+	return wakesLocally(info.Harness)
+}
+
+// wakesLocally: the harnesses this host can start a turn in.
+func wakesLocally(h string) bool {
+	switch h {
+	case "codex", "crush", "agy":
+		return true
+	}
+	return false
 }
 
 // schedule launches a wake and counts it before its goroutine exists, so an idle

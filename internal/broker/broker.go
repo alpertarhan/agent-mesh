@@ -37,11 +37,17 @@ type Limits struct {
 	// SpawnDepth deep (user-started agents are depth 0).
 	SpawnMax   int
 	SpawnDepth int
+	// Open daemon connections at once; a further one is closed without being read.
+	MaxConns int
 }
+
+// DefaultMaxConns is the default cap on open daemon connections: far below the file-descriptor limit of
+// a machine that still has 1024, and well above what hooks and adapters open at once.
+const DefaultMaxConns = 256
 
 func DefaultLimits() Limits {
 	return Limits{MailboxCap: 256, MailboxBytes: 8 << 20, MailBytesTotal: 64 << 20, SendPerMin: 20, SendBurst: 10, MaxHops: 8, AskTimeout: 120 * time.Second, AsksInFlight: 4,
-		IdleTTL: 10 * time.Minute, MailTTL: 24 * time.Hour, SpawnMax: 8, SpawnDepth: 2}
+		IdleTTL: 10 * time.Minute, MailTTL: 24 * time.Hour, SpawnMax: 8, SpawnDepth: 2, MaxConns: DefaultMaxConns}
 }
 
 // Sink receives pushed messages. Push must not block; false means the sink is gone.
@@ -84,6 +90,8 @@ func (p *eventPush) push(s Sink) bool {
 
 type session struct {
 	info          SessionInfo
+	fingerprint   uint64
+	fingerprintOK bool
 	helloSaved    time.Time // last successful hello checkpoint, not the last connection
 	mailbox       []*Message
 	held          map[string]bool // message ids reserved for a Handoff: left out of inbox, take, ack and replay
@@ -93,6 +101,14 @@ type session struct {
 	presence      *Presence // ephemeral: never serialized into the spool
 	presenceOwner Sink
 	presenceHook  bool // reported by hooks: no owning connection, longer expiry
+}
+
+func (s *session) dirty() { s.fingerprint, s.fingerprintOK = 0, false }
+func (s *session) fingerprintValue() uint64 {
+	if !s.fingerprintOK {
+		s.fingerprint, s.fingerprintOK = sessionFP(s.info), true
+	}
+	return s.fingerprint
 }
 
 // pushToSubscribers drops dead sinks. Caller holds the broker mutex.
@@ -162,14 +178,18 @@ type Broker struct {
 	compactRetryAt int // journalCount at which a failed compaction is retried
 
 	// Daemon lifecycle: see Activity, Idle and DrainIfIdle.
-	draining bool
-	conns    int       // accepted connections whose handler has not returned
-	lastDone time.Time // when the last handler returned; the start before the first
-	finished uint64    // handlers returned so far
+	draining  bool
+	conns     int       // accepted connections whose handler has not returned
+	capLogged time.Time // when the connection cap was last logged
+	lastDone  time.Time // when the last handler returned; the start before the first
+	finished  uint64    // handlers returned so far
 }
 
 // New creates a broker. If spool is non-empty, state is loaded from and saved to it.
 func New(lim Limits, spool string) (*Broker, error) {
+	if lim.MaxConns <= 0 {
+		lim.MaxConns = DefaultMaxConns // a hand-built Limits would otherwise refuse every connection
+	}
 	b := &Broker{
 		evidence:       map[string]DeliveryEvidence{},
 		lim:            lim,
@@ -320,6 +340,7 @@ func (b *Broker) Tell(id string) {
 	defer b.mu.Unlock()
 	if s := b.sessions[id]; s != nil && !s.info.Told {
 		s.info.Told = true
+		s.dirty()
 		b.save() // with the hello checkpoint, so a restart does not report the session as new again
 	}
 }
@@ -331,6 +352,7 @@ func (b *Broker) ensure(id string) *session {
 		b.sessions[id] = s
 	}
 	s.info.LastSeen = b.now()
+	s.dirty()
 	return s
 }
 
@@ -344,6 +366,7 @@ func (b *Broker) Detach(id string, sink Sink) {
 			s.presenceOwner = nil
 		}
 		s.info.LastSeen = b.now()
+		s.dirty()
 	}
 	for _, a := range b.asks {
 		if a.sink == sink {
@@ -358,9 +381,9 @@ func (b *Broker) Shutdown()             { b.quitOnce.Do(func() { close(b.quit) }
 func (b *Broker) Quit() <-chan struct{} { return b.quit }
 
 // Bye ends session id: subscribers are closed; the session is removed, or, if mail
-// is queued or it carries a label (reports_to, task, role), kept without PID so
-// MailTTL applies (the harness may resume it). Labels that point at it stay: pi
-// says bye on every shutdown and comes back with the same id.
+// is queued, it carries a label (reports_to, task, role) or another session reports
+// to it, kept without PID for the sweep (the harness may resume it): pi says bye on
+// every shutdown and session switch and comes back with the same id.
 func (b *Broker) Bye(id string) {
 	b.mu.Lock()
 	defer b.mu.Unlock()
@@ -373,10 +396,11 @@ func (b *Broker) Bye(id string) {
 	}
 	clear(s.subs)
 	s.presenceOwner = nil
-	if len(s.mailbox) == 0 && !labeled(s) {
+	if len(s.mailbox) == 0 && !labeled(s) && !b.isLeadLocked(id) {
 		delete(b.sessions, id)
 	} else {
 		s.info.PID = 0
+		s.dirty()
 	}
 	b.save()
 }
@@ -392,16 +416,6 @@ func (b *Broker) Sweep() []string {
 			continue
 		}
 		idle := now.Sub(s.info.LastSeen)
-		if strings.Contains(id, "/") {
-			// 3c: link and bridge sessions are never IdleTTL-collected, even with
-			// an empty mailbox: their keeper (a bridge over a tunnel) can be
-			// unreachable while the session should keep receiving mail, e.g. a
-			// sleeping laptop. MailTTL still applies.
-			if idle >= b.lim.MailTTL {
-				expired[id] = true
-			}
-			continue
-		}
 		dead := s.info.PID != 0 // and not alive, per live()
 		if idle >= b.lim.MailTTL || (len(s.mailbox) == 0 && !labeled(s) && (dead || idle >= b.lim.IdleTTL)) {
 			expired[id] = true
@@ -421,6 +435,7 @@ func (b *Broker) Sweep() []string {
 	}
 	gone := slices.Sorted(maps.Keys(expired))
 	for _, id := range gone {
+		b.expireMailLocked(b.sessions[id])
 		delete(b.sessions, id)
 	}
 	if len(gone) > 0 {
@@ -429,8 +444,38 @@ func (b *Broker) Sweep() []string {
 	return gone
 }
 
+func (b *Broker) isLeadLocked(id string) bool {
+	for _, s := range b.sessions {
+		if s.info.ReportsTo == id {
+			return true
+		}
+	}
+	return false
+}
+
 func labeled(s *session) bool {
 	return s.info.ReportsTo != "" || s.info.Task != nil || s.info.Role != nil
+}
+
+// expireMailLocked records that the session's queued mail died with it, so a sender's
+// track says expired and not unknown. A client may have taken that mail and put it
+// back; what the broker knows is that it was queued when the session went.
+// Caller holds b.mu and saves.
+func (b *Broker) expireMailLocked(s *session) {
+	if len(s.mailbox) == 0 {
+		return
+	}
+	queued := make(map[string]bool, len(s.mailbox))
+	for _, m := range s.mailbox {
+		queued[m.ID] = true
+	}
+	for _, m := range b.history {
+		if m.To == s.info.ID && queued[m.ID] {
+			ev := b.evidence[m.ID]
+			ev.Delivery = "expired"
+			b.evidence[m.ID] = ev
+		}
+	}
 }
 
 // ponytail: kill(pid, 0) is fooled by PID reuse; a reused PID only delays GC, it never deletes a live session.
@@ -559,7 +604,7 @@ func (b *Broker) Send(from string, r SendReq, sink Sink) (*Message, error) {
 		return nil, err
 	}
 	if !b.take(src) {
-		return nil, errf(CodeRateLimited, "more than %.0f messages/min", b.lim.SendPerMin)
+		return nil, errf(CodeRateLimited, "send rate limit: %.0f messages at once, then %.0f a minute", b.lim.SendBurst, b.lim.SendPerMin)
 	}
 	var nextAsk *pendingAsk
 	if r.ExpectsReply {
@@ -640,6 +685,7 @@ func (b *Broker) resurrect(id string) (created bool) {
 		}
 		return false
 	})
+	s.dirty()
 	return true
 }
 
@@ -1175,11 +1221,18 @@ func (b *Broker) persistSend(m *Message, ask *pendingAsk, answered string, key *
 		return nil
 	}
 	staged := &Broker{
-		evidence: maps.Clone(b.evidence), spool: b.spool, sessions: maps.Clone(b.sessions), asks: maps.Clone(b.asks),
-		disk: b.disk.clone(), journalSize: b.journalSize, journalCount: b.journalCount, snapSize: b.snapSize, compactRetryAt: b.compactRetryAt,
+		evidence: b.evidence, spool: b.spool, sessions: maps.Clone(b.sessions), asks: b.asks,
+		disk: b.disk, journalSize: b.journalSize, journalCount: b.journalCount, snapSize: b.snapSize, compactRetryAt: b.compactRetryAt,
 		seen: maps.Clone(b.seen), seenRing: slices.Clone(b.seenRing),
 		history: slices.Clone(b.history), historyBytes: b.historyBytes,
 		sendKeys: b.sendKeys, sendKeyRing: b.sendKeyRing,
+	}
+	// Change containers only when this staged commit writes them.
+	if ask != nil || answered != "" {
+		staged.asks = maps.Clone(b.asks)
+	}
+	if len(b.history)+1 > HistoryMax || b.historyBytes+msgSize(m) > HistoryBytes {
+		staged.evidence = maps.Clone(b.evidence)
 	}
 	if key != nil {
 		staged.sendKeys = maps.Clone(b.sendKeys)
@@ -1336,23 +1389,37 @@ func (b *Broker) load() error {
 		// Fold a replayed journal into the snapshot once, so the next start is
 		// cheap; a legacy snapshot must gain journal_seq now, or the journal
 		// written from here on would be discarded as stale at the next start.
-		if cerr := b.compactLocked(); cerr != nil {
-			if legacy {
-				return cerr // serving would lose the journal at the next start
-			}
+		// Only a snapshot that cannot be written stops a legacy start: a directory
+		// that cannot be synced just keeps the journal, and replay handles that.
+		cerr := b.store()
+		if legacy && cerr != nil {
+			return cerr // serving would lose the journal at the next start
+		}
+		if cerr == nil {
+			cerr = b.truncateJournalLocked()
+		}
+		if cerr != nil {
 			log.Printf("mesh: spool compaction at startup: %v", cerr)
 		}
 	}
 	return nil
 }
 
-// admit counts a connection the daemon accepted. It refuses once the broker drains:
-// that connection is then closed without being read, so no request reaches a daemon
-// on its way out.
+// admit counts a connection the daemon accepted. It refuses once the broker drains,
+// and past MaxConns: that connection is then closed without being read, so no request
+// reaches a daemon on its way out, and silent connections cannot pile up.
 func (b *Broker) admit() bool {
 	b.mu.Lock()
 	defer b.mu.Unlock()
 	if b.draining {
+		return false
+	}
+	if b.conns >= b.lim.MaxConns {
+		// At most one line a minute: a saturated daemon with churn refuses every hook.
+		if now := b.now(); now.Sub(b.capLogged) >= time.Minute {
+			log.Printf("mesh: %d connections open, closing new ones without reading them", b.lim.MaxConns)
+			b.capLogged = now
+		}
 		return false
 	}
 	b.conns++

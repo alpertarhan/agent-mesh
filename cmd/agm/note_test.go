@@ -17,7 +17,6 @@ func TestMailNote(t *testing.T) {
 		{broker.SessionInfo{ID: "a", Harness: "crush", Pane: "3"}, ""},
 		{broker.SessionInfo{ID: "a", Harness: "pi"}, ""},
 		{broker.SessionInfo{ID: "a", Harness: "claude"}, ""},
-		{broker.SessionInfo{ID: "host/a", Harness: "grok"}, ""},
 		{broker.SessionInfo{ID: "a"}, ""},
 	} {
 		if got := mailNote(c.s); got != c.want {

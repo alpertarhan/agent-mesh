@@ -57,7 +57,7 @@ __MESH_BIN__ send -ref ./review.md <to> '<text>'  # share a file by path (repeat
 - A `broker_accepted` receipt is not read/task acceptance/completion. After an uncertain
   native outcome, retry with its returned `request_key` and identical fields; CLI uses
   `-key TOKEN`. Changed fields with the same key are rejected. Keys cover the broker's
-  last 4096 accepted keyed sends, not unlimited or end-to-end bridge deduplication.
+  last 4096 accepted keyed sends, not unlimited.
   CLI keyed asks/receipts require `-no-wait`. Keep normal spacing and literal paths.
 - Quote message text with single quotes; write an apostrophe as `'"'"'` (double quotes
   run `` `...` `` as a command).
