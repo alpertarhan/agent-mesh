@@ -865,9 +865,12 @@ h.session_info_changed({ name: sessionName }, ctx);
 await waitFor("event rename", () => status()?.includes("renamed from pi"));
 assert.equal((await current.call({ op: "resolve", to: "pi-3" })).name, sessionName);
 
-// Older hosts without a name event still synchronize while idle, with no model turn.
+// Hosts without a name event pick a rename up at the next turn.
 sessionName = "renamed without event";
-await waitFor("fallback rename", () => status()?.includes("renamed without event"));
+await sleep(700);
+assert.ok(!status()?.includes("renamed without event"), "a rename without an event was polled");
+await h.before_agent_start({ systemPrompt: "SP" });
+await waitFor("next-turn rename", () => status()?.includes("renamed without event"));
 assert.equal((await current.call({ op: "resolve", to: "pi-3" })).name, sessionName);
 
 // Busy delivery is only queued in the host, not persisted yet: no early ACK.
