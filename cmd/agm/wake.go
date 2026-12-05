@@ -9,7 +9,6 @@ import (
 	"slices"
 	"strings"
 	"sync"
-	"syscall"
 	"time"
 
 	"github.com/alpertarhan/agent-mesh/internal/broker"
@@ -204,7 +203,7 @@ func (w *waker) codex(info broker.SessionInfo) bool {
 // ponytail: herdr agent prompt would be cleaner, but it only targets agents started
 // with `herdr agent start`, which does not support crush.
 func (w *waker) nudge(info broker.SessionInfo) {
-	if info.Pane == "" || info.PID == 0 || syscall.Kill(info.PID, 0) != nil {
+	if info.Pane == "" || info.PID == 0 || !processAlive(info.PID) {
 		return
 	}
 	msgs, err := w.b.Inbox(info.ID)

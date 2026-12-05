@@ -13,7 +13,6 @@ import (
 	"path/filepath"
 	"strconv"
 	"strings"
-	"syscall"
 	"time"
 
 	"github.com/alpertarhan/agent-mesh/internal/broker"
@@ -67,7 +66,7 @@ func dial() (*client, error) {
 // Only retry before connecting: a failed RPC may already have committed.
 func dialDaemon() (net.Conn, error) {
 	sock := socketPath()
-	nc, err := net.Dial("unix", sock)
+	nc, err := broker.DialMesh(sock)
 	for i := 0; err != nil && i < 40; i++ {
 		// The first starter can lose the socket lock to a daemon draining its handlers.
 		if i == 0 || i == 20 {
@@ -76,7 +75,7 @@ func dialDaemon() (net.Conn, error) {
 			}
 		}
 		time.Sleep(50 * time.Millisecond)
-		nc, err = net.Dial("unix", sock)
+		nc, err = broker.DialMesh(sock)
 	}
 	if err != nil {
 		return nil, fmt.Errorf("daemon did not come up on %s: %w; see %s", sock, err, filepath.Join(filepath.Dir(sock), "daemon.log"))
@@ -101,7 +100,7 @@ func startDaemon(sock string) error {
 	defer logf.Close()
 	cmd := exec.Command(exe, "daemon", "-auto")
 	cmd.Stdout, cmd.Stderr = logf, logf
-	cmd.SysProcAttr = &syscall.SysProcAttr{Setsid: true}
+	detach(cmd)
 	if err := cmd.Start(); err != nil {
 		return err
 	}
@@ -112,14 +111,14 @@ func startDaemon(sock string) error {
 // adapters reconnect on their own; queued mail survives in the spool.
 func restart() error {
 	sock := socketPath()
-	if nc, err := net.Dial("unix", sock); err == nil {
+	if nc, err := broker.DialMesh(sock); err == nil {
 		_, _ = nc.Write([]byte(`{"id":1,"op":"shutdown"}` + "\n")) // best effort: the daemon may be gone already
 		_ = nc.SetReadDeadline(time.Now().Add(3 * time.Second))
 		_, _ = io.Copy(io.Discard, nc) // returns when the daemon closes the connection
 		nc.Close()
 		stopped := false
 		for i := 0; i < 40 && !stopped; i++ { // wait for the listener to go away
-			c, err := net.Dial("unix", sock)
+			c, err := broker.DialMesh(sock)
 			if stopped = err != nil; !stopped {
 				c.Close()
 				time.Sleep(50 * time.Millisecond)

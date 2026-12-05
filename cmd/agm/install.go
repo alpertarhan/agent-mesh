@@ -4,10 +4,10 @@ import (
 	"errors"
 	"flag"
 	"fmt"
-	"net"
 	"os"
 	"path/filepath"
 
+	"github.com/alpertarhan/agent-mesh/internal/broker"
 	"github.com/alpertarhan/agent-mesh/internal/integrations"
 )
 
@@ -116,7 +116,7 @@ func manage(cmd string, args []string) error {
 }
 
 func daemonRunning() bool {
-	c, err := net.Dial("unix", socketPath())
+	c, err := broker.DialMesh(socketPath())
 	if err == nil {
 		c.Close()
 	}

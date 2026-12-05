@@ -130,7 +130,7 @@ type bwaiter struct {
 // dialBConn is a plain dial, never an auto-start: a daemon started on a
 // forwarded path would defeat the bridge's whole point (3c, far endpoint).
 func dialBConn(sock string, onPush func(*broker.Message)) (*bconn, error) {
-	nc, err := net.Dial("unix", sock)
+	nc, err := broker.DialMesh(sock)
 	if err != nil {
 		return nil, err
 	}
