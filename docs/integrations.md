@@ -185,7 +185,8 @@ trust dialog. Start the harness there once yourself, accept the prompt, then spa
 - Mail is pushed as an `agent_mesh` custom message. If the agent is idle it starts a
   turn; if it is busy it is delivered as a steer. All messages wait for the host's
   `message_end` and a completed turn before ACK; merely queuing a steer is not
-  persistence. Delivery is at-least-once. ACK does not mean read or answered.
+  persistence. A steer the run ends without (Esc clears pi's queue) is shown again on
+  the next turn. Delivery is at-least-once. ACK does not mean read or answered.
 - Compaction coordination is optional and extension-only. A cooperating Smart Compact
   extension can hold inbound mail during foreground preparation or native compaction;
   held mail neither starts a turn nor receives an ACK. After release, normal delivery

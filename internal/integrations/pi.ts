@@ -215,7 +215,7 @@ export default function agentMesh(pi) {
 	// Quiet mode (opt-in): FYI messages wait, unacked, for the next natural turn.
 	let quiet = process.env.AGM_QUIET === "1";
 	const deferred = new Map<string, any>(); // id → message, not acked
-	const inflight = new Map<string, number>(); // id → UTF-8 bytes, waiting for host persistence
+	const inflight = new Map<string, { m: any; bytes: number }>(); // waiting for host persistence
 	let deliveryBytes = 0; // charged across immediate and deferred deliveries in this run
 	const compacting = new Set<string>(); // held by an optional compaction coordinator, not acked
 	let deliveryGeneration = 0;
@@ -573,7 +573,7 @@ export default function agentMesh(pi) {
 			status();
 			return;
 		}
-		inflight.set(m.id, bytes);
+		inflight.set(m.id, { m, bytes });
 		deliveryBytes += bytes;
 		try {
 			pi.sendMessage({ customType: TYPE, content, display: true, details: { ...m, session: sessionId } }, ctx.isIdle() ? { triggerTurn: true } : { deliverAs: "steer" });
@@ -779,6 +779,13 @@ export default function agentMesh(pi) {
 	pi.on("agent_end", (_event, c) => {
 		if (!currentContext(c)) return;
 		ackHanded();
+		// pi drains its steer queue before agent_end, so a card still in flight was dropped:
+		// the TUI's Esc clears the queue. Defer it for the next natural turn or settled idle.
+		// After an RPC or SDK abort pi keeps its queue, so the card can show twice there
+		// (at-least-once).
+		for (const [id, { m }] of inflight) deferred.set(id, m);
+		inflight.clear();
+		status();
 		activeTools.clear();
 		queueObservation(true);
 	});
@@ -791,7 +798,7 @@ export default function agentMesh(pi) {
 			idle = ctx?.isIdle() === true;
 		} catch {} // an unavailable native signal is not evidence of idle
 		if (event.aborted || !idle) return;
-		deliveryBytes = [...inflight.values()].reduce((sum, bytes) => sum + bytes, 0);
+		deliveryBytes = [...inflight.values()].reduce((sum, x) => sum + x.bytes, 0);
 		flushDeferred();
 	});
 
@@ -833,7 +840,7 @@ export default function agentMesh(pi) {
 		const hierarchy = await hierarchyNote(sid);
 		const same = sid === sessionId; // the hierarchy belongs to the session that started this turn
 		// Pending steers already belong to this run; do not grant them a second budget.
-		deliveryBytes = [...inflight.values()].reduce((sum, bytes) => sum + bytes, 0);
+		deliveryBytes = [...inflight.values()].reduce((sum, x) => sum + x.bytes, 0);
 		void syncName();
 		const note = fill(nativeMessagingActive() ? TEXT.nativeInstruction : TEXT.instruction, { cli: MESH, session: sessionId }) + (hierarchy && same ? "\n\n" + hierarchy : "");
 		const sp = event.systemPrompt;

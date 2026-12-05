@@ -903,6 +903,25 @@ await waitFor("unpersisted replay", () => sent.filter((x) => x.m.details.id === 
 for (let i = 0; i < 100 && await hasPending(unpersisted.id); i++) await sleep(20);
 assert.equal(await hasPending(unpersisted.id), false);
 
+// Esc clears pi's steer queue: the steered card never reaches message_end. It stays
+// queued on the daemon and joins the next natural turn.
+persistImmediately = false;
+ctx.isIdle = () => false;
+const dropped = await carol.call({ op: "send", to: "pi-3", text: "dropped from the steer queue" });
+await waitFor("dropped steer", () => sent.some((x) => x.m.details.id === dropped.id && x.o.deliverAs === "steer"));
+h.turn_end({});
+h.agent_end({}, ctx);
+ctx.isIdle = () => true;
+h.agent_settled({ aborted: true }, ctx);
+assert.equal(await hasPending(dropped.id), true, "a dropped steer was acked");
+assert.match(status(), /1 waiting/, "the footer missed the dropped steer");
+const next = await h.before_agent_start({ systemPrompt: "SP" });
+assert.ok(next.message?.details.batch?.some((m) => m.id === dropped.id), "a dropped steer was not shown again");
+persist(next.message);
+for (let i = 0; i < 100 && await hasPending(dropped.id); i++) await sleep(20);
+assert.equal(await hasPending(dropped.id), false, "the redelivered steer was not acked");
+persistImmediately = true;
+
 // No coordination capability: messaging still connects, but no observe requests leak.
 oldDaemon = true;
 sid = "legacy-presence";
