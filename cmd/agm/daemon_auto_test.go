@@ -95,6 +95,7 @@ func TestDaemonManualNeverExitsOnIdle(t *testing.T) {
 
 // The automatic daemon leaves when idle and stays while there is work.
 func TestDaemonAuto(t *testing.T) {
+	slowTiming(t) // 7 s of real time, as the seven tests took before the table
 	shortIdle(t)
 	for _, tc := range []struct {
 		name string
