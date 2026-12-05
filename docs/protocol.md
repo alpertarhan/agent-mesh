@@ -355,17 +355,30 @@ consume/requeue window. **Omitting ids or supplying an empty array retains the
 legacy whole-frame take**, so clients must not issue a selection request for an
 empty set. Older daemons ignore this field.
 
-### `hook_hold` and `hook_commit`
+### `hook_hold`
 
-With `hook_hold >= 1`, a bound connection can reserve a nonempty list of IDs from
-its own mailbox. It gets at most one frame of available messages in mailbox order;
-these remain queued and on disk but are not available to other deliverers. Only
-one hold per connection is allowed. A hook sends `hook_commit` on that connection
-after writing the result to its host. Commit removes the batch and records
-`hook_written`, which confirms only the hook's write, not receipt by the host.
-Disconnecting, going 30 seconds without committing, or a failed commit leaves
-uncommitted mail available again. A restart drops all holds. On a daemon without
-this capability, shell hooks leave mail queued rather than using `take`.
+Requires `hook_hold >= 1` and a bound connection. Request: a nonempty `ids` array
+selecting messages from the connection's own mailbox. Result: up to one frame
+of available messages in mailbox order, or `null` if none match. Unknown, foreign,
+duplicate or already held IDs do not add results. Held messages stay queued and
+on disk but are not available to other deliverers. The hold ends on
+[`hook_commit`](#hook_commit), disconnect, or a 30-second connection read timeout.
+A daemon restart drops all holds. Older daemons without this capability leave
+shell hook mail queued rather than consuming it with `take`.
+
+Errors: `not_registered` (no registered session), `bad_request` (no IDs or this
+connection already has an active hold).
+
+### `hook_commit`
+
+After writing the batch to its host, a shell hook commits its active hold on the
+same bound connection. No request fields beyond `id` and `op`; no result. The
+broker removes the batch and records `hook_written`, which confirms only the
+hook's write, not receipt by the host.
+
+Errors: `not_registered` (no registered session), `bad_request` (no active hold on
+this connection), `persistence_failed` (the broker could not save the removal;
+the hold is released and the mail stays queued).
 
 ### `history`
 
