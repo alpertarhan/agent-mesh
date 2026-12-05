@@ -516,19 +516,27 @@ func cmdWait(as string, args []string) error {
 	return printReply(reply, *asJSON)
 }
 
+func openNoArgsSession(fs *flag.FlagSet, cmd, as string, args []string) (*client, error) {
+	if err := parse(fs, args); err != nil {
+		return nil, err
+	}
+	if fs.NArg() != 0 {
+		return nil, usageErr("%s takes no arguments, got %q (flags go before arguments)", cmd, fs.Args())
+	}
+	c, err := session(as, broker.SessionInfo{})
+	if err != nil {
+		return nil, err
+	}
+	return c, nil
+}
+
 func cmdHistory(cmd, as string, args []string) error {
 	fs := flag.NewFlagSet(cmd, flag.ContinueOnError)
 	n := fs.Int("n", 20, "number of messages (max 200)")
 	with := fs.String("with", "", "only messages between you and this peer")
 	thread := fs.String("thread", "", "only the reply thread of this message")
 	asJSON := jsonFlag(fs)
-	if err := parse(fs, args); err != nil {
-		return err
-	}
-	if fs.NArg() != 0 {
-		return usageErr("%s takes no arguments, got %q (flags go before arguments)", cmd, fs.Args())
-	}
-	c, err := session(as, broker.SessionInfo{})
+	c, err := openNoArgsSession(fs, cmd, as, args)
 	if err != nil {
 		return err
 	}
@@ -670,13 +678,7 @@ func cmdInbox(cmd, as string, args []string) error {
 	fs := flag.NewFlagSet(cmd, flag.ContinueOnError)
 	ack := fs.Bool("ack", false, "acknowledge (remove) shown messages")
 	asJSON := jsonFlag(fs)
-	if err := parse(fs, args); err != nil {
-		return err
-	}
-	if fs.NArg() != 0 {
-		return usageErr("%s takes no arguments, got %q (flags go before arguments)", cmd, fs.Args())
-	}
-	c, err := session(as, broker.SessionInfo{})
+	c, err := openNoArgsSession(fs, cmd, as, args)
 	if err != nil {
 		return err
 	}
@@ -755,8 +757,6 @@ var (
 	idleGrace  = 2 * time.Minute
 	sweepEvery = 30 * time.Second
 )
-
-func daemon() error { return daemonMode(false) }
 
 func daemonMode(auto bool) error {
 	grace, every := idleGrace, sweepEvery
