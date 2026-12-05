@@ -60,7 +60,7 @@ func dial() (*client, error) {
 		return nil, coded(codeUnavailable, err)
 	}
 	sc := bufio.NewScanner(nc)
-	sc.Buffer(make([]byte, 64<<10), broker.MaxFrame)
+	sc.Buffer(make([]byte, 4<<10), broker.MaxFrame)
 	return &client{nc: nc, sc: sc}, nil
 }
 
