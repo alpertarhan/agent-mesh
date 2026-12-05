@@ -15,6 +15,7 @@ import (
 	"regexp"
 	"slices"
 	"strings"
+	"sync"
 )
 
 //go:embed context.js
@@ -673,9 +674,11 @@ func (h *hookEdit) file() string { return h.File }
 
 const meshBinaryName = "(?:agm|agm\\.js|agm-(?:linux|darwin)-(?:x64|arm64))"
 
-var binaryNameRE = regexp.MustCompile("^" + meshBinaryName + "$")
+var binaryNameRE = sync.OnceValue(func() *regexp.Regexp {
+	return regexp.MustCompile("^" + meshBinaryName + "$")
+})
 
-func supportedBinaryName(name string) bool { return binaryNameRE.MatchString(filepath.Base(name)) }
+func supportedBinaryName(name string) bool { return binaryNameRE().MatchString(filepath.Base(name)) }
 
 func (h *hookEdit) ours(x any) bool {
 	m, _ := x.(map[string]any)
@@ -742,11 +745,13 @@ func agyRuleOurs(v string) bool {
 
 // oursAllow matches allow rules we install now or installed before (the broad
 // Bash(agm *) / Bash(agm:*) forms); other agm rules belong to the user.
-var oursAllowRe = regexp.MustCompile(`^Bash\((\S*/)?` + meshBinaryName + `( \*|:\*| (list|send|ask|reply|inbox|history|show|whoami|resolve|wait|ack|inspect|watch|task)( \*)?)\)$`)
+var oursAllowRe = sync.OnceValue(func() *regexp.Regexp {
+	return regexp.MustCompile(`^Bash\((\S*/)?` + meshBinaryName + `( \*|:\*| (list|send|ask|reply|inbox|history|show|whoami|resolve|wait|ack|inspect|watch|task)( \*)?)\)$`)
+})
 
 func oursAllow(r any) bool {
 	s, _ := r.(string)
-	return oursAllowRe.MatchString(s)
+	return oursAllowRe().MatchString(s)
 }
 
 type hookGroup = map[string]any

@@ -3,6 +3,7 @@ package broker
 import (
 	"errors"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -129,6 +130,8 @@ func TestRateLimit(t *testing.T) {
 	b.Send("a", SendReq{To: "b", Text: "2"}, nil)
 	if _, err := b.Send("a", SendReq{To: "b", Text: "3"}, nil); code(err) != CodeRateLimited {
 		t.Fatalf("got %v, want rate_limited", err)
+	} else if !strings.Contains(err.Error(), "2 messages at once, then 20 a minute") {
+		t.Fatalf("rate limit says %q, want the burst and the steady rate", err)
 	}
 	now = now.Add(3 * time.Second) // 20/min → 1 token
 	if _, err := b.Send("a", SendReq{To: "b", Text: "4"}, nil); err != nil {
@@ -274,23 +277,32 @@ func TestSweep(t *testing.T) {
 	}
 }
 
-// 3c: sessions with "/" in the id (link and bridge sessions) are kept for
-// MailTTL even with an empty mailbox, while plain sessions still IdleTTL out.
-func TestSweepKeepsLinkIDsUntilMailTTL(t *testing.T) {
+// A daemon without the link and the bridge still sweeps the NAME/ rows an older
+// daemon mirrored: an empty one at IdleTTL, one with mail at MailTTL, like any session.
+func TestSweepCollectsOldLinkIDs(t *testing.T) {
 	b := newBroker(t, nil)
 	now := time.Now()
 	b.now = func() time.Time { return now }
+	hello(t, b, "a", "")
 	b.Hello(SessionInfo{ID: "srv/x"}, nil, false, false) // empty mailbox, no pid
-	b.Hello(SessionInfo{ID: "plain"}, nil, false, false) // control: no slash
-
+	b.Hello(SessionInfo{ID: "srv/y"}, nil, false, false)
+	b.Hello(SessionInfo{ID: "plain"}, nil, false, false)
+	if _, err := b.Send("a", SendReq{To: "srv/y", Text: "queued"}, nil); err != nil {
+		t.Fatal(err)
+	}
+	gone := func() []string {
+		t.Helper()
+		g := b.Sweep()
+		slices.Sort(g)
+		return g
+	}
 	now = now.Add(b.lim.IdleTTL)
-	gone := b.Sweep()
-	if len(gone) != 1 || gone[0] != "plain" {
-		t.Fatalf("after IdleTTL removed %v, want [plain] (the / session must stay)", gone)
+	if g := gone(); !slices.Equal(g, []string{"plain", "srv/x"}) {
+		t.Fatalf("after IdleTTL removed %v, want [plain srv/x]", g)
 	}
 	now = now.Add(b.lim.MailTTL)
-	if gone := b.Sweep(); len(gone) != 1 || gone[0] != "srv/x" {
-		t.Fatalf("after MailTTL removed %v, want [srv/x]", gone)
+	if g := gone(); !slices.Equal(g, []string{"srv/y"}) {
+		t.Fatalf("after MailTTL removed %v, want [srv/y]", g)
 	}
 }
 
