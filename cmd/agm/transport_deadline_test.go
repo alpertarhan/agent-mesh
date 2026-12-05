@@ -13,8 +13,19 @@ import (
 	"github.com/alpertarhan/agent-mesh/internal/broker"
 )
 
+// Keep the socket path short on macOS, where TMPDIR alone can be over 50 bytes.
+func deadlineTestSocket(t *testing.T) string {
+	t.Helper()
+	dir, err := os.MkdirTemp("/tmp", "agm")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { os.RemoveAll(dir) })
+	return filepath.Join(dir, "s.sock")
+}
+
 func TestDialIncludesColdStartInDeadline(t *testing.T) {
-	t.Setenv("AGM_SOCKET", filepath.Join(t.TempDir(), "missing.sock"))
+	t.Setenv("AGM_SOCKET", deadlineTestSocket(t))
 	starter, err := exec.LookPath("true")
 	if err != nil {
 		t.Fatal(err)
@@ -47,7 +58,7 @@ func (r *writeDeadlineRecorder) SetWriteDeadline(d time.Time) error {
 func (r *writeDeadlineRecorder) Write(p []byte) (int, error) { return len(p), nil }
 
 func TestPresencePreservesConnectionWriteDeadline(t *testing.T) {
-	ln, err := net.Listen("unix", filepath.Join(t.TempDir(), "deadline.sock"))
+	ln, err := net.Listen("unix", deadlineTestSocket(t))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -87,7 +98,7 @@ func TestWaitUntilShortTimeout(t *testing.T) {
 }
 
 func TestWaitUntilOfflineAfterResolvedSessionCloses(t *testing.T) {
-	ln, err := net.Listen("unix", filepath.Join(t.TempDir(), "offline.sock"))
+	ln, err := net.Listen("unix", deadlineTestSocket(t))
 	if err != nil {
 		t.Fatal(err)
 	}
