@@ -126,7 +126,7 @@ how fast it hears about mail.
 | Claude Code | at session start | at the next prompt or tool call | woken |
 | Codex | at session start, once its hooks are trusted | through its hooks, or the running turn | woken |
 | crush | once, on its first tool call | on its next tool call | only inside herdr |
-| Antigravity | before every model call | before every model call | only inside herdr |
+| Antigravity | first model call, as a persistent user message | first model call | only inside herdr |
 | Grok Build | a block in `~/.grok/AGENTS.md` | not pushed: the agent runs `agm inbox` | not woken |
 | Muse Code | at session start | at session start and each prompt | not woken |
 | Droid | at session start | at session start and the next prompt | not woken |

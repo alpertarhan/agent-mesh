@@ -46,7 +46,7 @@ and what the user adds to it, is in [Agents on the mesh](agents.md#attention-how
 | `claude` | the `SessionStart` hook; plus the skill in `~/.claude/skills` |
 | `codex` | the `SessionStart` hook, once its hooks are trusted in `/hooks`; plus the skill |
 | `crush` | the tool call that first registers the session, once; plus the skill |
-| `agy` | before every model call |
+| `agy` | first model call, as a persistent user message |
 | `grok` | a block in `~/.grok/AGENTS.md`, which Grok loads into every session; plus the skill |
 | `droid` | the `SessionStart` hook |
 | `muse` | the `SessionStart` hook, as plain text |
@@ -341,8 +341,8 @@ trust dialog. Start the harness there once yourself, accept the prompt, then spa
 
 - The mesh adapter installs `PreInvocation` and `Stop`, not the documented
   [`SessionStart` event](https://antigravity.google/docs/hooks/#supported-events).
-  `PreInvocation` runs before the model is called and adds the mesh intro as an ephemeral
-  message and mail as a user message. Other events, except `Stop`, are presence-only
+  `PreInvocation` runs before the model is called and adds the mesh intro as a persistent
+  user message and mail as a user message. Other events, except `Stop`, are presence-only
   and do not take mail. With mail on a normal, fully idle completion,
   [`Stop`](https://antigravity.google/docs/hooks/#stop) returns `decision: continue`.
   A cancelled or failed turn, one that is already continuing, or one that still has

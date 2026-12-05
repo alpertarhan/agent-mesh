@@ -44,7 +44,7 @@ The order of precedence, and how a command knows which session it runs for, is i
 - It is a label. It routes no mail, grants nothing, and a cycle is refused.
 
 The line that names a session's lead, and those that report to it, comes back on its
-own: every turn in pi and OMP, before every model call in Antigravity, and on every
+own: every turn in pi and OMP, at each PreInvocation in Antigravity, and on every
 prompt in Claude Code, Codex, Droid and Muse Code. In crush it is said once.
 
 ### Growing the team
@@ -137,7 +137,7 @@ fast it hears about mail, and whether it can act without asking you first.
 | Claude Code | at session start | at session start and on every prompt | at the next prompt or tool call; mail at `Stop` keeps the agent going | woken | messaging verbs pre-approved |
 | Codex | at session start, once its hooks are trusted in `/hooks` | at session start and on every prompt | through its hooks, or the daemon joins the running turn | woken through the app-server | messaging verbs pre-approved, outside the sandbox |
 | crush | once, on the tool call that registers it; after that the skill alone | with that one note | on its next tool call | only inside herdr | one plain messaging command per call is allowed |
-| Antigravity | before every model call | before every model call | before the model call, as a user message | only inside herdr | one plain command, without shell metacharacters |
+| Antigravity | first model call, as a persistent user message | first model call | before the model call, as a user message | only inside herdr | one plain command, without shell metacharacters |
 | Grok Build | a block in `~/.grok/AGENTS.md`, which Grok loads into every session | not told | not pushed: the agent runs `agm inbox` | not woken | follow Grok's permission mode |
 | Muse Code | at session start, as plain text | at session start and on every prompt | at session start and at each prompt | not woken | Muse's approvals and sandbox |
 | Droid | at session start | at session start and on every prompt | at session start and at the next prompt | not woken | the harness's own policy |
