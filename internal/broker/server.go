@@ -21,6 +21,12 @@ const outQueue = 256                  // per-connection write buffer; overflow d
 const outBytes = 32 << 20             // at most this many queued bytes: four times the per-session mailbox cap, so a mailbox replay whose frames outgrow the counted bytes cannot close a healthy connection
 const writeTimeout = 30 * time.Second // a write that stalls this long closes the connection
 
+const hookHoldTimeout = 30 * time.Second // do not pin mail if the hook stops writing without disconnecting
+
+// A connection is closed when it has not sent its first line by then: every real client
+// speaks at once, and a silent one holds its buffers and counts as work for `agm daemon -auto`.
+var firstRequestTimeout = 30 * time.Second
+
 // lockedListener owns its lock files: an unreachable os.File is closed by Go's GC.
 type lockedListener struct {
 	net.Listener
@@ -132,15 +138,27 @@ func Serve(ctx context.Context, ln net.Listener, b *Broker) error {
 			if ctx.Err() != nil {
 				return nil
 			}
+			if temporaryAcceptError(err) {
+				time.Sleep(5 * time.Millisecond) // as net/http does: the condition clears as connections close
+				continue
+			}
 			return err
 		}
 		if !b.admit() {
-			nc.Close() // draining: closed without being read
+			nc.Close() // draining or at the connection cap: closed without being read
 			continue
 		}
 		wg.Add(1)
 		go func() { defer wg.Done(); handle(ctx, nc, b); b.release() }()
 	}
+}
+
+// temporaryAcceptError names the accept errors that pass by themselves: the file
+// descriptor limit while another connection is closing, or a client that went away
+// before the accept. Returning on one would end the daemon, and with it every
+// waiter, presence and handoff it holds.
+func temporaryAcceptError(err error) bool {
+	return errors.Is(err, syscall.EMFILE) || errors.Is(err, syscall.ENFILE) || errors.Is(err, syscall.ECONNABORTED)
 }
 
 type conn struct {
@@ -150,6 +168,8 @@ type conn struct {
 	once    sync.Once
 	queued  atomic.Int64  // bytes sitting in out, written or not yet
 	timeout time.Duration // write deadline; zero means writeTimeout
+
+	hookHold *Handoff // owned by the connection's request loop
 }
 
 func (c *conn) Push(m *Message) bool { return c.write(Event{Event: "message", Message: m}) }
@@ -246,6 +266,9 @@ func handle(ctx context.Context, nc net.Conn, b *Broker) {
 	var self string
 	defer func() {
 		c.Close()
+		if c.hookHold != nil {
+			c.hookHold.Release()
+		}
 		b.UnwatchStudio(c)
 		if self != "" {
 			b.Detach(self, c)
@@ -253,8 +276,14 @@ func handle(ctx context.Context, nc net.Conn, b *Broker) {
 	}()
 
 	sc := bufio.NewScanner(nc)
-	sc.Buffer(make([]byte, 64<<10), MaxFrame)
+	sc.Buffer(make([]byte, 4<<10), MaxFrame)
+	_ = nc.SetReadDeadline(time.Now().Add(firstRequestTimeout))
+	spoke := false
 	for sc.Scan() {
+		if !spoke {
+			spoke = true
+			_ = nc.SetReadDeadline(time.Time{}) // from here the connection may stay silent as long as it likes
+		}
 		var req Request
 		var result any
 		var err error
@@ -278,6 +307,10 @@ func handle(ctx context.Context, nc net.Conn, b *Broker) {
 			return
 		}
 	}
+	var ne net.Error
+	if !spoke && errors.As(sc.Err(), &ne) && ne.Timeout() {
+		log.Printf("mesh: closed a connection that sent no request for %s", firstRequestTimeout)
+	}
 }
 
 // readOnlyOp names the ops that cannot change what Studio observes; every other op
@@ -299,20 +332,21 @@ func dispatch(b *Broker, c *conn, self *string, req *Request) (any, error) {
 		return b.List(), nil
 	case "protocol": // read-only: lets new clients detect an older running daemon
 		return map[string]int{
-			"protocol": Protocol, "bridge": BridgeSupport,
+			"protocol":     Protocol,
 			"coordination": CoordinationSupport, "idempotency": IdempotencySupport,
-			"take_ids": TakeIDsSupport, "task_lifecycle": TaskLifecycleSupport, "role": RoleSupport, "delivery_tracking": 1,
+			"take_ids": TakeIDsSupport, "hook_hold": HookHoldSupport,
+			"task_lifecycle": TaskLifecycleSupport, "role": RoleSupport, "delivery_tracking": 1,
 			"studio_traffic": StudioTrafficSupport, "studio_watch": StudioWatchSupport,
 			"report_to": ReportToSupport,
 		}, nil
 	case "resolve": // read-only, like list
 		return b.Resolve(req.To)
-	case "studio_traffic": // read-only, like list; local only, the link gate refuses it
+	case "studio_traffic": // read-only, like list
 		return b.Traffic(), nil
 	case "studio_watch": // this unbound connection gets studio_changed pings until it closes
 		b.WatchStudio(c)
 		return true, nil
-	case "studio_show": // read-only, like show; local only, the link gate refuses it
+	case "studio_show": // read-only, like show
 		if len(req.IDs) != 1 {
 			return nil, errf(CodeBadRequest, "studio_show needs exactly one id")
 		}
@@ -373,6 +407,30 @@ func dispatch(b *Broker, c *conn, self *string, req *Request) (any, error) {
 		return b.Ack(*self, req.IDs) // the ids actually removed
 	case "take":
 		return b.Take(*self, req.IDs...)
+	case "hook_hold":
+		if len(req.IDs) == 0 || c.hookHold != nil {
+			return nil, errf(CodeBadRequest, "hook_hold requires message ids and no active hold")
+		}
+		h, err := b.Hold(*self, req.IDs...)
+		if err != nil {
+			return nil, err
+		}
+		if len(h.Messages()) != 0 {
+			if err := c.nc.SetReadDeadline(time.Now().Add(hookHoldTimeout)); err != nil {
+				h.Release()
+				return nil, err
+			}
+			c.hookHold = h
+		}
+		return h.Messages(), nil
+	case "hook_commit":
+		h := c.hookHold
+		if h == nil {
+			return nil, errf(CodeBadRequest, "connection has no active hook hold")
+		}
+		c.hookHold = nil
+		_ = c.nc.SetReadDeadline(time.Time{})
+		return nil, h.commit("hook_written")
 	case "history": // read-only: own sent/received messages
 		return b.History(*self, req.Limit, HistoryFilter{With: req.With, Thread: req.Thread})
 	case "wait": // read-only: a reply to one of your questions, now or pushed later

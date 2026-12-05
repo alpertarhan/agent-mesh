@@ -16,7 +16,6 @@ const TEXT = /*__MESH_TEXT__*/ null;
 // fill replaces the {cli}/{session}/{msg} placeholders in one pass, known keys only;
 // never run it over peer text (a peer could send "{cli}").
 const fill = (t: string, kv: Record<string, string>) => t.replace(/\{(cli|session|msg)\}/g, (_, k) => kv[k] ?? "");
-const PROTOCOL = 2; // broker.Protocol this adapter needs for /mesh Ask (no_wait)
 const SOCKET = process.env.AGM_SOCKET || path.join(os.homedir(), ".agent-mesh", "mesh.sock");
 const BATCH_MAX = 24_000; // UTF-8 bytes, including separators and deferred-mail notice
 const MAX_FRAME = 1 << 20; // daemon protocol line limit (bytes)
@@ -206,7 +205,6 @@ export default function agentMesh(pi) {
 	let sentName: string | undefined;
 	let myName: string | undefined;
 	let nameSyncing = false;
-	let namePoll: ReturnType<typeof setInterval> | undefined;
 	let stopNameWatch: (() => void) | undefined;
 	let state = "off"; // connecting | connected | reconnecting | unavailable | off
 	let reason = "";
@@ -216,7 +214,7 @@ export default function agentMesh(pi) {
 	// Quiet mode (opt-in): FYI messages wait, unacked, for the next natural turn.
 	let quiet = process.env.AGM_QUIET === "1";
 	const deferred = new Map<string, any>(); // id → message, not acked
-	const inflight = new Map<string, number>(); // id → UTF-8 bytes, waiting for host persistence
+	const inflight = new Map<string, { m: any; bytes: number }>(); // waiting for host persistence
 	let deliveryBytes = 0; // charged across immediate and deferred deliveries in this run
 	const compacting = new Set<string>(); // held by an optional compaction coordinator, not acked
 	let deliveryGeneration = 0;
@@ -385,11 +383,22 @@ export default function agentMesh(pi) {
 		observing = false;
 	}
 
+	// The daemon's capabilities, asked once per connection: a daemon cannot change under one.
+	let capsSock: net.Socket | undefined;
+	let caps: any;
+	async function capabilities(signal?: AbortSignal) {
+		const s = sock;
+		if (s && capsSock === s) return caps;
+		const value = await sessionRequest({ op: "protocol" }, signal);
+		if (sock === s) [capsSock, caps] = [s, value];
+		return value;
+	}
+
 	async function startObserving(s: net.Socket, id: string) {
 		try {
-			const capabilities = await sessionRequest({ op: "protocol" });
+			const offered = await capabilities();
 			if (sock !== s || sessionId !== id) return;
-			if (!(capabilities?.coordination >= 1)) return stopObserving("unsupported");
+			if (!(offered?.coordination >= 1)) return stopObserving("unsupported");
 			observationState = "active";
 			heartbeat = setInterval(() => queueObservation(), 10_000);
 			heartbeat.unref?.();
@@ -563,7 +572,7 @@ export default function agentMesh(pi) {
 			status();
 			return;
 		}
-		inflight.set(m.id, bytes);
+		inflight.set(m.id, { m, bytes });
 		deliveryBytes += bytes;
 		try {
 			pi.sendMessage({ customType: TYPE, content, display: true, details: { ...m, session: sessionId } }, ctx.isIdle() ? { triggerTurn: true } : { deliverAs: "steer" });
@@ -594,7 +603,6 @@ export default function agentMesh(pi) {
 		observationDirty = progressPending = false;
 		lastObservation = 0;
 		clearTimeout(retry);
-		clearInterval(namePoll);
 		stopNameWatch?.();
 		stopNameWatch = undefined;
 		nameSyncing = false;
@@ -649,8 +657,7 @@ export default function agentMesh(pi) {
 				if (params.details) parts.push(params.details);
 				let attempted = false;
 				try {
-					const capabilities = await sessionRequest({ op: "protocol" }, signal);
-					if (!(capabilities?.idempotency >= 1)) throw new Error("daemon lacks idempotent sends; upgrade/restart it before using this tool");
+					if (!((await capabilities(signal))?.idempotency >= 1)) throw new Error("daemon lacks idempotent sends; upgrade/restart it before using this tool");
 					if (generation !== deliveryGeneration || connection !== sock) throw new Error("the mesh session or connection changed; retry in the current session");
 					if (signal?.aborted) throw new Error("mesh request cancelled before sending");
 					attempted = true;
@@ -691,11 +698,6 @@ export default function agentMesh(pi) {
 		setState("connecting");
 		connect();
 		stopNameWatch = c.sessionManager.onSessionNameChanged?.(() => void syncName());
-		if (!stopNameWatch) {
-			// Older hosts expose no name event; this reads memory, sending only on change.
-			namePoll = setInterval(() => void syncName(), 500);
-			namePoll.unref?.();
-		}
 	});
 
 	pi.on("session_info_changed", () => void syncName());
@@ -776,6 +778,13 @@ export default function agentMesh(pi) {
 	pi.on("agent_end", (_event, c) => {
 		if (!currentContext(c)) return;
 		ackHanded();
+		// pi drains its steer queue before agent_end, so a card still in flight was dropped:
+		// the TUI's Esc clears the queue. Defer it for the next natural turn or settled idle.
+		// After an RPC or SDK abort pi keeps its queue, so the card can show twice there
+		// (at-least-once).
+		for (const [id, { m }] of inflight) deferred.set(id, m);
+		inflight.clear();
+		status();
 		activeTools.clear();
 		queueObservation(true);
 	});
@@ -788,7 +797,7 @@ export default function agentMesh(pi) {
 			idle = ctx?.isIdle() === true;
 		} catch {} // an unavailable native signal is not evidence of idle
 		if (event.aborted || !idle) return;
-		deliveryBytes = [...inflight.values()].reduce((sum, bytes) => sum + bytes, 0);
+		deliveryBytes = [...inflight.values()].reduce((sum, x) => sum + x.bytes, 0);
 		flushDeferred();
 	});
 
@@ -804,7 +813,9 @@ export default function agentMesh(pi) {
 			const byId = new Map(list.map((s: any) => [s.id, s]));
 			const leadOf = (s: any) => [s.reports_to, s.parent].map((l) => byId.get(l)).find((l: any) => l && l.id !== s.id);
 			// A name is another agent's text: quoted, without quote marks of its own.
-			const label = (s: any) => `"${safe(s.name).replace(/"/g, "").replace(/\s+/g, " ").trim()}" (${s.live || s.connected ? s.activity || "unknown" : "offline"})`;			const parts: string[] = [];
+			// Names only: live state would rewrite the system prompt nearly every turn and defeat prompt caching.
+			const label = (s: any) => `"${safe(s.name).replace(/"/g, "").replace(/\s+/g, " ").trim()}"`;
+			const parts: string[] = [];
 			const me: any = byId.get(id);
 			const lead: any = me && leadOf(me);
 			if (lead) parts.push(TEXT.leadNote.replace("{who}", label(lead)));
@@ -828,7 +839,7 @@ export default function agentMesh(pi) {
 		const hierarchy = await hierarchyNote(sid);
 		const same = sid === sessionId; // the hierarchy belongs to the session that started this turn
 		// Pending steers already belong to this run; do not grant them a second budget.
-		deliveryBytes = [...inflight.values()].reduce((sum, bytes) => sum + bytes, 0);
+		deliveryBytes = [...inflight.values()].reduce((sum, x) => sum + x.bytes, 0);
 		void syncName();
 		const note = fill(nativeMessagingActive() ? TEXT.nativeInstruction : TEXT.instruction, { cli: MESH, session: sessionId }) + (hierarchy && same ? "\n\n" + hierarchy : "");
 		const sp = event.systemPrompt;
@@ -904,13 +915,6 @@ export default function agentMesh(pi) {
 		// A /mesh ask never blocks (the reply arrives as a card): no_wait keeps it out of
 		// the daemon's deadlock graph, so the peer can still ask back.
 		const ask = how.startsWith("Ask");
-		if (ask) {
-			// An older daemon would ignore no_wait (a false deadlock edge): check first. It
-			// answers the unknown op with bad_request (or not_registered before hello).
-			const old = (e: any) => (e?.code === "bad_request" || e?.code === "not_registered" ? { protocol: 1 } : Promise.reject(e));
-			const p = await request({ op: "protocol" }).catch(old);
-			if (!(p?.protocol >= PROTOCOL)) return notify(c, `Not sent: the running agent-mesh daemon is older than this adapter. Restart it with the new binary: ${shq(MESH)} restart`);
-		}
 		const m = await request({ op: "send", to: to.id, text, expects_reply: ask, no_wait: ask || undefined });
 		notify(c, `Queued for ${to.name} (#${m.id.slice(0, 8)}). Queued is not read${how.startsWith("Ask") ? "; the reply shows up here" : ""}.`);
 	};

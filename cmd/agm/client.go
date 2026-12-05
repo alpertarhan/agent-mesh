@@ -28,7 +28,7 @@ type client struct {
 	proto            int               // daemon protocol, once checked
 	coordination     int               // negotiated optional coordination capability
 	idempotency      int               // negotiated sender-scoped retry keys
-	takeIDs          int               // atomic bounded hook delivery
+	hookHold         int               // connection-owned hook delivery
 	deliveryTracking int
 	roleSupport      int
 	reportTo         int
@@ -59,7 +59,7 @@ func dial() (*client, error) {
 		return nil, coded(codeUnavailable, err)
 	}
 	sc := bufio.NewScanner(nc)
-	sc.Buffer(make([]byte, 64<<10), broker.MaxFrame)
+	sc.Buffer(make([]byte, 4<<10), broker.MaxFrame)
 	return &client{nc: nc, sc: sc, deadline: deadline}, nil
 }
 
@@ -269,7 +269,7 @@ func (c *client) needProtocol(feature string) error {
 	}
 	var r struct {
 		Protocol, Coordination, Idempotency, Role int
-		TakeIDs                                   int `json:"take_ids"`
+		HookHold                                  int `json:"hook_hold"`
 		TaskLifecycle                             int `json:"task_lifecycle"`
 		DeliveryTracking                          int `json:"delivery_tracking"`
 		ReportTo                                  int `json:"report_to"`
@@ -285,7 +285,7 @@ func (c *client) needProtocol(feature string) error {
 	if err != nil {
 		return err
 	}
-	c.coordination, c.idempotency, c.takeIDs = r.Coordination, r.Idempotency, r.TakeIDs
+	c.coordination, c.idempotency, c.hookHold = r.Coordination, r.Idempotency, r.HookHold
 	c.taskLifecycle, c.roleSupport, c.reportTo = r.TaskLifecycle, r.Role, r.ReportTo
 	c.deliveryTracking = r.DeliveryTracking
 	if c.proto = r.Protocol; c.proto < broker.Protocol {

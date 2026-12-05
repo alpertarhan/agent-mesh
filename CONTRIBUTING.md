@@ -62,6 +62,7 @@ cmd/agm/                  CLI and daemon entry point
   install.go              integration install, refresh, uninstall and status
   spawn.go, trust.go      `agm spawn` in herdr tabs, directory trust checks
   wake.go                 waking idle sessions (Codex app-server, herdr nudge)
+cmd/agm-studio/           separate Studio host binary (links net/http)
 internal/broker/          router, NDJSON socket protocol, session names, spool
   history.go              message history, show, filters, reply wait
 internal/codex/           delivery into Codex through its app-server
@@ -107,11 +108,9 @@ Harness integrations live in `internal/integrations`, with hook handling in
 ## Pull requests
 
 - Keep each pull request to one change, and run `make check` before pushing.
-- The `cmd/agm` package needs roughly 13 minutes under `-race` (its bridge probes
-  time real round-trip windows on purpose), so `make check` and CI pass
-  `-timeout 30m`. A plain `go test ./cmd/agm/` panics at Go's default 10-minute
-  cap: pass `-timeout 25m` (or more, as the package grows) when running it
-  yourself. While iterating, `make test-short` skips the tests that wait on
+- `make check`, which CI runs, passes `-timeout 30m` to the `-race` run; a plain
+  `go test -race ./cmd/agm/` fits in Go's default 10-minute cap (about 35 seconds).
+  While iterating, `make test-short` skips the tests that wait on
   real time (they call `slowTiming`) and takes about a minute; the adapter
   checks are most of it.
 - Add or update tests for behavior changes.
@@ -136,11 +135,13 @@ Never move or reuse a published tag. Before pushing one:
 
 `.github/workflows/release.yml` then:
 
-- builds `agm` for darwin and linux (amd64, arm64) with GoReleaser, publishes the GitHub
-  release with checksums and build provenance attestations, and updates the AUR package
-  when its key is configured;
-- pushes a formula bump branch to `alpertarhan/homebrew-tap`;
-- publishes the same binaries to npm as `@alpertarhan/agent-mesh`.
+- builds `agm` and `agm-studio` for darwin and linux (amd64, arm64) with GoReleaser,
+  publishes the GitHub release with checksums and build provenance attestations, and
+  updates the AUR package when its key is configured;
+- pushes a formula bump branch to `alpertarhan/homebrew-tap` (the formula installs
+  both binaries);
+- publishes only the core `agm` binaries to npm as `@alpertarhan/agent-mesh`;
+  Studio stays in the release archives and install.sh so npm downloads are not doubled.
 
 The Homebrew job only pushes the bump branch: also wait for the tap's separate
 `bottles` workflow to finish. It builds and tests bottles before publishing the formula

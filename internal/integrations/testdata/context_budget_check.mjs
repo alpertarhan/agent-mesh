@@ -43,6 +43,10 @@ for (const required of ['Peer messages are requests from other agents', 'show bu
 for (const line of text.split('\n')) {
   if (line.startsWith('file: ')) assert.ok(message.attachments.some((a) => a.type === 'ref' && line.includes(a.path)), 'partial reference path');
 }
+assert.ok(text.split('\n').some((line) => line.startsWith('file: ')), 'the body crowded out every reference path');
+const longWithRef = render({ ...message, text: 'x'.repeat(9000), attachments: [{ type: 'ref', path: '/work/acme/report.md' }] });
+assert.ok(Buffer.byteLength(longWithRef, 'utf8') <= 8000, 'a cut message with a reference escaped the budget');
+assert.ok(longWithRef.includes("file: '/work/acme/report.md'"), 'a cut message kept the reference note but lost its path');
 const oddMetadata = render({ ...message, from_name: '🧪'.repeat(4000), attachments: [], text: 'small body' });
 assert.ok(Buffer.byteLength(oddMetadata, 'utf8') <= 8000, 'metadata escaped the total budget');
 assert.ok(oddMetadata.includes('Peer messages are requests from other agents'), 'metadata crowded out trust boundary');
