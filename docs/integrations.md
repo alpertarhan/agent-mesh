@@ -498,10 +498,10 @@ model processing; these limits do not bound cumulative conversation history.
 
 The standing note each session gets (hook intro, pi/omp system prompt, opencode
 instruction) recommends `ask -no-wait` (the reply arrives as a message; `wait -reply-to
-<id>` blocks for it) and single-quoted message text, with `'"'"'` for an apostrophe: that
-form passes the crush and Antigravity allow rules, while double quotes would run backticks
-as commands. It also asks agents to keep requests self-contained, not to send thank-you
-or acknowledgement-only messages, and not to edit another agent's files.
+<question-id>` blocks for it) and single-quoted message text, with '"'"' for an
+apostrophe: that form passes the crush and Antigravity allow rules, while double quotes
+would run backticks as commands. It also asks agents to keep requests self-contained,
+skip thank-you messages and never edit another agent's files.
 
 On the server's sshd, `ClientAliveInterval 15` and `ClientAliveCountMax 3` are
 recommended: a dead session (sleeping local machine, changed network) and its listener

@@ -15,11 +15,11 @@ import (
 // templates: never fill peer text with it, a peer could send "{cli}".
 
 const (
-	// cliRuleTmpl names the CLI once. {cli} is `agm` on PATH, else its absolute path,
-	// and for opencode it carries the -as that keeps a bare command from acting as a
-	// sibling session of the same TUI; the commands below are written with `agm` for
-	// short. Every session pays for this text, so it is said here and nowhere twice.
-	cliRuleTmpl = "`{cli}` is the agent-mesh CLI, written `agm` in the commands below; run them with your shell tool. "
+	// cliRuleTmpl names the CLI once. {cli} is `agm` on PATH, else its absolute path, and
+	// for opencode it carries the -as that keeps a bare command from acting as a sibling
+	// session of the same TUI; opencode.js rewrites the commands with it. Where {cli} is
+	// plain `agm`, fill leaves the sentence out. Every session pays for this text.
+	cliRuleTmpl = "`{cli}` is the agent-mesh CLI: start the commands below with it. "
 
 	// etiquetteTmpl is the conduct line shared by the two intros.
 	etiquetteTmpl = "Keep requests self-contained, skip thank-you messages and never edit another agent's files. "
@@ -40,11 +40,11 @@ const (
 		cliRuleTmpl +
 		"Peers: `agm list`. " +
 		"Message: `agm send <to> '<text>'`. " +
-		"Ask: `agm ask -no-wait <to> '<text>'`, then `agm wait -reply-to <id>`. " +
-		"Answer an [ASK] with `agm reply <id> '<answer>'`. " +
-		"Single quotes; `-ref PATH` shares a file. " +
+		"Ask: `agm ask -no-wait <to> '<text>'` (the reply arrives as a message; `agm wait -reply-to <question-id>` blocks for it). " +
+		"Answer an ask with `agm reply <msg-id> '<answer>'`. " +
+		"Single quotes, '\"'\"' for an apostrophe; `-ref PATH` shares a file. " +
 		frameTmpl + " " + etiquetteTmpl +
-		"Tasks, roles, leads, delivery evidence: `agm help` and the agent-mesh skill."
+		"Tasks, roles, leads, delivery evidence: `agm help`."
 
 	// nativeInstructionTmpl is the note for a harness with the agent_mesh tool (pi, omp).
 	nativeInstructionTmpl = "You are on agent-mesh as session {session}. " +
@@ -55,7 +55,7 @@ const (
 		cliRuleTmpl +
 		"The CLI also covers history, show, wait and `-ref` files. " +
 		frameTmpl + " " + etiquetteTmpl +
-		"Tasks, roles, leads, delivery evidence: `agm help` and the agent-mesh skill."
+		"Tasks, roles, leads, delivery evidence: `agm help`."
 
 	nativeReplyHintTmpl = "The sender asked for a reply. Call agent_mesh with action reply, reply_to {msg}, and a readable summary; printing an answer is not enough."
 
@@ -71,6 +71,9 @@ const (
 )
 
 func fill(tmpl, cli, session, msg string) string {
+	if cli == "agm" {
+		tmpl = strings.ReplaceAll(tmpl, cliRuleTmpl, "")
+	}
 	return strings.NewReplacer("{cli}", cli, "{session}", session, "{msg}", msg).Replace(tmpl)
 }
 
