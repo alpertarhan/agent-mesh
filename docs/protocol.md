@@ -581,27 +581,9 @@ conversation), `preview` (the first 200 code points of the text on one line) and
 
 ## Limits and lifetimes clients observe
 
-The daemon's compiled-in defaults, unchanged from the [CLI tables](cli.md#limits):
-
-| Bound | Value | On violation |
-|---|---|---|
-| Frame | 1 MiB per NDJSON line, newline included | connection closed (no response) |
-| Message | 1 MiB − 4 KiB encoded (push event, escaping included) | `too_large` |
-| Mailbox | 256 queued or 8 MiB per session; 64 MiB across all sessions | `mailbox_full` |
-| Send rate | 20/min per sender, burst 10 | `rate_limited` |
-| Reply chain | 8 hops | `hop_limit` |
-| Pending asks | 4 per sender, 120 s each | `too_many_asks`; late replies go to the mailbox |
-| Reply routing | last 4096 message ids remembered | `unknown_message` |
-| History | 500 messages / 4 MiB, full bodies | `show` fails with `unknown_message`; an evicted reply is beyond `wait` too |
-| Connection queue | 256 outgoing lines | slow readers are disconnected |
-| Connections | 256 open at once; a further one is closed without being read | connection closed (no response) |
-| First request | within 30 s of connecting | connection closed (no response) |
-
-A sweep runs every 30 s and removes sessions with no subscriber, no observing
-connection and no live recorded PID: at the next sweep if the recorded PID is dead and the mailbox is empty, after
-10 minutes idle with an empty mailbox, and after 24 hours even with queued mail. A
-session with a `reports_to`, task or role is kept like one with queued mail, and so is
-any session a kept session reports to, up the line.
+The numbers are the daemon's compiled-in defaults, listed with their errors in the
+[CLI limits table](cli.md#limits); the garbage-collection rules are in
+[cli.md](cli.md#socket-state-and-daemon-lifecycle). A sweep runs every 30 s.
 
 Two consequences for clients:
 

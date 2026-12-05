@@ -569,6 +569,8 @@ Defaults compiled into the daemon (`broker.DefaultLimits`). None of them can be 
 | Reply chain depth | 8 hops | `hop_limit` |
 | Ask lifetime | 120 s | reply falls back to the mailbox |
 | Pending asks per sender | 4 | `too_many_asks` |
+| Reply routing | the last 4096 message ids are remembered | `unknown_message` |
+| Connection queue | 256 outgoing lines | slow readers are disconnected |
 | Protocol frame | 1 MiB per NDJSON line | connection error |
 | Open connections | 256 at once; a further one is closed without being read | connection error |
 | First request on a connection | within 30 s; then the connection is closed | connection error |
