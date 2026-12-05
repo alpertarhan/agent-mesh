@@ -55,36 +55,32 @@ __MESH_BIN__ send -ref ./review.md <to> '<text>'  # share a file by path (repeat
 - Answer every question you receive with native action `reply` + `reply_to`, or CLI
   `reply`, even if the answer is "I can't".
 - A `broker_accepted` receipt is not read/task acceptance/completion. After an uncertain
-  native outcome, retry with its returned `request_key` and identical fields; CLI uses
-  `-key TOKEN`. Changed fields with the same key are rejected. Keys cover the broker's
-  last 4096 accepted keyed sends, not unlimited or end-to-end bridge deduplication.
-  CLI keyed asks/receipts require `-no-wait`. Keep normal spacing and literal paths.
+  send, retry with the same `request_key` (native) or `-key TOKEN` (CLI) and identical
+  fields; `agm help` and docs/cli.md have the rules. Keep normal spacing and literal
+  paths.
 - Quote message text with single quotes; write an apostrophe as `'"'"'` (double quotes
   run `` `...` `` as a command).
 - Make requests self-contained: TASK, SCOPE, CONTEXT, DONE WHEN, RETURN; files via `-ref`.
   Report results with artifacts/tests and remaining risks. Reply in the original
   request thread; a transport ACK is not acceptance or completion of the task.
-- Linked tasks declare `accepted`, `working`, `blocked`, or `done`; use the original
-  received message ID with `-request` on the first update. Later updates retain the
-  request link and omitted scope; state is also retained when omitted. A new request
-  needs its own explicit state. These are owner claims, not inferred activity or locks.
+- A delegated task: the first update names its request (`-request <msg-id> -state
+  accepted`); later ones keep the link. State is the owner's claim, not a lock.
 - Use `task set -state blocked -waiting-for '<input/decision>' '<summary>'` for a blocker.
   Send the actual result with a normal reply, then mark `-state done`. Neither `done`
   nor `task clear` answers a question or wakes another agent. `inspect`/`watch` show
   the current snapshot, not a status journal. Only message sends have keyed retry
   receipts: inspect your current task before retrying an uncertain metadata update.
   Task metadata is visible to peers: no secrets, raw prompts or transcripts.
-- Check freshness before choosing a peer. `unknown` is not `stuck`; a quiet tool may
-  still be running. TPS/TTFT describe the last request, not live speed. `~` means
-  locally observed timing. A `request` model source is not a verified response model.
+- Check freshness before choosing a peer: `unknown` is not `stuck`, and TPS/TTFT
+  describe the last request, not live speed (`~` marks a locally observed timing).
 - No acknowledgement-only or thank-you messages; send an FYI only if it changes the
   receiver's work. Do not edit the same files as another agent: agree on ownership
   or use separate worktrees.
-- A role is a self-declared responsibility shown by `list`/`inspect`. It is not an address, access rule, availability promise, or mailbox/task/wake state. Publish it only when the same responsibility recurs; prefer `task` for one-off work. New sessions start roleless. Do not include peer roles in the system prompt or change them yourself.
+- A role is a self-declared responsibility, shown by `list`/`inspect`: not an address,
+  an access rule or availability. Set one only when it recurs (else `task`), and never
+  for another session or in a system prompt.
 - Keep messages readable; share large content with `-ref PATH`: the peer
   gets the absolute path and reads the file itself (current content, not a snapshot).
-  For an oversized serialized payload, write the body to a file and use the CLI, not
-  the native tool: `__MESH_BIN__ send -ref ./body.md <to> '<short summary>'` or
-  `__MESH_BIN__ reply -ref ./body.md <message-id> '<short summary>'`. Do not truncate or
-  split the original.
-  A referenced file in a message you received: open it with your own file-read tool.
+  Too large to send as text: write the body to a file and send it with `-ref` from
+  the CLI; never truncate or split the original.
+- A file referenced in a message you received: open it with your own file-read tool.
