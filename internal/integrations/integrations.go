@@ -252,6 +252,13 @@ func (t *Target) validateEdits(home, bin string, add bool) error {
 		if err != nil {
 			return err
 		}
+		if add {
+			if h, ok := e.(*hookEdit); ok && h.Root && h.Harness == "droid" {
+				if err := refuseDroidShadowedHooks(home, h, prev); err != nil {
+					return err
+				}
+			}
+		}
 		if _, _, err := e.edit(prev, bin, add); err != nil {
 			return fmt.Errorf("%s: %w", e.file(), err)
 		}
@@ -259,7 +266,51 @@ func (t *Target) validateEdits(home, bin string, add bool) error {
 	return nil
 }
 
+func refuseDroidShadowedHooks(home string, h *hookEdit, prev []byte) error {
+	settingsPath := filepath.Join(filepath.Dir(filepath.Join(home, h.File)), "settings.json")
+	data, err := os.ReadFile(settingsPath)
+	if errors.Is(err, os.ErrNotExist) {
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	settings, err := parseDoc(data)
+	if err != nil {
+		return fmt.Errorf("%s: %w", settingsPath, err)
+	}
+	var sibling map[string]json.RawMessage
+	if err := settings.get("hooks", &sibling); err != nil {
+		return fmt.Errorf("%s: %w", settingsPath, err)
+	}
+	current, err := parseDoc(prev)
+	if err != nil {
+		return fmt.Errorf("%s: %w", h.File, err)
+	}
+	var names []string
+	for _, ev := range h.Events {
+		if _, ok := current.vals[ev]; ok {
+			continue // this event is already shadowed by hooks.json
+		}
+		raw, ok := sibling[ev]
+		if !ok {
+			continue
+		}
+		var groups []json.RawMessage
+		if json.Unmarshal(raw, &groups) == nil && len(groups) > 0 {
+			names = append(names, ev)
+		}
+	}
+	if len(names) > 0 {
+		return fmt.Errorf("%s already defines hooks for %s; installing root hooks would disable them. Move those handlers into ~/.factory/hooks.json or remove them, then install again", settingsPath, strings.Join(names, ", "))
+	}
+	return nil
+}
+
 func (t *Target) Install(home, bin string) error {
+	if strings.ContainsAny(bin, " \t\n\r\f\v$;'\"\\`&|<>*?[]{}()!#") {
+		return fmt.Errorf("executable path %q contains a shell metacharacter or whitespace; install the binary at a simpler path first", bin)
+	}
 	if err := t.preflightEdits(home, bin, true); err != nil {
 		return err
 	}

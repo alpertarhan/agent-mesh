@@ -529,10 +529,9 @@ returns the reply.
   ids) and `wait` still finds it; only the mailbox-full bypass for pending asks ends.
 - `wait` is a passive observer: it is not an ask and never enters the deadlock graph.
   Deadlock detection only guards blocking `ask`s (A blocks on B while B blocks on A).
-  A positive `-timeout` sets one deadline before connecting. Identity lookup,
-  registration, the protocol check, reply lookup and waiting all use its remaining
-  budget. Connecting and auto-starting the daemon are not interrupted by this deadline,
-  so total elapsed time can exceed it; setup time does not grant a fresh timeout.
+  A positive `-timeout` sets one deadline before connecting. Connection attempts,
+  daemon startup waits, identity lookup, registration, the protocol check, reply
+  lookup and waiting all use its remaining budget.
 - The `/mesh` menu in pi/omp asks with `no_wait`: the reply arrives as a card.
 - `wait` only accepts questions you sent (`unknown_message` otherwise, or when the
   question id is too old). On timeout it fails with `timeout` and changes nothing; run it
@@ -548,8 +547,9 @@ agm wait -json -timeout 10m -until offline worker-7
 
 `-until` takes `idle`, `busy`, `waiting`, `unknown`, `offline` or `done`, and one target, resolved like a
 `send` recipient. It looks once a second, as `watch` does, and registers nothing. It prints `<name> <state>`,
-or `<name> done · <summary>` (`-json`: the session). Ctrl+C stops it; a timeout fails with `timeout`, so run
-A target that has not said hello yet is waited for like any other; one that leaves the mesh fails with `unknown_target`.
+or `<name> done · <summary>` (`-json`: the session). Ctrl+C stops it; a timeout fails with `timeout`.
+A target that has not said hello yet is waited for. Once resolved, a session that leaves
+the mesh counts as offline; other state waits fail with `unknown_target` if the target disappears.
 
 The state is what the target's harness reported, and `done` is the target's own claim. Neither proves the work
 is right or finished: read the reply. `offline` means the daemon cannot reach the session now; its mail stays queued.
@@ -576,11 +576,12 @@ Defaults compiled into the daemon (`broker.DefaultLimits`). None of them can be 
 | Session cwd | at most 4096 bytes | longer values are cut at hello |
 | Task scope paths | up to 8 paths, 4096 bytes each and summed | `bad_request` |
 
-Hook/Codex deliveries use at most **8000 UTF-8 bytes per message** and **24000 bytes
-per batch**, including headers, attachment previews, reference notes and retrieval/
-reply hints. These are byte budgets, not token counts. Body previews retain the
-2000-byte cap; inline attachments retain short previews. Reference paths appear
-whole or are omitted, never partially rendered. Cut messages point to `agm show`.
+Every harness uses one rule: a message body is cut at **4000 UTF-8 bytes**, a whole
+message stays within **8000 bytes** and a delivery batch within **16000 bytes**,
+including headers, attachment previews, reference notes and retrieval/reply hints.
+These are byte budgets, not token counts. The header, the reply hint, reference paths
+and the `agm show` hint are kept outside the body cut. Hooks show short attachment
+previews. Reference paths appear whole or are omitted, never partially rendered. Cut messages point to `agm show`.
 Pathological metadata that cannot fit uses an inbox/history retrieval notice.
 
 Shell hooks reserve only the selected IDs (`hook_hold >= 1`) and remove them from the
@@ -593,13 +594,13 @@ between delivers it once more.
 Pi/OMP and OpenCode also cap complete message previews at 8000 UTF-8 bytes,
 including attachment headings and hints.
 
-Pi/OMP share a 24000-byte budget across immediate messages and deferred batches
+Pi/OMP share a 16000-byte budget across immediate messages and deferred batches
 in a harness run. Pending steers count toward the next run; excess remains unacked.
 A non-aborted `agent_settled` event can release the next batch when the host is idle.
 Hosts without this event resume excess on the next natural run; silence never resets
 the budget. Quiet FYI messages still require a natural run.
 
-OpenCode limits synthetic-input attempts to 24000 bytes between observed completed
+OpenCode limits synthetic-input attempts to 16000 bytes between observed completed
 runs (`Session.Info.time.idle` plus `outcome`). Retries count too because a failed
 CLI response may hide successful admission. Interrupted runs do not restart queued
 work. Stale/foreign/unknown state never releases quota; hosts without these fields

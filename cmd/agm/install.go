@@ -148,7 +148,7 @@ var told = map[string]string{
 	"claude":       "SessionStart hook; skill in ~/.claude/skills",
 	"codex":        "SessionStart hook, once its hooks are trusted in /hooks; skill in ~/.agents/skills",
 	"crush":        "first tool call of the session; skill in ~/.agents/skills",
-	"agy":          "before every model call",
+	"agy":          "first model call, as a persistent user message",
 	"grok":         "a block in ~/.grok/AGENTS.md, read every session; skill in ~/.agents/skills",
 	"droid":        "SessionStart hook",
 	"muse":         "SessionStart hook, as plain text",

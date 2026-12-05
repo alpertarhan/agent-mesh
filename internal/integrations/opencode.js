@@ -18,7 +18,7 @@ const fill = (t, kv) => t.replace(/\{(cli|session|msg)\}/g, (_, k) => kv[k] ?? "
 const SOCKET = process.env.AGM_SOCKET || path.join(os.homedir(), ".agent-mesh", "mesh.sock");
 const OPENCODE = path.basename(process.execPath).startsWith("opencode") ? process.execPath : "opencode";
 const POLL_MS = 500;
-const BATCH_MAX = 24_000; // UTF-8 bytes attempted between observed run completions
+const BATCH_MAX = TEXT.batchMax; // UTF-8 bytes attempted between observed run completions
 
 // ponytail: always talks to the background service; TUIs started with --server or
 // --standalone are not supported (pass --server through if that is ever needed).

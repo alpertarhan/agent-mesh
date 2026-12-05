@@ -710,7 +710,7 @@ func TestDaemonStartErrorNamesTheLog(t *testing.T) {
 	oldExe := executable
 	executable = func() (string, error) { return trueBin, nil } // a "daemon" that exits at once
 	t.Cleanup(func() { executable = oldExe })
-	_, err = dialDaemon()
+	_, err = dialDaemon(time.Time{})
 	if err == nil || !strings.HasSuffix(err.Error(), filepath.Join(filepath.Dir(sock), "daemon.log")) {
 		t.Fatalf("want the error to end with the daemon.log path, got %v", err)
 	}
@@ -773,7 +773,7 @@ func TestAgyHook(t *testing.T) {
 		}
 	}
 
-	// PreInvocation without mail: registers agy session, injects intro, sets busy.
+	// PreInvocation without mail: registers agy session, injects intro once, sets busy.
 	out := fire([]string{"PreInvocation"}, `{"conversationId":"agy-1","workspacePaths":["/w"],"modelName":"gemini-3-pro","lastUserInput":"hi"}`)
 	if !strings.Contains(out, `"injectSteps"`) || !strings.Contains(out, "as session agy-1") {
 		t.Fatalf("PreInvocation without mail: %q", out)
@@ -782,11 +782,18 @@ func TestAgyHook(t *testing.T) {
 		t.Fatalf("harness = %q, want agy", info.Harness)
 	}
 
-	// PreInvocation with mail: delivers mail and clears the queue.
+	// PreInvocation with mail: the intro is not repeated on the same conversation.
 	send("agy-1", "task ready")
 	out = fire([]string{"PreInvocation"}, `{"conversationId":"agy-1","workspacePaths":["/w"],"modelName":"gemini-3-pro"}`)
-	if !strings.Contains(out, `"userMessage"`) || !strings.Contains(out, "task ready") || queued("agy-1") != 0 {
-		t.Fatalf("PreInvocation with mail: out=%q queued=%d", out, queued("agy-1"))
+	if strings.Contains(out, `"ephemeralMessage"`) || !strings.Contains(out, `"userMessage"`) || !strings.Contains(out, "task ready") || queued("agy-1") != 0 {
+		t.Fatalf("PreInvocation intro was repeated or mail lost: out=%q queued=%d", out, queued("agy-1"))
+	}
+	if err := br.SetReportsTo("agy-1", "peer"); err != nil {
+		t.Fatal(err)
+	}
+	out = fire([]string{"PreInvocation"}, `{"conversationId":"agy-1","workspacePaths":["/w"],"modelName":"gemini-3-pro"}`)
+	if !strings.Contains(out, "You report to ") || !strings.Contains(out, "peer") {
+		t.Fatalf("second PreInvocation did not refresh the hierarchy note: %q", out)
 	}
 
 	// Stop without mail: emits valid JSON allowing stop and reports idle.

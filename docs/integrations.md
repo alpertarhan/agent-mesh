@@ -41,7 +41,7 @@ and what the user adds to it, is in [Agents on the mesh](agents.md#attention-how
 | `claude` | the `SessionStart` hook; plus the skill in `~/.claude/skills` |
 | `codex` | the `SessionStart` hook, once its hooks are trusted in `/hooks`; plus the skill |
 | `crush` | the tool call that first registers the session, once; plus the skill |
-| `agy` | before every model call |
+| `agy` | first model call, as a persistent user message |
 | `grok` | a block in `~/.grok/AGENTS.md`, which Grok loads into every session; plus the skill |
 | `droid` | the `SessionStart` hook |
 | `muse` | the `SessionStart` hook, as plain text |
@@ -289,7 +289,7 @@ approve the agent-mesh hooks in `/hooks`. Until then no hook runs, including
   [default hook output limit](https://developers.openai.com/codex/hooks#large-hook-output)
   is about 2,500 tokens per model-visible message. Above that threshold, Codex saves
   the full output to a file and gives the model the beginning and end plus the file path.
-  Agent-mesh formats up to 24,000 bytes of mail in one batch, so long batches may hit that limit.
+  Agent-mesh formats up to 16,000 bytes of mail in one batch, so long batches may hit that limit.
 - The CLI identifies the session through `CODEX_SESSION_ID`, or `CODEX_THREAD_ID` when
   only that is set, because Codex runs hooks and shell commands under a shared app-server
   process.
@@ -325,8 +325,8 @@ approve the agent-mesh hooks in `/hooks`. Until then no hook runs, including
 
 - The mesh adapter installs `PreInvocation` and `Stop`, not the documented
   [`SessionStart` event](https://antigravity.google/docs/hooks/#supported-events).
-  `PreInvocation` runs before the model is called and adds the mesh intro as an ephemeral
-  message and mail as a user message. Other events, except `Stop`, are presence-only
+  `PreInvocation` runs before the model is called and adds the mesh intro as a persistent
+  user message and mail as a user message. Other events, except `Stop`, are presence-only
   and do not take mail. With mail on a normal, fully idle completion,
   [`Stop`](https://antigravity.google/docs/hooks/#stop) returns `decision: continue`.
   A cancelled or failed turn, one that is already continuing, or one that still has
@@ -458,24 +458,24 @@ Delivered messages are framed as coming from other agents, not the user. Questio
 include the exact `agm reply <id> '<answer>'` command to run, after the body even when
 it is cut. Replies name the question they answer (`[REPLY id re question-id]` in hook,
 Codex and `inbox` output; `reply to <id>` in the pi/omp and opencode adapters). Hook and
-Codex deliveries keep a 2000-byte body preview and short attachment previews, with
-an aggregate ceiling of 8000 UTF-8 bytes per message and 24000 per delivery batch.
+Codex deliveries cut the body at 4000 UTF-8 bytes and keep short attachment previews,
+with an aggregate ceiling of 8000 bytes per message and 16000 per delivery batch.
 Headers and retrieval/reply hints count too; reference paths are whole or omitted.
 Shell hooks negotiate `hook_hold` and reserve a fitting batch before writing it.
 Closing the connection before committing leaves that mail queued. Older daemons
 without this capability retain queued mail until upgraded. Codex wakes
 hand off one bounded batch per wake/sweep, not an immediate full-backlog loop.
-All JavaScript adapters use the same embedded UTF-8 formatter, with an 8000-byte
-total message ceiling and no added runtime dependency. Cut messages point to
+All JavaScript adapters use the same embedded UTF-8 formatter, with the same
+4000-byte body cut and 8000-byte message ceiling, and no added runtime dependency. Cut messages point to
 `agm show <id>`. File-reference attachments
 appear whole or are omitted with a retrieval hint.
 
-Pi/OMP charge immediate deliveries and deferred batches against the same 24000-byte
+Pi/OMP charge immediate deliveries and deferred batches against the same 16000-byte
 run budget. Pending steers are included, and excess remains unacked. The next batch
 can wake on a non-aborted `agent_settled` event with an idle host; older hosts without
 that event wait for the next natural run. Quiet FYI mail does not wake a turn.
 OpenCode limits input attempts (including ambiguous
-retries) to 24000 bytes between observed completed runs. Its TUI forwards the native
+retries) to 16000 bytes between observed completed runs. Its TUI forwards the native
 `Session.Info.time.idle`/`outcome` snapshot; unchanged, foreign or unknown data cannot
 reset the quota. Interrupted runs pause queued input. Hosts without that completion
 signal retain excess until session reselection. API admission is still not proof of
