@@ -55,14 +55,6 @@ type diskSummary struct {
 	keyTail     string
 }
 
-func (d diskSummary) clone() diskSummary {
-	return diskSummary{
-		seq: d.seq, sessions: maps.Clone(d.sessions), mailboxes: maps.Clone(d.mailboxes),
-		asks: maps.Clone(d.asks), evidence: maps.Clone(d.evidence),
-		historyTail: d.historyTail, seenTail: d.seenTail, keyTail: d.keyTail,
-	}
-}
-
 func hashOf(parts ...string) uint64 {
 	h := fnv.New64a()
 	for _, p := range parts {
@@ -115,7 +107,7 @@ func (b *Broker) summarizeLocked(seq int64) diskSummary {
 		asks: map[string]uint64{}, evidence: map[string]uint64{},
 	}
 	for id, s := range b.sessions {
-		sum.sessions[id] = sessionFP(s.info)
+		sum.sessions[id] = s.fingerprintValue()
 		if len(s.mailbox) > 0 {
 			sum.mailboxes[id] = mailboxFP(s.mailbox)
 		}
