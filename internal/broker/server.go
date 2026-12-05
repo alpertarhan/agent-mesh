@@ -306,7 +306,7 @@ func dispatch(b *Broker, c *conn, self *string, req *Request) (any, error) {
 		return b.List(), nil
 	case "protocol": // read-only: lets new clients detect an older running daemon
 		return map[string]int{
-			"protocol": Protocol, "bridge": BridgeSupport,
+			"protocol":     Protocol,
 			"coordination": CoordinationSupport, "idempotency": IdempotencySupport,
 			"take_ids": TakeIDsSupport, "hook_hold": HookHoldSupport,
 			"task_lifecycle": TaskLifecycleSupport, "role": RoleSupport, "delivery_tracking": 1,
@@ -315,12 +315,12 @@ func dispatch(b *Broker, c *conn, self *string, req *Request) (any, error) {
 		}, nil
 	case "resolve": // read-only, like list
 		return b.Resolve(req.To)
-	case "studio_traffic": // read-only, like list; local only, the link gate refuses it
+	case "studio_traffic": // read-only, like list
 		return b.Traffic(), nil
 	case "studio_watch": // this unbound connection gets studio_changed pings until it closes
 		b.WatchStudio(c)
 		return true, nil
-	case "studio_show": // read-only, like show; local only, the link gate refuses it
+	case "studio_show": // read-only, like show
 		if len(req.IDs) != 1 {
 			return nil, errf(CodeBadRequest, "studio_show needs exactly one id")
 		}
