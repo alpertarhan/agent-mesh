@@ -1,12 +1,13 @@
 package main
 
 import (
+	"bufio"
 	"bytes"
-	"context"
 	"encoding/json"
 	"errors"
 	"io/fs"
 	"log"
+	"net"
 	"os"
 	"path/filepath"
 	"strings"
@@ -16,17 +17,24 @@ import (
 	"github.com/alpertarhan/agent-mesh/internal/broker"
 )
 
+// ping dials sock with a one-second deadline and asks one op.
+func ping(sock, op string) error {
+	nc, err := net.Dial("unix", sock)
+	if err != nil {
+		return err
+	}
+	defer nc.Close()
+	_ = nc.SetDeadline(time.Now().Add(time.Second))
+	sc := bufio.NewScanner(nc)
+	sc.Buffer(make([]byte, 64<<10), broker.MaxFrame)
+	return (&client{nc: nc, sc: sc}).call(broker.Request{Op: op}, nil)
+}
+
 // daemonUp waits until the daemon on sock answers.
 func daemonUp(t *testing.T, sock string) {
 	t.Helper()
 	for deadline := time.Now().Add(5 * time.Second); time.Now().Before(deadline); time.Sleep(20 * time.Millisecond) {
-		c, err := dialBConn(sock, nil)
-		if err != nil {
-			continue
-		}
-		err = c.callDL(context.Background(), broker.Request{Op: "protocol"}, nil, fixedDL(time.Second))
-		c.close()
-		if err == nil {
+		if ping(sock, "protocol") == nil {
 			return
 		}
 	}
@@ -46,12 +54,7 @@ func daemonStart(t *testing.T, sock string) <-chan error {
 // file to be gone.
 func daemonStop(t *testing.T, sock string, done <-chan error) {
 	t.Helper()
-	c, err := dialBConn(sock, nil)
-	if err != nil {
-		t.Fatal(err)
-	}
-	c.callDL(context.Background(), broker.Request{Op: "shutdown"}, nil, fixedDL(time.Second)) // its reply can lose the race against the close
-	c.close()
+	_ = ping(sock, "shutdown") // its reply can lose the race against the close
 	select {
 	case err := <-done:
 		if err != nil {

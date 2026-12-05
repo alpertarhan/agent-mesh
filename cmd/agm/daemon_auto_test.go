@@ -74,8 +74,8 @@ func queueFor(t *testing.T, sock, id, harness, text string) {
 	c := dialSession(t, sock, id, "idle-one", harness, false)
 	s := dialSession(t, sock, "peer", "peer", "shell", false)
 	s.send(broker.SendReq{To: id, Text: text})
-	s.conn.close()
-	c.conn.close()
+	s.conn.nc.Close()
+	c.conn.nc.Close()
 }
 
 func spoolOf(sock string) *broker.Broker {
@@ -116,7 +116,7 @@ func TestDaemonAutoStaysForOpenConnections(t *testing.T) {
 	c := dialSession(t, sock, "watcher", "watcher", "shell", true)
 	nc.Close()
 	daemonStays(t, sock, done, 3*idleGrace)
-	c.conn.close()
+	c.conn.nc.Close()
 	daemonGone(t, sock, done, 5*time.Second)
 }
 
@@ -246,7 +246,7 @@ func TestDaemonAutoBoundaryVisitsAreWhole(t *testing.T) {
 	done := daemonStartMode(t, sock, true)
 	daemonUp(t, sock)
 	box := dialSession(t, sock, "box", "box", "shell", false)
-	box.conn.close()
+	box.conn.nc.Close()
 	served, refused := 0, 0
 	for i := 0; i < 12; i++ {
 		time.Sleep(idleGrace - 60*time.Millisecond)
