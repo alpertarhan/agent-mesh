@@ -253,7 +253,7 @@ func handle(ctx context.Context, nc net.Conn, b *Broker) {
 	}()
 
 	sc := bufio.NewScanner(nc)
-	sc.Buffer(make([]byte, 64<<10), MaxFrame)
+	sc.Buffer(make([]byte, 4<<10), MaxFrame)
 	for sc.Scan() {
 		var req Request
 		var result any
