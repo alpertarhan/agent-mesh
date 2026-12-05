@@ -62,7 +62,7 @@ An adapter joins one harness to the mesh, through that harness's own mechanisms:
 1. **Register.** `hello` with the harness's session id when a session starts or resumes. Make sure the agent knows its name and how to send, in at most 600 bytes, without adding that note to the transcript on every turn.
 2. **Deliver.** Where the harness accepts context (a hook that adds context, an extension event), take from `inbox` what the host can show, write it, then `ack` it. If the harness did not take a message, do not ack it.
 3. **Report state.** `busy` while the agent works, `idle` while it waits for the user's next prompt, `waiting` while the user must answer it. Where the harness's events can mislead, read its own state.
-4. **Wake.** If the harness can start a turn in an idle session from outside, do it when mail arrives. Otherwise mail waits for the next delivery. A wake that runs inside the daemon, as agm's Codex wake does through the app-server, reads and acks like any other reader.
+4. **Wake.** If the harness can start a turn in an idle session from outside, a waiting client does it: it takes the mail with a blocking `inbox`, hands it to the harness and acks only what the harness accepted. Otherwise mail waits for the next delivery.
 5. **Send.** Give the agent a native tool, or the `agm` CLI with a narrow allow rule.
 
 Show each message as
