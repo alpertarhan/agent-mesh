@@ -392,7 +392,8 @@ bound participant's local queue and delivery evidence, optional explicit
 `seen_at` and latest retained direct `reply_id`. Only retained history is tracked.
 `queued` can be true after redelivery; `delivery` is the last committed claim
 (`taken`), acknowledgement (`acked`), shell hook write (`hook_written`), or confirmed
-host handoff (`host_accepted`); otherwise `unknown`. A hook write does
+host handoff (`host_accepted`), `expired` when the message was still queued as its
+recipient's session was removed at MailTTL; otherwise `unknown`. A hook write does
 not prove model consumption.
 
 ### `seen`
