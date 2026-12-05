@@ -20,7 +20,7 @@ agm [-as SESSION] <command> [args]
 |---|---|
 | `list [-state STATE] [-role NAME] [-harness H] [-metrics] [-tree] [-json]` | Discover known sessions and current work. Activity filter: `idle`, `busy`, `waiting`, `error`, `unknown`. `-role` and `-harness` keep the sessions whose role name, or harness, matches either way round in case. A filter nothing matches prints `no sessions match the filter` (`-json`: `[]`). `-metrics` adds last-request TPS/TTFT, context usage and metric age. `-tree` prints the reporting tree instead of the table (see [report-to](#report-to)); it cannot be combined with `-metrics`, and with `-json` the plain list is printed. No identity needed. |
 | `inspect [-json] <target>` | The session a message to `<target>` would reach (full id and details, by the daemon's own rules, see Targets), in full: identity, task/scope/blocker, selected model, observed activity/freshness, context and last-request metrics. Read-only; no identity needed. |
-| `watch [-json]` | Initial snapshot, then changed snapshots (one read-only poll/second); for people, since only Ctrl+C stops it, and in no pre-approved command list. Ctrl+C stops it. JSON mode is an NDJSON stream of `{event:"snapshot",at,sessions}`; replace the previous snapshot rather than merging it. Exits on a transport error; rerun to reconnect. |
+| `watch [-json]` | Initial snapshot, then changed snapshots (one read-only poll/second). Ctrl+C stops it, so it is for people and in no pre-approved command list. JSON mode is an NDJSON stream of `{event:"snapshot",at,sessions}`; replace the previous snapshot rather than merging it. Exits on a transport error; rerun to reconnect. |
 | `task set [-json] [-request MSG] [-state STATE] [-scope PATH]... [-waiting-for TEXT] <summary...>` | Publish this session's current work. Scope is a declaration, not a lock; paths become absolute, but files are not read. Up to eight paths. Persists across daemon restarts. |
 | `task clear [-json]` | Clear this session's published task. Does not finish, cancel or ACK a peer's request. |
 | `report-to [-of SESSION] [-json] <lead>` | Declare which session this one reports to; `<lead>` is an id, name or unique prefix, resolved like a `send` recipient. Prints `<name> reports to <lead name>`. Display only: routes no mail and grants nothing. |
@@ -222,7 +222,7 @@ agm task set -state done 'Review complete'
 ```
 
 `accepted`, `working`, `blocked`, and `done` are explicit owner claims, separate from
-measured `activity`. `list` shows the state beside the task; `inspect` includes
+measured `activity`. `list`/`watch` show the state beside the task; `inspect` includes
 the request link. Updates retain the linked request and omitted scope/state; summary
 and `waiting_for` are replaced. A different request needs its own explicit state.
 `task clear` removes the snapshot; it does not notify the requester.
@@ -279,7 +279,7 @@ see Limits); CLI-side codes are:
 | `transport` | the connection failed during a request: the message **may** have been sent; check `history` before resending |
 | `timeout` | the `ask` reply wait or `wait` daemon-I/O deadline expired; a reply may already be retained or arrive later |
 | `invalid_input` | message text, file or `-ref` rejected before anything was sent |
-| `daemon_outdated` | the running daemon is older than this `agm` and would ignore or not know the feature (`-ref`, `-no-wait`, `-key`, `wait`, `history`, `show`, `ack`, `resolve`); nothing was sent. Restart it with the binary named in the message (`<that agm> restart`; the `agm` on your PATH may be the old one). Nothing restarts automatically. `send`/`ask`/`reply` without `-ref`, `-key` or `-no-wait`, plus `inbox` and `list`, still work with an old daemon. |
+| `daemon_outdated` | the running daemon is older than this `agm` and would ignore or not know the feature (`-ref`, `-no-wait`, `-key`, `wait`, `history`, `show`, `ack`, `inspect`); nothing was sent. Restart it with the binary named in the message (`<that agm> restart`; the `agm` on your PATH may be the old one). Nothing restarts automatically. `send`/`ask`/`reply` without `-ref`, `-key` or `-no-wait`, plus `inbox` and `list`, still work with an old daemon. |
 | `output` | writing the result failed. For `send`/`reply`/`ask -no-wait`, the message **was** sent; explicit `ack` already removed matching mail. `inbox -ack` removes nothing unless its output was written |
 
 `status -json` returns a `daemon` object (`running`, `socket`) and a `targets` array
