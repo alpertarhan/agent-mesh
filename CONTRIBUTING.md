@@ -40,12 +40,6 @@ The README's images, the header and the Studio screenshots in `docs/assets/`, ar
 rendered from a demo mesh by `AGM_ASSETS=1 npx playwright test e2e/assets.spec.ts`.
 Without the variable that spec only writes under `test-results/`.
 
-Optional installed-SDK checks use `AGM_PI_SDK` and `AGM_OMP_SDK` package-directory
-paths. Pi runs with Node, OMP with Bun. These exercise real SDK lifecycles with a
-fake model stream and an isolated HOME/broker, not live providers; see
-[the verification guide](docs/coordination.md#re-run-the-optional-installed-sdk-checks).
-The normal suite skips SDKs that were not explicitly configured.
-
 Release builds set `agm version` with `-ldflags "-X main.version=..."`. Other builds
 report the module version Go records at build time (for example `v0.2.0+dirty` in a
 modified checkout), or `dev` when there is none.
