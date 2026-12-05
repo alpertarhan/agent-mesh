@@ -138,15 +138,27 @@ func Serve(ctx context.Context, ln net.Listener, b *Broker) error {
 			if ctx.Err() != nil {
 				return nil
 			}
+			if temporaryAcceptError(err) {
+				time.Sleep(5 * time.Millisecond) // as net/http does: the condition clears as connections close
+				continue
+			}
 			return err
 		}
 		if !b.admit() {
-			nc.Close() // draining: closed without being read
+			nc.Close() // draining or at the connection cap: closed without being read
 			continue
 		}
 		wg.Add(1)
 		go func() { defer wg.Done(); handle(ctx, nc, b); b.release() }()
 	}
+}
+
+// temporaryAcceptError names the accept errors that pass by themselves: the file
+// descriptor limit while another connection is closing, or a client that went away
+// before the accept. Returning on one would end the daemon, and with it every
+// waiter, presence and handoff it holds.
+func temporaryAcceptError(err error) bool {
+	return errors.Is(err, syscall.EMFILE) || errors.Is(err, syscall.ENFILE) || errors.Is(err, syscall.ECONNABORTED)
 }
 
 type conn struct {

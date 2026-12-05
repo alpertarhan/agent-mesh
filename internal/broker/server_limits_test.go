@@ -8,12 +8,15 @@ import (
 	"net"
 	"os"
 	"path/filepath"
+	"sync/atomic"
+	"syscall"
 	"testing"
 	"time"
 )
 
-// serveLimits runs a broker with lim on a fresh socket until the test ends.
-func serveLimits(t *testing.T, lim Limits) string {
+// listenForLimits runs a broker with lim on a fresh socket until the test ends, and
+// returns the socket, its listener and the broker.
+func listenForLimits(t *testing.T, lim Limits) (string, net.Listener, *Broker) {
 	t.Helper()
 	dir, err := os.MkdirTemp("/tmp", "mesh") // short path: unix socket limit ~104 bytes on macOS
 	if err != nil {
@@ -29,6 +32,12 @@ func serveLimits(t *testing.T, lim Limits) string {
 	if err != nil {
 		t.Fatal(err)
 	}
+	return sock, ln, b
+}
+
+// serveOn serves ln with b until the test ends.
+func serveOn(t *testing.T, ln net.Listener, b *Broker) {
+	t.Helper()
 	ctx, cancel := context.WithCancel(context.Background())
 	served := make(chan error, 1)
 	go func() { served <- Serve(ctx, ln, b) }()
@@ -38,6 +47,13 @@ func serveLimits(t *testing.T, lim Limits) string {
 			t.Error(err)
 		}
 	})
+}
+
+// serveLimits runs a broker with lim on a fresh socket until the test ends.
+func serveLimits(t *testing.T, lim Limits) string {
+	t.Helper()
+	sock, ln, b := listenForLimits(t, lim)
+	serveOn(t, ln, b)
 	return sock
 }
 
@@ -122,4 +138,34 @@ func TestServerRefusesConnectionsOverTheCap(t *testing.T) {
 			t.Fatal("no slot was freed")
 		}
 	}
+}
+
+// fdLimitListener refuses the first n accepts the way a daemon at its file-descriptor
+// limit sees them.
+type fdLimitListener struct {
+	net.Listener
+	left atomic.Int32
+}
+
+func (l *fdLimitListener) Accept() (net.Conn, error) {
+	if l.left.Add(-1) >= 0 {
+		return nil, &net.OpError{Op: "accept", Net: l.Addr().Network(), Addr: l.Addr(), Err: syscall.EMFILE}
+	}
+	return l.Listener.Accept()
+}
+
+// An accept error that passes by itself, such as the fd limit while a connection is
+// closing, must not end the daemon: every waiter, presence and handoff would go.
+func TestServeSurvivesTemporaryAcceptErrors(t *testing.T) {
+	sock, ln, b := listenForLimits(t, DefaultLimits())
+	limited := &fdLimitListener{Listener: ln}
+	limited.left.Store(3)
+	serveOn(t, limited, b)
+	nc, err := net.Dial("unix", sock)
+	if err != nil {
+		t.Fatalf("the daemon did not survive the fd limit: %v", err)
+	}
+	defer nc.Close()
+	_ = nc.SetReadDeadline(time.Now().Add(5 * time.Second)) // a daemon that gave up must fail fast, not hang
+	askOnce(t, nc, bufio.NewScanner(nc))
 }
