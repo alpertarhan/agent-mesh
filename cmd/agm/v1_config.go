@@ -81,11 +81,20 @@ func v1WriteFile(path string, mode os.FileMode, data []byte) error {
 	return os.Rename(f.Name(), path)
 }
 
-func v1EditCommandHooks(doc v1JSON, host, bin string, add, stopWait bool, events []string) (bool, error) {
-	if add && (bin == "" || strings.ContainsFunc(bin, func(r rune) bool {
+func v1CheckBin(bin string) error {
+	if bin == "" || strings.ContainsFunc(bin, func(r rune) bool {
 		return unicode.IsSpace(r) || unicode.IsControl(r) || strings.ContainsRune("\\`$\"';&|<>()*?[]{}!#", r)
-	})) {
-		return false, fmt.Errorf("install the executable at a path without shell metacharacters or whitespace: %q", bin)
+	}) {
+		return fmt.Errorf("install the executable at a path without shell metacharacters or whitespace: %q", bin)
+	}
+	return nil
+}
+
+func v1EditCommandHooks(doc v1JSON, host, bin string, add, stopWait bool, events []string) (bool, error) {
+	if add {
+		if err := v1CheckBin(bin); err != nil {
+			return false, err
+		}
 	}
 	hooks := v1JSON{}
 	if raw := doc["hooks"]; raw != nil {
