@@ -893,6 +893,7 @@ h.agent_end({}, ctx);
 ctx.isIdle = () => true;
 h.agent_settled({ aborted: true }, ctx);
 assert.equal(await hasPending(dropped.id), true, "a dropped steer was acked");
+assert.match(status(), /1 waiting/, "the footer missed the dropped steer");
 const next = await h.before_agent_start({ systemPrompt: "SP" });
 assert.ok(next.message?.details.batch?.some((m) => m.id === dropped.id), "a dropped steer was not shown again");
 persist(next.message);

@@ -776,10 +776,13 @@ export default function agentMesh(pi) {
 	pi.on("agent_end", (_event, c) => {
 		if (!currentContext(c)) return;
 		ackHanded();
-		// pi drains its steer queue before agent_end, so a card still in flight was dropped
-		// (Esc clears the queue): defer it for the next natural turn or settled idle.
+		// pi drains its steer queue before agent_end, so a card still in flight was dropped:
+		// the TUI's Esc clears the queue. Defer it for the next natural turn or settled idle.
+		// After an RPC or SDK abort pi keeps its queue, so the card can show twice there
+		// (at-least-once).
 		for (const [id, { m }] of inflight) deferred.set(id, m);
 		inflight.clear();
+		status();
 		activeTools.clear();
 		queueObservation(true);
 	});
