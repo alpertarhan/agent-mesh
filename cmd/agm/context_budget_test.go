@@ -153,6 +153,32 @@ func TestHookHoldBudgetRetainsSuffixAndRefusesOldCapability(t *testing.T) {
 	}
 }
 
+func TestHookPreviewReportsMoreFromFirstFrame(t *testing.T) {
+	b, _ := testBroker(t)
+	for _, id := range []string{"sender", "target"} {
+		if err := b.Hello(broker.SessionInfo{ID: id, Name: id}, nil, false, false); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for range 2 {
+		if _, err := b.Send("sender", broker.SendReq{To: "target", Text: strings.Repeat("x", 600_000)}, nil); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if before, err := b.Inbox("target"); len(before) != 1 || err != nil {
+		t.Fatalf("fixture did not hit the frame limit: %d, %v", len(before), err)
+	}
+	c, err := session("target", broker.SessionInfo{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer c.nc.Close()
+	text, msgs := hold(c)
+	if len(msgs) != 1 || !strings.Contains(text, queuedMailHint) {
+		t.Fatalf("first-frame delivery lost the deferred-mail hint: %d messages, %q", len(msgs), text)
+	}
+}
+
 func TestHookMetadataCannotConsumeBodyBudget(t *testing.T) {
 	m := &broker.Message{ID: "metadata", From: "peer", FromName: strings.Repeat("🧪", 4000), Text: "short", ExpectsReply: true}
 	text, count := formatMail([]*broker.Message{m})

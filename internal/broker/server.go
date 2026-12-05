@@ -291,7 +291,7 @@ func handle(ctx context.Context, nc net.Conn, b *Broker) {
 // is followed by a ping, so a new op can never leave a viewer stale by omission.
 func readOnlyOp(op string) bool {
 	switch op {
-	case "protocol", "list", "resolve", "studio_traffic", "studio_watch", "studio_show", "history", "show", "inbox", "wait":
+	case "protocol", "list", "resolve", "studio_traffic", "studio_watch", "studio_show", "history", "show", "inbox", "hook_preview", "wait":
 		return true
 	}
 	return false
@@ -308,7 +308,7 @@ func dispatch(b *Broker, c *conn, self *string, req *Request) (any, error) {
 		return map[string]int{
 			"protocol":     Protocol,
 			"coordination": CoordinationSupport, "idempotency": IdempotencySupport,
-			"take_ids": TakeIDsSupport, "hook_hold": HookHoldSupport,
+			"take_ids": TakeIDsSupport, "hook_hold": HookHoldSupport, "hook_preview": HookPreviewSupport,
 			"task_lifecycle": TaskLifecycleSupport, "role": RoleSupport, "delivery_tracking": 1,
 			"studio_traffic": StudioTrafficSupport, "studio_watch": StudioWatchSupport,
 			"report_to": ReportToSupport,
@@ -377,6 +377,8 @@ func dispatch(b *Broker, c *conn, self *string, req *Request) (any, error) {
 		return b.Send(*self, req.SendReq, c)
 	case "inbox":
 		return b.Inbox(*self)
+	case "hook_preview":
+		return b.HookPreview(*self)
 	case "ack":
 		return b.Ack(*self, req.IDs) // the ids actually removed
 	case "take":

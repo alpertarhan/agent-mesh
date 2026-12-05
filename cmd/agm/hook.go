@@ -490,15 +490,16 @@ func hold(c *client) (string, []*broker.Message) {
 
 // Inspect first, then reserve only the messages that fit this delivery.
 func holdMail(c *client, format func([]*broker.Message, bool) (string, int)) (string, []*broker.Message) {
-	var msgs []*broker.Message
-	if c.call(broker.Request{Op: "inbox"}, &msgs) != nil || len(msgs) == 0 {
-		return "", nil
-	}
-	if c.needProtocol("hook handoff") != nil || c.hookHold < broker.HookHoldSupport {
+	if c.needProtocol("hook handoff") != nil || c.hookHold < broker.HookHoldSupport || c.hookPreview < broker.HookPreviewSupport {
 		return "", nil // leave mail queued instead of falling back to a destructive take
 	}
+	var preview broker.InboxPreview
+	if c.call(broker.Request{Op: "hook_preview"}, &preview) != nil || len(preview.Messages) == 0 {
+		return "", nil
+	}
+	msgs := preview.Messages
 	_, count := format(msgs, false)
-	more := count < len(msgs)
+	more := preview.More || count < len(msgs)
 	ids := make([]string, count)
 	for i := range ids {
 		ids[i] = msgs[i].ID

@@ -350,6 +350,10 @@ consume/requeue window. **Omitting ids or supplying an empty array retains the
 legacy whole-frame take**, so clients must not issue a selection request for an
 empty set. Older daemons ignore this field.
 
+### `hook_preview`
+
+Requires `hook_preview >= 1` and a bound connection. Result: `{ "messages": [...], "more": true|false }`, where messages are the same frame-sized batch as `inbox` and `more` says whether more mail is queued behind them. Read-only. Shell hooks use this instead of comparing the returned batch length with the mailbox: a one-frame inbox cannot alone prove there is no later mail.
+
 ### `hook_hold`
 
 Requires `hook_hold >= 1` and a bound connection. Request: a nonempty `ids` array

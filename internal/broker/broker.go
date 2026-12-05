@@ -746,6 +746,25 @@ func (b *Broker) Pending() []SessionInfo {
 	return out
 }
 
+// InboxPreview is a frame-fit inbox batch and whether more mail is queued behind it.
+type InboxPreview struct {
+	Messages []*Message `json:"messages"`
+	More     bool       `json:"more"`
+}
+
+// HookPreview returns the same frame-fit batch as Inbox, plus whether more is queued.
+func (b *Broker) HookPreview(id string) (InboxPreview, error) {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	s, ok := b.sessions[id]
+	if !ok {
+		return InboxPreview{}, errf(CodeNotRegistered, "session %q has not said hello", id)
+	}
+	free := unheld(s)
+	msgs := batch(free)
+	return InboxPreview{Messages: append([]*Message(nil), msgs...), More: len(msgs) < len(free)}, nil
+}
+
 // Inbox returns the oldest queued messages of session id that fit one frame. Messages
 // reserved for a delivery in flight (see Hold) are left out.
 func (b *Broker) Inbox(id string) ([]*Message, error) {
@@ -887,6 +906,9 @@ func (b *Broker) dropMailbox(s *session, stage string, drop func(*Message) bool)
 
 // HookHoldSupport advertises a connection-owned hold for shell hook output.
 const HookHoldSupport = 1
+
+// HookPreviewSupport advertises the hook_preview delivery preview.
+const HookPreviewSupport = 1
 
 // Handoff keeps delivered messages queued and on disk until committed, so a daemon
 // crash on the way only replays them. A restart ends every in-memory handoff.
