@@ -1116,7 +1116,7 @@ func TestConcurrentSendsArriveExactlyOnce(t *testing.T) {
 			}
 			defer nc.Close()
 			c := &conn{t: t, nc: nc, r: bufio.NewReader(nc)}
-			if err := c.ask("hello", map[string]any{"protocol": 3, "session": fmt.Sprintf("s%d", i), "harness": "pi"}); err != nil {
+			if _, err := c.ask("hello", map[string]any{"protocol": 3, "session": fmt.Sprintf("s%d", i), "harness": "pi"}); err != nil {
 				errs <- err
 				return
 			}
