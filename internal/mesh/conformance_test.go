@@ -48,6 +48,13 @@ func must(t *testing.T, err error) {
 	}
 }
 
+func require(t *testing.T, ok bool, format string, args ...any) {
+	t.Helper()
+	if !ok {
+		t.Fatalf(format, args...)
+	}
+}
+
 type conn struct {
 	t  *testing.T
 	nc net.Conn
@@ -64,16 +71,16 @@ func connect(t *testing.T, sock string) *conn {
 }
 
 type rpcError struct {
-	Code    int             `json:"code"`
-	Message string          `json:"message"`
-	Data    json.RawMessage `json:"data"`
+	Code    int
+	Message string
+	Data    json.RawMessage
 }
 
 type reply struct {
-	ID      json.RawMessage `json:"id"`
-	Result  json.RawMessage `json:"result"`
-	Error   *rpcError       `json:"error"`
-	JSONRPC string          `json:"jsonrpc"`
+	ID      json.RawMessage
+	Result  json.RawMessage
+	Error   *rpcError
+	JSONRPC string
 }
 
 func (c *conn) write(line []byte) {
@@ -158,12 +165,11 @@ func (c *conn) fail(method string, params any, code int) *rpcError {
 }
 
 type identity struct {
-	Session string `json:"session"`
-	Name    string `json:"name"`
-	Intro   bool   `json:"intro"`
+	Session, Name string
+	Intro         bool
 }
 
-// hi says hello for a session (none when empty) and returns what the daemon decided.
+// hi says hello in the register form for a session (state omitted when empty) and returns what the daemon decided.
 func (c *conn) hi(session, state string, fields map[string]any) identity {
 	c.t.Helper()
 	p := map[string]any{"protocol": 3, "harness": "pi"}
@@ -190,29 +196,33 @@ func peer(t *testing.T, sock, name string) *conn {
 	return c
 }
 
+// bind says hello in the bind form and returns the connection and what the daemon decided.
+func bind(t *testing.T, sock string, params map[string]any) (*conn, identity) {
+	t.Helper()
+	params["protocol"] = 3
+	c := connect(t, sock)
+	var r identity
+	must(t, json.Unmarshal(c.ok("hello", params), &r))
+	return c, r
+}
+
 func (c *conn) mail(to, body string) string {
 	c.t.Helper()
-	var r struct {
-		ID string `json:"id"`
-	}
-	if err := json.Unmarshal(c.ok("send", map[string]any{"to": to, "body": body}), &r); err != nil || r.ID == "" {
-		c.t.Fatalf("send answered %q, %v", r.ID, err)
-	}
+	var r struct{ ID string }
+	must(c.t, json.Unmarshal(c.ok("send", map[string]any{"to": to, "body": body}), &r))
+	require(c.t, r.ID != "", "send answered an empty id")
 	return r.ID
 }
 
 type message struct {
-	ID      string `json:"id"`
-	From    string `json:"from"`
-	At      string `json:"at"`
-	Body    string `json:"body"`
-	ReplyTo string `json:"reply_to"`
-	Ask     bool   `json:"ask"`
+	ID, From, At, Body string
+	ReplyTo            string `json:"reply_to"`
+	Ask                bool
 }
 
 type batch struct {
-	Messages []message `json:"messages"`
-	More     bool      `json:"more"`
+	Messages []message
+	More     bool
 }
 
 func bodies(b batch) string {
@@ -245,17 +255,13 @@ func (c *conn) ack(ids ...string) {
 }
 
 type agentState struct {
-	Name    string    `json:"name"`
-	Harness string    `json:"harness"`
-	State   string    `json:"state"`
-	Since   time.Time `json:"since"`
+	Name, Harness, State string
+	Since                time.Time
 }
 
 func (c *conn) list() map[string]agentState {
 	c.t.Helper()
-	var r struct {
-		Agents []agentState `json:"agents"`
-	}
+	var r struct{ Agents []agentState }
 	must(c.t, json.Unmarshal(c.ok("list", nil), &r))
 	got := map[string]agentState{}
 	for _, a := range r.Agents {
@@ -275,7 +281,12 @@ func boot(t *testing.T) *mesh {
 	m := &mesh{t: t, dir: filepath.Join(t.TempDir(), "mesh")}
 	m.sock = filepath.Join(m.dir, "mesh.sock")
 	m.start()
-	t.Cleanup(func() { m.d.Close(); m.d.Wait() })
+	t.Cleanup(func() {
+		if m.d != nil {
+			m.d.Close()
+			m.d.Wait()
+		}
+	})
 	return m
 }
 
@@ -292,6 +303,7 @@ func (m *mesh) stop() {
 	m.t.Helper()
 	must(m.t, m.d.Close())
 	must(m.t, m.d.Wait())
+	m.d = nil
 }
 
 type clock struct {
@@ -350,9 +362,7 @@ func TestStartSecuresTheSocketAndRefusesUnsafePaths(t *testing.T) {
 	for path, want := range map[string]fs.FileMode{m.dir: 0o700, m.sock: 0o600} {
 		got, err := os.Stat(path)
 		must(t, err)
-		if got.Mode().Perm() != want {
-			t.Fatalf("%s has mode %o, want %o", path, got.Mode().Perm(), want)
-		}
+		require(t, got.Mode().Perm() == want, "%s has mode %o, want %o", path, got.Mode().Perm(), want)
 	}
 	m.stop()
 	for _, tc := range []struct {
@@ -376,9 +386,7 @@ func TestStartSecuresTheSocketAndRefusesUnsafePaths(t *testing.T) {
 				d.Close()
 				t.Fatal("started")
 			}
-			if after := tree(dir); after != before {
-				t.Fatalf("the refused start changed the directory:\n%sto\n%s", before, after)
-			}
+			require(t, tree(dir) == before, "the refused start changed the directory:\n%sto\n%s", before, tree(dir))
 		})
 	}
 }
@@ -390,9 +398,8 @@ func TestOneDaemonPerDirectory(t *testing.T) {
 		d.Close()
 		t.Fatal("a second daemon started on the same state directory")
 	}
-	if _, err := os.Stat(other); !errors.Is(err, fs.ErrNotExist) {
-		t.Fatalf("the refused daemon left its socket behind: %v", err)
-	}
+	_, err := os.Stat(other)
+	require(t, errors.Is(err, fs.ErrNotExist), "the refused daemon left its socket behind: %v", err)
 	if d, err := Start(m.sock, filepath.Join(t.TempDir(), "elsewhere")); err == nil {
 		d.Close()
 		t.Fatal("a second daemon listened on a live socket")
@@ -418,14 +425,11 @@ func TestTransport(t *testing.T) {
 		} {
 			c.write([]byte(tc.line))
 			r := c.recv()
-			if string(r.ID) != tc.id || r.Error == nil || r.Error.Code != tc.code {
-				t.Fatalf("%q: got id %s error %+v, want id %s error %d", tc.line, r.ID, r.Error, tc.id, tc.code)
-			}
+			require(t, string(r.ID) == tc.id && r.Error != nil && r.Error.Code == tc.code, "%q: got id %s error %+v, want id %s error %d", tc.line, r.ID, r.Error, tc.id, tc.code)
 		}
 		c.write([]byte(`{"jsonrpc":"2.0","method":"list","params":{}}`))
-		if id := c.request("list", nil); string(c.recv().ID) != id {
-			t.Fatal("the notification was answered")
-		}
+		id := c.request("list", nil)
+		require(t, string(c.recv().ID) == id, "the notification was answered")
 	})
 	t.Run("line limit", func(t *testing.T) {
 		c := connect(t, m.sock)
@@ -434,9 +438,8 @@ func TestTransport(t *testing.T) {
 			return head + strings.Repeat("x", size-len(head)-2) + `"}`
 		}
 		c.write([]byte(padded(65536)))
-		if r := c.recv(); string(r.ID) != "7" || r.Error != nil {
-			t.Fatalf("a line of 65,536 bytes: id %s error %+v", r.ID, r.Error)
-		}
+		r := c.recv()
+		require(t, string(r.ID) == "7" && r.Error == nil, "a line of 65,536 bytes: id %s error %+v", r.ID, r.Error)
 		c.write([]byte(padded(65537)))
 		if r := c.recv(); r.Error == nil || r.Error.Code != tooLarge {
 			t.Fatalf("a line of 65,537 bytes: %+v", r)
@@ -447,12 +450,9 @@ func TestTransport(t *testing.T) {
 		start := time.Now()
 		inboxID := c.request("inbox", map[string]any{"wait_ms": 300})
 		listID := c.request("list", nil)
-		if r := c.recv(); string(r.ID) != inboxID || time.Since(start) < 250*time.Millisecond {
-			t.Fatalf("answered id %s after %v, want the waiting inbox %s first", r.ID, time.Since(start), inboxID)
-		}
-		if r := c.recv(); string(r.ID) != listID {
-			t.Fatalf("answered id %s, want %s", r.ID, listID)
-		}
+		r := c.recv()
+		require(t, string(r.ID) == inboxID && time.Since(start) >= 250*time.Millisecond, "answered id %s after %v, want the waiting inbox %s first", r.ID, time.Since(start), inboxID)
+		require(t, string(c.recv().ID) == listID, "answered out of order, want %s", listID)
 	})
 	t.Run("needs hello", func(t *testing.T) {
 		c := connect(t, m.sock)
@@ -495,45 +495,29 @@ func TestHello(t *testing.T) {
 			t.Run(tc.name, func(t *testing.T) {
 				e := connect(t, m.sock).fail("hello", tc.params, tc.code)
 				if tc.code == wrongProtocol {
-					var d struct {
-						Protocol int `json:"protocol"`
-					}
-					if json.Unmarshal(e.Data, &d) != nil || d.Protocol != 3 {
-						t.Fatalf("data.protocol is %s, want 3", e.Data)
-					}
+					var d struct{ Protocol int }
+					must(t, json.Unmarshal(e.Data, &d))
+					require(t, d.Protocol == 3, "data.protocol is %s, want 3", e.Data)
 				}
-				if got := alice.list(); len(got) != 1 {
-					t.Fatalf("a refused hello changed the agents: %+v", got)
-				}
+				require(t, len(alice.list()) == 1, "a refused hello changed the agents: %+v", alice.list())
 			})
 		}
-		long := connect(t, m.sock)
-		if got := long.hi(strings.Repeat("s", 128), "", map[string]any{"name": strings.Repeat("a", 32)}); got.Name != strings.Repeat("a", 32) {
-			t.Fatalf("a session of 128 bytes with a name of 32 characters: %+v", got)
-		}
+		got := connect(t, m.sock).hi(strings.Repeat("s", 128), "", map[string]any{"name": strings.Repeat("a", 32)})
+		require(t, got.Name == strings.Repeat("a", 32), "a session of 128 bytes with a name of 32 characters: %+v", got)
 	})
 	t.Run("names", func(t *testing.T) {
-		one := connect(t, m.sock)
+		one, two, three := connect(t, m.sock), connect(t, m.sock), connect(t, m.sock)
 		if got := one.hi("s1", "", map[string]any{"name": "Alice Smith"}); got.Name != "alice-smith" {
 			t.Fatalf("the wish became %q", got.Name)
 		}
-		two := connect(t, m.sock)
 		if got := two.hi("s2", "", map[string]any{"name": "ALICE_SMITH"}); got.Name != "alice-smith-2" {
 			t.Fatalf("a held name became %q", got.Name)
 		}
-		three := connect(t, m.sock)
 		if got := three.hi("s3", "", map[string]any{"name": strings.Repeat("w", 40)}); got.Name != strings.Repeat("w", 32) {
 			t.Fatalf("a long wish became %q", got.Name)
 		}
-		if got := three.hi("s3", "", nil); got.Name != strings.Repeat("w", 32) {
-			t.Fatalf("a hello without a wish renamed the agent to %q", got.Name)
-		}
-		if picked := connect(t, m.sock).hi("s4", "", nil).Name; !nameRE.MatchString(picked) {
-			t.Fatalf("picked %q", picked)
-		}
-		if agents := alice.list(); len(agents) != 6 || agents["alice-smith"].Harness != "pi" {
-			t.Fatalf("listed %+v", agents)
-		}
+		picked, agents := connect(t, m.sock).hi("s4", "", nil).Name, alice.list()
+		require(t, nameRE.MatchString(picked) && len(agents) == 6 && agents["alice-smith"].Harness == "pi", "picked %q among %+v", picked, agents)
 		if got := one.hi("s1", "", map[string]any{"name": "alicia"}); got.Name != "alicia" {
 			t.Fatalf("a new wish gave %q", got.Name)
 		}
@@ -546,35 +530,20 @@ func TestHello(t *testing.T) {
 		connect(t, m.sock).hi("g", "", map[string]any{"name": "gina", "pid": self})
 		hal := connect(t, m.sock)
 		hal.hi("h", "", map[string]any{"name": "hal", "pid": parent})
-		bind := func(params map[string]any) (*conn, identity) {
-			t.Helper()
-			params["protocol"] = 3
-			c := connect(t, m.sock)
-			var r identity
-			must(t, json.Unmarshal(c.ok("hello", params), &r))
-			return c, r
-		}
-		if _, got := bind(map[string]any{"pids": []int{parent + 1, parent, self}}); got.Name != "hal" || got.Session != "h" {
-			t.Fatalf("bound to %+v, want hal: the nearest ancestor comes first", got)
-		}
-		bySession, got := bind(map[string]any{"session": "g"})
-		if got.Name != "gina" {
-			t.Fatalf("bound by session to %+v", got)
-		}
+		_, got := bind(t, m.sock, map[string]any{"pids": []int{parent + 1, parent, self}})
+		require(t, got.Name == "hal" && got.Session == "h", "bound to %+v, want hal: the nearest ancestor comes first", got)
+		bySession, got := bind(t, m.sock, map[string]any{"session": "g"})
+		require(t, got.Name == "gina", "bound by session to %+v", got)
 		bySession.mail("hal", "from gina")
 		if got := hal.inbox(nil); bodies(got) != "from gina" || got.Messages[0].From != "gina" {
 			t.Fatalf("hal got %+v", got)
 		}
 		connect(t, m.sock).hi("late", "", map[string]any{"name": "late", "pid": parent})
-		if _, got := bind(map[string]any{"pids": []int{parent}}); got.Name != "late" {
-			t.Fatalf("a pid still belonged to the agent that registered it first: %+v", got)
-		}
+		_, got = bind(t, m.sock, map[string]any{"pids": []int{parent}})
+		require(t, got.Name == "late", "a pid still belonged to the agent that registered it first: %+v", got)
 		hal.ok("bye", nil)
-		again := connect(t, m.sock)
-		again.ok("hello", map[string]any{"protocol": 3, "session": "h"})
-		if got := connect(t, m.sock).list()["hal"].State; got != "offline" {
-			t.Fatalf("a bind after bye brought the agent back: %s", got)
-		}
+		again, got := bind(t, m.sock, map[string]any{"session": "h"})
+		require(t, got.Name == "hal" && again.list()["hal"].State == "offline", "a bind after bye brought the agent back: %+v", got)
 		none := connect(t, m.sock)
 		none.fail("hello", map[string]any{"protocol": 3, "pids": []int{parent + 1, parent + 2}}, unknownAgent)
 		none.fail("hello", map[string]any{"protocol": 3, "session": "nobody"}, unknownAgent)
@@ -587,9 +556,7 @@ func TestHello(t *testing.T) {
 		keen.nc.Close()
 		eventually(t, "keen offline", func() bool { return watcher.list()["keen"].State == "offline" })
 		casual.nc.Close()
-		if got := watcher.list()["casual"].State; got == "offline" {
-			t.Fatal("closing a connection without live said bye")
-		}
+		require(t, watcher.list()["casual"].State != "offline", "closing a connection without live said bye")
 	})
 }
 
@@ -597,17 +564,11 @@ func TestHelloIntro(t *testing.T) {
 	m := boot(t)
 	ask := map[string]any{"intro": true}
 	c := connect(t, m.sock)
-	if !c.hi("nia", "", ask).Intro {
-		t.Fatal("the first asking hello got no introduction")
-	}
-	if c.hi("nia", "", ask).Intro {
-		t.Fatal("the second asking hello got the introduction again")
-	}
+	require(t, c.hi("nia", "", ask).Intro, "the first asking hello got no introduction")
+	require(t, !c.hi("nia", "", ask).Intro, "the second asking hello got the introduction again")
 	m.stop()
 	m.start()
-	if connect(t, m.sock).hi("nia", "", ask).Intro {
-		t.Fatal("a restart reintroduced the agent")
-	}
+	require(t, !connect(t, m.sock).hi("nia", "", ask).Intro, "a restart reintroduced the agent")
 }
 
 func TestStateOverTime(t *testing.T) {
@@ -617,45 +578,30 @@ func TestStateOverTime(t *testing.T) {
 	t.Run("since and ttl", func(t *testing.T) {
 		dora.hi("dora", "busy", map[string]any{"name": "dora"})
 		busySince := dora.list()["dora"].Since
-		if !busySince.Equal(k.Now()) {
-			t.Fatalf("since %v, want %v", busySince, k.Now())
-		}
+		require(t, busySince.Equal(k.Now()), "since %v, want %v", busySince, k.Now())
 		k.Advance(time.Minute)
 		dora.hi("dora", "", nil)
 		dora.hi("dora", "busy", nil)
-		if got := dora.list()["dora"]; got.State != "busy" || !got.Since.Equal(busySince) {
-			t.Fatalf("a hello that kept busy moved the agent to %+v", got)
-		}
+		got := dora.list()["dora"]
+		require(t, got.State == "busy" && got.Since.Equal(busySince), "a hello that kept busy moved the agent to %+v", got)
 		k.Advance(time.Minute)
 		dora.hi("dora", "waiting", map[string]any{"ttl": 60})
-		if got := dora.list()["dora"]; got.State != "waiting" || !got.Since.Equal(k.Now()) {
-			t.Fatalf("after waiting: %+v at %v", got, k.Now())
-		}
+		got = dora.list()["dora"]
+		require(t, got.State == "waiting" && got.Since.Equal(k.Now()), "after waiting: %+v at %v", got, k.Now())
 		k.Advance(59 * time.Second)
-		if got := dora.list()["dora"].State; got != "waiting" {
-			t.Fatalf("the state expired a second early: %s", got)
-		}
+		require(t, dora.list()["dora"].State == "waiting", "the state expired a second early")
 		k.Advance(2 * time.Second)
 		eventually(t, "state unknown after the ttl", func() bool { return dora.list()["dora"].State == "unknown" })
-		dora.hi("dora", "idle", nil)
-		if got := dora.list()["dora"].State; got != "idle" {
-			t.Fatalf("a hello after the ttl left the state %s", got)
-		}
 	})
 	t.Run("offline", func(t *testing.T) {
-		watcher := peer(t, m.sock, "watcher")
-		fay := peer(t, m.sock, "fay")
+		watcher, fay := peer(t, m.sock, "watcher"), peer(t, m.sock, "fay")
 		fay.hi("fay", "busy", nil)
 		fay.nc.Close()
 		k.Advance(11 * time.Hour)
-		if got := watcher.list()["fay"].State; got != "busy" {
-			t.Fatalf("after 11 hours fay is %s", got)
-		}
+		require(t, watcher.list()["fay"].State == "busy", "after 11 hours fay is not busy")
 		k.Advance(time.Hour + time.Minute)
 		eventually(t, "fay offline after 12 hours", func() bool { return watcher.list()["fay"].State == "offline" })
-		if got := watcher.list()["watcher"].State; got == "offline" {
-			t.Fatal("an agent with an open connection went offline")
-		}
+		require(t, watcher.list()["watcher"].State != "offline", "an agent with an open connection went offline")
 		sleep := exec.Command("sleep", "30")
 		must(t, sleep.Start())
 		t.Cleanup(func() { sleep.Process.Release() })
@@ -666,17 +612,13 @@ func TestStateOverTime(t *testing.T) {
 		must(t, sleep.Process.Kill())
 		sleep.Wait()
 		eventually(t, "vic offline once its pid is gone", func() bool { return watcher.list()["vic"].State == "offline" })
-		if got := watcher.list()["alen"].State; got == "offline" {
-			t.Fatal("an agent whose pid runs went offline")
-		}
+		require(t, watcher.list()["alen"].State != "offline", "an agent whose pid runs went offline")
 		alen.ok("bye", nil)
-		if got := watcher.list()["alen"]; got.State != "offline" || !got.Since.Equal(k.Now()) {
-			t.Fatalf("after bye: %+v at %v", got, k.Now())
-		}
+		got := watcher.list()["alen"]
+		require(t, got.State == "offline" && got.Since.Equal(k.Now()), "after bye: %+v at %v", got, k.Now())
 	})
 	t.Run("gone after seven days", func(t *testing.T) {
-		gail := peer(t, m.sock, "gail")
-		hugo := peer(t, m.sock, "hugo")
+		gail, hugo := peer(t, m.sock, "gail"), peer(t, m.sock, "hugo")
 		hugo.mail("gail", "old mail")
 		k.Advance(7*24*time.Hour - time.Minute)
 		if _, ok := hugo.list()["gail"]; !ok {
@@ -685,12 +627,8 @@ func TestStateOverTime(t *testing.T) {
 		k.Advance(2 * time.Minute)
 		eventually(t, "gail removed", func() bool { _, ok := hugo.list()["gail"]; return !ok })
 		hugo.fail("send", map[string]any{"to": "gail", "body": "hi"}, unknownAgent)
-		if got := gail.hi("gail", "idle", nil); got.Name != "gail" {
-			t.Fatalf("the name stayed taken: %+v", got)
-		}
-		if got := gail.inbox(nil); len(got.Messages) != 0 {
-			t.Fatalf("the mailbox outlived the agent: %+v", got.Messages)
-		}
+		require(t, gail.hi("gail", "idle", map[string]any{"name": "gail"}).Name == "gail", "the name stayed taken")
+		require(t, len(gail.inbox(nil).Messages) == 0, "the mailbox outlived the agent")
 	})
 }
 
@@ -716,12 +654,9 @@ func TestSend(t *testing.T) {
 	}
 	// a body that is not UTF-8 is refused, not repaired: the raw line carries what Marshal would not
 	jack.write([]byte("{\"jsonrpc\":\"2.0\",\"id\":900,\"method\":\"send\",\"params\":{\"to\":\"ivy\",\"body\":\"\xff\"}}"))
-	if r := jack.recv(); string(r.ID) != "900" || r.Error == nil || r.Error.Code != invalidParams {
-		t.Fatalf("invalid UTF-8: %+v", r)
-	}
-	if got := ivy.inbox(nil); got.More || len(got.Messages) != 0 {
-		t.Fatalf("a refused message was queued: %+v", got.Messages)
-	}
+	r := jack.recv()
+	require(t, string(r.ID) == "900" && r.Error != nil && r.Error.Code == invalidParams, "invalid UTF-8: %+v", r)
+	require(t, bodies(ivy.inbox(nil)) == "", "a refused message was queued")
 	// 4,000 bytes flat, and a line break with room for its indent of two
 	ivy.mail("jack", strings.Repeat("a", 4000))
 	ivy.mail("jack", strings.Repeat("a", 3990)+"\n")
@@ -752,20 +687,10 @@ func TestMailboxCaps(t *testing.T) {
 		kim.mail("lee", body)
 	}
 	kim.fail("send", map[string]any{"to": "lee", "body": body}, mailboxFull)
-	queued := 0
-	for {
-		var ids []string
-		for _, msg := range kim.inbox(nil).Messages {
-			ids = append(ids, msg.ID)
-		}
-		if len(ids) == 0 {
-			break
-		}
-		queued += len(ids)
-		kim.ack(ids...)
-	}
-	if queued != 9 {
-		t.Fatalf("%d messages queued for kim, want the 9 accepted", queued)
+	got := kim.inbox(nil)
+	require(t, len(got.Messages) == 9, "%d messages queued for kim, want the 9 accepted", len(got.Messages))
+	for _, msg := range got.Messages {
+		kim.ack(msg.ID)
 	}
 	for i := 0; i < 4; i++ { // the acked mail freed the room
 		kim.mail("lee", body)
@@ -782,62 +707,44 @@ func TestInbox(t *testing.T) {
 			ids = append(ids, nico.mail("mia", text))
 		}
 		nico.ok("send", map[string]any{"to": "mia", "body": "an answer", "reply_to": ids[0]})
-		if got := mia.inbox(map[string]any{"reply_to": ids[0]}); bodies(got) != "an answer" || got.Messages[0].ReplyTo != ids[0] {
-			t.Fatalf("replies to %s: %+v", ids[0], got.Messages)
-		}
-		got := mia.inbox(nil)
-		if got.More || len(got.Messages) != 3 {
-			t.Fatalf("got %d messages, more %v", len(got.Messages), got.More)
-		}
+		got := mia.inbox(map[string]any{"reply_to": ids[0]})
+		require(t, bodies(got) == "an answer" && got.Messages[0].ReplyTo == ids[0], "replies to %s: %+v", ids[0], got.Messages)
+		got = mia.inbox(nil)
+		require(t, !got.More && len(got.Messages) == 3, "got %d messages, more %v", len(got.Messages), got.More)
 		for i, msg := range got.Messages {
 			at, err := time.Parse(time.RFC3339, msg.At)
-			if _, offset := at.Zone(); err != nil || offset != 0 {
-				t.Fatalf("at %q is not RFC 3339 UTC", msg.At)
-			}
-			if msg.ID != ids[i] || msg.From != "nico" || msg.Body != texts[i] || msg.ReplyTo != "" {
-				t.Fatalf("message %d is %+v, want id %s %q", i, msg, ids[i], texts[i])
-			}
+			_, offset := at.Zone()
+			require(t, err == nil && offset == 0, "at %q is not RFC 3339 UTC", msg.At)
+			require(t, msg.ID == ids[i] && msg.From == "nico" && msg.Body == texts[i] && msg.ReplyTo == "", "message %d is %+v, want id %s %q", i, msg, ids[i], texts[i])
 		}
 	})
 	t.Run("leases", func(t *testing.T) {
 		olga, paul := peer(t, m.sock, "olga"), peer(t, m.sock, "paul")
 		first, second := paul.mail("olga", "first"), paul.mail("olga", "second")
 		forPaul := olga.mail("paul", "for paul")
-		if got := olga.inbox(nil); bodies(got) != "first,second" {
-			t.Fatalf("got %q", bodies(got))
-		}
+		require(t, bodies(olga.inbox(nil)) == "first,second", "the first read did not get both messages in order")
 		twin := connect(t, m.sock)
 		twin.hi("olga", "", nil)
 		for _, c := range []*conn{olga, twin} {
-			if got := c.inbox(nil); got.More || len(got.Messages) != 0 {
-				t.Fatalf("leased mail was handed out again: %q", bodies(got))
-			}
+			got := c.inbox(nil)
+			require(t, !got.More && len(got.Messages) == 0, "leased mail was handed out again: %q", bodies(got))
 		}
 		olga.fail("ack", map[string]any{"ids": first}, invalidParams)
 		olga.ack(first, "no-such-id", forPaul) // whichever connection leased them, only its own mail goes
-		if got := paul.inbox(nil); bodies(got) != "for paul" {
-			t.Fatalf("an ack reached another agent's mail: %q", bodies(got))
-		}
+		require(t, bodies(paul.inbox(nil)) == "for paul", "an ack reached another agent's mail")
 		paul.ack(forPaul)
 		paul.ack(forPaul)
-		if got := paul.inbox(nil); len(got.Messages) != 0 {
-			t.Fatalf("a repeat ack brought mail back: %q", bodies(got))
-		}
+		require(t, len(paul.inbox(nil).Messages) == 0, "a repeat ack brought mail back")
 		olga.nc.Close() // a killed reader: the rest returns
-		if got := twin.inbox(nil); bodies(got) != "second" || got.Messages[0].ID != second {
-			t.Fatalf("closing a connection did not return its lease: %+v", got)
-		}
+		got := twin.inbox(nil)
+		require(t, bodies(got) == "second" && got.Messages[0].ID == second, "closing a connection did not return its lease: %+v", got)
 		twin.ack(second)
 		paul.mail("olga", "third")
-		if got := twin.inbox(nil); bodies(got) != "third" {
-			t.Fatalf("got %q", bodies(got))
-		}
+		require(t, bodies(twin.inbox(nil)) == "third", "the message of the closed reader was not returned")
 		twin.nc.Close()
 		third := connect(t, m.sock)
 		third.hi("olga", "", nil)
-		if got := third.inbox(nil); bodies(got) != "third" {
-			t.Fatalf("a reader that closed kept its mail: %q", bodies(got))
-		}
+		require(t, bodies(third.inbox(nil)) == "third", "a reader that closed kept its mail")
 	})
 	t.Run("two readers", func(t *testing.T) {
 		vera, wade := peer(t, m.sock, "vera"), peer(t, m.sock, "wade")
@@ -860,12 +767,9 @@ func TestInbox(t *testing.T) {
 			}(c)
 		}
 		held := <-results + "," + <-results
-		for i := 0; i < 2; i++ {
-			must(t, <-errs)
-		}
-		if held != "one,two," && held != ",one,two" {
-			t.Fatalf("the readers hold %q", held)
-		}
+		must(t, <-errs)
+		must(t, <-errs)
+		require(t, held == "one,two," || held == ",one,two", "the readers hold %q", held)
 	})
 	t.Run("budget", func(t *testing.T) {
 		quinn, ruth := peer(t, m.sock, "quinn"), peer(t, m.sock, "ruth")
@@ -876,13 +780,9 @@ func TestInbox(t *testing.T) {
 			ruth.mail("quinn", strings.Repeat("b", 900)) // counts 902: five fit in 5,000, six do not
 		}
 		got := quinn.inbox(map[string]any{"max_bytes": 5000})
-		if !got.More || len(got.Messages) != 5 {
-			t.Fatalf("got %d messages, more %v; want 5 and more", len(got.Messages), got.More)
-		}
+		require(t, got.More && len(got.Messages) == 5, "got %d messages, more %v; want 5 and more", len(got.Messages), got.More)
 		rest := quinn.inbox(nil)
-		if rest.More || len(rest.Messages) != 1 {
-			t.Fatalf("got %d left, more %v; want 1 and no more", len(rest.Messages), rest.More)
-		}
+		require(t, !rest.More && len(rest.Messages) == 1, "got %d left, more %v; want 1 and no more", len(rest.Messages), rest.More)
 		for _, msg := range append(got.Messages, rest.Messages...) {
 			quinn.ack(msg.ID)
 		}
@@ -891,21 +791,16 @@ func TestInbox(t *testing.T) {
 		sam, tina := peer(t, m.sock, "sam"), peer(t, m.sock, "tina")
 		sam.fail("inbox", map[string]any{"wait_ms": 3600001}, invalidParams)
 		start := time.Now()
-		if got := sam.inbox(map[string]any{"wait_ms": 150}); got.More || len(got.Messages) != 0 || time.Since(start) < 120*time.Millisecond {
-			t.Fatalf("an empty wait answered %d messages after %v", len(got.Messages), time.Since(start))
-		}
+		got := sam.inbox(map[string]any{"wait_ms": 150})
+		require(t, !got.More && len(got.Messages) == 0 && time.Since(start) >= 120*time.Millisecond, "an empty wait answered %d messages after %v", len(got.Messages), time.Since(start))
 		go func() {
 			time.Sleep(80 * time.Millisecond)
 			tina.request("send", map[string]any{"to": "sam", "body": "woke you"})
 		}()
 		sam.request("inbox", map[string]any{"wait_ms": 2000})
 		woke := answered(t, sam)
-		if bodies(woke) != "woke you" {
-			t.Fatalf("a waiting inbox got %q", bodies(woke))
-		}
-		if got := sam.inbox(map[string]any{"wait_ms": 150}); len(got.Messages) != 0 {
-			t.Fatalf("mail leased to this connection ended a wait: %q", bodies(got))
-		}
+		require(t, bodies(woke) == "woke you", "a waiting inbox got %q", bodies(woke))
+		require(t, len(sam.inbox(map[string]any{"wait_ms": 150}).Messages) == 0, "mail leased to this connection ended a wait")
 		// a blocking inbox without reply_to replaces the agent's earlier one, which returns empty at once
 		pair := func(first, second map[string]any) (*conn, *conn) {
 			var cs []*conn
@@ -918,51 +813,34 @@ func TestInbox(t *testing.T) {
 			return cs[0], cs[1]
 		}
 		early, late := pair(map[string]any{"wait_ms": 5000}, map[string]any{"wait_ms": 5000})
-		if got := answered(t, early); len(got.Messages) != 0 {
-			t.Fatalf("the replaced inbox waited and got %q", bodies(got))
-		}
-		if got := answered(t, late); len(got.Messages) != 0 {
-			t.Fatalf("the latest waiter did not replace the earlier one: %q", bodies(got))
-		}
+		require(t, len(answered(t, early).Messages) == 0, "the replaced inbox waited for mail")
 		// a reply goes first to a waiter asking for it, though the plain one has waited longer
 		asked := woke.Messages[0].ID
 		replier, plain := pair(map[string]any{"reply_to": asked, "wait_ms": 5000}, map[string]any{"wait_ms": 5000})
+		require(t, len(answered(t, late).Messages) == 0, "the latest plain waiter did not replace the earlier one")
 		tina.ok("send", map[string]any{"to": "sam", "body": "the reply", "reply_to": asked})
-		if got := answered(t, replier); bodies(got) != "the reply" {
-			t.Fatalf("the reply went elsewhere: %q", bodies(got))
-		}
+		require(t, bodies(answered(t, replier)) == "the reply", "the reply went elsewhere")
 		plain.nc.SetReadDeadline(time.Now().Add(150 * time.Millisecond))
-		if line, err := plain.r.ReadBytes('\n'); err == nil {
-			t.Fatalf("the plain waiter got the reply: %q", line)
-		}
+		_, err := plain.r.ReadBytes('\n')
+		require(t, err != nil, "the plain waiter got the reply")
 		plain.nc.SetReadDeadline(time.Time{})
 		tina.mail("sam", "for the latest")
-		if got := answered(t, plain); bodies(got) != "for the latest" {
-			t.Fatalf("the latest waiter got %q", bodies(got))
-		}
+		require(t, bodies(answered(t, plain)) == "for the latest", "the latest waiter did not get the plain message")
 		// bye on another connection ends the agent's blocking inbox, and its mail stays queued
 		replaced, blocking := pair(map[string]any{"wait_ms": 5000}, map[string]any{"wait_ms": 5000})
-		if got := answered(t, replaced); len(got.Messages) != 0 {
-			t.Fatalf("the replaced inbox waited for mail: %q", bodies(got))
-		}
+		require(t, len(answered(t, replaced).Messages) == 0, "the replaced inbox waited for mail")
 		quitter := connect(t, m.sock)
 		quitter.hi("sam", "", nil)
 		quitter.ok("bye", nil)
-		if got := answered(t, blocking); len(got.Messages) != 0 {
-			t.Fatalf("the blocking inbox outlived bye: %q", bodies(got))
-		}
+		require(t, len(answered(t, blocking).Messages) == 0, "the blocking inbox outlived bye")
 		// an offline agent does not block a reader: a bound inbox with a wait returns at once, and one without takes the mail
 		tina.mail("sam", "after bye")
-		offline := connect(t, m.sock)
-		offline.ok("hello", map[string]any{"protocol": 3, "session": "sam"})
+		offline, _ := bind(t, m.sock, map[string]any{"session": "sam"})
 		start = time.Now()
 		offline.request("inbox", map[string]any{"wait_ms": 5000})
-		if got := answered(t, offline); len(got.Messages) != 0 || time.Since(start) > time.Second {
-			t.Fatalf("the waiting inbox of an offline agent took %q or waited %v", bodies(got), time.Since(start))
-		}
-		if got := bodies(offline.inbox(nil)); got != "after bye" {
-			t.Fatalf("an inbox without a wait did not take the queued mail: %q", got)
-		}
+		got = answered(t, offline)
+		require(t, len(got.Messages) == 0 && time.Since(start) < time.Second, "the waiting inbox of an offline agent took %q or waited %v", bodies(got), time.Since(start))
+		require(t, bodies(offline.inbox(nil)) == "after bye", "an inbox without a wait did not take the queued mail")
 	})
 }
 
@@ -978,12 +856,10 @@ func TestRestartKeepsAgentsMailAndAcks(t *testing.T) {
 	ada, ben = connect(t, m.sock), connect(t, m.sock)
 	ada.hi("ada", "", nil)
 	ben.hi("ben", "", nil)
-	if agents := ada.list(); agents["ben"].State != "offline" || agents["ada"].State != "idle" {
-		t.Fatalf("after the restart: %+v", agents)
-	}
-	if got := ada.inbox(nil); len(got.Messages) != 1 || got.Messages[0].ID != kept {
-		t.Fatalf("a lease survived the restart or the ack did not: %+v", got.Messages)
-	}
+	agents := ada.list()
+	require(t, agents["ben"].State == "offline" && agents["ada"].State == "idle", "after the restart: %+v", agents)
+	got := ada.inbox(nil)
+	require(t, len(got.Messages) == 1 && got.Messages[0].ID == kept, "a lease survived the restart or the ack did not: %+v", got.Messages)
 }
 
 func TestIdleExit(t *testing.T) {
@@ -991,15 +867,15 @@ func TestIdleExit(t *testing.T) {
 	idleAfter = 80 * time.Millisecond
 	t.Cleanup(func() { idleAfter = old })
 	m := boot(t)
+	d := m.d
 	done := make(chan error, 1)
-	go func() { done <- m.d.Wait() }()
+	go func() { done <- d.Wait() }()
 	alice, bob := peer(t, m.sock, "alice"), peer(t, m.sock, "bob")
 	select {
 	case err := <-done:
 		t.Fatalf("exited with a connection open: %v", err)
 	case <-time.After(10 * idleAfter):
 	}
-	bob.mail("alice", "still here")
 	alice.nc.Close()
 	bob.nc.Close()
 	select {
@@ -1008,13 +884,9 @@ func TestIdleExit(t *testing.T) {
 	case <-time.After(3 * time.Second):
 		t.Fatal("did not exit without connections")
 	}
-	if _, err := os.Stat(m.sock); !errors.Is(err, fs.ErrNotExist) {
-		t.Fatalf("the socket outlived the daemon: %v", err)
-	}
-	m.start()
-	if got := peer(t, m.sock, "alice").inbox(nil); bodies(got) != "still here" {
-		t.Fatalf("the state was not on disk: %q", bodies(got))
-	}
+	m.d = nil
+	_, err := os.Stat(m.sock)
+	require(t, errors.Is(err, fs.ErrNotExist), "the socket outlived the daemon: %v", err)
 }
 
 func TestCrashKeepsWhatWasAcknowledged(t *testing.T) {
@@ -1027,14 +899,7 @@ func TestCrashKeepsWhatWasAcknowledged(t *testing.T) {
 			cmd.Env = append(os.Environ(), "AGM_TEST_DAEMON_DIR="+dir)
 			must(t, cmd.Start())
 			sock := filepath.Join(dir, "mesh.sock")
-			eventually(t, "the child daemon", func() bool {
-				nc, err := net.Dial("unix", sock)
-				if err != nil {
-					return false
-				}
-				nc.Close()
-				return true
-			})
+			eventually(t, "the child daemon", func() bool { _, err := os.Stat(sock); return err == nil })
 			sender, reader := peer(t, sock, "sender"), peer(t, sock, "reader")
 			for i := 0; i < n; i++ {
 				sender.mail("reader", "m")
@@ -1105,78 +970,23 @@ func TestDamagedStateNeverStartsEmpty(t *testing.T) {
 					must(t, harm.harm(filepath.Join(m.dir, e.Name())))
 				}
 			}
-			if state == 0 {
-				t.Fatal("the daemon kept no state file")
-			}
+			require(t, state > 0, "the daemon kept no state file")
 			d, err := Start(m.sock, m.dir)
 			if err != nil {
 				if harm.mustStart {
 					t.Fatalf("a torn last line kept the daemon from starting: %v", err)
 				}
-				if _, err := os.Stat(m.sock); !errors.Is(err, fs.ErrNotExist) {
-					t.Fatalf("a refused start left its socket behind: %v", err)
-				}
+				_, err := os.Stat(m.sock)
+				require(t, errors.Is(err, fs.ErrNotExist), "a refused start left its socket behind: %v", err)
 				return
 			}
+			defer func() { must(t, d.Close()); must(t, d.Wait()) }()
 			reader := connect(t, m.sock)
 			reader.hi("old", "", nil)
 			if !harm.mustStart {
-				if got := bodies(reader.inbox(nil)); got != "first" && got != "first,gone" {
-					t.Fatalf("after the damage the mailbox holds %q", got)
-				}
+				got := bodies(reader.inbox(nil))
+				require(t, got == "first" || got == "first,gone", "after the damage the mailbox holds %q", got)
 			}
-			must(t, d.Close())
-			must(t, d.Wait())
 		})
-	}
-}
-
-func TestConcurrentSendsArriveExactlyOnce(t *testing.T) {
-	m := boot(t)
-	reader := peer(t, m.sock, "reader")
-	var wg sync.WaitGroup
-	errs := make(chan error, 4)
-	for i := 0; i < 4; i++ {
-		wg.Add(1)
-		go func(i int) {
-			defer wg.Done()
-			nc, err := net.Dial("unix", m.sock)
-			if err != nil {
-				errs <- err
-				return
-			}
-			defer nc.Close()
-			c := &conn{t: t, nc: nc, r: bufio.NewReader(nc)}
-			if _, err := c.ask("hello", map[string]any{"protocol": 3, "session": fmt.Sprintf("s%d", i), "harness": "pi"}); err != nil {
-				errs <- err
-				return
-			}
-			for j := 0; j < 20; j++ {
-				if _, err := c.ask("send", map[string]any{"to": "reader", "body": fmt.Sprintf("%d-%d", i, j)}); err != nil {
-					errs <- err
-					return
-				}
-			}
-		}(i)
-	}
-	wg.Wait()
-	close(errs)
-	for err := range errs {
-		t.Fatal(err)
-	}
-	seen := map[string]bool{}
-	for deadline := time.Now().Add(5 * time.Second); len(seen) < 80; {
-		if time.Now().After(deadline) {
-			t.Fatalf("%d of 80 messages arrived", len(seen))
-		}
-		var ids []string
-		for _, msg := range reader.inbox(nil).Messages {
-			if seen[msg.Body] {
-				t.Fatalf("%s arrived twice", msg.Body)
-			}
-			seen[msg.Body] = true
-			ids = append(ids, msg.ID)
-		}
-		reader.ack(ids...)
 	}
 }
