@@ -28,18 +28,17 @@ type client struct {
 	proto            int               // daemon protocol, once checked
 	coordination     int               // negotiated optional coordination capability
 	idempotency      int               // negotiated sender-scoped retry keys
-	takeIDs          int               // atomic bounded hook delivery
+	hookHold         int               // connection-owned hook delivery
 	deliveryTracking int
 	roleSupport      int
 	reportTo         int
 	taskLifecycle    int  // linked, explicitly declared task states
 	fresh            bool // session() created the session: nothing has told this agent about the mesh yet
+
+	deadline time.Time
 }
 
-// rpcDeadline, if set (by `wait -timeout`), bounds all I/O on connections dialed
-// afterwards. Connecting and starting the daemon are not covered. A command that sets
-// none gets idleDeadline and a hook hookDeadline, so a daemon that stops answering can
-// hang neither.
+// rpcDeadline, when set, is the shared budget for daemon startup, dial and RPCs.
 var rpcDeadline time.Time
 
 // idleDeadline is the I/O deadline of a connection whose command sets none.
@@ -47,36 +46,45 @@ var idleDeadline = 30 * time.Second
 
 // dial connects to the daemon, starting it if the socket is not answering.
 func dial() (*client, error) {
-	nc, err := dialDaemon()
-	if err != nil {
-		return nil, coded(codeUnavailable, err)
-	}
-	deadline := rpcDeadline // every RPC on this connection, identity lookup and hello included
+	deadline := rpcDeadline
 	if deadline.IsZero() {
 		deadline = time.Now().Add(idleDeadline)
+	}
+	nc, err := dialDaemon(deadline)
+	if err != nil {
+		return nil, coded(codeUnavailable, err)
 	}
 	if err := nc.SetDeadline(deadline); err != nil {
 		nc.Close()
 		return nil, coded(codeUnavailable, err)
 	}
 	sc := bufio.NewScanner(nc)
-	sc.Buffer(make([]byte, 64<<10), broker.MaxFrame)
-	return &client{nc: nc, sc: sc}, nil
+	sc.Buffer(make([]byte, 4<<10), broker.MaxFrame)
+	return &client{nc: nc, sc: sc, deadline: deadline}, nil
 }
 
 // Only retry before connecting: a failed RPC may already have committed.
-func dialDaemon() (net.Conn, error) {
+func dialDaemon(deadline time.Time) (net.Conn, error) {
 	sock := socketPath()
-	nc, err := net.Dial("unix", sock)
+	d := net.Dialer{Deadline: deadline}
+	nc, err := d.Dial("unix", sock)
 	for i := 0; err != nil && i < 40; i++ {
+		if !deadline.IsZero() && time.Until(deadline) <= 0 {
+			err = os.ErrDeadlineExceeded
+			break
+		}
 		// The first starter can lose the socket lock to a daemon draining its handlers.
 		if i == 0 || i == 20 {
 			if err := startDaemon(sock); err != nil {
 				return nil, err
 			}
 		}
-		time.Sleep(50 * time.Millisecond)
-		nc, err = net.Dial("unix", sock)
+		pause := 50 * time.Millisecond
+		if !deadline.IsZero() {
+			pause = min(pause, time.Until(deadline))
+		}
+		time.Sleep(pause)
+		nc, err = d.Dial("unix", sock)
 	}
 	if err != nil {
 		return nil, fmt.Errorf("daemon did not come up on %s: %w; see %s", sock, err, filepath.Join(filepath.Dir(sock), "daemon.log"))
@@ -261,7 +269,7 @@ func (c *client) needProtocol(feature string) error {
 	}
 	var r struct {
 		Protocol, Coordination, Idempotency, Role int
-		TakeIDs                                   int `json:"take_ids"`
+		HookHold                                  int `json:"hook_hold"`
 		TaskLifecycle                             int `json:"task_lifecycle"`
 		DeliveryTracking                          int `json:"delivery_tracking"`
 		ReportTo                                  int `json:"report_to"`
@@ -277,7 +285,7 @@ func (c *client) needProtocol(feature string) error {
 	if err != nil {
 		return err
 	}
-	c.coordination, c.idempotency, c.takeIDs = r.Coordination, r.Idempotency, r.TakeIDs
+	c.coordination, c.idempotency, c.hookHold = r.Coordination, r.Idempotency, r.HookHold
 	c.taskLifecycle, c.roleSupport, c.reportTo = r.TaskLifecycle, r.Role, r.ReportTo
 	c.deliveryTracking = r.DeliveryTracking
 	if c.proto = r.Protocol; c.proto < broker.Protocol {

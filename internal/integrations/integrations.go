@@ -1,4 +1,4 @@
-// Package integrations installs mesh into harnesses (herdr-style). A target is an
+// Package integrations installs mesh into harnesses. A target is an
 // optional file fully owned by mesh plus edits to shared config files, where mesh only
 // adds/removes its own entries (recognized by content, so a moved binary is still ours).
 package integrations
@@ -15,6 +15,7 @@ import (
 	"regexp"
 	"slices"
 	"strings"
+	"sync"
 )
 
 //go:embed context.js
@@ -251,6 +252,13 @@ func (t *Target) validateEdits(home, bin string, add bool) error {
 		if err != nil {
 			return err
 		}
+		if add {
+			if h, ok := e.(*hookEdit); ok && h.Root && h.Harness == "droid" {
+				if err := refuseDroidShadowedHooks(home, h, prev); err != nil {
+					return err
+				}
+			}
+		}
 		if _, _, err := e.edit(prev, bin, add); err != nil {
 			return fmt.Errorf("%s: %w", e.file(), err)
 		}
@@ -258,7 +266,51 @@ func (t *Target) validateEdits(home, bin string, add bool) error {
 	return nil
 }
 
+func refuseDroidShadowedHooks(home string, h *hookEdit, prev []byte) error {
+	settingsPath := filepath.Join(filepath.Dir(filepath.Join(home, h.File)), "settings.json")
+	data, err := os.ReadFile(settingsPath)
+	if errors.Is(err, os.ErrNotExist) {
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	settings, err := parseDoc(data)
+	if err != nil {
+		return fmt.Errorf("%s: %w", settingsPath, err)
+	}
+	var sibling map[string]json.RawMessage
+	if err := settings.get("hooks", &sibling); err != nil {
+		return fmt.Errorf("%s: %w", settingsPath, err)
+	}
+	current, err := parseDoc(prev)
+	if err != nil {
+		return fmt.Errorf("%s: %w", h.File, err)
+	}
+	var names []string
+	for _, ev := range h.Events {
+		if _, ok := current.vals[ev]; ok {
+			continue // this event is already shadowed by hooks.json
+		}
+		raw, ok := sibling[ev]
+		if !ok {
+			continue
+		}
+		var groups []json.RawMessage
+		if json.Unmarshal(raw, &groups) == nil && len(groups) > 0 {
+			names = append(names, ev)
+		}
+	}
+	if len(names) > 0 {
+		return fmt.Errorf("%s already defines hooks for %s; installing root hooks would disable them. Move those handlers into ~/.factory/hooks.json or remove them, then install again", settingsPath, strings.Join(names, ", "))
+	}
+	return nil
+}
+
 func (t *Target) Install(home, bin string) error {
+	if strings.ContainsAny(bin, " \t\n\r\f\v$;'\"\\`&|<>*?[]{}()!#") {
+		return fmt.Errorf("executable path %q contains a shell metacharacter or whitespace; install the binary at a simpler path first", bin)
+	}
 	if err := t.preflightEdits(home, bin, true); err != nil {
 		return err
 	}
@@ -622,9 +674,11 @@ func (h *hookEdit) file() string { return h.File }
 
 const meshBinaryName = "(?:agm|agm\\.js|agm-(?:linux|darwin)-(?:x64|arm64))"
 
-var binaryNameRE = regexp.MustCompile("^" + meshBinaryName + "$")
+var binaryNameRE = sync.OnceValue(func() *regexp.Regexp {
+	return regexp.MustCompile("^" + meshBinaryName + "$")
+})
 
-func supportedBinaryName(name string) bool { return binaryNameRE.MatchString(filepath.Base(name)) }
+func supportedBinaryName(name string) bool { return binaryNameRE().MatchString(filepath.Base(name)) }
 
 func (h *hookEdit) ours(x any) bool {
 	m, _ := x.(map[string]any)
@@ -634,7 +688,7 @@ func (h *hookEdit) ours(x any) bool {
 }
 
 // claudeAllow is the Claude Code permissions.allow set for the mesh CLI: only the
-// messaging and read-only verbs (no install, spawn, *-file, daemon, ...).
+// messaging and read-only verbs (no install, *-file, daemon, ...).
 func claudeAllow(bin string) []any {
 	var out []any
 	for _, p := range slices.Compact([]string{bin, "agm"}) {
@@ -691,11 +745,13 @@ func agyRuleOurs(v string) bool {
 
 // oursAllow matches allow rules we install now or installed before (the broad
 // Bash(agm *) / Bash(agm:*) forms); other agm rules belong to the user.
-var oursAllowRe = regexp.MustCompile(`^Bash\((\S*/)?` + meshBinaryName + `( \*|:\*| (list|send|ask|reply|inbox|history|show|whoami|resolve|wait|ack|inspect|watch|task)( \*)?)\)$`)
+var oursAllowRe = sync.OnceValue(func() *regexp.Regexp {
+	return regexp.MustCompile(`^Bash\((\S*/)?` + meshBinaryName + `( \*|:\*| (list|send|ask|reply|inbox|history|show|whoami|resolve|wait|ack|inspect|watch|task)( \*)?)\)$`)
+})
 
 func oursAllow(r any) bool {
 	s, _ := r.(string)
-	return oursAllowRe.MatchString(s)
+	return oursAllowRe().MatchString(s)
 }
 
 type hookGroup = map[string]any

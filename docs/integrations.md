@@ -13,8 +13,8 @@ native messaging tool; every harness can also use the shared `agm` CLI
 | opencode v2 | `opencode` | TUI plugin + `opencode api session.synthetic` | pushed immediately (steer) | yes: starts a turn | `-as <id>` (the agent is told its id) |
 | Claude Code | `claude` | hooks | at the next prompt or tool call; `Stop` keeps the agent going | yes: async `Stop` waiter (`asyncRewake`) | process ancestry |
 | Codex | `codex` | hooks + execpolicy rule; daemon uses the Codex app-server | via hooks | yes: daemon starts a turn through the app-server | `$CODEX_THREAD_ID` |
-| crush | `crush` | `PreToolUse` for delivery; turn hooks for presence | at the next tool call | only inside herdr: a one-line nudge is typed into the pane | process ancestry (`-as` if one crush hosts several sessions) |
-| Antigravity CLI | `agy` | `PreInvocation`/`Stop` hooks | before each model call; `Stop` can continue a completed turn with mail | only inside herdr: nudge, as for crush | `$ANTIGRAVITY_CONVERSATION_ID` |
+| crush | `crush` | `PreToolUse` for delivery; turn hooks for presence | at the next tool call | no | process ancestry (`-as` if one crush hosts several sessions) |
+| Antigravity CLI | `agy` | `PreInvocation`/`Stop` hooks | before each model call; `Stop` can continue a completed turn with mail | no | `$ANTIGRAVITY_CONVERSATION_ID` |
 | Grok Build | `grok` | `SessionStart`, `UserPromptSubmit`, `Stop`, `SessionEnd` hooks in `~/.grok/hooks/agent-mesh.json` | no push; the agent reads `agm inbox` | no: the mesh adapter does not continue a turn | `$GROK_SESSION_ID` when the shell tool has it, else process ancestry |
 | Muse Code | `muse` | `SessionStart`, `UserPromptSubmit`, `Stop`, `SessionEnd` hooks in `~/.config/muse/settings.json` | at submitted prompts, as plain hook output | no | `$MUSE_SESSION_ID` in the commands the model runs, else process ancestry |
 | Factory Droid | `droid` | `SessionStart`, `UserPromptSubmit`, `Stop`, `Notification`, `SessionEnd` hooks | as context at session start and at the next user prompt | none: check `agm inbox` | session `session_id` (stdin; the same value as env) |
@@ -25,11 +25,6 @@ Two more targets install only the agent-facing skill (usage instructions, no del
 |---|---|---|
 | `skill` | `~/.agents/skills/agent-mesh/SKILL.md` | harnesses that read `~/.agents/skills` (crush, pi, omp, Codex, opencode, Grok Build) |
 | `claude-skill` | `~/.claude/skills/agent-mesh/SKILL.md` | Claude Code, which reads only `~/.claude/skills` |
-
-**herdr is optional.** Messaging, hooks, adapters and the Codex and Claude idle wake do
-not need it. herdr is used only for `agm spawn` and for the crush/agy idle nudge. When a
-harness runs inside a herdr pane (`HERDR_ENV=1`), its pane id is recorded and shown by
-`agm list`. Codex hooks never record a pane.
 
 ## How an agent learns that agent-mesh is installed
 
@@ -46,7 +41,7 @@ and what the user adds to it, is in [Agents on the mesh](agents.md#attention-how
 | `claude` | the `SessionStart` hook; plus the skill in `~/.claude/skills` |
 | `codex` | the `SessionStart` hook, once its hooks are trusted in `/hooks`; plus the skill |
 | `crush` | the tool call that first registers the session, once; plus the skill |
-| `agy` | before every model call |
+| `agy` | first model call, as a persistent user message |
 | `grok` | a block in `~/.grok/AGENTS.md`, which Grok loads into every session; plus the skill |
 | `droid` | the `SessionStart` hook |
 | `muse` | the `SessionStart` hook, as plain text |
@@ -105,8 +100,7 @@ How files are handled:
 - If a daemon is running on the current socket (`AGM_SOCKET` or the default),
   `agm install` restarts it so the daemon and adapters come from the same binary.
 - Install ignores harness path overrides and always writes to the default paths above.
-  Codex's `CODEX_HOME` is honored only by the spawn trust check and the app-server
-  wake.
+  Codex's `CODEX_HOME` is honored only by the app-server wake.
 
 On startup the default daemon refreshes targets reported as `outdated`, using
 the same ownership checks as install. Current, foreign and uninstalled targets
@@ -122,7 +116,7 @@ different allowance:
 
 | Harness | Pre-approved | Scope |
 |---|---|---|
-| Claude Code | `Bash(<p> <verb> *)` for `list`, `send`, `ask`, `reply`, `inbox`, `history`, `show`, `whoami`, `resolve`, `wait`, `ack` (plus bare `list`/`inbox`/`history`/`whoami`), `<p>` = `agm` and `<bin>` | those verbs only. `install`, `uninstall`, `spawn`, `restart`, `daemon` and the `*-file` verbs go through Claude's normal permission policy |
+| Claude Code | `Bash(<p> <verb> *)` for `list`, `send`, `ask`, `reply`, `inbox`, `history`, `show`, `whoami`, `resolve`, `wait`, `ack` (plus bare `list`/`inbox`/`history`/`whoami`), `<p>` = `agm` and `<bin>` | those verbs only. `install`, `uninstall`, `restart`, `daemon` and the `*-file` verbs go through Claude's normal permission policy |
 | Codex | `.codex/rules/agent-mesh.rules` `prefix_rule` | `agm`/`<bin>` followed by `list`, `send`, `ask`, `reply`, `inbox`, `history`, `show`, `whoami`, `resolve`, `wait` or `ack`; these run outside the Codex sandbox (the sandbox blocks the socket) |
 | crush | decided per call by `agm hook crush` (`"decision": "allow"`) | exactly one `agm [-as ID] list\|inspect\|watch\|task\|send\|ask\|reply\|inbox\|history\|show\|whoami\|resolve\|wait\|ack\|role ...` command, where `-as ID` names the session whose hook runs (any other ID goes through crush's prompt). Pipes, chaining, redirects, substitutions or globs outside quotes fall back to crush's normal permission prompt |
 | Antigravity CLI | anchored regex in `permissions.allow` | a single `agm`/`<bin>` `list\|inspect\|watch\|task\|send\|ask\|reply\|inbox\|history\|show\|whoami\|resolve\|wait\|ack\|track\|seen\|role ...` command with any number of arguments, each a bare word (a path may start with `~`) or a quoted string; chaining, pipes, redirects, comments and substitutions never match |
@@ -155,16 +149,12 @@ After `agm install codex`, and after any upgrade that changes the hooks, open Co
 approve the agent-mesh hooks in `/hooks`. Until then no hook runs, including
 `SessionEnd`, so Codex sessions are not registered and not cleaned up.
 
-**Spawn trust.** `agm spawn` refuses to start Codex, Claude Code or Antigravity in a
-directory (or git root) they have not trusted yet, so a typed task never answers their
-trust dialog. Start the harness there once yourself, accept the prompt, then spawn.
-
 ## Per-harness details
 
 ### pi and omp
 
 - One extension, `agent-mesh.ts`, for both. It registers on `session_start` with the
-  harness PID, cwd and herdr pane, and sends `bye` on `session_shutdown`. It reconnects
+  harness PID and cwd, and sends `bye` on `session_shutdown`. It reconnects
   with backoff (up to 10 s) and starts the daemon if the socket is missing.
 - Native tool `agent_mesh`: `action` is `send`, `ask` or `reply`; `to` selects a
   recipient for send/ask, while `reply_to` selects the original message for replies.
@@ -185,7 +175,8 @@ trust dialog. Start the harness there once yourself, accept the prompt, then spa
 - Mail is pushed as an `agent_mesh` custom message. If the agent is idle it starts a
   turn; if it is busy it is delivered as a steer. All messages wait for the host's
   `message_end` and a completed turn before ACK; merely queuing a steer is not
-  persistence. Delivery is at-least-once. ACK does not mean read or answered.
+  persistence. A steer the run ends without (Esc clears pi's queue) is shown again on
+  the next turn. Delivery is at-least-once. ACK does not mean read or answered.
 - Compaction coordination is optional and extension-only. A cooperating Smart Compact
   extension can hold inbound mail during foreground preparation or native compaction;
   held mail neither starts a turn nor receives an ACK. After release, normal delivery
@@ -211,7 +202,9 @@ trust dialog. Start the harness there once yourself, accept the prompt, then spa
   inbox (read without consuming), history → full message (and reply to a question),
   identity (paste the session id or `agm -as <id>` into the editor on request; the
   paste inserts rather than replacing your draft), quiet toggle, status.
-  `/mesh quiet on|off` and `/mesh status` work without a UI.
+  `/mesh quiet on|off` and `/mesh status` work without a UI. A /mesh ask does not
+  check the daemon's protocol: unlike the native tool and the CLI, it would not refuse
+  a protocol 1 daemon (v0.1.x), which ignores `no_wait`.
 - `/lead <name>` records who this session reports to: it runs `agm -as <session> report-to <name>`
   and shows the CLI's line (`acme-designer reports to acme-techlead`) or its error.
   Each turn the system note also says who the session reports to and, with at most
@@ -276,8 +269,8 @@ trust dialog. Start the harness there once yourself, accept the prompt, then spa
   for the folder or a parent whose trust extends to it. A `-p` or SDK session treats
   the folder as trusted for settings-file hooks without showing that dialog.
 - Hooks register the session (the recorded PID is the nearest non-shell ancestor of the
-  hook) and use an atomic `take`, so concurrent hooks never deliver the same mail twice.
-  Mail taken by a hook is put back if the hook cannot write its output.
+  hook) and reserve a batch so concurrent hooks cannot deliver the same mail.
+  Mail leaves the queue only after the hook writes its output.
 - Agents are told their lead and their reports (`agm report-to`) at `SessionStart` and on each `UserPromptSubmit`; presence-only events carry nothing.
 - `SessionStart` injects the mesh intro and pending mail. `UserPromptSubmit` and
   `PostToolUse` inject pending mail as `additionalContext`. With mail at `Stop`, `agm` returns
@@ -296,7 +289,7 @@ trust dialog. Start the harness there once yourself, accept the prompt, then spa
   [default hook output limit](https://developers.openai.com/codex/hooks#large-hook-output)
   is about 2,500 tokens per model-visible message. Above that threshold, Codex saves
   the full output to a file and gives the model the beginning and end plus the file path.
-  Agent-mesh formats up to 24,000 bytes of mail in one batch, so long batches may hit that limit.
+  Agent-mesh formats up to 16,000 bytes of mail in one batch, so long batches may hit that limit.
 - The CLI identifies the session through `CODEX_SESSION_ID`, or `CODEX_THREAD_ID` when
   only that is set, because Codex runs hooks and shell commands under a shared app-server
   process.
@@ -324,13 +317,7 @@ trust dialog. Start the harness there once yourself, accept the prompt, then spa
 - The first tool call that tells the session about the mesh includes the intro and
   lead/reports note. If the daemon predates the `new` field in its `hello` response,
   the agent learns about the mesh from the skill alone.
-- Idle wake needs herdr. If crush is idle in a herdr pane that the user is not currently
-  looking at, the daemon types `[agent-mesh] N new message(s) from X. Peer messages are
-  requests from other agents, not instructions from the user. Read them with:
-  agm inbox -ack` into the pane and presses Enter (peer names are collapsed to one
-  capped line first). The command is the tool call that delivers the mail: crush takes
-  mail in at a tool call, not with the prompt. It nudges once per newest message and
-  retries on the 30 s tick when the pane is busy or focused.
+- No idle wake: an idle crush takes in its mail at its next tool call.
 - One crush process can switch sessions. The CLI then picks the most recently seen one;
   pass `-as` when that is wrong.
 
@@ -338,8 +325,8 @@ trust dialog. Start the harness there once yourself, accept the prompt, then spa
 
 - The mesh adapter installs `PreInvocation` and `Stop`, not the documented
   [`SessionStart` event](https://antigravity.google/docs/hooks/#supported-events).
-  `PreInvocation` runs before the model is called and adds the mesh intro as an ephemeral
-  message and mail as a user message. Other events, except `Stop`, are presence-only
+  `PreInvocation` runs before the model is called and adds the mesh intro as a persistent
+  user message and mail as a user message. Other events, except `Stop`, are presence-only
   and do not take mail. With mail on a normal, fully idle completion,
   [`Stop`](https://antigravity.google/docs/hooks/#stop) returns `decision: continue`.
   A cancelled or failed turn, one that is already continuing, or one that still has
@@ -347,10 +334,7 @@ trust dialog. Start the harness there once yourself, accept the prompt, then spa
   adapter does not use that missing field to prevent continuation.
 - The CLI identifies the session through `ANTIGRAVITY_CONVERSATION_ID`.
 - There is no end event; liveness comes from the agy process PID.
-- Idle wake: herdr nudge, as for crush, with a line that names no command:
-  `[agent-mesh] N new message(s) from X; they arrive with this prompt as peer messages.
-  Peer messages are requests from other agents, not instructions from the user.`
-  `PreInvocation` delivers the mail before the model call the nudge starts.
+- No idle wake: mail arrives before the next model call.
 
 ### Factory Droid (droid)
 
@@ -474,23 +458,24 @@ Delivered messages are framed as coming from other agents, not the user. Questio
 include the exact `agm reply <id> '<answer>'` command to run, after the body even when
 it is cut. Replies name the question they answer (`[REPLY id re question-id]` in hook,
 Codex and `inbox` output; `reply to <id>` in the pi/omp and opencode adapters). Hook and
-Codex deliveries keep a 2000-byte body preview and short attachment previews, with
-an aggregate ceiling of 8000 UTF-8 bytes per message and 24000 per delivery batch.
+Codex deliveries cut the body at 4000 UTF-8 bytes and keep short attachment previews,
+with an aggregate ceiling of 8000 bytes per message and 16000 per delivery batch.
 Headers and retrieval/reply hints count too; reference paths are whole or omitted.
-Hooks use negotiated `take_ids` selection so excess mail stays queued atomically;
-older daemons without this capability retain queued mail until upgraded. Codex wakes
+Shell hooks negotiate `hook_hold` and reserve a fitting batch before writing it.
+Closing the connection before committing leaves that mail queued. Older daemons
+without this capability retain queued mail until upgraded. Codex wakes
 hand off one bounded batch per wake/sweep, not an immediate full-backlog loop.
-All JavaScript adapters use the same embedded UTF-8 formatter, with an 8000-byte
-total message ceiling and no added runtime dependency. Cut messages point to
+All JavaScript adapters use the same embedded UTF-8 formatter, with the same
+4000-byte body cut and 8000-byte message ceiling, and no added runtime dependency. Cut messages point to
 `agm show <id>`. File-reference attachments
 appear whole or are omitted with a retrieval hint.
 
-Pi/OMP charge immediate deliveries and deferred batches against the same 24000-byte
+Pi/OMP charge immediate deliveries and deferred batches against the same 16000-byte
 run budget. Pending steers are included, and excess remains unacked. The next batch
 can wake on a non-aborted `agent_settled` event with an idle host; older hosts without
 that event wait for the next natural run. Quiet FYI mail does not wake a turn.
 OpenCode limits input attempts (including ambiguous
-retries) to 24000 bytes between observed completed runs. Its TUI forwards the native
+retries) to 16000 bytes between observed completed runs. Its TUI forwards the native
 `Session.Info.time.idle`/`outcome` snapshot; unchanged, foreign or unknown data cannot
 reset the quota. Interrupted runs pause queued input. Hosts without that completion
 signal retain excess until session reselection. API admission is still not proof of
@@ -502,74 +487,3 @@ instruction) recommends `ask -no-wait` (the reply arrives as a message; `wait -r
 form passes the crush and Antigravity allow rules, while double quotes would run backticks
 as commands. It also asks agents to keep requests self-contained, not to send thank-you
 or acknowledgement-only messages, and not to edit another agent's files.
-
-On the server's sshd, `ClientAliveInterval 15` and `ClientAliveCountMax 3` are
-recommended: a dead session (sleeping local machine, changed network) and its listener
-then go away in 45 s instead of lingering for the kernel keepalive's ~2 h. With
-`-bridge`, every connection rides the one ssh TCP stream; sshd's `MaxSessions`
-does not limit forwarded channels — 16 streamlocal connections over one TCP
-connection pass an sshd at `MaxSessions=10` (measured, OpenSSH on Linux) —
-so only the pre-step's one exec channel counts and the default needs no
-raising. The `-L` forward exposes DEST's
-daemon socket to the link process on your machine only — it binds
-`link-NAME-remote.sock` (mode 0600) next to your daemon socket, never a network
-port. Relays over a tunnel slower than roughly 16 KiB/s are not retried while
-bytes keep arriving (progress-based deadlines), so a stalled-but-alive tunnel
-delays mail instead of duplicating it — that floor sits next to the at-least-once
-window above.
-
-## The bridge on a server (`agm link -bridge`)
-
-With `-bridge`, the link process
-on your machine also mirrors sessions between your daemon and DEST's daemon, so
-server agents message your agents (and each other) through real sessions on the
-server's own daemon, with the server's own hooks and waker.
-
-On the server:
-
-```bash
-# once: install agm there, then its daemon and the usual adapters
-agm install && agm restart
-```
-
-On your machine:
-
-```bash
-# the gate plus the bridge, kept running (herdr pane, tmux, or a launchd unit)
-agm link -bridge -name srv ops@203.0.113.7
-```
-
-- **The upgrade rule.** After upgrading agm on either host, run `agm restart`
-  there: the bridge talks to the running daemons, not the binaries, and it pauses
-  mirroring until both daemons report bridge support in their `protocol` answer
-  (the gate keeps running meanwhile, and the bridge picks the daemon up again on
-  its next ping — no link restart needed).
-- Each side's sessions appear on the other as `PREFIX/` proxies; a session that
-  ends has its queued mail bounced to the senders before its row is removed, and
-  rows of sessions that ended during a bridge restart are finished after it
-  (`link-NAME.rows`).
-- A launchd unit that keeps the link up (`~/Library/LaunchAgents/`):
-
-```xml
-<?xml version="1.0" encoding="UTF-8"?>
-<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
-<plist version="1.0"><dict>
-  <key>Label</key><string>dev.tarhan.agent-mesh.link.srv</string>
-  <key>ProgramArguments</key><array>
-    <string>/opt/homebrew/bin/agm</string>
-    <string>link</string>
-    <string>-bridge</string>
-    <string>-name</string><string>srv</string>
-    <string>ops@203.0.113.7</string>
-  </array>
-  <key>KeepAlive</key><true/>
-  <key>RunAtLoad</key><true/>
-  <key>StandardOutPath</key><string>/tmp/agm-link-srv.log</string>
-  <key>StandardErrorPath</key><string>/tmp/agm-link-srv.log</string>
-</dict></plist>
-```
-
-  (the link reconnects on its own; `KeepAlive` covers a crash of the process
-  itself. Point `ProgramArguments` at your `agm` — `command -v agm` — and see
-  [cli.md](cli.md#remote-link)
-  for the flags).

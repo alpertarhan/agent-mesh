@@ -3,6 +3,7 @@ package broker
 import (
 	"errors"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -129,6 +130,8 @@ func TestRateLimit(t *testing.T) {
 	b.Send("a", SendReq{To: "b", Text: "2"}, nil)
 	if _, err := b.Send("a", SendReq{To: "b", Text: "3"}, nil); code(err) != CodeRateLimited {
 		t.Fatalf("got %v, want rate_limited", err)
+	} else if !strings.Contains(err.Error(), "2 messages at once, then 20 a minute") {
+		t.Fatalf("rate limit says %q, want the burst and the steady rate", err)
 	}
 	now = now.Add(3 * time.Second) // 20/min → 1 token
 	if _, err := b.Send("a", SendReq{To: "b", Text: "4"}, nil); err != nil {
@@ -274,23 +277,32 @@ func TestSweep(t *testing.T) {
 	}
 }
 
-// 3c: sessions with "/" in the id (link and bridge sessions) are kept for
-// MailTTL even with an empty mailbox, while plain sessions still IdleTTL out.
-func TestSweepKeepsLinkIDsUntilMailTTL(t *testing.T) {
+// A daemon without the link and the bridge still sweeps the NAME/ rows an older
+// daemon mirrored: an empty one at IdleTTL, one with mail at MailTTL, like any session.
+func TestSweepCollectsOldLinkIDs(t *testing.T) {
 	b := newBroker(t, nil)
 	now := time.Now()
 	b.now = func() time.Time { return now }
+	hello(t, b, "a", "")
 	b.Hello(SessionInfo{ID: "srv/x"}, nil, false, false) // empty mailbox, no pid
-	b.Hello(SessionInfo{ID: "plain"}, nil, false, false) // control: no slash
-
+	b.Hello(SessionInfo{ID: "srv/y"}, nil, false, false)
+	b.Hello(SessionInfo{ID: "plain"}, nil, false, false)
+	if _, err := b.Send("a", SendReq{To: "srv/y", Text: "queued"}, nil); err != nil {
+		t.Fatal(err)
+	}
+	gone := func() []string {
+		t.Helper()
+		g := b.Sweep()
+		slices.Sort(g)
+		return g
+	}
 	now = now.Add(b.lim.IdleTTL)
-	gone := b.Sweep()
-	if len(gone) != 1 || gone[0] != "plain" {
-		t.Fatalf("after IdleTTL removed %v, want [plain] (the / session must stay)", gone)
+	if g := gone(); !slices.Equal(g, []string{"plain", "srv/x"}) {
+		t.Fatalf("after IdleTTL removed %v, want [plain srv/x]", g)
 	}
 	now = now.Add(b.lim.MailTTL)
-	if gone := b.Sweep(); len(gone) != 1 || gone[0] != "srv/x" {
-		t.Fatalf("after MailTTL removed %v, want [srv/x]", gone)
+	if g := gone(); !slices.Equal(g, []string{"srv/y"}) {
+		t.Fatalf("after MailTTL removed %v, want [srv/y]", g)
 	}
 }
 
@@ -414,47 +426,6 @@ func TestWakerRequeue(t *testing.T) {
 	b.Requeue("cx", msgs)
 	if in, _ := b.Inbox("cx"); len(in) != 2 || in[0].Text != "1" || in[1].Text != "2" {
 		t.Fatalf("requeue order: %v", in)
-	}
-}
-
-func TestSpawnLimits(t *testing.T) {
-	b := newBroker(t, func(l *Limits) { l.SpawnMax = 3 })
-	alive := map[int]bool{1: true, 2: true, 3: true}
-	b.alive = func(pid int) bool { return alive[pid] }
-	b.Hello(SessionInfo{ID: "root", PID: 1}, nil, false, false)
-
-	name, depth, err := b.Spawn("root", "worker")
-	if err != nil || name != "worker" || depth != 1 {
-		t.Fatalf("spawn: %q %d %v", name, depth, err)
-	}
-	if _, _, err := b.Spawn("root", "WORKER"); code(err) != CodeNameTaken {
-		t.Fatalf("pending name must be reserved: %v", err)
-	}
-	// The child registers under the reserved name and is linked to its parent.
-	b.Hello(SessionInfo{ID: "w1", Name: "worker", PID: 2}, nil, false, false)
-	if info := b.sessions["w1"].info; info.Parent != "root" || info.Depth != 1 {
-		t.Fatalf("link: %+v", info)
-	}
-	// Depth: worker (1) may spawn (2); a depth-2 agent may not.
-	gen, depth, err := b.Spawn("w1", "")
-	if err != nil || depth != 2 || gen == "" {
-		t.Fatalf("nested spawn: %q %d %v", gen, depth, err)
-	}
-	b.Hello(SessionInfo{ID: "g1", Name: gen, PID: 3}, nil, false, false)
-	if _, _, err := b.Spawn("g1", ""); code(err) != CodeSpawnLimit {
-		t.Fatalf("depth 3 must fail: %v", err)
-	}
-	// Count: worker + g1 live, one pending → the fourth is refused.
-	if _, _, err := b.Spawn("", "third"); err != nil {
-		t.Fatal(err)
-	}
-	if _, _, err := b.Spawn("", "fourth"); code(err) != CodeSpawnLimit {
-		t.Fatalf("max 3: %v", err)
-	}
-	// Dead spawned agents free their slot.
-	delete(alive, 3)
-	if _, _, err := b.Spawn("", "fourth"); err != nil {
-		t.Fatalf("slot not freed: %v", err)
 	}
 }
 
@@ -608,25 +579,6 @@ func TestHelloRejectsDirtyIDs(t *testing.T) {
 	}
 	if err := b.Hello(SessionInfo{ID: strings.Repeat("i", 256)}, nil, false, false); err != nil {
 		t.Fatalf("256-byte id rejected: %v", err)
-	}
-}
-
-// TestSpawnCleansReservedName: a reservation made with an unnormalized name links the
-// session that says hello with that name (both normalize to the same clean line).
-func TestSpawnCleansReservedName(t *testing.T) {
-	b := newBroker(t, nil)
-	hello(t, b, "mom-1", "mom")
-	name, depth, err := b.Spawn("mom-1", "kid\n\x1b[2J")
-	if err != nil || name != "kid [2J" || depth != 1 {
-		t.Fatalf("spawn: %q %d %v", name, depth, err)
-	}
-	if err := b.Hello(SessionInfo{ID: "kid-1", Name: "kid\n\x1b[2J", Harness: "pi"}, nil, false, false); err != nil {
-		t.Fatal(err)
-	}
-	for _, s := range b.List() {
-		if s.ID == "kid-1" && (s.Parent != "mom-1" || s.Depth != 1) {
-			t.Fatalf("spawn link: %+v", s)
-		}
 	}
 }
 

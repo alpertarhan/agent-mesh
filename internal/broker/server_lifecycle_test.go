@@ -2,6 +2,7 @@ package broker
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"io/fs"
@@ -93,6 +94,60 @@ func TestSlowReaderDoesNotBlockCancellation(t *testing.T) {
 	}
 }
 
+func TestHookReadDeadlineReleasesHeldMail(t *testing.T) {
+	oldTimeout := hookHoldTimeout
+	hookHoldTimeout = 50 * time.Millisecond
+	t.Cleanup(func() { hookHoldTimeout = oldTimeout })
+
+	b := newBroker(t, nil)
+	hello(t, b, "alice", "alice")
+	hello(t, b, "bob", "bob")
+	id := sendMany(t, b, "pending hook output")[0]
+
+	srv, peer := net.Pipe()
+	done := make(chan struct{})
+	go func() {
+		handle(context.Background(), srv, b)
+		close(done)
+	}()
+	t.Cleanup(func() {
+		peer.Close()
+		<-done
+	})
+	if err := peer.SetDeadline(time.Now().Add(2 * time.Second)); err != nil {
+		t.Fatal(err)
+	}
+	enc, dec := json.NewEncoder(peer), json.NewDecoder(peer)
+	call := func(req Request, result any) {
+		t.Helper()
+		if err := enc.Encode(req); err != nil {
+			t.Fatal(err)
+		}
+		resp := struct {
+			Result any
+			Error  *Error
+		}{Result: result}
+		if err := dec.Decode(&resp); err != nil || resp.Error != nil {
+			t.Fatalf("%s: %v, %v", req.Op, err, resp.Error)
+		}
+	}
+	call(Request{ID: 1, Op: "hello", Session: &SessionInfo{ID: "bob"}}, nil)
+	var held []*Message
+	call(Request{ID: 2, Op: "hook_hold", IDs: []string{id}}, &held)
+	if len(held) != 1 || held[0].ID != id {
+		t.Fatalf("hook_hold returned %v, want %s", msgIDs(held), id)
+	}
+	select {
+	case <-done:
+	case <-time.After(time.Second):
+		t.Fatal("an idle hook connection did not time out")
+	}
+	inbox, err := b.Inbox("bob")
+	if err != nil || len(inbox) != 1 || inbox[0].ID != id {
+		t.Fatalf("after timeout: inbox = %v, %v; want %s", msgIDs(inbox), err, id)
+	}
+}
+
 // TestServerRetainsLocksUntilHandlersFinish: after Stop the socket lock and, for a
 // daemon listener (ListenDaemon), the state lock stay taken until the in-flight
 // handler finished, then both are free for the next daemon.
@@ -167,7 +222,7 @@ func TestServerRetainsLocksUntilHandlersFinish(t *testing.T) {
 }
 
 // TestListenDaemonOnePerDirectory: a daemon on a second socket in the directory is
-// refused and leaves no socket behind; a plain listener (a link gate) there is not, as
+// refused and leaves no socket behind; a plain listener there is not, as
 // it keeps no state; Close releases the state for the next daemon.
 func TestListenDaemonOnePerDirectory(t *testing.T) {
 	dir, err := os.MkdirTemp("/tmp", "agm-state-")

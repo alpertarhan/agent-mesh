@@ -352,12 +352,10 @@ func indexByID(list []broker.SessionInfo) map[string]broker.SessionInfo {
 }
 
 // leadOf is the one rule for who leads a session: reports_to when it names a known
-// session, else the spawning parent when that is known, else nobody.
+// session, else nobody.
 func leadOf(s broker.SessionInfo, byID map[string]broker.SessionInfo) (broker.SessionInfo, bool) {
-	for _, id := range []string{s.ReportsTo, s.Parent} {
-		if l, ok := byID[id]; ok && id != "" && id != s.ID {
-			return l, true
-		}
+	if l, ok := byID[s.ReportsTo]; ok && s.ReportsTo != "" && s.ReportsTo != s.ID {
+		return l, true
 	}
 	return broker.SessionInfo{}, false
 }
