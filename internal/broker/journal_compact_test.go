@@ -2,6 +2,7 @@ package broker
 
 import (
 	"encoding/json"
+	"errors"
 	"fmt"
 	"math/rand"
 	"os"
@@ -265,5 +266,81 @@ func TestJournalCompactionBacksOffAfterFailure(t *testing.T) {
 	}
 	if _, logBytes, _ := journalFiles(t, spool); logBytes != 0 {
 		t.Fatal("compaction did not run again after 1000 more records")
+	}
+}
+
+// Compaction syncs the spool directory between the snapshot rename and the journal
+// truncation. Only then does a power loss lose no more than the unsynced journal tail:
+// without it the truncation can survive while the rename does not, and the old snapshot
+// then lacks every journaled change.
+func TestCompactionSyncsDirBeforeTruncating(t *testing.T) {
+	b, spool := journalBroker(t)
+	journalOps(t, b)
+	_, logBytes, _ := journalFiles(t, spool)
+	if logBytes == 0 {
+		t.Fatal("no journal to truncate")
+	}
+	var syncs int
+	inner := syncDir
+	syncDir = func(dir string) error {
+		syncs++
+		snapBytes, _, seq := journalFiles(t, spool)
+		if snapBytes == 0 || seq == 0 {
+			t.Errorf("directory synced before the new snapshot was in place: %d bytes, seq %d", snapBytes, seq)
+		}
+		if _, logNow, _ := journalFiles(t, spool); logNow < logBytes { // the trigger's own record made it longer
+			t.Errorf("journal is %d bytes at the directory sync, was %d: truncated too early", logNow, logBytes)
+		}
+		return inner(dir)
+	}
+	t.Cleanup(func() { syncDir = inner })
+	b.mu.Lock()
+	b.journalCount = 10001 // the next commit folds the journal away
+	b.mu.Unlock()
+	if err := b.SetTask("b", &TaskInfo{Summary: "trigger"}); err != nil {
+		t.Fatal(err)
+	}
+	if syncs == 0 {
+		t.Fatal("the spool directory was not synced")
+	}
+	if _, logBytes, _ := journalFiles(t, spool); logBytes != 0 {
+		t.Fatalf("journal not truncated: %d bytes", logBytes)
+	}
+}
+
+// A directory that cannot be synced keeps the journal whole: the save stands, nothing is
+// truncated, the state reloads equal, and the next compaction that can sync folds the
+// journal away.
+func TestCompactionKeepsTheJournalWhenTheDirCannotBeSynced(t *testing.T) {
+	b, spool := journalBroker(t)
+	journalOps(t, b)
+	inner := syncDir
+	syncDir = func(string) error { return errors.New("operation not supported") }
+	t.Cleanup(func() { syncDir = inner })
+	b.mu.Lock()
+	b.journalCount = 10001 // the next commit wants to compact
+	b.mu.Unlock()
+	if err := b.SetTask("b", &TaskInfo{Summary: "still saved"}); err != nil {
+		t.Fatalf("the save must stand: %v", err)
+	}
+	if _, logBytes, seq := journalFiles(t, spool); logBytes == 0 || seq == 0 {
+		t.Fatalf("snapshot seq %d, journal %d bytes: want the snapshot written and the journal kept", seq, logBytes)
+	}
+	reloaded, err := New(DefaultLimits(), spool)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got, want := canonicalState(t, reloaded), canonicalState(t, b); got != want {
+		t.Fatal("state differs after a reload with the journal kept")
+	}
+	syncDir = inner
+	b.mu.Lock()
+	b.journalCount = b.compactRetryAt // past the back-off, so the next commit compacts again
+	b.mu.Unlock()
+	if err := b.SetTask("b", &TaskInfo{Summary: "compact now"}); err != nil {
+		t.Fatal(err)
+	}
+	if _, logBytes, _ := journalFiles(t, spool); logBytes != 0 {
+		t.Fatalf("journal not truncated once the directory can be synced: %d bytes", logBytes)
 	}
 }

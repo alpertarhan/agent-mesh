@@ -178,21 +178,15 @@ func TestWakerForMailThatIsGoneEndsQuietly(t *testing.T) {
 	}
 }
 
-func TestOwedSkipsLinkSessions(t *testing.T) {
-	b := wakerBroker(t)
-	w := &waker{b: b}
-	w.settled = map[string]string{"host/c1": "m1"}
-	if w.Owed(broker.SessionInfo{ID: "host/c1", Harness: "codex"}, "m1") {
-		t.Fatal("a link session is owed a wake")
-	}
-	// Without the herdr idle nudge, a local crush or agy session has no way in.
+// Without the herdr idle nudge, a local crush or agy session has no way in.
+func TestOwedSkipsSessionsWithoutAWayIn(t *testing.T) {
+	w := &waker{}
 	for _, harness := range []string{"crush", "agy"} {
 		if w.Owed(broker.SessionInfo{ID: "c1", Harness: harness}, "m1") {
 			t.Fatalf("a local %s session is owed a wake", harness)
 		}
 	}
 }
-
 func TestWakerForgetsSessionsThatAreGone(t *testing.T) {
 	b := wakerBroker(t)
 	c1 := join(t, b, "c1", "codex")

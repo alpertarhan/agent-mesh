@@ -69,9 +69,6 @@ const usage = `usage: agm [-as SESSION] <command> [args]
   version                         print the version
   hook <harness> [--wait]         hook entry point: crush | claude | codex | agy | grok | droid | muse
                                   (--wait: Claude asyncRewake waiter, exits 2 on mail)
-  link [-name NAME] [-remote-socket PATH] DEST
-                                  serve DEST's remote socket from this daemon
-                                  over ssh, restricted to NAME/ sessions (runs until interrupted)
   studio [-no-open]             launch the localhost Studio host (agm-studio)
                                   ephemeral port; opens the browser unless -no-open
 
@@ -149,8 +146,6 @@ func run(as, cmd string, args []string) error {
 
 	case "hook":
 		return cmdHook(args)
-	case "link":
-		return cmdLink(args)
 	case "list":
 		return cmdList(cmd, args)
 	case "whoami":
@@ -198,22 +193,6 @@ func cmdHook(args []string) error {
 		return usageErr("hook <harness> [--wait]")
 	}
 	return hook(args[0], args[1:], os.Stdin, os.Stdout, os.Stderr)
-}
-
-func cmdLink(args []string) error {
-	fs := flag.NewFlagSet("link", flag.ContinueOnError)
-	name := fs.String("name", "", "session prefix for the linked host (default DEST when it fits)")
-	remoteSocket := fs.String("remote-socket", linkRemoteSock, "remote socket path (relative to the remote home)")
-	bridge := fs.Bool("bridge", false, "also mirror sessions between the two daemons")
-	localName := fs.String("local-name", "", "prefix for this host's sessions on DEST (default: the short hostname)")
-	remoteAgm := fs.String("remote-agm", "agm", "the agm binary on DEST (with -bridge)")
-	if err := parse(fs, args); err != nil {
-		return err
-	}
-	if fs.NArg() != 1 {
-		return usageErr("link [-name NAME] [-remote-socket PATH] [-bridge [-local-name LOCAL] [-remote-agm PATH]] DEST")
-	}
-	return link(fs.Arg(0), *name, *remoteSocket, linkOpts{bridge: *bridge, localName: *localName, remoteAgm: *remoteAgm})
 }
 
 func cmdList(cmd string, args []string) error {
@@ -340,9 +319,6 @@ func cmdResolve(cmd string, args []string) error {
 	mode := ""
 	if cmd == "inspect" {
 		mode = delivery[info.Harness]
-		if strings.Contains(info.ID, "/") {
-			mode = "linked identity; final host delivery is not observed here"
-		}
 	}
 	if *asJSON {
 		return encodeOut(struct {
@@ -534,19 +510,27 @@ func cmdWait(as string, args []string) error {
 	return printReply(reply, *asJSON)
 }
 
+func openNoArgsSession(fs *flag.FlagSet, cmd, as string, args []string) (*client, error) {
+	if err := parse(fs, args); err != nil {
+		return nil, err
+	}
+	if fs.NArg() != 0 {
+		return nil, usageErr("%s takes no arguments, got %q (flags go before arguments)", cmd, fs.Args())
+	}
+	c, err := session(as, broker.SessionInfo{})
+	if err != nil {
+		return nil, err
+	}
+	return c, nil
+}
+
 func cmdHistory(cmd, as string, args []string) error {
 	fs := flag.NewFlagSet(cmd, flag.ContinueOnError)
 	n := fs.Int("n", 20, "number of messages (max 200)")
 	with := fs.String("with", "", "only messages between you and this peer")
 	thread := fs.String("thread", "", "only the reply thread of this message")
 	asJSON := jsonFlag(fs)
-	if err := parse(fs, args); err != nil {
-		return err
-	}
-	if fs.NArg() != 0 {
-		return usageErr("%s takes no arguments, got %q (flags go before arguments)", cmd, fs.Args())
-	}
-	c, err := session(as, broker.SessionInfo{})
+	c, err := openNoArgsSession(fs, cmd, as, args)
 	if err != nil {
 		return err
 	}
@@ -688,13 +672,7 @@ func cmdInbox(cmd, as string, args []string) error {
 	fs := flag.NewFlagSet(cmd, flag.ContinueOnError)
 	ack := fs.Bool("ack", false, "acknowledge (remove) shown messages")
 	asJSON := jsonFlag(fs)
-	if err := parse(fs, args); err != nil {
-		return err
-	}
-	if fs.NArg() != 0 {
-		return usageErr("%s takes no arguments, got %q (flags go before arguments)", cmd, fs.Args())
-	}
-	c, err := session(as, broker.SessionInfo{})
+	c, err := openNoArgsSession(fs, cmd, as, args)
 	if err != nil {
 		return err
 	}
@@ -773,8 +751,6 @@ var (
 	idleGrace  = 2 * time.Minute
 	sweepEvery = 30 * time.Second
 )
-
-func daemon() error { return daemonMode(false) }
 
 func daemonMode(auto bool) error {
 	grace, every := idleGrace, sweepEvery

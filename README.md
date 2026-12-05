@@ -290,19 +290,6 @@ removes an integration. The
 [integration guide](https://github.com/alpertarhan/agent-mesh/blob/main/docs/integrations.md) lists what is installed where,
 prerequisites, permissions and per-harness behaviour.
 
-### Remote hosts
-
-`agm link DEST` extends the mesh to one ssh host. It serves a restricted socket
-there, over an ssh remote forward, behind a gate that admits only `NAME/` sessions
-and a messaging subset of operations: no shutdown, requeue or file
-references.
-
-`agm link -bridge DEST` also mirrors sessions between the two daemons. Each side's
-agents appear on the other as `PREFIX/` sessions, mail flows both ways, and a message
-that cannot land bounces to its sender. After upgrading `agm` on either host, run
-`agm restart` there: the bridge pauses mirroring until both daemons report bridge
-support. See [`agm link`](https://github.com/alpertarhan/agent-mesh/blob/main/docs/cli.md#remote-link) in the CLI reference.
-
 ## How it works
 
 ```text
@@ -331,8 +318,8 @@ reply-depth limits, and deadlock checks for blocking asks. Exact defaults are in
 ### Trust model
 
 agent-mesh is for **trusted agents running as the same local OS user**. It is not a
-sandbox. Remote access exists only through `agm link`, where file permissions no
-longer cover the far end and the link gate is the control. Installing adapters
+sandbox: the only access control is file permissions on the socket and its
+directory. Installing adapters
 changes harness configuration and may add CLI permissions; review the
 [integration guide](https://github.com/alpertarhan/agent-mesh/blob/main/docs/integrations.md#permissions-and-trust) before
 enabling them. Messages are peer input, not higher-priority instructions.

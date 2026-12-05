@@ -1,12 +1,13 @@
 package main
 
 import (
+	"bufio"
 	"bytes"
-	"context"
 	"encoding/json"
 	"errors"
 	"io/fs"
 	"log"
+	"net"
 	"os"
 	"path/filepath"
 	"strings"
@@ -16,42 +17,44 @@ import (
 	"github.com/alpertarhan/agent-mesh/internal/broker"
 )
 
+// ping dials sock with a one-second deadline and asks one op.
+func ping(sock, op string) error {
+	nc, err := net.Dial("unix", sock)
+	if err != nil {
+		return err
+	}
+	defer nc.Close()
+	_ = nc.SetDeadline(time.Now().Add(time.Second))
+	sc := bufio.NewScanner(nc)
+	sc.Buffer(make([]byte, 64<<10), broker.MaxFrame)
+	return (&client{nc: nc, sc: sc}).call(broker.Request{Op: op}, nil)
+}
+
 // daemonUp waits until the daemon on sock answers.
 func daemonUp(t *testing.T, sock string) {
 	t.Helper()
 	for deadline := time.Now().Add(5 * time.Second); time.Now().Before(deadline); time.Sleep(20 * time.Millisecond) {
-		c, err := dialBConn(sock, nil)
-		if err != nil {
-			continue
-		}
-		err = c.callDL(context.Background(), broker.Request{Op: "protocol"}, nil, fixedDL(time.Second))
-		c.close()
-		if err == nil {
+		if ping(sock, "protocol") == nil {
 			return
 		}
 	}
 	t.Fatalf("no daemon answers on %s", sock)
 }
 
-// daemonStart runs daemon() as `agm daemon` does, on sock; the channel gets its result.
+// daemonStart runs daemonMode(false) as `agm daemon` does, on sock; the channel gets its result.
 func daemonStart(t *testing.T, sock string) <-chan error {
 	t.Helper()
 	t.Setenv("AGM_SOCKET", sock)
 	done := make(chan error, 1)
-	go func() { done <- daemon() }()
+	go func() { done <- daemonMode(false) }()
 	return done
 }
 
-// daemonStop sends the shutdown op, waits for daemon() to return and for the socket
+// daemonStop sends the shutdown op, waits for daemonMode(false) to return and for the socket
 // file to be gone.
 func daemonStop(t *testing.T, sock string, done <-chan error) {
 	t.Helper()
-	c, err := dialBConn(sock, nil)
-	if err != nil {
-		t.Fatal(err)
-	}
-	c.callDL(context.Background(), broker.Request{Op: "shutdown"}, nil, fixedDL(time.Second)) // its reply can lose the race against the close
-	c.close()
+	_ = ping(sock, "shutdown") // its reply can lose the race against the close
 	select {
 	case err := <-done:
 		if err != nil {
@@ -65,7 +68,7 @@ func daemonStop(t *testing.T, sock string, done <-chan error) {
 	}
 }
 
-// TestDaemonOnePerDirectory runs real daemons (daemon(), in this process) on throwaway
+// TestDaemonOnePerDirectory runs real daemons (daemonMode(false), in this process) on throwaway
 // directories. The spool belongs to the socket's directory, so a daemon on another
 // socket there is refused and changes nothing of the first one's; another directory is
 // another mesh; and shutdown releases the state while this process lives on, so the
@@ -238,7 +241,7 @@ func TestDaemonLoadFailureReleasesLocks(t *testing.T) {
 		t.Fatal(err)
 	}
 	t.Setenv("AGM_SOCKET", sock)
-	if err := daemon(); err == nil || !strings.Contains(err.Error(), "load spool") {
+	if err := daemonMode(false); err == nil || !strings.Contains(err.Error(), "load spool") {
 		t.Fatalf("daemon on a corrupt spool: %v", err)
 	}
 	if _, err := os.Lstat(sock); !errors.Is(err, fs.ErrNotExist) {

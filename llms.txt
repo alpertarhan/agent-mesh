@@ -11,7 +11,7 @@
 
 ## Reference
 
-- [CLI reference](https://github.com/alpertarhan/agent-mesh/blob/main/docs/cli.md): every command and flag, JSON output, limits, socket and daemon lifecycle, link and bridge
+- [CLI reference](https://github.com/alpertarhan/agent-mesh/blob/main/docs/cli.md): every command and flag, JSON output, limits, socket and daemon lifecycle
 - [Socket protocol](https://github.com/alpertarhan/agent-mesh/blob/main/docs/protocol.md): the wire contract that adapters, hooks and other clients speak
 - [Harness integrations](https://github.com/alpertarhan/agent-mesh/blob/main/docs/integrations.md): what `agm install` changes per harness, where each agent is told about the mesh, permissions and trust
 - [Contributing](https://github.com/alpertarhan/agent-mesh/blob/main/CONTRIBUTING.md): project layout, checks, the Studio build, release builds
