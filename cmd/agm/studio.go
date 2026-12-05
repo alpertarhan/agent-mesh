@@ -1,11 +1,11 @@
 package main
 
 import (
-	"errors"
 	"fmt"
 	"os"
 	"os/exec"
 	"path/filepath"
+	"syscall"
 )
 
 var lookPath = exec.LookPath // a test seam
@@ -15,7 +15,8 @@ func studioCommand(args []string) error {
 	if err != nil {
 		return err
 	}
-	return runStudio(bin, args)
+	// Replace this process: a signal sent to the agm process must also stop Studio.
+	return syscall.Exec(bin, append([]string{bin}, args...), os.Environ())
 }
 
 func findStudioBinary() (string, error) {
@@ -31,20 +32,4 @@ func findStudioBinary() (string, error) {
 		return bin, nil
 	}
 	return "", fmt.Errorf("agm-studio not found: Studio ships with the release archive (install.sh or GitHub Releases) or next to agm")
-}
-
-func runStudio(bin string, args []string) error {
-	cmd := exec.Command(bin, args...)
-	cmd.Stdin = os.Stdin
-	cmd.Stdout = os.Stdout
-	cmd.Stderr = os.Stderr
-	err := cmd.Run()
-	if err == nil {
-		return nil
-	}
-	var exitErr *exec.ExitError
-	if errors.As(err, &exitErr) && exitErr.ExitCode() >= 0 {
-		return exitCode(exitErr.ExitCode())
-	}
-	return fmt.Errorf("agm-studio: %w", err)
 }

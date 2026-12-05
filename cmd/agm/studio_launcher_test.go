@@ -8,15 +8,6 @@ import (
 	"testing"
 )
 
-func writeExecutable(t *testing.T, name, script string) string {
-	t.Helper()
-	p := filepath.Join(t.TempDir(), name)
-	if err := os.WriteFile(p, []byte(script), 0o755); err != nil {
-		t.Fatal(err)
-	}
-	return p
-}
-
 func TestFindStudioBinaryPrefersExecutableDirectory(t *testing.T) {
 	dir := t.TempDir()
 	want := filepath.Join(dir, "agm-studio")
@@ -37,7 +28,10 @@ func TestFindStudioBinaryPrefersExecutableDirectory(t *testing.T) {
 }
 
 func TestFindStudioBinaryUsesPath(t *testing.T) {
-	want := writeExecutable(t, "agm-studio", "#!/bin/sh\n")
+	want := filepath.Join(t.TempDir(), "agm-studio")
+	if err := os.WriteFile(want, []byte("#!/bin/sh\n"), 0o755); err != nil {
+		t.Fatal(err)
+	}
 	oldExecutable, oldLookPath := executable, lookPath
 	t.Cleanup(func() { executable, lookPath = oldExecutable, oldLookPath })
 	executable = func() (string, error) { return filepath.Join(t.TempDir(), "agm"), nil }
@@ -62,14 +56,5 @@ func TestFindStudioBinaryMissing(t *testing.T) {
 	}
 	if strings.Count(err.Error(), "\n") != 0 {
 		t.Fatalf("missing error is not one line: %q", err.Error())
-	}
-}
-
-func TestRunStudioPassesArgumentsAndExitCode(t *testing.T) {
-	stub := writeExecutable(t, "agm-studio", "#!/bin/sh\nprintf '%s\n' \"$@\"\nexit 7\n")
-	err := runStudio(stub, []string{"one", "two"})
-	code, ok := err.(exitCode)
-	if !ok || int(code) != 7 {
-		t.Fatalf("runStudio error = %#v, want exitCode(7)", err)
 	}
 }

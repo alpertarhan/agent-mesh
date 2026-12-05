@@ -1,4 +1,5 @@
 /agm
+/agm-studio
 /dist/
 .claude/settings.local.json
 /npm/dist/
