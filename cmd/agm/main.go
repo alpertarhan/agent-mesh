@@ -70,8 +70,6 @@ const usage = `usage: agm [-as SESSION] <command> [args]
   version                         print the version
   hook <harness> [--wait]         hook entry point: crush | claude | codex | agy | grok | droid | muse
                                   (--wait: Claude asyncRewake waiter, exits 2 on mail)
-  studio [-no-open]             launch the localhost Studio host (agm-studio)
-                                  ephemeral port; opens the browser unless -no-open
 
 Common workflows:
   Find who is available:  agm list -metrics → agm inspect TARGET
@@ -128,9 +126,6 @@ func run(as, cmd string, args []string) error {
 
 	case "restart":
 		return restart()
-
-	case "studio":
-		return studioCommand(args)
 
 	case "version":
 		return printlnOut(buildVersion())
@@ -795,7 +790,6 @@ func daemonMode(auto bool) error {
 				if gone := b.Sweep(); len(gone) > 0 {
 					log.Printf("gc: removed %v", gone)
 				}
-				b.StudioPing() // liveness and queue changes no request reported
 				w.prune()
 				if auto {
 					// The broker checks under its own lock that the grace is over since

@@ -11,15 +11,6 @@ builds:
     flags: [-trimpath]
     ldflags: ["-s -w -X main.version={{ .Version }}"]
 
-  - id: agm-studio
-    main: ./cmd/agm-studio
-    binary: agm-studio
-    env: [CGO_ENABLED=0]
-    goos: [darwin, linux]
-    goarch: [amd64, arm64]
-    flags: [-trimpath]
-    ldflags: ["-s -w -X main.version={{ .Version }}"]
-
 archives:
   - formats: [tar.gz]
     # versionless: install.sh downloads releases/latest/download/<name>

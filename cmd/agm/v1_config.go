@@ -1,0 +1,145 @@
+package main
+
+import (
+	"bytes"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"os"
+	"path/filepath"
+	"slices"
+	"strings"
+	"unicode"
+)
+
+type v1JSON map[string]json.RawMessage
+
+func v1EditSettings(path string, add bool, edit func(v1JSON) (bool, error)) error {
+	st, err := os.Lstat(path)
+	if !add && errors.Is(err, os.ErrNotExist) {
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	if !st.Mode().IsRegular() {
+		return fmt.Errorf("refusing to replace non-regular file %s", path)
+	}
+	prev, err := os.ReadFile(path)
+	if err != nil {
+		return err
+	}
+	var doc v1JSON
+	if err := json.Unmarshal(prev, &doc); err != nil {
+		return err
+	}
+	if doc == nil {
+		return fmt.Errorf("%s: expected a JSON object", path)
+	}
+	changed, err := edit(doc)
+	if err != nil || !changed {
+		return err
+	}
+	data, err := json.MarshalIndent(doc, "", "  ")
+	data = append(data, '\n')
+	if err != nil || bytes.Equal(prev, data) {
+		return err
+	}
+	f, err := os.CreateTemp(filepath.Dir(path), ".agm-*")
+	if err != nil {
+		return err
+	}
+	defer func() { _ = os.Remove(f.Name()) }()
+	if err := f.Chmod(st.Mode().Perm()); err != nil {
+		return errors.Join(err, f.Close())
+	}
+	_, err = f.Write(data)
+	if err = errors.Join(err, f.Close()); err != nil {
+		return err
+	}
+	return os.Rename(f.Name(), path)
+}
+
+func v1EditCommandHooks(doc v1JSON, host, bin string, add bool, events []string) (bool, error) {
+	if add && (bin == "" || strings.ContainsFunc(bin, func(r rune) bool {
+		return unicode.IsSpace(r) || unicode.IsControl(r) || strings.ContainsRune("\\`$\"';&|<>()*?[]{}!#", r)
+	})) {
+		return false, fmt.Errorf("install the executable at a path without shell metacharacters or whitespace: %q", bin)
+	}
+	hooks := v1JSON{}
+	if raw := doc["hooks"]; raw != nil {
+		if err := json.Unmarshal(raw, &hooks); err != nil {
+			return false, err
+		}
+		if hooks == nil {
+			hooks = v1JSON{}
+		}
+	}
+	changed := false
+	for _, event := range events {
+		var groups []v1JSON
+		if raw := hooks[event]; raw != nil {
+			if err := json.Unmarshal(raw, &groups); err != nil {
+				return false, fmt.Errorf("%s: %w", event, err)
+			}
+		}
+		kept := groups[:0]
+		had := false
+		for _, g := range groups {
+			var list []json.RawMessage
+			if err := json.Unmarshal(g["hooks"], &list); err != nil {
+				return false, fmt.Errorf("%s: %w", event, err)
+			}
+			n := len(list)
+			list = slices.DeleteFunc(list, func(raw json.RawMessage) bool {
+				var h struct{ Type, Command string }
+				_ = json.Unmarshal(raw, &h)
+				f := strings.Fields(h.Command)
+				return h.Type == "command" && len(f) == 3 && v1OurBinary(f[0], bin) && f[1] == "hook" && f[2] == host
+			})
+			if n != len(list) {
+				had = true
+				if len(list) == 0 {
+					continue
+				}
+				g["hooks"], _ = json.Marshal(list)
+			}
+			kept = append(kept, g)
+		}
+		if add {
+			timeout := 30
+			if event == "SessionEnd" {
+				timeout = 3
+			}
+			list, _ := json.Marshal([]map[string]any{{"type": "command", "command": bin + " hook " + host, "timeout": timeout}})
+			kept = append(kept, v1JSON{"hooks": list})
+		}
+		if add || had {
+			changed = true
+			if len(kept) == 0 {
+				delete(hooks, event)
+			} else {
+				hooks[event], _ = json.Marshal(kept)
+			}
+		}
+	}
+	if changed {
+		if len(hooks) == 0 {
+			delete(doc, "hooks")
+		} else {
+			doc["hooks"], _ = json.Marshal(hooks)
+		}
+	}
+	return changed, nil
+}
+
+func v1OurBinary(path, bin string) bool {
+	if path == bin {
+		return true
+	}
+	switch filepath.Base(path) {
+	case "agm", "agm.js", "agm-linux-x64", "agm-linux-arm64", "agm-darwin-x64", "agm-darwin-arm64":
+		return true
+	}
+	return false
+}
