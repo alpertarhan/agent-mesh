@@ -108,7 +108,7 @@ A broker receipt says that the mesh accepted a message. It never says that anyon
 it or did the work. `agm track <msg-id>` tells apart mail still queued, a delivery the
 harness confirmed, an explicit `agm seen` from the recipient, and a reply. An empty
 inbox proves nothing. See
-[Session coordination](https://github.com/alpertarhan/agent-mesh/blob/main/docs/coordination.md#delivery).
+[Did my message arrive?](cli.md#did-my-message-arrive).
 
 ## Attention: how the mesh stays in an agent's mind
 
@@ -183,6 +183,6 @@ Which file or hook carries each note is in the
 
 Every command, with its flags and JSON output, is in the
 [CLI reference](https://github.com/alpertarhan/agent-mesh/blob/main/docs/cli.md). What roles, tasks and presence mean is in
-[Session coordination](https://github.com/alpertarhan/agent-mesh/blob/main/docs/coordination.md). The short form of this guide is
+[Coordination and metric meaning](cli.md#coordination-and-metric-meaning). The short form of this guide is
 the [agent-mesh skill](https://github.com/alpertarhan/agent-mesh/blob/main/internal/integrations/skill.md) every installed harness
 receives.

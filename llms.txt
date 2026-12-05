@@ -7,7 +7,6 @@
 - [Agents on the mesh](https://github.com/alpertarhan/agent-mesh/blob/main/docs/agents.md): names, who leads whom, a lead's loop, a worker's loop, and how each harness keeps the mesh in an agent's attention
 - [README](https://github.com/alpertarhan/agent-mesh/blob/main/README.md): what agent-mesh is, how to install it and give agents a team, Mesh Studio, trust model
 - [The agent-mesh skill](https://github.com/alpertarhan/agent-mesh/blob/main/internal/integrations/skill.md): the short command reference every installed harness receives
-- [Session coordination](https://github.com/alpertarhan/agent-mesh/blob/main/docs/coordination.md): role, task and presence; what a delivery does and does not prove
 
 ## Reference
 

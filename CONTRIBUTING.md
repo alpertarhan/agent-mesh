@@ -42,9 +42,8 @@ Without the variable that spec only writes under `test-results/`.
 
 Optional installed-SDK checks use `AGM_PI_SDK` and `AGM_OMP_SDK` package-directory
 paths. Pi runs with Node, OMP with Bun. These exercise real SDK lifecycles with a
-fake model stream and an isolated HOME/broker, not live providers; see
-[the verification guide](docs/coordination.md#re-run-the-optional-installed-sdk-checks).
-The normal suite skips SDKs that were not explicitly configured.
+fake model stream and an isolated HOME/broker, not live providers. The normal
+suite skips SDKs that were not explicitly configured.
 
 Release builds set `agm version` with `-ldflags "-X main.version=..."`. Other builds
 report the module version Go records at build time (for example `v0.2.0+dirty` in a
@@ -76,7 +75,6 @@ docs/cli.md               commands, identity, state and limits
 docs/protocol.md          the daemon socket protocol, for adapter and tool authors
 docs/integrations.md      harness setup, delivery and permissions
 docs/agents.md            how a team uses the mesh: names, leads, workers, attention per harness
-docs/coordination.md      observation/task semantics and isolated SDK verification
 docs/releases/            user-facing stable release notes and upgrade steps
 docs/assets/              README artwork
 npm/                      npm/bun package wrapper around the release binaries
