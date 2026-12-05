@@ -2,8 +2,18 @@ version: 2
 project_name: agent-mesh
 
 builds:
-  - main: ./cmd/agm
+  - id: agm
+    main: ./cmd/agm
     binary: agm
+    env: [CGO_ENABLED=0]
+    goos: [darwin, linux]
+    goarch: [amd64, arm64]
+    flags: [-trimpath]
+    ldflags: ["-s -w -X main.version={{ .Version }}"]
+
+  - id: agm-studio
+    main: ./cmd/agm-studio
+    binary: agm-studio
     env: [CGO_ENABLED=0]
     goos: [darwin, linux]
     goarch: [amd64, arm64]
@@ -38,4 +48,5 @@ aurs:
       email: alper-tarhan@outlook.com
     package: |-
       install -Dm755 "./agm" "${pkgdir}/usr/bin/agm"
+      install -Dm755 "./agm-studio" "${pkgdir}/usr/bin/agm-studio"
       install -Dm644 ./LICENSE "${pkgdir}/usr/share/licenses/${pkgname}/LICENSE"

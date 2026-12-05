@@ -75,7 +75,7 @@ const usage = `usage: agm [-as SESSION] <command> [args]
   link [-name NAME] [-remote-socket PATH] DEST
                                   serve DEST's remote socket from this daemon
                                   over ssh, restricted to NAME/ sessions (runs until interrupted)
-  studio [-no-open]             run the localhost Studio host
+  studio [-no-open]             launch the localhost Studio host (agm-studio)
                                   ephemeral port; opens the browser unless -no-open
 
 Common workflows:
