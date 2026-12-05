@@ -17,48 +17,56 @@ type v1JSON map[string]json.RawMessage
 var errDropConfig = errors.New("remove empty config")
 
 func v1EditSettings(path string, add, create bool, edit func(v1JSON) (bool, error)) error {
+	write, err := v1PlanSettings(path, add, create, edit)
+	if err != nil || write == nil {
+		return err
+	}
+	return write()
+}
+
+func v1PlanSettings(path string, add, create bool, edit func(v1JSON) (bool, error)) (func() error, error) {
 	st, err := os.Lstat(path)
 	mode := os.FileMode(0o600)
 	doc := v1JSON{}
 	var prev []byte
 	if errors.Is(err, os.ErrNotExist) {
 		if !add {
-			return nil
+			return nil, nil
 		}
 		if !create {
-			return err
+			return nil, err
 		}
 	} else {
 		if err != nil {
-			return err
+			return nil, err
 		}
 		if !st.Mode().IsRegular() {
-			return fmt.Errorf("refusing to replace non-regular file %s", path)
+			return nil, fmt.Errorf("refusing to replace non-regular file %s", path)
 		}
 		mode = st.Mode().Perm()
 		if prev, err = os.ReadFile(path); err != nil {
-			return err
+			return nil, err
 		}
 		if err := json.Unmarshal(prev, &doc); err != nil {
-			return err
+			return nil, err
 		}
 		if doc == nil {
-			return fmt.Errorf("%s: expected a JSON object", path)
+			return nil, fmt.Errorf("%s: expected a JSON object", path)
 		}
 	}
 	changed, err := edit(doc)
 	if err == errDropConfig {
-		return os.Remove(path)
+		return func() error { return os.Remove(path) }, nil
 	}
 	if err != nil || !changed {
-		return err
+		return nil, err
 	}
 	data, err := json.MarshalIndent(doc, "", "  ")
 	data = append(data, '\n')
 	if err != nil || bytes.Equal(prev, data) {
-		return err
+		return nil, err
 	}
-	return v1WriteFile(path, mode, data)
+	return func() error { return v1WriteFile(path, mode, data) }, nil
 }
 
 func v1WriteFile(path string, mode os.FileMode, data []byte) error {
