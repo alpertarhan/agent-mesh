@@ -110,7 +110,7 @@ func hook(harness string, args []string, in io.Reader, out, errOut io.Writer) er
 		}
 		return nil
 	}
-	// A dead harness closes our stdout: get EPIPE (and requeue) instead of dying by SIGPIPE.
+	// A dead harness closes our stdout: get EPIPE and release the hold on close.
 	signal.Ignore(syscall.SIGPIPE)
 	info := broker.SessionInfo{Name: cmp(spawnName(ev.Prompt), os.Getenv("AGM_NAME")), Harness: harness, Cwd: ev.Cwd, PID: harnessPID()}
 	if harness != "codex" { // Codex hooks run under its shared daemon: env is not the TUI's
@@ -129,6 +129,7 @@ func hook(harness string, args []string, in io.Reader, out, errOut io.Writer) er
 	}
 	if ev.Event == "SessionEnd" {
 		if c, err := helloAs(ev.SessionID, broker.SessionInfo{}, true, false); err == nil { // it only says bye
+			defer c.nc.Close()
 			_ = c.call(broker.Request{Op: "bye"}, nil)
 		}
 		if harness == "agy" {
@@ -145,13 +146,14 @@ func hook(harness string, args []string, in io.Reader, out, errOut io.Writer) er
 		}
 		return nil
 	}
+	defer c.nc.Close() // an uncommitted hold is released when this connection closes
 	if harness == "agy" {
 		if presenceOnly(harness, ev.Event) || (ev.Event == "Stop" && !agyStopAllowsContinue(ev)) {
 			reportPresence(c, hookPresence(harness, ev))
 			_ = agyNoop(out, ev.Event)
 			return nil
 		}
-		mail, msgs := take(c)
+		mail, msgs := hold(c)
 		p := hookPresence(harness, ev)
 		if ev.Event == "Stop" && mail != "" && p != nil {
 			p.State = "busy" // Stop returning "continue" keeps the turn active
@@ -161,7 +163,7 @@ func hook(harness string, args []string, in io.Reader, out, errOut io.Writer) er
 		if ev.Event == "PreInvocation" {
 			intro += hierarchyNote(c, ev.SessionID)
 		}
-		return requeueOnErr(c, msgs, agyOutput(out, ev.Event, intro, mail))
+		return finishHookMail(c, msgs, agyOutput(out, ev.Event, intro, mail))
 	}
 	reportPresence(c, hookPresence(harness, ev))
 	if presenceOnly(harness, ev.Event) {
@@ -203,14 +205,14 @@ func hook(harness string, args []string, in io.Reader, out, errOut io.Writer) er
 		if prefix == "" {
 			budget += len(tag)
 		}
-		mail, msgs := takeMail(c, func(msgs []*broker.Message, more bool) (string, int) {
+		mail, msgs := holdMail(c, func(msgs []*broker.Message, more bool) (string, int) {
 			return formatMuseMail(msgs, budget, more)
 		})
 		// Muse treats a leading "[" as JSON rather than plain context.
 		_, err := fmt.Fprint(out, strings.TrimPrefix(prefix+mail, tag))
-		return requeueOnErr(c, msgs, err)
+		return finishHookMail(c, msgs, err)
 	}
-	mail, msgs := take(c)
+	mail, msgs := hold(c)
 	ctx := prefix + mail
 	// crush has no command-level allow list: pre-approve plain mesh messaging commands.
 	allow := harness == "crush" && ev.ToolName == "bash" && isMeshMessaging(ev.ToolInput.Command, ev.SessionID)
@@ -236,7 +238,7 @@ func hook(harness string, args []string, in io.Reader, out, errOut io.Writer) er
 	}
 	enc := json.NewEncoder(out)
 	enc.SetEscapeHTML(false)
-	return requeueOnErr(c, msgs, enc.Encode(resp))
+	return finishHookMail(c, msgs, enc.Encode(resp))
 }
 
 const hierarchyNames = 8 // reports named in the note; the rest is "+N more"
@@ -295,12 +297,10 @@ func presenceOnly(harness, event string) bool {
 	return false
 }
 
-// requeueOnErr puts taken mail back if it could not be written to the harness.
-// ponytail: mail written to a harness that dies before reading it is still lost; the
-// hooks have no ack channel.
-func requeueOnErr(c *client, msgs []*broker.Message, err error) error {
-	if err != nil && len(msgs) > 0 {
-		_ = c.call(broker.Request{Op: "requeue", Messages: msgs}, nil)
+// A full write is not proof that the harness read or accepted the output.
+func finishHookMail(c *client, msgs []*broker.Message, err error) error {
+	if err == nil && len(msgs) > 0 {
+		_ = c.call(broker.Request{Op: "hook_commit"}, nil)
 	}
 	return nil // never fail the harness
 }
@@ -418,10 +418,10 @@ func wait(id string, info broker.SessionInfo, errOut io.Writer) error {
 			if err != nil {
 				return nil
 			}
-			ctx, msgs := take(t)
-			if ctx != "" { // empty: another hook took it first
+			ctx, msgs := hold(t)
+			if ctx != "" { // empty: another hook held or delivered it first
 				_, err := fmt.Fprint(errOut, ctx)
-				_ = requeueOnErr(t, msgs, err)
+				_ = finishHookMail(t, msgs, err)
 				t.nc.Close()
 				return exitCode(2)
 			}
@@ -475,8 +475,8 @@ func meshCmd() string {
 	return "agm"
 }
 
-func take(c *client) (string, []*broker.Message) {
-	return takeMail(c, func(msgs []*broker.Message, more bool) (string, int) {
+func hold(c *client) (string, []*broker.Message) {
+	return holdMail(c, func(msgs []*broker.Message, more bool) (string, int) {
 		text, count := formatMail(msgs)
 		if more {
 			text += queuedMailHint
@@ -485,14 +485,14 @@ func take(c *client) (string, []*broker.Message) {
 	})
 }
 
-// Inspect first, then atomically claim only the messages that fit this delivery.
-func takeMail(c *client, format func([]*broker.Message, bool) (string, int)) (string, []*broker.Message) {
+// Inspect first, then reserve only the messages that fit this delivery.
+func holdMail(c *client, format func([]*broker.Message, bool) (string, int)) (string, []*broker.Message) {
 	var msgs []*broker.Message
 	if c.call(broker.Request{Op: "inbox"}, &msgs) != nil || len(msgs) == 0 {
 		return "", nil
 	}
-	if c.needProtocol("bounded hook delivery") != nil || c.takeIDs < broker.TakeIDsSupport {
-		return "", nil // old daemons ignore take.ids: leave mail queued, never consume it speculatively
+	if c.needProtocol("hook handoff") != nil || c.hookHold < broker.HookHoldSupport {
+		return "", nil // leave mail queued instead of falling back to a destructive take
 	}
 	_, count := format(msgs, false)
 	more := count < len(msgs)
@@ -500,7 +500,7 @@ func takeMail(c *client, format func([]*broker.Message, bool) (string, int)) (st
 	for i := range ids {
 		ids[i] = msgs[i].ID
 	}
-	if count == 0 || c.call(broker.Request{Op: "take", IDs: ids}, &msgs) != nil || len(msgs) == 0 {
+	if count == 0 || c.call(broker.Request{Op: "hook_hold", IDs: ids}, &msgs) != nil || len(msgs) == 0 {
 		return "", nil
 	}
 	c.events = c.events[:0]

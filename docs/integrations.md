@@ -276,8 +276,8 @@ trust dialog. Start the harness there once yourself, accept the prompt, then spa
   for the folder or a parent whose trust extends to it. A `-p` or SDK session treats
   the folder as trusted for settings-file hooks without showing that dialog.
 - Hooks register the session (the recorded PID is the nearest non-shell ancestor of the
-  hook) and use an atomic `take`, so concurrent hooks never deliver the same mail twice.
-  Mail taken by a hook is put back if the hook cannot write its output.
+  hook) and reserve a batch so concurrent hooks cannot deliver the same mail.
+  Mail leaves the queue only after the hook writes its output.
 - Agents are told their lead and their reports (`agm report-to`) at `SessionStart` and on each `UserPromptSubmit`; presence-only events carry nothing.
 - `SessionStart` injects the mesh intro and pending mail. `UserPromptSubmit` and
   `PostToolUse` inject pending mail as `additionalContext`. With mail at `Stop`, `agm` returns
@@ -477,8 +477,9 @@ Codex and `inbox` output; `reply to <id>` in the pi/omp and opencode adapters). 
 Codex deliveries keep a 2000-byte body preview and short attachment previews, with
 an aggregate ceiling of 8000 UTF-8 bytes per message and 24000 per delivery batch.
 Headers and retrieval/reply hints count too; reference paths are whole or omitted.
-Hooks use negotiated `take_ids` selection so excess mail stays queued atomically;
-older daemons without this capability retain queued mail until upgraded. Codex wakes
+Shell hooks negotiate `hook_hold` and reserve a fitting batch before writing it.
+Closing the connection before committing leaves that mail queued. Older daemons
+without this capability retain queued mail until upgraded. Codex wakes
 hand off one bounded batch per wake/sweep, not an immediate full-backlog loop.
 All JavaScript adapters use the same embedded UTF-8 formatter, with an 8000-byte
 total message ceiling and no added runtime dependency. Cut messages point to
