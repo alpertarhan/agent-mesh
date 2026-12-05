@@ -12,6 +12,7 @@ import (
 	"regexp"
 	"slices"
 	"strings"
+	"sync"
 	"syscall"
 	"time"
 
@@ -305,12 +306,14 @@ func requeueOnErr(c *client, msgs []*broker.Message, err error) error {
 	return nil // never fail the harness
 }
 
-var spawnPrompt = regexp.MustCompile(`^\[agent-mesh\] You are "([^"]+)", an agent spawned by `)
+var spawnPrompt = sync.OnceValue(func() *regexp.Regexp {
+	return regexp.MustCompile(`^\[agent-mesh\] You are "([^"]+)", an agent spawned by `)
+})
 
 // spawnName is the reserved name in a `agm spawn` first prompt. Harnesses whose hooks
 // cannot see the spawn tab's AGM_NAME (Codex) get their name from it.
 func spawnName(prompt string) string {
-	if m := spawnPrompt.FindStringSubmatch(prompt); m != nil {
+	if m := spawnPrompt().FindStringSubmatch(prompt); m != nil {
 		return m[1]
 	}
 	return ""

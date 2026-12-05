@@ -32,16 +32,16 @@ func daemonUp(t *testing.T, sock string) {
 	t.Fatalf("no daemon answers on %s", sock)
 }
 
-// daemonStart runs daemon() as `agm daemon` does, on sock; the channel gets its result.
+// daemonStart runs daemonMode(false) as `agm daemon` does, on sock; the channel gets its result.
 func daemonStart(t *testing.T, sock string) <-chan error {
 	t.Helper()
 	t.Setenv("AGM_SOCKET", sock)
 	done := make(chan error, 1)
-	go func() { done <- daemon() }()
+	go func() { done <- daemonMode(false) }()
 	return done
 }
 
-// daemonStop sends the shutdown op, waits for daemon() to return and for the socket
+// daemonStop sends the shutdown op, waits for daemonMode(false) to return and for the socket
 // file to be gone.
 func daemonStop(t *testing.T, sock string, done <-chan error) {
 	t.Helper()
@@ -64,7 +64,7 @@ func daemonStop(t *testing.T, sock string, done <-chan error) {
 	}
 }
 
-// TestDaemonOnePerDirectory runs real daemons (daemon(), in this process) on throwaway
+// TestDaemonOnePerDirectory runs real daemons (daemonMode(false), in this process) on throwaway
 // directories. The spool belongs to the socket's directory, so a daemon on another
 // socket there is refused and changes nothing of the first one's; another directory is
 // another mesh; and shutdown releases the state while this process lives on, so the
@@ -199,7 +199,7 @@ func TestDaemonLoadFailureReleasesLocks(t *testing.T) {
 		t.Fatal(err)
 	}
 	t.Setenv("AGM_SOCKET", sock)
-	if err := daemon(); err == nil || !strings.Contains(err.Error(), "load spool") {
+	if err := daemonMode(false); err == nil || !strings.Contains(err.Error(), "load spool") {
 		t.Fatalf("daemon on a corrupt spool: %v", err)
 	}
 	if _, err := os.Lstat(sock); !errors.Is(err, fs.ErrNotExist) {
