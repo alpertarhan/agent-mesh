@@ -363,7 +363,7 @@ func TestClaudeHooksMerge(t *testing.T) {
 	cfg := filepath.Join(home, ".claude/settings.json")
 	os.MkdirAll(filepath.Dir(cfg), 0o755)
 	// Old installs added broad rules; the user owns Bash(agm spawn *).
-	orig := `{"hooks":{"SessionStart":[{"matcher":"x","hooks":[{"type":"command","command":"bash herdr.sh"}]}]},"theme":"auto","permissions":{"allow":["Bash(ls:*)","Bash(agm *)","Bash(/old/agm:*)","Bash(agm spawn *)"]}}`
+	orig := `{"hooks":{"SessionStart":[{"matcher":"x","hooks":[{"type":"command","command":"bash herdr.sh"}]}]},"theme":"auto","permissions":{"allow":["Bash(ls:*)","Bash(agm *)","Bash(/old/agm:*)","Bash(agm spawn *)","Bash(agm watch)","Bash(agm resolve *)","Bash(/old/agm watch)"]}}`
 	os.WriteFile(cfg, []byte(orig), 0o644)
 	tg, _ := Find("claude")
 
@@ -388,6 +388,12 @@ func TestClaudeHooksMerge(t *testing.T) {
 	}
 	if strings.Contains(got, "/old/agm") || strings.Contains(got, `"Bash(agm *)"`) || strings.Contains(got, "file") || strings.Count(got, "/new/agm hook claude\"") != 7 {
 		t.Fatalf("stale or duplicate entries:\n%s", got)
+	}
+	// Rules earlier releases wrote for commands that are no longer pre-approved go too.
+	for _, stale := range []string{`"Bash(agm watch)"`, `"Bash(agm resolve *)"`, `"Bash(/old/agm watch)"`} {
+		if strings.Contains(got, stale) {
+			t.Fatalf("stale rule %s kept:\n%s", stale, got)
+		}
 	}
 	if strings.Index(got, `"hooks"`) > strings.Index(got, `"theme"`) || strings.Index(got, `"theme"`) > strings.Index(got, `"permissions"`) {
 		t.Fatalf("top-level key order changed:\n%s", got)
