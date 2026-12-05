@@ -107,15 +107,24 @@ func FullTextHint(cli, msg string) string { return fill(fullTextTmpl, cli, "", m
 // RefNote is the note under a message's file references.
 func RefNote() string { return refNoteTmpl }
 
+// Mail budgets in UTF-8 bytes, one rule for the hooks and the JS adapters. BodyMax caps
+// one message's body, cut on a rune boundary; the header, frame, reply hint, file paths
+// and the show hint are outside it, and attachments fill the rest of MessageMax.
+// BatchMax caps one delivery batch. A harness may lower its batch to fit its host.
+const (
+	BodyMax    = 4000
+	MessageMax = 8000
+	BatchMax   = 16000
+)
+
 // textToken is the placeholder the raw adapters carry so they stay valid JS/TS; install
 // replaces it with textJSON().
 const textToken = "/*__MESH_TEXT__*/ null" // #nosec G101 -- a template token, not a credential
 
 // textJSON renders the template set as a JSON object literal for the adapters'
-// `const TEXT = /*__MESH_TEXT__*/ null;` (keys: instruction, frame, reply,
-// nativeInstruction, nativeReply, fullText, refNote).
+// `const TEXT = /*__MESH_TEXT__*/ null;` (the templates plus bodyMax, messageMax and batchMax).
 func textJSON() string {
-	b, err := json.Marshal(map[string]string{
+	b, err := json.Marshal(map[string]any{
 		"instruction":       instructionTmpl,
 		"nativeInstruction": nativeInstructionTmpl,
 		"nativeReply":       nativeReplyHintTmpl,
@@ -123,8 +132,11 @@ func textJSON() string {
 		"leadNote":          leadNoteTmpl,
 		"reportsNote":       reportsNoteTmpl,
 		"labelNote":         labelNoteTmpl, "reply": replyHintTmpl,
-		"fullText": fullTextTmpl,
-		"refNote":  refNoteTmpl,
+		"fullText":   fullTextTmpl,
+		"refNote":    refNoteTmpl,
+		"bodyMax":    BodyMax,
+		"messageMax": MessageMax,
+		"batchMax":   BatchMax,
 	})
 	if err != nil {
 		panic(err) // static template strings: always marshalable

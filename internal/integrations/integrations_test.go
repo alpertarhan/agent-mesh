@@ -1039,7 +1039,7 @@ func TestFillNeverRescansValues(t *testing.T) {
 // pi/omp and opencode adapters, leaving no placeholder behind.
 func TestAdapterTextInjected(t *testing.T) {
 	js := textJSON()
-	var txt map[string]string
+	var txt map[string]any
 	if err := json.Unmarshal([]byte(js), &txt); err != nil {
 		t.Fatal(err)
 	}

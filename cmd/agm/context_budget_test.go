@@ -19,11 +19,27 @@ func TestHookBatchContextBudget(t *testing.T) {
 	if count == 0 || count >= len(messages) {
 		t.Fatalf("budget did not select a nonempty prefix: %d", count)
 	}
-	if len(text) > 24000 {
-		t.Fatalf("hook burst emitted %d UTF-8 bytes; maximum is 24000", len(text))
+	if len(text) > integrations.BatchMax {
+		t.Fatalf("hook burst emitted %d UTF-8 bytes; maximum is %d", len(text), integrations.BatchMax)
 	}
 	if !strings.Contains(text, integrations.Frame()) {
 		t.Fatal("budget removed the peer-not-user boundary")
+	}
+}
+
+func TestHookBodyBudget(t *testing.T) {
+	m := &broker.Message{ID: "long", From: "peer", Text: strings.Repeat("x", 9000), Attachments: []broker.Attachment{
+		{Type: "snippet", Name: "a", Content: strings.Repeat("y", 3000)},
+		{Type: "ref", Path: "/work/acme/report.md"},
+	}}
+	text, _ := formatMail([]*broker.Message{m})
+	if body := strings.Count(text, "x"); body > 4000 || body < 3800 {
+		t.Fatalf("the body kept %d bytes; the rule is up to 4000", body)
+	}
+	for _, required := range []string{"file: /work/acme/report.md", "attachment snippet", "show long"} {
+		if !strings.Contains(text, required) {
+			t.Fatalf("the body budget crowded out %q", required)
+		}
 	}
 }
 
@@ -128,7 +144,7 @@ func TestHookHoldBudgetRetainsSuffixAndRefusesOldCapability(t *testing.T) {
 	seen := make(map[string]bool)
 	for len(seen) < len(before) {
 		text, msgs := hold(c)
-		if len(msgs) == 0 || len(text) > mailBatchMax {
+		if len(msgs) == 0 || len(text) > integrations.BatchMax {
 			t.Fatalf("invalid bounded hold: %d messages, %d bytes", len(msgs), len(text))
 		}
 		if err := c.call(broker.Request{Op: "hook_commit"}, nil); err != nil {
@@ -156,7 +172,7 @@ func TestHookHoldBudgetRetainsSuffixAndRefusesOldCapability(t *testing.T) {
 func TestHookMetadataCannotConsumeBodyBudget(t *testing.T) {
 	m := &broker.Message{ID: "metadata", From: "peer", FromName: strings.Repeat("🧪", 4000), Text: "short", ExpectsReply: true}
 	text, count := formatMail([]*broker.Message{m})
-	if count != 1 || len(text) > mailMessageMax || !utf8.ValidString(text) {
+	if count != 1 || len(text) > integrations.MessageMax || !utf8.ValidString(text) {
 		t.Fatalf("invalid metadata budget: %d messages, %d bytes", count, len(text))
 	}
 	for _, required := range []string{integrations.Frame(), "show metadata", "reply metadata"} {
