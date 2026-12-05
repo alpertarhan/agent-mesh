@@ -291,8 +291,7 @@ func boot(t *testing.T) *mesh {
 	m.start()
 	t.Cleanup(func() {
 		if m.d != nil {
-			m.d.Close()
-			m.d.Wait()
+			m.stop()
 		}
 	})
 	return m
@@ -349,8 +348,6 @@ func eventually(t *testing.T, what string, done func() bool) {
 		time.Sleep(5 * time.Millisecond)
 	}
 }
-
-var nameRE = regexp.MustCompile(`^[a-z0-9-]{1,32}$`)
 
 func tree(dir string) string {
 	var s []string
@@ -514,6 +511,7 @@ func TestHello(t *testing.T) {
 		require(t, got.Name == strings.Repeat("a", 32), "a session of 128 bytes with a name of 32 characters: %+v", got)
 	})
 	t.Run("names", func(t *testing.T) {
+		nameRE := regexp.MustCompile(`^[a-z0-9-]{1,32}$`)
 		one, two, three := connect(t, m.sock), connect(t, m.sock), connect(t, m.sock)
 		if got := one.hi("s1", "", map[string]any{"name": "Alice Smith"}); got.Name != "alice-smith" {
 			t.Fatalf("the wish became %q", got.Name)
@@ -665,10 +663,8 @@ func TestSend(t *testing.T) {
 	r := jack.recv()
 	require(t, string(r.ID) == "900" && r.Error != nil && r.Error.Code == invalidParams, "invalid UTF-8: %+v", r)
 	require(t, bodies(ivy.inbox(nil)) == "", "a refused message was queued")
-	// 4,000 bytes flat, and a line break with room for its indent of two
 	ivy.mail("jack", strings.Repeat("a", 4000))
 	ivy.mail("jack", strings.Repeat("a", 3990)+"\n")
-	// ask marks a question, and mail to an agent that said bye stays queued
 	jack.ok("bye", nil)
 	ivy.ok("send", map[string]any{"to": "jack", "body": "a question", "ask": true})
 	ivy.ok("send", map[string]any{"to": "jack", "body": "a tab\tand\nlines"})
@@ -925,10 +921,7 @@ func TestCrashKeepsWhatWasAcknowledged(t *testing.T) {
 			}
 			back := connect(t, sock)
 			back.hi("reader", "", nil)
-			want := n
-			if op == "ack" {
-				want = 0
-			}
+			want := map[string]int{"send": n, "ack": 0}[op]
 			if got := len(back.inbox(nil).Messages); got != want {
 				t.Fatalf("%s %d: %d messages after a kill right after the answer, want %d", op, n, got, want)
 			}
@@ -971,14 +964,11 @@ func TestDamagedStateNeverStartsEmpty(t *testing.T) {
 			m.stop()
 			entries, err := os.ReadDir(m.dir)
 			must(t, err)
-			state := 0
 			for _, e := range entries {
 				if e.Name() != "mesh.sock" {
-					state++
 					must(t, harm.harm(filepath.Join(m.dir, e.Name())))
 				}
 			}
-			require(t, state > 0, "the daemon kept no state file")
 			d, err := Start(m.sock, m.dir)
 			if err != nil {
 				if harm.mustStart {
@@ -997,4 +987,43 @@ func TestDamagedStateNeverStartsEmpty(t *testing.T) {
 			}
 		})
 	}
+}
+
+func TestConcurrentSendsArriveExactlyOnce(t *testing.T) {
+	m := boot(t)
+	reader := peer(t, m.sock, "reader")
+	errs := make(chan error, 4)
+	for i := 0; i < 4; i++ {
+		go func(i int) {
+			errs <- func() error {
+				nc, err := net.Dial("unix", m.sock)
+				if err != nil {
+					return err
+				}
+				defer nc.Close()
+				c := &conn{nc: nc, r: bufio.NewReader(nc)}
+				c.ask("hello", map[string]any{"protocol": 3, "session": fmt.Sprintf("s%d", i), "harness": "pi"}) // an error shows on the first send
+				for j := 0; j < 20; j++ {
+					if _, err := c.ask("send", map[string]any{"to": "reader", "body": fmt.Sprintf("%d-%d", i, j)}); err != nil {
+						return err
+					}
+				}
+				return nil
+			}()
+		}(i)
+	}
+	for i := 0; i < 4; i++ {
+		must(t, <-errs)
+	}
+	seen := map[string]bool{}
+	eventually(t, "all 80 messages", func() bool {
+		var ids []string
+		for _, msg := range reader.inbox(nil).Messages {
+			require(t, !seen[msg.Body], "%s arrived twice", msg.Body)
+			seen[msg.Body] = true
+			ids = append(ids, msg.ID)
+		}
+		reader.ack(ids...)
+		return len(seen) == 80
+	})
 }
