@@ -3,6 +3,7 @@ package broker
 import (
 	"encoding/json"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -60,7 +61,7 @@ func TestReportsToSetClearValidationAndPersistence(t *testing.T) {
 	}
 }
 
-func TestReportsToClearedWhenLeadIsRemoved(t *testing.T) {
+func TestLeadByeKeepsReportingLines(t *testing.T) {
 	b, spool := threeSessions(t)
 	for _, id := range []string{"a", "c"} {
 		if err := b.SetReportsTo(id, "b"); err != nil {
@@ -68,14 +69,81 @@ func TestReportsToClearedWhenLeadIsRemoved(t *testing.T) {
 		}
 	}
 	b.Bye("b")
+	if _, err := b.Resolve("b"); code(err) != CodeUnknownTarget {
+		t.Fatalf("an unlabeled lead stays after bye: %v", err)
+	}
 	for _, id := range []string{"a", "c"} {
-		if info, _ := b.Resolve(id); info.ReportsTo != "" {
-			t.Fatalf("%s still reports to a removed lead", id)
+		if info, _ := b.Resolve(id); info.ReportsTo != "b" {
+			t.Fatalf("%s lost its reporting line when its lead said bye", id)
 		}
 	}
 	restored, _ := New(DefaultLimits(), spool)
-	if info, _ := restored.Resolve("a"); info.ReportsTo != "" {
-		t.Fatal("the cleared label came back after a restart")
+	if info, _ := restored.Resolve("a"); info.ReportsTo != "b" {
+		t.Fatal("the reporting line did not survive a restart")
+	}
+	hello(t, b, "b", "bob")
+	if info, _ := b.Resolve("a"); info.ReportsTo != "b" {
+		t.Fatal("the tree did not come back when the lead said hello again")
+	}
+}
+
+func TestLabeledSessionKeepsLabelsAcrossBye(t *testing.T) {
+	b, spool := threeSessions(t)
+	if err := b.SetReportsTo("a", "b"); err != nil {
+		t.Fatal(err)
+	}
+	if err := b.SetTask("a", &TaskInfo{Summary: "acme-api-fix"}); err != nil {
+		t.Fatal(err)
+	}
+	if err := b.SetRole("a", &RoleInfo{Name: "reviewer", Description: "reviews acme PRs"}); err != nil {
+		t.Fatal(err)
+	}
+	b.Bye("a")
+	info, err := b.Resolve("a")
+	if err != nil || info.PID != 0 || info.Live {
+		t.Fatalf("a labeled session must stay as an offline row: %+v %v", info, err)
+	}
+	restored, _ := New(DefaultLimits(), spool)
+	hello(t, restored, "a", "alice")
+	info, _ = restored.Resolve("a")
+	if info.ReportsTo != "b" || info.Task == nil || info.Task.Summary != "acme-api-fix" || info.Role == nil || info.Role.Name != "reviewer" {
+		t.Fatalf("labels after bye, restart and hello: %+v", info)
+	}
+}
+
+func TestUnlabeledSessionIsRemovedAtBye(t *testing.T) {
+	b, _ := threeSessions(t)
+	b.Bye("c")
+	if _, err := b.Resolve("c"); code(err) != CodeUnknownTarget {
+		t.Fatalf("an unlabeled session without mail stays after bye: %v", err)
+	}
+}
+
+func TestSweepRemovesLabeledOfflineRowAfterMailTTL(t *testing.T) {
+	now := time.Now()
+	b := newBroker(t, nil)
+	b.now = func() time.Time { return now }
+	b.alive = func(int) bool { return false }
+	hello(t, b, "lead", "lead")
+	hello(t, b, "w", "worker")
+	b.Hello(SessionInfo{ID: "dead", PID: 200}, nil, false, false) // process gone, labeled below
+	for _, id := range []string{"w", "dead"} {
+		if err := b.SetTask(id, &TaskInfo{Summary: "acme"}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	b.Bye("w")
+	now = now.Add(b.lim.IdleTTL)
+	for _, id := range b.Sweep() {
+		if id == "w" || id == "dead" {
+			t.Fatalf("sweep removed labeled row %s before MailTTL", id)
+		}
+	}
+	now = now.Add(b.lim.MailTTL)
+	gone := b.Sweep()
+	slices.Sort(gone)
+	if !slices.Equal(gone, []string{"dead", "w"}) {
+		t.Fatalf("after MailTTL removed %v, want [dead w]", gone)
 	}
 }
 
