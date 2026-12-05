@@ -607,7 +607,7 @@ type hookEdit struct {
 	Wait    bool     // Claude asyncRewake waiter on Stop
 	Allow   bool     // Claude permissions.allow for the agm CLI
 	Root    bool     // events at the document root (Droid ~/.factory/hooks.json), not under "hooks"
-	Events  []string // event subset to manage; defaults to hookEvents
+	Events  []string // events to manage
 	Keep    string   // key that must be in the file already (Muse does not start without its own): the file is never created
 }
 
@@ -635,6 +635,20 @@ func dropHooks(groups []hookGroup, ours func(any) bool) ([]hookGroup, bool) {
 }
 
 func (h *hookEdit) file() string { return h.File }
+
+// group is the matcher group install adds for one event.
+func (h *hookEdit) group(bin, ev string) hookGroup {
+	cmd := bin + " hook " + h.Harness
+	timeout := 30
+	if ev == "SessionEnd" {
+		timeout = 3 // only sends bye; Codex clamps SessionEnd hooks to 3s anyway
+	}
+	list := []any{map[string]any{"type": "command", "command": cmd, "timeout": timeout}}
+	if h.Wait && ev == "Stop" {
+		list = append(list, map[string]any{"type": "command", "command": cmd + " --wait", "asyncRewake": true, "timeout": 3600})
+	}
+	return hookGroup{"hooks": list}
+}
 
 const meshBinaryName = "(?:agm|agm\\.js|agm-(?:linux|darwin)-(?:x64|arm64))"
 
@@ -735,10 +749,6 @@ func (h *hookEdit) edit(prev []byte, bin string, add bool) ([]byte, bool, error)
 	if h.Root {
 		return h.editRoot(d, bin, add)
 	}
-	events := h.Events
-	if len(events) == 0 {
-		events = hookEvents
-	}
 	hooks := map[string][]hookGroup{}
 	if err := d.get("hooks", &hooks); err != nil {
 		return nil, false, err
@@ -757,17 +767,8 @@ func (h *hookEdit) edit(prev []byte, bin string, add bool) ([]byte, bool, error)
 		}
 	}
 	if add {
-		cmd := bin + " hook " + h.Harness
-		for _, ev := range events {
-			timeout := 30
-			if ev == "SessionEnd" {
-				timeout = 3 // only sends bye; Codex clamps SessionEnd hooks to 3s anyway
-			}
-			list := []any{map[string]any{"type": "command", "command": cmd, "timeout": timeout}}
-			if h.Wait && ev == "Stop" {
-				list = append(list, map[string]any{"type": "command", "command": cmd + " --wait", "asyncRewake": true, "timeout": 3600})
-			}
-			hooks[ev] = append(hooks[ev], hookGroup{"hooks": list})
+		for _, ev := range h.Events {
+			hooks[ev] = append(hooks[ev], h.group(bin, ev))
 		}
 	}
 	d.set("hooks", hooks, len(hooks) == 0)
@@ -804,14 +805,10 @@ func (h *hookEdit) edit(prev []byte, bin string, add bool) ([]byte, bool, error)
 // SessionStart and UserPromptSubmit use additionalContext to deliver mesh mail;
 // see https://docs.factory.com/harness/hooks#control-by-event.
 func (h *hookEdit) editRoot(d *jsonDoc, bin string, add bool) ([]byte, bool, error) {
-	events := h.Events
-	if len(events) == 0 {
-		events = hookEvents
-	}
 	// Parse only the managed keys. Strict shape checks on their own values:
 	// anything else never reaches a rewrite.
 	sets := map[string][]hookGroup{}
-	for _, ev := range events {
+	for _, ev := range h.Events {
 		raw, ok := d.vals[ev]
 		if !ok {
 			continue
@@ -842,14 +839,8 @@ func (h *hookEdit) editRoot(d *jsonDoc, bin string, add bool) ([]byte, bool, err
 		had = had || dropped
 	}
 	if add {
-		cmd := bin + " hook " + h.Harness
-		for _, ev := range events {
-			timeout := 30
-			if ev == "SessionEnd" {
-				timeout = 3
-			}
-			list := []any{map[string]any{"type": "command", "command": cmd, "timeout": timeout}}
-			sets[ev] = append(sets[ev], hookGroup{"hooks": list})
+		for _, ev := range h.Events {
+			sets[ev] = append(sets[ev], h.group(bin, ev))
 		}
 	}
 	for ev, groups := range sets {
@@ -871,11 +862,7 @@ func (h *hookEdit) restoreEmpty(next, bak []byte) ([]byte, error) {
 	if err != nil {
 		return nil, err
 	}
-	events := h.Events
-	if len(events) == 0 {
-		events = hookEvents
-	}
-	for _, ev := range events {
+	for _, ev := range h.Events {
 		var arr []json.RawMessage
 		if _, now := d.vals[ev]; now || json.Unmarshal(before.vals[ev], &arr) != nil || arr == nil || len(arr) != 0 {
 			continue
