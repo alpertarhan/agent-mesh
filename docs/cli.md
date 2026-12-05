@@ -313,8 +313,8 @@ agm seen MESSAGE_ID              # recipient only; optional, never implicit in s
 Read the fields independently. `queued` tells you whether this broker still holds
 the message in the recipient's mailbox. `delivery` reports the evidence it has:
 `taken` means a client claimed the message, `acked` means it acknowledged removal,
-and `host_accepted` means a host confirmed handoff. None means that a model or human
-read it. `unknown` is not evidence of failure. Only an explicit recipient action
+`hook_written` means a shell hook wrote its output, and `host_accepted` means a host
+confirmed handoff. None means that a model or human read it. `unknown` is not evidence of failure. Only an explicit recipient action
 sets `seen_at`; `reply_id`, when present, identifies a retained direct reply.
 A bridge hop is not evidence from the final host. For current work, use
 `agm inspect TARGET`: task, blocker, host observations and their ages are distinct
@@ -591,8 +591,9 @@ reply hints. These are byte budgets, not token counts. Body previews retain the
 whole or are omitted, never partially rendered. Cut messages point to `agm show`.
 Pathological metadata that cannot fit uses an inbox/history retrieval notice.
 
-Hooks atomically claim only the selected ids (`take_ids >= 1`); excess mail stays
-queued for a later delivery. Unsupported old daemons keep the mail queued until
+Shell hooks reserve only the selected IDs (`hook_hold >= 1`) and remove them from the
+queue only after writing their output. An interrupted hook releases its unread batch;
+excess mail stays queued for later. Unsupported old daemons keep the mail queued until
 upgraded; the CLI's explicit `inbox` command still works. Codex wakes deliver one
 bounded batch per wake rather than draining the backlog in an immediate loop. A wake
 keeps its batch queued until the app-server accepted the turn; a daemon that dies in

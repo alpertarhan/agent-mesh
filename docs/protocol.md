@@ -79,9 +79,9 @@ Three frame shapes:
 - A Response carries `result`, `error`, or both. If `error` is present, the request
   failed: ignore `result`, which a failed request may also carry (`null` or a zero
   value, e.g. from `resolve`; some failures carry none, e.g. `inbox` before `hello`).
-  On success, `result` is absent only for ops that return nothing at all (`requeue`,
-  `bye`, `shutdown`); an op with nothing to show returns `null` (empty `inbox`,
-  `take` or `history`, a still-pending `wait`). `error` is `{"code","message"}`:
+  On success, `result` is absent for ops that return nothing (`hook_commit`,
+  `requeue`, `bye`, `shutdown`); an op with nothing to show returns `null` (empty
+  `inbox`, `take`, `hook_hold` or `history`, a still-pending `wait`). `error` is `{"code","message"}`:
   match on `code`; the message is human-readable and not stable.
 - Events arrive only on connections registered to receive them (`hello` with
   `subscribe` or `wait`, a blocking ask, or the `wait` op). The only event kind today
@@ -111,7 +111,7 @@ not nested):
 | `expects_reply` | `send` | make this a question |
 | `no_wait` | `send` | question whose reply is queued, not pushed |
 | `request_key` | `send` | optional sender-scoped retry key; requires `idempotency >= 1` |
-| `ids` | `ack`, `wait`, `show`, `take`, `track`, `seen` | message ids (one each for `wait`/`show`/`track`/`seen`); selection for `take` requires `take_ids >= 1` |
+| `ids` | `ack`, `wait`, `show`, `take`, `hook_hold`, `track`, `seen` | message ids (one each for `wait`/`show`/`track`/`seen`); selection for `take` requires `take_ids >= 1` |
 | `messages` | `requeue` | messages to put back |
 | `limit` | `history` | max entries (default 20, max 200) |
 | `with` | `history` | only messages with this peer |
@@ -165,14 +165,14 @@ daemon from before the field omits it; read that as false.
 
 ## Operations
 
-State-changing: `hello`, `send`, `ack`, `take`, `requeue`, `bye`, `shutdown`, `spawn`,
+State-changing: `hello`, `send`, `ack`, `take`, `hook_hold`, `hook_commit`, `requeue`, `bye`, `shutdown`, `spawn`,
 `observe` (ephemeral), and `task`/`role`/`report_to`/`seen` (durable).
 The rest only read (or, for `wait`, register a watcher).
 
 ### `protocol`
 
 The daemon's protocol version and capabilities. No request fields. Result:
-`{"protocol":2,"bridge":1,"coordination":1,"idempotency":1,"take_ids":1,"task_lifecycle":1,"role":1,"report_to":1,"delivery_tracking":1,"studio_traffic":1,"studio_watch":1}`. Read-only and works before `hello`. Check it before
+`{"protocol":2,"bridge":1,"coordination":1,"idempotency":1,"take_ids":1,"hook_hold":1,"task_lifecycle":1,"role":1,"report_to":1,"delivery_tracking":1,"studio_traffic":1,"studio_watch":1}`. Read-only and works before `hello`. Check it before
 relying on any field or op newer than protocol 1 (see [Versioning](#versioning)).
 `bridge` reports the daemon's bridge behaviors (rows with `/` in their id are kept
 until `MailTTL`, never `IdleTTL`, and are never woken locally); a daemon that does
@@ -351,11 +351,21 @@ exactly-once or power-loss guarantee. State-changing.
 After negotiating `take_ids >= 1`, a nonempty `ids` array selects only those entries
 from the caller's mailbox, still in mailbox order. Unknown, foreign, duplicate or
 already-consumed ids do not add results. Unselected entries stay queued without a
-consume/requeue window. Hooks inspect `inbox`, choose a context-sized prefix, then
-claim its ids; a competing hook may leave fewer results. **Omitting ids or supplying
-an empty array retains the legacy whole-frame take**, so clients must not issue a
-selection request for an empty set. Older daemons ignore this field: new bounded
-hooks leave mail queued until the daemon supports it instead of risking consumption.
+consume/requeue window. **Omitting ids or supplying an empty array retains the
+legacy whole-frame take**, so clients must not issue a selection request for an
+empty set. Older daemons ignore this field.
+
+### `hook_hold` and `hook_commit`
+
+With `hook_hold >= 1`, a bound connection can reserve a nonempty list of IDs from
+its own mailbox. It gets at most one frame of available messages in mailbox order;
+these remain queued and on disk but are not available to other deliverers. Only
+one hold per connection is allowed. A hook sends `hook_commit` on that connection
+after writing the result to its host. Commit removes the batch and records
+`hook_written`, which confirms only the hook's write, not receipt by the host.
+Disconnecting, going 30 seconds without committing, or a failed commit leaves
+uncommitted mail available again. A restart drops all holds. On a daemon without
+this capability, shell hooks leave mail queued rather than using `take`.
 
 ### `history`
 
@@ -373,8 +383,9 @@ Capability `delivery_tracking:1`. With one exact message ID in `ids`, returns th
 bound participant's local queue and delivery evidence, optional explicit
 `seen_at` and latest retained direct `reply_id`. Only retained history is tracked.
 `queued` can be true after redelivery; `delivery` is the last committed claim
-(`taken`), acknowledgement (`acked`) or confirmed host handoff (`host_accepted`),
-otherwise `unknown`. A hook claim or bridge hop does not prove model consumption.
+(`taken`), acknowledgement (`acked`), shell hook write (`hook_written`), or confirmed
+host handoff (`host_accepted`); otherwise `unknown`. A hook write or bridge hop does
+not prove model consumption.
 
 ### `seen`
 
@@ -637,7 +648,8 @@ remote host. The gate speaks this same protocol with three
 restrictions; `protocol` still returns 2.
 
 - **Op subset.** `protocol`, `hello`, `list`, `resolve`, `send`, `inbox`, `ack`,
-  `take`, `history`, `show`, `track`, `seen`, `wait`, `bye`, `observe` and `task` are forwarded; `role` and `report_to` are not.
+  `take`, `hook_hold`, `hook_commit`, `history`, `show`, `track`, `seen`, `wait`,
+  `bye`, `observe` and `task` are forwarded; `role` and `report_to` are not.
   Metadata mutations act only on the bound namespaced identity; scope paths are
   remote declarations, never local file reads. `shutdown`, `spawn`,
   `requeue` and unknown ops are refused. Daemon frames pass through unchanged.
@@ -690,7 +702,7 @@ restarts in `link-NAME.map`. Two behaviors a client of the bridge will observe:
 
 ## Versioning
 
-- `{"op":"protocol"}` returns `{"protocol":2,"bridge":1,"coordination":1,"idempotency":1,"take_ids":1,"task_lifecycle":1,"role":1,"report_to":1,"delivery_tracking":1,"studio_traffic":1,"studio_watch":1}`. Call it first, on every
+- `{"op":"protocol"}` returns `{"protocol":2,"bridge":1,"coordination":1,"idempotency":1,"take_ids":1,"hook_hold":1,"task_lifecycle":1,"role":1,"report_to":1,"delivery_tracking":1,"studio_traffic":1,"studio_watch":1}`. Call it first, on every
   connection, before using anything newer than protocol 1.
 - **Older daemons silently ignore unknown request fields.** Sending a newer field to
   an old daemon looks successful while doing nothing (a `ref` would vanish, filters

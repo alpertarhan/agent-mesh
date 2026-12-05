@@ -21,6 +21,8 @@ const outQueue = 256                  // per-connection write buffer; overflow d
 const outBytes = 32 << 20             // at most this many queued bytes: four times the per-session mailbox cap, so a mailbox replay whose frames outgrow the counted bytes cannot close a healthy connection
 const writeTimeout = 30 * time.Second // a write that stalls this long closes the connection
 
+const hookHoldTimeout = 30 * time.Second // do not pin mail if the hook stops writing without disconnecting
+
 // lockedListener owns its lock files: an unreachable os.File is closed by Go's GC.
 type lockedListener struct {
 	net.Listener
@@ -150,6 +152,8 @@ type conn struct {
 	once    sync.Once
 	queued  atomic.Int64  // bytes sitting in out, written or not yet
 	timeout time.Duration // write deadline; zero means writeTimeout
+
+	hookHold *Handoff // owned by the connection's request loop
 }
 
 func (c *conn) Push(m *Message) bool { return c.write(Event{Event: "message", Message: m}) }
@@ -246,6 +250,9 @@ func handle(ctx context.Context, nc net.Conn, b *Broker) {
 	var self string
 	defer func() {
 		c.Close()
+		if c.hookHold != nil {
+			c.hookHold.Release()
+		}
 		b.UnwatchStudio(c)
 		if self != "" {
 			b.Detach(self, c)
@@ -301,7 +308,8 @@ func dispatch(b *Broker, c *conn, self *string, req *Request) (any, error) {
 		return map[string]int{
 			"protocol": Protocol, "bridge": BridgeSupport,
 			"coordination": CoordinationSupport, "idempotency": IdempotencySupport,
-			"take_ids": TakeIDsSupport, "task_lifecycle": TaskLifecycleSupport, "role": RoleSupport, "delivery_tracking": 1,
+			"take_ids": TakeIDsSupport, "hook_hold": HookHoldSupport,
+			"task_lifecycle": TaskLifecycleSupport, "role": RoleSupport, "delivery_tracking": 1,
 			"studio_traffic": StudioTrafficSupport, "studio_watch": StudioWatchSupport,
 			"report_to": ReportToSupport,
 		}, nil
@@ -373,6 +381,30 @@ func dispatch(b *Broker, c *conn, self *string, req *Request) (any, error) {
 		return b.Ack(*self, req.IDs) // the ids actually removed
 	case "take":
 		return b.Take(*self, req.IDs...)
+	case "hook_hold":
+		if len(req.IDs) == 0 || c.hookHold != nil {
+			return nil, errf(CodeBadRequest, "hook_hold requires message ids and no active hold")
+		}
+		h, err := b.Hold(*self, req.IDs...)
+		if err != nil {
+			return nil, err
+		}
+		if len(h.Messages()) != 0 {
+			if err := c.nc.SetReadDeadline(time.Now().Add(hookHoldTimeout)); err != nil {
+				h.Release()
+				return nil, err
+			}
+			c.hookHold = h
+		}
+		return h.Messages(), nil
+	case "hook_commit":
+		h := c.hookHold
+		if h == nil {
+			return nil, errf(CodeBadRequest, "connection has no active hook hold")
+		}
+		c.hookHold = nil
+		_ = c.nc.SetReadDeadline(time.Time{})
+		return nil, h.commit("hook_written")
 	case "history": // read-only: own sent/received messages
 		return b.History(*self, req.Limit, HistoryFilter{With: req.With, Thread: req.Thread})
 	case "wait": // read-only: a reply to one of your questions, now or pushed later

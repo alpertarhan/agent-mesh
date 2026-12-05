@@ -92,7 +92,7 @@ const Protocol = 2
 
 type Request struct {
 	ID           int64        `json:"id"`
-	Op           string       `json:"op"` // protocol | hello | list | resolve | send | inbox | ack | take | history | show | wait | bye | shutdown | spawn | requeue | observe | task | role | report_to | studio_traffic | studio_watch | studio_show
+	Op           string       `json:"op"` // protocol | hello | list | resolve | send | inbox | ack | take | hook_hold | hook_commit | history | show | wait | bye | shutdown | spawn | requeue | observe | task | role | report_to | studio_traffic | studio_watch | studio_show
 	Session      *SessionInfo `json:"session,omitempty"`
 	Subscribe    bool         `json:"subscribe,omitempty"`
 	Wait         bool         `json:"wait,omitempty"`          // exclusive subscriber: replaces the previous waiter

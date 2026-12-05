@@ -877,13 +877,14 @@ func (b *Broker) dropMailbox(s *session, stage string, drop func(*Message) bool)
 	})
 }
 
-// Handoff is one delivery of queued mail outside the socket protocol, such as the Codex
-// wake. The messages stay queued and on disk until Commit, so a daemon crash on the way
-// only replays them. In memory only: a restart ends every handoff.
+// HookHoldSupport advertises a connection-owned hold for shell hook output.
+const HookHoldSupport = 1
+
+// Handoff keeps delivered messages queued and on disk until committed, so a daemon
+// crash on the way only replays them. A restart ends every in-memory handoff.
 type Handoff struct {
 	b    *Broker
 	s    *session // as it was when held: a replaced session is never touched through it
-	ids  []string
 	msgs []*Message
 }
 
@@ -902,12 +903,14 @@ func (b *Broker) Hold(id string, ids ...string) (*Handoff, error) {
 		if s.held[m.ID] || !slices.Contains(ids, m.ID) {
 			continue
 		}
-		if s.held == nil {
-			s.held = map[string]bool{}
-		}
-		s.held[m.ID] = true
-		h.ids = append(h.ids, m.ID)
 		h.msgs = append(h.msgs, m)
+	}
+	h.msgs = batch(h.msgs)
+	if s.held == nil && len(h.msgs) != 0 {
+		s.held = map[string]bool{}
+	}
+	for _, m := range h.msgs {
+		s.held[m.ID] = true
 	}
 	return h, nil
 }
@@ -925,6 +928,10 @@ func (h *Handoff) Release() {
 // Commit ends the handoff after the host took the mail: it removes the messages and
 // saves that. When the save fails they stay queued and are delivered again.
 func (h *Handoff) Commit() error {
+	return h.commit("host_accepted")
+}
+
+func (h *Handoff) commit(delivery string) error {
 	h.b.mu.Lock()
 	defer h.b.mu.Unlock()
 	defer h.unhold()
@@ -932,13 +939,13 @@ func (h *Handoff) Commit() error {
 		return nil // the session was replaced meanwhile: its mailbox is not ours to change
 	}
 	// Only this handoff's own messages: another handoff may hold others meanwhile.
-	return h.b.dropMailbox(h.s, "host_accepted", func(m *Message) bool { return slices.Contains(h.msgs, m) })
+	return h.b.dropMailbox(h.s, delivery, func(m *Message) bool { return slices.Contains(h.msgs, m) })
 }
 
 // unhold drops the reservation. Caller holds b.mu.
 func (h *Handoff) unhold() {
-	for _, id := range h.ids {
-		delete(h.s.held, id)
+	for _, m := range h.msgs {
+		delete(h.s.held, m.ID)
 	}
 }
 
