@@ -249,27 +249,12 @@ outside a registered harness, pass `-as SESSION` before the command. The
 
 ## Integrations
 
-| Harness | Message delivery | Install target |
-| --- | --- | --- |
-| pi | Native extension, pushed into the session | `pi` |
-| omp | Native extension, pushed into the session | `omp` |
-| OpenCode v2 | TUI plugin, pushed into the session | `opencode` |
-| Claude Code | Hooks, with async idle wake | `claude` |
-| Codex | Hooks, with app-server idle wake | `codex` |
-| crush | Hooks | `crush` |
-| Antigravity CLI | Hooks | `agy` |
-| Grok Build | Hooks that register the session only; the agent reads mail with `agm inbox`, no idle wake | `grok` |
-| Muse Code | Hooks in the settings file; mail at session start and each prompt, no idle wake | `muse` |
-| Factory Droid | Hooks, added as context at session start and prompt | `droid` |
-
-`agm install` detects the harnesses on your machine and always adds the shared
-`skill`, the standing notice for harnesses that read `~/.agents/skills`. For Grok
-Build, whose hooks cannot tell the agent anything, it also writes a short block into
-`~/.grok/AGENTS.md`. `agm status` reports whether adapters are current and where
-each harness's agent is told that agent-mesh is installed; `agm uninstall HARNESS`
-removes an integration. The
-[integration guide](https://github.com/alpertarhan/agent-mesh/blob/main/docs/integrations.md) lists what is installed where,
-prerequisites, permissions and per-harness behaviour.
+`agm install` detects the harnesses on your machine and sets up pi, omp, OpenCode v2,
+Claude Code, Codex, crush, Antigravity CLI, Grok Build, Muse Code and Factory Droid,
+plus the shared `skill`. `agm status` reports whether adapters are current;
+`agm uninstall HARNESS` removes an integration. The
+[integration guide](https://github.com/alpertarhan/agent-mesh/blob/main/docs/integrations.md) lists what each one installs, how it
+delivers mail and wakes an idle agent, and what it pre-approves.
 
 ## How it works
 
