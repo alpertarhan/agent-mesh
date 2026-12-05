@@ -9,7 +9,6 @@ import (
 	"os/exec"
 	"os/signal"
 	"path/filepath"
-	"regexp"
 	"slices"
 	"strings"
 	"syscall"
@@ -112,7 +111,7 @@ func hook(harness string, args []string, in io.Reader, out, errOut io.Writer) er
 	}
 	// A dead harness closes our stdout: get EPIPE (and requeue) instead of dying by SIGPIPE.
 	signal.Ignore(syscall.SIGPIPE)
-	info := broker.SessionInfo{Name: cmp(spawnName(ev.Prompt), os.Getenv("AGM_NAME")), Harness: harness, Cwd: ev.Cwd, PID: harnessPID()}
+	info := broker.SessionInfo{Name: os.Getenv("AGM_NAME"), Harness: harness, Cwd: ev.Cwd, PID: harnessPID()}
 	if harness != "codex" { // Codex hooks run under its shared daemon: env is not the TUI's
 		info.Pane = herdrPane()
 	}
@@ -303,17 +302,6 @@ func requeueOnErr(c *client, msgs []*broker.Message, err error) error {
 		_ = c.call(broker.Request{Op: "requeue", Messages: msgs}, nil)
 	}
 	return nil // never fail the harness
-}
-
-var spawnPrompt = regexp.MustCompile(`^\[agent-mesh\] You are "([^"]+)", an agent spawned by `)
-
-// spawnName is the reserved name in a `agm spawn` first prompt. Harnesses whose hooks
-// cannot see the spawn tab's AGM_NAME (Codex) get their name from it.
-func spawnName(prompt string) string {
-	if m := spawnPrompt.FindStringSubmatch(prompt); m != nil {
-		return m[1]
-	}
-	return ""
 }
 
 // agyStopAllowsContinue reports whether an Antigravity Stop hook should take mail

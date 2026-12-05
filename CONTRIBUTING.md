@@ -60,7 +60,6 @@ cmd/agm/                  CLI and daemon entry point
   input.go, format.go     message text/-ref/stdin input; human output formats
   hook.go                 hook dispatch and delivery for supported harnesses
   install.go              integration install, refresh, uninstall and status
-  spawn.go, trust.go      `agm spawn` in herdr tabs, directory trust checks
   wake.go                 waking idle sessions (Codex app-server, herdr nudge)
 internal/broker/          router, NDJSON socket protocol, session names, spool
   history.go              message history, show, filters, reply wait

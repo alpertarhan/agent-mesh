@@ -43,7 +43,6 @@ agm [-as SESSION] <command> [args]
 | `seen [-json] <msg-id>` | As the recipient, explicitly confirm you saw the message. Does not remove it, accept a task or send a reply. |
 | `show [-json] <msg-id>` | One message from history in full (exact id; only messages you sent or received). |
 | `hello [-name N] [-harness H]` | Register or rename a session (normally done by adapters and hooks). |
-| `spawn [-harness pi] [-name N] [-cwd D] [-focus] <task...>` | Start an agent in a new [herdr](https://herdr.dev) tab with the task as its first prompt. |
 | `install [harness...]` | Install adapters/hooks. With no arguments: every harness detected in `$HOME`. |
 | `refresh` | Refresh only outdated, already managed integrations. No daemon start or restart. The default daemon also does this once at startup; custom sockets skip it. |
 | `uninstall <harness...>` | Remove adapters/hooks. Needs at least one name. |
@@ -71,7 +70,7 @@ events as the broker accepts messages, with no polling; that connection keeps an
 automatic daemon awake while the viewer runs. When disconnected, the last
 snapshot is stale, not evidence that a session ended.
 
-A line on a plank marks who reports to whom; dotted, who spawned whom.
+A line on a plank marks who reports to whom.
 The board and feed show a 200-code-point preview of each retained message, not
 transcripts; missing messages and private subagents are not reconstructed. The
 full text is fetched only for the selected message and never includes attachment
@@ -84,16 +83,15 @@ directory, so the link is never in a process's arguments.
 
 Agents stand as figures on shelves, a team together, arranged by **Team**, **Tree**, **State** or
 **Harness**; the four sit at the right end of the pass. Tree keeps a whole family on one plank
-(`agm list -tree`). A line on the plank joins a lead to each agent that reports to it (`agm report-to`;
-dotted, to the one it spawned, `agm spawn`); it is drawn only where both stand on the same shelf. A message is a paper plane, thrown by its sender and
+(`agm list -tree`). A line on the plank joins a lead to each agent that reports to it (`agm report-to`);
+it is drawn only where both stand on the same shelf. A message is a paper plane, thrown by its sender and
 caught by its receiver, and hangs as a note under the receiver with its word on the tape.
 Notes to one figure lie in a pile, the newest on top. An ask is lobbed high and waits with an
 amber ring until its reply comes back along the way it went. Work its taker links to the ask with
 `agm task set -request` is said on the tape: Accepted, Working, Blocked or Done, no reply, until the
 reply arrives. A figure that mail keeps coming to glows in its own colour and jumps; one that
-waits for the user steps out of the line under an amber mark. An agent that `agm spawn` starts is
-set down from the hand of the one that spawned it, when that one stands on the board. A figure
-idle in a harness that nothing wakes (Grok Build, Droid, Muse; crush and agy outside herdr)
+waits for the user steps out of the line under an amber mark. A figure idle in a harness that
+nothing wakes (Grok Build, Droid, Muse; crush and agy outside herdr)
 sleeps, with a letterbox in its nameplate: its mail is not caught, the plane drops under the
 name and the note waits there for a prompt. With reduced motion on, a note starts where it
 lands and nothing moves.
@@ -170,8 +168,8 @@ The lead must be a registered session. When a session is removed, labels that po
 it are cleared. The link gate refuses the op and the bridge does not copy the field onto
 mirrored rows.
 
-The lead of a session is its `reports_to` when that names a known session, else the
-`parent` that spawned it (`agm spawn`) when that is known, else none. `list -tree` prints
+The lead of a session is its `reports_to` when that names a known session, else none.
+`list -tree` prints
 sessions with no lead as roots; each direct report is indented under its lead with
 `├─ ` and `└─ ` connectors. Siblings are ordered by name (case-insensitive), then id. A
 line is `name  state  harness`, where state is the activity of a session that is live or
@@ -433,8 +431,8 @@ agm: no reply to 5d0f... within 1s; the question stays answerable: agm wait -rep
 ## Session identity
 
 Commands that act as a session (`send`, `ask`, `reply`, the `*-file` verbs, `inbox`,
-`history`, `show`, `wait`, `ack`, `hello`, `whoami` (which only reports it), and the parent
-lookup in `spawn`) pick the session id in this order:
+`history`, `show`, `wait`, `ack`, `hello` and `whoami` (which only reports it)) pick the session id in
+this order:
 
 1. `-as SESSION`; its default is `$AGM_SESSION`.
 2. `$CODEX_SESSION_ID` (set by Codex for shell commands).
@@ -462,8 +460,7 @@ agy, `$GROK_SESSION_ID` grok, `$MUSE_SESSION_ID` muse and `$PI_SESSION_ID` pi. S
 A harness started from inside another harness (for example `claude -p` run from a Muse or
 Codex session, or any shell that inherits its environment) inherits that harness's
 variable, so its commands act as the outer session. Pass `-as` there, or unset the
-variable in the inner harness. `agm spawn` leaves these variables out of what it starts,
-so the new agent registers as itself.
+variable in the inner harness.
 
 If none match, the command fails with
 `no session id: pass -as, set AGM_SESSION, or run inside a registered harness`.
@@ -472,8 +469,7 @@ tell its sessions apart. Its plugin tells each agent to always pass `-as <sessio
 
 Display names, in order of precedence:
 
-- the harness session name (pi/omp session name; for spawned agents, the reserved spawn
-  name),
+- the harness session name (pi/omp session name),
 - `$AGM_NAME` (adapters, hooks, and `agm hello`, where `-name` defaults to it),
 - a generated `adjective-noun` name (`calm-bison`), derived from the session id so it
   stays the same across daemon restarts and resumes. Generated names skip names already
@@ -557,7 +553,7 @@ agm wait -json -timeout 10m -until offline worker-7
 `-until` takes `idle`, `busy`, `waiting`, `unknown`, `offline` or `done`, and one target, resolved like a
 `send` recipient. It looks once a second, as `watch` does, and registers nothing. It prints `<name> <state>`,
 or `<name> done · <summary>` (`-json`: the session). Ctrl+C stops it; a timeout fails with `timeout`, so run
-A target that has not said hello yet is waited for like any other (`agm spawn` returns before the new session is up); one that leaves the mesh fails with `unknown_target`.
+A target that has not said hello yet is waited for like any other; one that leaves the mesh fails with `unknown_target`.
 
 The state is what the target's harness reported, and `done` is the target's own claim. Neither proves the work
 is right or finished: read the reply. `offline` means the daemon cannot reach the session now; its mail stays queued.
@@ -579,8 +575,6 @@ Defaults compiled into the daemon (`broker.DefaultLimits`). None of them can be 
 | Message size | encoded message ≤ 1 MiB − 4 KiB (JSON escaping counts) | `too_large` |
 | `inbox` / `take` batch | oldest messages that fit one frame; the rest stays queued | - |
 | History | last 500 messages and at most 4 MiB in total, full bodies | oldest dropped; `show` then fails with `unknown_message` |
-| Spawned agents | 8 live or pending at once | `spawn_limit` |
-| Spawn depth | 2 (user-started agents are depth 0) | `spawn_limit` |
 | Session cwd | at most 4096 bytes | longer values are cut at hello |
 | Task scope paths | up to 8 paths, 4096 bytes each and summed | `bad_request` |
 
@@ -637,7 +631,7 @@ is specified in [protocol.md](protocol.md).
   needs no daemon. The pi/omp/opencode adapters also auto-start a missing daemon.
 - **Idle exit.** With `-auto`, the daemon can sleep after about two minutes
   without work (checked every 30 seconds). An open connection, including
-  `watch`, a pending ask, a spawn reservation or an outstanding wake can keep it
+  `watch`, a pending ask or an outstanding wake can keep it
   running. Offline mail alone does not. The daemon saves state before exiting;
   if the save fails it stays up. The next client starts a successor and reads
   the retained mail, subject to normal expiry. A daemon started explicitly
@@ -735,9 +729,9 @@ still returns 2); the client view of a link socket is specified in
   environment and user.
 - The gate forwards the op subset (`hello`, `send`, `inbox`, `ack`, `take`,
   `history`, `show`, `track`, `seen`, `wait`, `bye`, plus the read-only `protocol`/`list`/`resolve`)
-  and refuses `shutdown`, `spawn`, `requeue`, unknown ops, `ref` attachments, and
+  and refuses `shutdown`, `requeue`, unknown ops, `ref` attachments, and
   `hello` with a locally-woken harness (`codex`, `crush`, `agy`). `hello` is rebuilt
-  from id, name, harness and cwd: pid, pane, parent and depth are dropped. Refusals
+  from id, name, harness and cwd: pid and pane are dropped. Refusals
   are `bad_request` with an `agm link:` message.
 - Requirements: key-based ssh (`BatchMode`, no prompts), the server's
   `AllowStreamLocalForwarding` not set to `no`, and the remote client running as the
@@ -795,48 +789,8 @@ permissions on the socket and its directory.
   write your clipboard or reshape the terminal); piped output and `-json` are unchanged.
 - `agm install` pre-approves messaging commands in some harnesses; the exact scope per
   harness is listed in [integrations.md](integrations.md#permissions-and-trust).
-- `agm spawn` refuses to start Codex, Claude Code or Antigravity in a directory they
-  have not trusted yet. Otherwise the typed task would answer their trust prompt on
-  your behalf.
 - `agm link DEST` extends the socket boundary to that host over ssh. File permissions
   no longer cover the remote end; the link gate is the control there (op subset,
-  `NAME/` sessions, no shutdown/spawn/requeue, no `ref` attachments, no locally-woken
+  `NAME/` sessions, no shutdown/requeue, no `ref` attachments, no locally-woken
   harnesses).
 
-## spawn
-
-`agm spawn` must run inside a herdr pane (`HERDR_ENV=1` and `HERDR_WORKSPACE_ID` set).
-
-```bash
-agm spawn -harness codex "review the diff and report"
-agm spawn -harness claude -name reviewer -cwd ~/src/app -focus "check the migration"
-```
-
-1. The daemon reserves the name (generated if `-name` is empty). It enforces the
-   spawn limits and records the caller as parent when the caller is a registered
-   session. The reservation expires if no session claims the name within 2 minutes.
-2. `herdr tab create` opens an unfocused tab (focused with `-focus`) in the caller's
-   workspace, with `AGM_NAME=<name>`.
-3. `herdr agent start --kind <harness>` starts the agent. crush is not a herdr agent
-   kind, so the command is typed into the pane instead.
-4. The task is sent as the first prompt. When the spawner is a mesh session, the prompt
-   addresses the result to its session ID. Renaming the parent does not redirect replies.
-
-`-harness` defaults to `pi`. Other values are passed to herdr as the agent kind. Trust
-checks apply to `codex` (`$CODEX_HOME/config.toml`, default `~/.codex`), `claude`
-(`~/.claude.json`) and `agy` (`~/.gemini/antigravity-cli/settings.json`). The directory,
-its symlink target or its git root must already be trusted.
-
-## Install, refresh, uninstall and status
-
-See [integrations.md](integrations.md) for what each target writes. In short:
-
-- `install` with no arguments installs every target whose harness directory exists in
-  `$HOME`. Re-running it is safe: the result is the same and entries are not duplicated.
-- Configs record the `agm` on your `PATH` if it is this binary (a path that survives
-  upgrades), otherwise this binary's absolute path.
-- `status` prints `current`, `outdated` (this binary would write something different),
-  `not installed`, or `foreign` (a file at a mesh-owned path that mesh did not write;
-  never touched), plus `(harness not found)` when the harness directory is missing.
-- Use `agm refresh` after upgrading to update only previously managed integrations.
-  Open a new harness session to pick up the changes.

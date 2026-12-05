@@ -83,9 +83,8 @@ used for the job at hand. Three steps:
    with `agm ask`, wait for the replies, and check the results.
    ```
 
-The lead can shape the team itself with `agm report-to -of <session> <lead>`, and
-inside herdr it can open more agents with `agm spawn`. Workers need no briefing: a
-question that arrives carries the `agm reply` command that answers it.
+The lead can shape the team itself with `agm report-to -of <session> <lead>`. Workers
+need no briefing: a question that arrives carries the `agm reply` command that answers it.
 The steps are the same in every harness; what each one then does on its own is the
 next section.
 [Agents on the mesh](https://github.com/alpertarhan/agent-mesh/blob/main/docs/agents.md) has the full playbook for both.
@@ -149,7 +148,7 @@ ships inside the binary: no Node, nothing to install.
   agent does: busy with the tools in use, idle, or waiting for a prompt or a
   permission under an amber mark.
 - **Teams on shelves.** Agents that report to a lead stand with it on a plank in the
-  lead's colour. Arrange the shelves by team, by the tree of who leads or spawned
+  lead's colour. Arrange the shelves by team, by the tree of who leads
   whom, by state or by harness; pin and fold crews as you like.
 - **Messages as paper planes.** A note leaves its sender and lands under its
   receiver. An ask is lobbed high and waits for its reply with an amber ring; the
@@ -263,18 +262,6 @@ one. From a script or a terminal outside a registered harness, pass
 [CLI reference](https://github.com/alpertarhan/agent-mesh/blob/main/docs/cli.md) covers manual registration, inbox handling,
 timeouts and identity resolution.
 
-### Spawn a collaborator
-
-From an agent session running inside [herdr](https://herdr.dev), start another agent
-in a new tab and give it its first task:
-
-```sh
-agm spawn -harness codex -name reviewer 'Review the diff and report blocking issues.'
-```
-
-Spawning is limited to eight active spawned agents and two levels of depth. herdr is
-optional for messaging; it is used for spawning and some idle-agent wake paths.
-
 ## Integrations
 
 | Harness | Message delivery | Install target |
@@ -303,7 +290,7 @@ prerequisites, permissions and per-harness behaviour.
 
 `agm link DEST` extends the mesh to one ssh host. It serves a restricted socket
 there, over an ssh remote forward, behind a gate that admits only `NAME/` sessions
-and a messaging subset of operations: no shutdown, spawn, requeue or file
+and a messaging subset of operations: no shutdown, requeue or file
 references.
 
 `agm link -bridge DEST` also mirrors sessions between the two daemons. Each side's

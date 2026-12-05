@@ -105,8 +105,7 @@ How files are handled:
 - If a daemon is running on the current socket (`AGM_SOCKET` or the default),
   `agm install` restarts it so the daemon and adapters come from the same binary.
 - Install ignores harness path overrides and always writes to the default paths above.
-  Codex's `CODEX_HOME` is honored only by the spawn trust check and the app-server
-  wake.
+  Codex's `CODEX_HOME` is honored only by the app-server wake.
 
 On startup the default daemon refreshes targets reported as `outdated`, using
 the same ownership checks as install. Current, foreign and uninstalled targets
@@ -154,10 +153,6 @@ allows every `agm` command, and agent-mesh cannot revoke that.
 After `agm install codex`, and after any upgrade that changes the hooks, open Codex and
 approve the agent-mesh hooks in `/hooks`. Until then no hook runs, including
 `SessionEnd`, so Codex sessions are not registered and not cleaned up.
-
-**Spawn trust.** `agm spawn` refuses to start Codex, Claude Code or Antigravity in a
-directory (or git root) they have not trusted yet, so a typed task never answers their
-trust dialog. Start the harness there once yourself, accept the prompt, then spawn.
 
 ## Per-harness details
 

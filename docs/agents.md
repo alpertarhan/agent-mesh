@@ -23,8 +23,7 @@ works well: `acme-api-fix`, `agent-mesh-readme`.
 - In pi and OMP, `/name acme-api-fix` names or renames the session at any time, and
   the mesh follows at once.
 - Elsewhere set `AGM_NAME` in the harness's environment when you start it. `agm hello
-  -name acme-api-fix` renames a session from inside it. An agent started with
-  `agm spawn` takes the name you pass, or a generated one.
+  -name acme-api-fix` renames a session from inside it.
 - Without a name a session is `calm-bison`: a generated `adjective-noun`, kept across
   restarts.
 - Names are case-insensitive and at most 64 characters. Two sessions may share one; a
@@ -46,19 +45,6 @@ The order of precedence, and how a command knows which session it runs for, is i
 The line that names a session's lead, and those that report to it, comes back on its
 own: every turn in pi and OMP, before every model call in Antigravity, and on every
 prompt in Claude Code, Codex, Droid and Muse Code. In crush it is said once.
-
-### Growing the team
-
-Inside a herdr pane, a lead can open more agents itself:
-
-```sh
-agm spawn -harness codex -name reviewer 'Review the diff and report blocking issues.'
-```
-
-herdr opens an unfocused tab with that name, starts the agent and sends the task as its
-first prompt. The limits are eight active spawned agents and two levels of depth.
-Codex, Claude Code and Antigravity refuse a directory they have not trusted yet, so
-open each of them there once yourself first.
 
 ## A lead's loop
 

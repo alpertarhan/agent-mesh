@@ -320,16 +320,6 @@ func dispatch(b *Broker, c *conn, self *string, req *Request) (any, error) {
 	case "shutdown":
 		b.Shutdown()
 		return nil, nil
-	case "spawn": // parent = this connection's session, if it said hello
-		name := ""
-		if req.Session != nil {
-			name = req.Session.Name
-		}
-		name, depth, err := b.Spawn(*self, name)
-		if err != nil {
-			return nil, err
-		}
-		return map[string]any{"name": name, "depth": depth}, nil
 	}
 	if req.Op == "hello" {
 		if req.Session == nil {

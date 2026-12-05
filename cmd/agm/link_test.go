@@ -33,7 +33,7 @@ func TestCheckLinkRequest(t *testing.T) {
 		return &broker.Request{ID: 7, Op: "hello", Subscribe: true, Wait: true,
 			Session: &broker.SessionInfo{
 				ID: id, Name: name, Harness: harness, Cwd: "/tmp",
-				PID: 99, Pane: "p9", Parent: "mom", Depth: 3,
+				PID: 99, Pane: "p9",
 			}}
 	}
 	send := func(atts ...broker.Attachment) *broker.Request {
@@ -62,7 +62,7 @@ func TestCheckLinkRequest(t *testing.T) {
 	for _, op := range []string{"protocol", "list", "resolve", "inbox", "ack", "take", "history", "show", "wait", "bye", "observe", "task"} {
 		allowed("op "+op, &broker.Request{ID: 1, Op: op})
 	}
-	for _, op := range []string{"shutdown", "spawn", "requeue", "role", "report_to", "studio_traffic", "studio_watch", "studio_show", "bogus", ""} {
+	for _, op := range []string{"shutdown", "requeue", "role", "report_to", "studio_traffic", "studio_watch", "studio_show", "bogus", ""} {
 		refused("op "+op, &broker.Request{ID: 1, Op: op}, "not allowed")
 	}
 
@@ -71,7 +71,7 @@ func TestCheckLinkRequest(t *testing.T) {
 	if rerr != nil {
 		t.Fatalf("hello: %s", rerr.Message)
 	}
-	if s := got.Session; s.PID != 0 || s.Pane != "" || s.Parent != "" || s.Depth != 0 {
+	if s := got.Session; s.PID != 0 || s.Pane != "" {
 		t.Fatalf("hello keeps stripped fields: %+v", s)
 	}
 	if s := got.Session; s.ID != "srv/x" || s.Name != "srv/x" || s.Harness != "shell" || s.Cwd != "/tmp" {
@@ -242,10 +242,10 @@ func TestLinkEndToEnd(t *testing.T) {
 
 	r := dialLink(t, linkSock)
 
-	// 1. hello with pid, pane and parent set: list shows none of them.
+	// 1. hello with pid and pane set: list shows neither.
 	r.say(map[string]any{"id": 1, "op": "hello", "subscribe": true,
 		"session": map[string]any{"id": "srv/x", "name": "srv/x", "harness": "shell", "cwd": "/tmp",
-			"pid": 12345, "pane": "p9", "parent": "mom"}})
+			"pid": 12345, "pane": "p9"}})
 	r.ok(1)
 	r.say(map[string]any{"id": 2, "op": "list"})
 	var list []broker.SessionInfo
@@ -256,7 +256,7 @@ func TestLinkEndToEnd(t *testing.T) {
 	for _, s := range list {
 		if s.ID == "srv/x" {
 			found = true
-			if s.PID != 0 || s.Pane != "" || s.Parent != "" {
+			if s.PID != 0 || s.Pane != "" {
 				t.Fatalf("stripped fields leak: %+v", s)
 			}
 		}
@@ -276,10 +276,8 @@ func TestLinkEndToEnd(t *testing.T) {
 	// 3. op refusals, then the daemon still answers.
 	r.say(map[string]any{"id": 6, "op": "shutdown"})
 	r.refused(6, "not allowed")
-	r.say(map[string]any{"id": 7, "op": "spawn", "session": map[string]any{"name": "x"}})
+	r.say(map[string]any{"id": 7, "op": "requeue", "messages": []any{}})
 	r.refused(7, "not allowed")
-	r.say(map[string]any{"id": 8, "op": "requeue", "messages": []any{}})
-	r.refused(8, "not allowed")
 	r.say(map[string]any{"id": 9, "op": "protocol"})
 	if res, _ := r.ok(9)["result"].(map[string]any); res["protocol"] != float64(broker.Protocol) {
 		t.Fatalf("protocol: %v", res)

@@ -28,7 +28,7 @@ const usage = `usage: agm [-as SESSION] <command> [args]
   hello [-name N] [-harness H]    register/rename this session
   list [-state STATE] [-role NAME] [-harness H] [-metrics] [-tree] [-json]
                                   discover sessions and current work
-                                  -tree: the reporting tree (lead, else spawner) instead of the table
+                                  -tree: the reporting tree instead of the table
   inspect [-json] <target>         identity, presence, task and last-request metrics
   watch [-json]                   changed snapshots every second (Ctrl+C to stop)
   task set [-request MSG] [-state STATE] [-scope PATH]... [-waiting-for TEXT] <summary...>
@@ -67,9 +67,6 @@ const usage = `usage: agm [-as SESSION] <command> [args]
   status                          adapter status per harness
   restart                         restart the daemon
   version                         print the version
-  spawn [-harness pi] [-name N] [-cwd D] [-focus] <task...>
-                                  start an agent in a new herdr tab with a task
-                                  (max 8 spawned at once, 2 levels deep)
   hook <harness> [--wait]         hook entry point: crush | claude | codex | agy | grok | droid | muse
                                   (--wait: Claude asyncRewake waiter, exits 2 on mail)
   link [-name NAME] [-remote-socket PATH] DEST
@@ -139,9 +136,6 @@ func run(as, cmd string, args []string) error {
 
 	case "version":
 		return printlnOut(buildVersion())
-
-	case "spawn":
-		return spawn(as, args)
 
 	case "role":
 		return roleCommand(as, args)
@@ -227,7 +221,7 @@ func cmdList(cmd string, args []string) error {
 	asJSON := jsonFlag(fs)
 	activity := fs.String("state", "", "activity: idle, busy, waiting, error, unknown")
 	metrics := fs.Bool("metrics", false, "show last-request TPS, TTFT, context usage and metric age")
-	tree := fs.Bool("tree", false, "print the reporting tree (reports_to, else the spawning parent) instead of the table")
+	tree := fs.Bool("tree", false, "print the reporting tree (reports_to) instead of the table")
 	role := fs.String("role", "", "only sessions whose role name is this (case-insensitive)")
 	byHarness := fs.String("harness", "", "only sessions of this harness (case-insensitive)")
 	if err := parse(fs, args); err != nil {

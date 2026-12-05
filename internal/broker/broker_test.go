@@ -417,47 +417,6 @@ func TestWakerRequeue(t *testing.T) {
 	}
 }
 
-func TestSpawnLimits(t *testing.T) {
-	b := newBroker(t, func(l *Limits) { l.SpawnMax = 3 })
-	alive := map[int]bool{1: true, 2: true, 3: true}
-	b.alive = func(pid int) bool { return alive[pid] }
-	b.Hello(SessionInfo{ID: "root", PID: 1}, nil, false, false)
-
-	name, depth, err := b.Spawn("root", "worker")
-	if err != nil || name != "worker" || depth != 1 {
-		t.Fatalf("spawn: %q %d %v", name, depth, err)
-	}
-	if _, _, err := b.Spawn("root", "WORKER"); code(err) != CodeNameTaken {
-		t.Fatalf("pending name must be reserved: %v", err)
-	}
-	// The child registers under the reserved name and is linked to its parent.
-	b.Hello(SessionInfo{ID: "w1", Name: "worker", PID: 2}, nil, false, false)
-	if info := b.sessions["w1"].info; info.Parent != "root" || info.Depth != 1 {
-		t.Fatalf("link: %+v", info)
-	}
-	// Depth: worker (1) may spawn (2); a depth-2 agent may not.
-	gen, depth, err := b.Spawn("w1", "")
-	if err != nil || depth != 2 || gen == "" {
-		t.Fatalf("nested spawn: %q %d %v", gen, depth, err)
-	}
-	b.Hello(SessionInfo{ID: "g1", Name: gen, PID: 3}, nil, false, false)
-	if _, _, err := b.Spawn("g1", ""); code(err) != CodeSpawnLimit {
-		t.Fatalf("depth 3 must fail: %v", err)
-	}
-	// Count: worker + g1 live, one pending → the fourth is refused.
-	if _, _, err := b.Spawn("", "third"); err != nil {
-		t.Fatal(err)
-	}
-	if _, _, err := b.Spawn("", "fourth"); code(err) != CodeSpawnLimit {
-		t.Fatalf("max 3: %v", err)
-	}
-	// Dead spawned agents free their slot.
-	delete(alive, 3)
-	if _, _, err := b.Spawn("", "fourth"); err != nil {
-		t.Fatalf("slot not freed: %v", err)
-	}
-}
-
 func TestResolveOp(t *testing.T) {
 	b := newBroker(t, nil)
 	hello(t, b, "abc-1", "alice")
@@ -608,25 +567,6 @@ func TestHelloRejectsDirtyIDs(t *testing.T) {
 	}
 	if err := b.Hello(SessionInfo{ID: strings.Repeat("i", 256)}, nil, false, false); err != nil {
 		t.Fatalf("256-byte id rejected: %v", err)
-	}
-}
-
-// TestSpawnCleansReservedName: a reservation made with an unnormalized name links the
-// session that says hello with that name (both normalize to the same clean line).
-func TestSpawnCleansReservedName(t *testing.T) {
-	b := newBroker(t, nil)
-	hello(t, b, "mom-1", "mom")
-	name, depth, err := b.Spawn("mom-1", "kid\n\x1b[2J")
-	if err != nil || name != "kid [2J" || depth != 1 {
-		t.Fatalf("spawn: %q %d %v", name, depth, err)
-	}
-	if err := b.Hello(SessionInfo{ID: "kid-1", Name: "kid\n\x1b[2J", Harness: "pi"}, nil, false, false); err != nil {
-		t.Fatal(err)
-	}
-	for _, s := range b.List() {
-		if s.ID == "kid-1" && (s.Parent != "mom-1" || s.Depth != 1) {
-			t.Fatalf("spawn link: %+v", s)
-		}
 	}
 }
 

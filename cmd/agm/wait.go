@@ -75,7 +75,7 @@ func waitUntil(state, target string, timeout time.Duration, asJSON bool) error {
 			var be *broker.Error
 			switch {
 			case !seen && errors.As(err, &be) && be.Code == broker.CodeUnknownTarget:
-				// Not up yet: agm spawn returns before the new session says hello. Keep looking.
+				// Not up yet: the target has not said hello. Keep looking.
 			case last != "" && errors.As(err, &ne) && ne.Timeout():
 				return coded(codeTimeout, fmt.Errorf("%s is still %s after %s; run it again to keep waiting", peer(target), last, timeout))
 			case !seen && errors.As(err, &ne) && ne.Timeout():
