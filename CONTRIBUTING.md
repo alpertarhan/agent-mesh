@@ -62,6 +62,7 @@ cmd/agm/                  CLI and daemon entry point
   install.go              integration install, refresh, uninstall and status
   spawn.go, trust.go      `agm spawn` in herdr tabs, directory trust checks
   wake.go                 waking idle sessions (Codex app-server, herdr nudge)
+cmd/agm-studio/           separate Studio host binary (links net/http)
 internal/broker/          router, NDJSON socket protocol, session names, spool
   history.go              message history, show, filters, reply wait
 internal/codex/           delivery into Codex through its app-server
@@ -136,11 +137,13 @@ Never move or reuse a published tag. Before pushing one:
 
 `.github/workflows/release.yml` then:
 
-- builds `agm` for darwin and linux (amd64, arm64) with GoReleaser, publishes the GitHub
-  release with checksums and build provenance attestations, and updates the AUR package
-  when its key is configured;
-- pushes a formula bump branch to `alpertarhan/homebrew-tap`;
-- publishes the same binaries to npm as `@alpertarhan/agent-mesh`.
+- builds `agm` and `agm-studio` for darwin and linux (amd64, arm64) with GoReleaser,
+  publishes the GitHub release with checksums and build provenance attestations, and
+  updates the AUR package when its key is configured;
+- pushes a formula bump branch to `alpertarhan/homebrew-tap` (the formula installs
+  both binaries);
+- publishes only the core `agm` binaries to npm as `@alpertarhan/agent-mesh`;
+  Studio stays in the release archives and install.sh so npm downloads are not doubled.
 
 The Homebrew job only pushes the bump branch: also wait for the tap's separate
 `bottles` workflow to finish. It builds and tests bottles before publishing the formula

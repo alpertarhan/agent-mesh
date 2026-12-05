@@ -52,6 +52,9 @@ jobs:
           cd tap
           f=Formula/agent-mesh.rb
           sed -i -E "s|^  url \".*\"|  url \"$SRC\"|; s|^  sha256 \".*\"|  sha256 \"$sha\"|" "$f"
+          if ! grep -q 'bin.install "agm-studio"' "$f"; then
+            sed -i -E '/^  bin\.install "agm"$/a \  bin.install "agm-studio"' "$f"
+          fi
           # old bottles belong to the old version; the tap's CI writes new ones
           awk '/^  bottle do$/{skip=1} !skip{print} skip&&/^  end$/{skip=0; getline; if ($0!="") print}' "$f" > f.tmp && mv f.tmp "$f"
           git diff --stat
@@ -60,7 +63,8 @@ jobs:
             commit -qam "agent-mesh $version"
           git push -f origin "HEAD:refs/heads/bump/agent-mesh-$version"
 
-  # npm (and bun): the same release binaries in one package.
+  # npm (and bun) ships the core agm binary only. Studio ships in the
+  # release archives and install.sh, so npm downloads are not doubled.
   npm:
     needs: goreleaser
     runs-on: ubuntu-latest
