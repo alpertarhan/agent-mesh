@@ -68,30 +68,25 @@ events as the broker accepts messages, with no polling; that connection keeps an
 automatic daemon awake while the viewer runs. When disconnected, the last
 snapshot is stale, not evidence that a session ended.
 
-A line on a plank marks who reports to whom.
 The board and feed show a 200-code-point preview of each retained message, not
 transcripts; missing messages and private subagents are not reconstructed. The
 full text is fetched only for the selected message and never includes attachment
 paths. A message reaches the feed once its plane has reached the receiver. Select an
 agent to see its traffic, or a message to follow retained replies. Freeze view
-holds the display without stopping delivery. Older daemons show sessions only, with a hint that
-Local socket users can see traffic metadata; do not forward
-the HTTP port or share the private launch link. The browser is opened through a private file in the mesh's
+holds the display without stopping delivery. Older daemons show sessions only, with a
+hint to restart the daemon from the current build.
+
+Local socket users can see traffic metadata; do not forward the HTTP port or share the
+private launch link. The browser is opened through a private file in the mesh's
 directory, so the link is never in a process's arguments.
 
-Agents stand as figures on shelves, a team together, arranged by **Team**, **Tree**, **State** or
-**Harness**; the four sit at the right end of the pass. Tree keeps a whole family on one plank
-(`agm list -tree`). A line on the plank joins a lead to each agent that reports to it (`agm report-to`);
-it is drawn only where both stand on the same shelf. A message is a paper plane, thrown by its sender and
-caught by its receiver, and hangs as a note under the receiver with its word on the tape.
-Notes to one figure lie in a pile, the newest on top. An ask is lobbed high and waits with an
-amber ring until its reply comes back along the way it went. Work its taker links to the ask with
-`agm task set -request` is said on the tape: Accepted, Working, Blocked or Done, no reply, until the
-reply arrives. A figure that mail keeps coming to glows in its own colour and jumps; one that
-waits for the user steps out of the line under an amber mark. A figure idle in a harness that
-nothing wakes (Grok Build, Droid, Muse, crush and agy) sleeps, with a letterbox in its nameplate: its mail is not caught, the plane drops under the
-name and the note waits there for a prompt. With reduced motion on, a note starts where it
-lands and nothing moves.
+Agents stand as figures on shelves, arranged by **Team**, **Tree**, **State** or
+**Harness**; a line on the plank joins a lead to each agent that reports to it (see
+[the README](../README.md#mesh-studio) for the board). Work a taker links to an ask with
+`agm task set -request` is said on the tape (Accepted, Working, Blocked or Done)
+until the reply arrives. A figure idle in a harness that nothing wakes (Grok Build,
+Droid, Muse, crush and agy) sleeps with a letterbox: its mail is not caught and the
+note waits for a prompt. With reduced motion on, nothing moves.
 
 **Close Studio** or Ctrl+C ends only the local viewer. Closing its last tab
 also releases the viewer after a short reconnection grace period.
