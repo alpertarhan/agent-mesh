@@ -611,10 +611,8 @@ firing on the started turn does not see the reserved batch.
 
 ## Versioning
 
-- `{"op":"protocol"}` returns `{"protocol":2,"coordination":1,"idempotency":1,"take_ids":1,"hook_hold":1,"task_lifecycle":1,"role":1,"report_to":1,"delivery_tracking":1,"studio_traffic":1,"studio_watch":1}`. Call it first, on every
-  connection, before using anything newer than protocol 1.
-- The `bridge` field of the `protocol` answer, present from 0.5 to 0.9.1, is gone with
-  `agm link`. A missing result field is ignored, so an older client is not affected.
+- Call [`protocol`](#protocol) first, on every connection, before using anything newer
+  than protocol 1.
 - **Older daemons silently ignore unknown request fields.** Sending a newer field to
   an old daemon looks successful while doing nothing (a `ref` would vanish, filters
   would not filter). This is why the CLI fails with `daemon_outdated` instead, and why
@@ -624,22 +622,9 @@ firing on the started turn does not see the reserved batch.
   daemon exits on its own within 30 s when its binary was replaced or removed, and
   the next client then starts the new one
   ([cli.md](cli.md#socket-state-and-daemon-lifecycle)).
-- Protocol 2 added: `ref` attachments, `history`/`show`, `resolve`, `no_wait` and
-  `wait`, history filters, and the `ack` result. Protocol-1 daemons predate the
-  `protocol` op itself: they answer an unknown op with `bad_request` (after `hello`)
-  or `not_registered` (before it).
-- Coordination is separately negotiated with `coordination >= 1`: old clients keep
-  protocol 2, while new clients refuse unsupported metadata operations rather than
-  silently losing fields.
-- Idempotent sends are separately negotiated with `idempotency >= 1`. Protocol 2
-  remains compatible with clients that do not send a `request_key`.
-- Linked task fields require `task_lifecycle >= 1`; old daemons may silently ignore
-  them, so clients must negotiate before publishing a task state/request link.
-- Selected queue consumption requires `take_ids >= 1`. Without it, use legacy
-  operations explicitly; never assume an old daemon honors `take.ids`.
-- The Studio ops are separately negotiated: `studio_traffic >= 1` for the snapshot and
-  `studio_watch >= 1` for previews, change pings and `studio_show`. A daemon without a
-  capability answers that op with `bad_request` (unknown op), so check `protocol` first.
+- Each capability is negotiated separately; the op or field that needs one says so
+  ("Requires ..."). A daemon without a capability may silently ignore its fields, or
+  answer a Studio op with `bad_request` (unknown op), so check `protocol` before use.
 - New event kinds and response fields may be added without a bump: clients must
   ignore frames they do not recognize. Unknown request fields are accepted and
   silently dropped (not stored, forwarded or echoed).
