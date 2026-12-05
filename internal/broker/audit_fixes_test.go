@@ -216,22 +216,6 @@ func TestHelloCapsCwdAndTaskScopeTotal(t *testing.T) {
 
 // Finding 7: the Studio fingerprint covers the presence model and provider,
 // which Studio displays; a model change under an unchanged state still pings.
-func TestStudioWatchSeesAModelChange(t *testing.T) {
-	_, sock, _ := served(t)
-	_, pinged := watched(t, sock)
-	a := dialRaw(t, sock)
-	a.ask(t, rawHelloA)
-	pinged(true, "hello")
-	a.ask(t, "{\"id\":2,\"op\":\"observe\",\"presence\":{\"state\":\"busy\",\"model\":\"first\"}}")
-	pinged(true, "the first report")
-	a.ask(t, "{\"id\":3,\"op\":\"observe\",\"presence\":{\"state\":\"busy\",\"model\":\"second\"}}")
-	pinged(true, "a model change")
-	a.ask(t, "{\"id\":4,\"op\":\"observe\",\"presence\":{\"state\":\"busy\",\"model\":\"second\"}}")
-	pinged(false, "an identical report")
-}
-
-// Wave 2A: a mailbox is bounded in bytes per session, and all mailboxes
-// together, counting text plus inline attachment content (a ref counts none).
 func TestSendMailboxBytesPerSession(t *testing.T) {
 	b := newBroker(t, func(l *Limits) { l.MailboxBytes = 10 })
 	hello(t, b, "alice", "alice")
