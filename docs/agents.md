@@ -37,8 +37,7 @@ The order of precedence, and how a command knows which session it runs for, is i
 
 - `agm report-to acme-techlead` records that this session reports to that one.
   `agm report-to -of acme-api-fix acme-techlead` does it for another session, so a
-  lead can shape its tree without asking anyone. In pi and OMP, `/lead acme-techlead`
-  does the same from the worker.
+  lead can shape its tree without asking anyone.
 - `agm list -tree` prints the tree, and Studio stands each crew on its lead's shelf.
 - It is a label. It routes no mail, grants nothing, and a cycle is refused.
 
