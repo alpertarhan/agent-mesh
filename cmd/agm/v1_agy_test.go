@@ -57,7 +57,7 @@ func TestV1AgyHook(t *testing.T) {
 			if !json.Valid([]byte(out.String())) && !tc.badWrite {
 				t.Fatalf("output is not JSON: %q", out.String())
 			}
-			if !slices.Equal(ops, tc.ops) && !(tc.ops == nil && len(ops) == 0) {
+			if !slices.Equal(ops, tc.ops) {
 				t.Fatalf("ops %v, want %v", ops, tc.ops)
 			}
 			for _, want := range strings.Split(tc.out, "|") {
@@ -76,7 +76,7 @@ func TestV1AgyInstaller(t *testing.T) {
 	home := t.TempDir()
 	hooks := filepath.Join(home, ".gemini", "config", "hooks.json")
 	settings := filepath.Join(home, ".gemini", "antigravity-cli", "settings.json")
-	const userRule = "command(regex:^agm (list|send)$)"
+	const userRule = "command(regex:^(agm|/opt/agm) inbox$)"
 	write := func(path, s string) {
 		t.Helper()
 		if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
@@ -121,6 +121,9 @@ func TestV1AgyInstaller(t *testing.T) {
 	}
 	// A moved binary replaces our rule where it stands: the user's rule after it keeps its place.
 	rules := allow()
+	if len(rules) != 3 || rules[1] != userRule {
+		t.Fatalf("install removed a user-owned rule: %v", rules)
+	}
 	ours, _ := json.Marshal(rules[2])
 	write(settings, `{"permissions":{"allow":[`+string(ours)+`,"command(git)"]}}`)
 	if err := agyInstall(home, "/other/agm", true); err != nil {
@@ -142,7 +145,7 @@ func TestV1AgyInstaller(t *testing.T) {
 			t.Errorf("rule matches %q = %v, want %v", cmd, !want, want)
 		}
 	}
-	v0 := "command(regex:^(agm|/usr/bin/agm) (" + agyVerbsStreams + ")( (" + agyAtom + "))*$)"
+	v0 := "command(regex:^(agm|/usr/bin/agm) (list|send|ask|reply|inbox|history|show|whoami|resolve|wait|ack|inspect|watch|task|track|seen|role)( (" + agyAtom + "))*$)"
 	oldRules, _ := json.Marshal([]string{v0, userRule})
 	write(settings, `{"permissions":{"allow":`+string(oldRules)+`}}`)
 	if err := agyInstall(home, "/opt/agm", true); err != nil || len(allow()) != 2 || allow()[1] != userRule || strings.Contains(allow()[0], "watch") || !strings.Contains(allow()[0], "|inbox|") {

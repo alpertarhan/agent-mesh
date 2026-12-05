@@ -15,12 +15,6 @@ const (
 	agyBare   = "[-A-Za-z0-9_./:=,+@%^!~]+"
 	agyQuoted = `|'[^']*'|"[^"$` + "`" + `\\]*"`
 	agyAtom   = agyBare + agyQuoted
-
-	// Rules v0 wrote, carried forward verbatim so a refresh or uninstall removes them: they are broader than ours.
-	agyVerbsBefore  = "list|send|ask|reply|inbox|history|show|whoami|resolve|wait|ack|inspect|watch|task"
-	agyVerbsStreams = agyVerbsBefore + "|track|seen|role"
-	agyVerbsV0      = "list|send|ask|reply|inbox|history|show|whoami|wait|ack|inspect|task|track|seen|role"
-	agyAtomBefore   = "[-A-Za-z0-9_./:=,+@%^!]+" + agyQuoted
 )
 
 func agyHook(h v1Hook, event string, in io.Reader) {
@@ -170,16 +164,8 @@ func agyInstall(home, bin string, add bool) error {
 	return nil
 }
 
-// agyOurRule matches the whole shape of our rule with any binary, never a substring a user's rule may share.
+// Generated rules share both the executable prefix and the argument grammar.
 func agyOurRule(rule string) bool {
-	rest, ok := strings.CutPrefix(rule, "command(regex:^(agm|")
-	_, rest, _ = strings.Cut(rest, ") (") // an installed path has no space
-	verbs, args, found := strings.Cut(rest, ")")
-	switch verbs {
-	case agyVerbs, agyVerbsV0, agyVerbsStreams:
-		return ok && found && args == "( ("+agyAtom+"))*$)"
-	case agyVerbsBefore:
-		return ok && found && args == "( ("+agyAtomBefore+")( ("+agyAtomBefore+")*)?)?$)"
-	}
-	return false
+	return strings.HasPrefix(rule, "command(regex:^(agm|") &&
+		(strings.HasSuffix(rule, ")( ("+agyAtom+"))*$)") || strings.HasSuffix(rule, agyQuoted+")*)?)?$)"))
 }
