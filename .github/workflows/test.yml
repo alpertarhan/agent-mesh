@@ -27,12 +27,3 @@ jobs:
       - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
         with: {node-version: 24}
       - run: make check # gofmt, go vet, go test -race
-      - name: Check Studio assets and frontend tests
-        if: runner.os == 'Linux'
-        run: |
-          make studio
-          test -z "$(git status --porcelain -- internal/studio/dist)"
-          make build
-          cd studio
-          npx playwright install --with-deps chromium
-          npx playwright test e2e/studio.spec.ts

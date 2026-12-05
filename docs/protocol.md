@@ -14,7 +14,7 @@ Not in scope: networks and authentication, broadcast, history, threads beyond `r
 ## Transport
 
 - A Unix stream socket at `$AGM_SOCKET`, default `~/.agent-mesh/mesh.sock`, also on Windows. Mode 0600 in a 0700 directory. File permissions are the only access control: any process that can connect can act as any agent, so the socket must never be exposed over TCP.
-- JSON-RPC 2.0, one message per line, UTF-8, at most 64 KiB per line. No batches. A connection's requests are answered in order, so a blocking `inbox` needs its own connection.
+- JSON-RPC 2.0, one message per line, UTF-8, at most 65,536 bytes before the newline. No batches. A connection's requests are answered in order, so a blocking `inbox` needs its own connection.
 - A client that cannot connect may start `agm daemon` and retry. The daemon may exit after 10 minutes without connections; its state is on disk.
 
 ## Methods
@@ -22,17 +22,17 @@ Not in scope: networks and authentication, broadcast, history, threads beyond `r
 Every method except `hello` and `list` acts as the agent the connection said hello as; without one it fails with `not_registered`.
 
 **hello** registers an agent or binds the connection to one.
-- Register: `protocol` (3), `session` (1 to 128 bytes), `harness`, and optionally `name`, `pid` (the harness process), `state`, `ttl`, `intro`, `live`.
-- Bind: `protocol` and either `session` alone or `pids`, the caller's ancestor process ids, nearest first; the daemon binds to the agent holding the first of them. A pid belongs to the agent that registered it last, so a process that starts a new session hands its pid over. A client that knows its session, from a flag or the harness's environment, binds by session; `pids` is the fallback.
+- Register: `protocol` (3), `session` (1 to 128 bytes, no control characters), `harness`, and optionally `name`, `pid` (the harness process), `state`, `ttl`, `intro`, `live`.
+- Bind: `protocol` and either `session` alone or `pids`, the caller's ancestor process ids, nearest first; the daemon binds to the agent holding the first of them. A pid belongs to the agent that registered it last, so a process that starts a new session hands its pid over. A client that knows its session, from a flag or the harness's environment, binds by session; `pids` is the fallback. Binding changes nothing about the agent: an offline agent stays offline until it registers again.
 - Result: `{session, name, intro}`.
-- `state` is `busy` (working), `idle` (waiting for the user's next prompt) or `waiting` (blocked on the user: a permission prompt or a question); a hello without it keeps the previous state. With `ttl` (seconds) the state reads `unknown` once that long passes without another hello, for hooks that cannot report every change.
+- `state` is `busy` (working), `idle` (waiting for the user's next prompt) or `waiting` (blocked on the user: a permission prompt or a question); a hello without it keeps the previous state, which starts as `idle`. With `ttl` (seconds) the state reads `unknown` once that long passes without another hello, for hooks that cannot report every change.
 - `name` is a wish. The daemon lowercases it, turns each run of characters outside `a-z0-9` into one hyphen, cuts it to 32 characters and appends `-2`, `-3` and so on while another agent holds it; without a wish it picks a free name. The result carries the name in use, and a later hello with another wish renames the agent.
 - `intro: true` asks whether the agent still needs its introduction: the result's `intro` is true for the first such hello of an agent and false after, so a stateless hook can introduce it once.
 - `live: true` ties the agent to this connection: closing it counts as `bye`.
 
-**send** `{to, body, reply_to?, ask?}` → `{id}`. `to` is a name. `body` is UTF-8 text without control characters other than newline and tab, at most 4,000 bytes counting two more per line for the indent it gets when shown. `reply_to` is a message id, and `ask: true` marks a question that expects a reply. Longer content goes in a file; send its path.
+**send** `{to, body, reply_to?, ask?}` → `{id}`. `to` is a name. `body` is valid UTF-8 without control characters other than newline and tab, at most 4,000 bytes counting two more per line for the indent it gets when shown. `reply_to` is a message id, and `ask: true` marks a question that expects a reply. Longer content goes in a file; send its path.
 
-**inbox** `{max_bytes?, reply_to?, wait_ms?}` → `{messages, more}`. Returns and leases the oldest unleased messages whose bodies, counted as in `send`, fit in `max_bytes` (4,000 to 30,000, default 16,000). `reply_to` returns only replies to that id. `wait_ms` (at most 3,600,000) blocks until a message is available; at the deadline the list is empty. `more` is true when messages remain. A message is `{id, from, at, body, reply_to?, ask?}`: `from` is the sender's name, `at` RFC 3339 UTC.
+**inbox** `{max_bytes?, reply_to?, wait_ms?}` → `{messages, more}`. Returns and leases the oldest unleased messages whose bodies, counted as in `send`, fit in `max_bytes` (4,000 to 30,000, default 16,000). `reply_to` returns only replies to that id. `wait_ms` (at most 3,600,000) blocks until a message is available; at the deadline the list is empty. While the agent is offline, a call with `wait_ms` returns at once with no messages. `more` is true when messages remain. A message is `{id, from, at, body, reply_to?, ask?}`: `from` is the sender's name, `at` RFC 3339 UTC.
 - A new message goes first to a blocking `inbox` waiting for a reply to it.
 - A blocking `inbox` without `reply_to` replaces the agent's earlier one, which returns at once with no messages.
 - A reader may use fewer messages than it got: it acks what it used, and closing the connection returns the rest.
@@ -41,7 +41,7 @@ Every method except `hello` and `list` acts as the agent the connection said hel
 
 **list** → `{agents: [{name, harness, state, since}]}`. `state` adds `offline`: after `bye`, once its `pid` no longer runs, or after 12 hours without `hello` and without an open connection. `since` is when the state last changed.
 
-**bye** → `{}`. Marks the agent offline. Its mail stays queued.
+**bye** → `{}`. Marks the agent offline; a blocking `inbox` of the agent returns at once with no messages. Its mail stays queued.
 
 ## Errors
 
@@ -52,7 +52,7 @@ Malformed requests get the JSON-RPC codes (-32700, -32600, -32601, -32602). agm'
 | 1 | not_registered | no `hello` on this connection |
 | 2 | unknown_agent | `to`, `session` or `pids` matches no agent |
 | 3 | too_large | a body over its limit or a line over 64 KiB |
-| 4 | mailbox_full | the recipient has 8 MiB queued, or the daemon 64 MiB in all |
+| 4 | mailbox_full | the recipient's queued bodies, counted as in `send`, would pass 8 MiB, or all mailboxes together 64 MiB |
 | 5 | protocol | the daemon speaks another version; `data.protocol` says which |
 
 ## Adapters

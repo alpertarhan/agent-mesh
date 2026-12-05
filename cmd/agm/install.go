@@ -106,8 +106,8 @@ func daemonRunning() bool {
 
 // Where each harness receives mail and learns that the mesh is installed.
 var harnessStatus = map[string]struct{ delivery, told string }{
-	"pi":           {"push while running (card, /mesh, quiet mode)", "system prompt note, every turn"},
-	"omp":          {"push while running (card, /mesh, quiet mode)", "system prompt note, every turn"},
+	"pi":           {"push while running", "system prompt note, every turn"},
+	"omp":          {"push while running", "system prompt note, every turn"},
 	"opencode":     {"push to the selected session via its server", "session instruction, set when the session opens"},
 	"claude":       {"hooks: each turn; idle wake via Stop --wait hook", "SessionStart hook; skill in ~/.claude/skills"},
 	"codex":        {"hooks: each turn; idle wake via app-server", "SessionStart hook, once its hooks are trusted in /hooks; skill in ~/.agents/skills"},

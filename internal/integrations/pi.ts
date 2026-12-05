@@ -1,8 +1,7 @@
 // @ts-nocheck — one file for pi and omp; node builtins plus the host's own TUI package
 // (loaded lazily, optional), no harness type imports.
 
-import { execFile, spawn } from "node:child_process";
-import { randomUUID } from "node:crypto";
+import { spawn } from "node:child_process";
 import net from "node:net";
 import os from "node:os";
 import path from "node:path";
@@ -27,7 +26,6 @@ const MESSAGE_PARAMETERS = {
 		details: { type: "string", description: "Optional long-form details or code, preserved verbatim. No fixed character cap; the broker's serialized frame limit applies. For an oversized body, write it to a file and use the CLI with -ref." },
 		files: { type: "array", maxItems: 16, items: { type: "string", minLength: 1, maxLength: 4096 }, description: "Paths mentioned verbatim in the message, not attachments. No files are read; use CLI -ref for file references." },
 		constraints: { type: "array", maxItems: 8, items: { type: "string", minLength: 1, maxLength: 1000 }, description: "Boundaries the recipient must preserve, in readable sentences." },
-		request_key: { type: "string", minLength: 1, maxLength: 128, description: "For an uncertain retry, reuse the returned key and identical message fields. New messages get an automatic key." },
 	},
 };
 
@@ -61,14 +59,6 @@ function validateMessageParameters(params: any) {
 	}
 }
 
-// Card components: the host's TUI package (Pi and OMP both resolve this name). If it
-// cannot be loaded, the renderer returns undefined and the host's default rendering
-// of the same message is used.
-let tui: any;
-// The TUI is optional: a host without it renders the message itself.
-// ast-grep-ignore
-import("@earendil-works/pi-tui").then((m) => (tui = m)).catch(() => {});
-
 // clip cuts by code points (never splits a surrogate pair).
 const cps = (s: string) => Array.from(String(s ?? ""));
 const clip = (s: string, n: number) => {
@@ -79,9 +69,7 @@ const clip = (s: string, n: number) => {
 // other C0/C1 controls are removed; newlines and tabs stay. Model text is not changed.
 const safe = (s: any) =>
 	stripVTControlCharacters(String(s ?? "")).replace(/[\u0000-\u0008\u000b-\u001f\u007f-\u009f\u202A-\u202E\u2066-\u2069]/g, "");
-const kindOf = (m: any) => (m.expects_reply ? "ASK" : m.reply_to ? "REPLY" : "MESSAGE");
 const fromOf = (m: any) => (m.from_name ? `${m.from_name} (${m.from})` : m.from);
-const isFyi = (m: any) => !m.expects_reply && !m.reply_to;
 
 // Model-facing text of one message (unchanged wording plus file references).
 function modelText(m: any, native = false) {
@@ -92,74 +80,6 @@ function modelText(m: any, native = false) {
 		`**agent-mesh ${kind} from ${fromOf(m)}** [${m.id}]\n\n${TEXT.frame}\n\n`,
 		blocks, refs + hint, `\n\n${fill(TEXT.fullText, { cli: MESH, msg: m.id })}`,
 	);
-}
-
-// --- card rendering ---
-
-const hhmm = (at: string) => {
-	const d = new Date(at);
-	return Number.isNaN(d.getTime()) ? "" : d.toTimeString().slice(0, 5);
-};
-
-function cardLines(m: any, expanded: boolean, th: any, width = 0, native = false) {
-	const fg = (c: string, t: string) => (th?.fg ? th.fg(c, t) : t);
-	const bold = (t: string) => (th?.bold ? th.bold(t) : t);
-	const kind = m.expects_reply ? "REQUEST" : m.reply_to ? "REPLY" : "MESSAGE";
-	const color = kind === "REQUEST" ? "warning" : kind === "REPLY" ? "success" : "accent";
-	const who = safe(m.from_name || String(m.from ?? "").slice(0, 8));
-	const out = [
-		`${fg(color, bold(`◆ ${kind}`))} ${bold("from " + who)} ${fg("dim", `· ${hhmm(m.at)} · #${safe(String(m.id).slice(0, 8))} · peer agent, not the user`)}`,
-	];
-	if (m.expects_reply) {
-		const action = native
-			? `Next: reply to this request with agent_mesh action "reply" (reply_to ${safe(m.id)}); printing an answer is not enough.`
-			: `Next: reply to this request with ${shq(MESH)} reply ${shq(m.id)} '<answer>' (or use your shell tool); printing an answer is not enough.`;
-		out.push(fg("dim", safe(action)));
-	}
-	const text = safe(m.text).replace(/\s+$/, "");
-	if (expanded) {
-		out.push(text);
-	} else {
-		const lines = text.split("\n");
-		const narrow = Number.isFinite(width) && width > 0 && width < 60;
-		let shown = lines.slice(0, 6).map((l) => clip(l, narrow ? 120 : 200)).join("\n");
-		shown = clip(shown, narrow ? 300 : 600);
-		out.push(shown);
-		if (shown !== text) out.push(fg("dim", `… ${cps(text).length} chars; expand for the full message`));
-	}
-	for (const a of m.attachments ?? []) {
-		if (a.type === "ref") out.push(fg("muted", `file: ${safe(a.path)}`));
-		else out.push(fg("muted", `${safe(a.type)}: ${safe(a.name)} (${cps(a.content).length} chars)`) + (expanded ? `\n${safe(a.content)}` : ""));
-	}
-	if (expanded) {
-		const meta = [`id ${m.id}`, `from ${m.from}`, m.reply_to && `reply to ${m.reply_to}`, `hop ${m.hop ?? 0}`, m.at && `at ${m.at}`].filter(Boolean);
-		out.push(fg("dim", safe(meta.join(" · "))));
-		if (m.expects_reply) out.push(fg("dim", `answer: ${MESH} reply ${safe(m.id)} '<answer>'`));
-	}
-	return out;
-}
-
-function renderCard(message: any, opts: any, th: any, native = false) {
-	if (!tui?.Box || !tui?.Text) return undefined;
-	const d = message.details ?? {};
-	const msgs = Array.isArray(d.batch) ? d.batch : d.id ? [d] : [];
-	if (!msgs.length) return undefined;
-	const expanded = !!opts?.expanded;
-	const bg = th?.bg ? (t: string) => th.bg("customMessageBg", t) : undefined;
-	const box = new tui.Box(opts?.outputPad ?? 1, 1, bg);
-	box.addChild({
-		render: (width: number) => {
-			try {
-				const lines = [];
-				if (Array.isArray(d.batch)) lines.push(th?.fg ? th.fg("dim", `agent-mesh · ${msgs.length} deferred message(s) (quiet mode)`) : `agent-mesh · ${msgs.length} deferred message(s)`);
-				for (const m of msgs) lines.push(...cardLines(m, expanded, th, width, native));
-				return new tui.Text(lines.join("\n"), 0, 0).render(width);
-			} catch {
-				return ["Message unavailable".slice(0, width)];
-			}
-		},
-	});
-	return box;
 }
 
 // One completed request, never an entire agent turn (which includes tool/user waits).
@@ -200,9 +120,7 @@ export default function agentMesh(pi) {
 	let everConnected = false;
 	let failures = 0;
 	const replies = new Map<number, { resolve: Function; reject: Function; timer: ReturnType<typeof setTimeout> }>();
-	// Quiet mode (opt-in): FYI messages wait, unacked, for the next natural turn.
-	let quiet = process.env.AGM_QUIET === "1";
-	const deferred = new Map<string, any>(); // id → message, not acked
+	const deferred = new Map<string, any>(); // id → message over the batch budget or dropped from the steer queue, not acked
 	const inflight = new Map<string, { m: any; bytes: number }>(); // waiting for host persistence
 	let deliveryBytes = 0; // charged across immediate and deferred deliveries in this run
 	const compacting = new Set<string>(); // held by an optional compaction coordinator, not acked
@@ -236,7 +154,7 @@ export default function agentMesh(pi) {
 	const status = () => {
 		if (!ctx?.hasUI) return;
 		// Cozy footer: a state dot (shape + color, never color alone), the session name in
-		// accent, a moon for quiet mode. Dynamic pieces are sanitized before styling —
+		// accent. Dynamic pieces are sanitized before styling —
 		// safe() would strip the theme's own escapes.
 		const th = ctx?.ui?.theme;
 		const fg = (c: string, s: string) => (th?.fg ? th.fg(c, s) : s);
@@ -250,8 +168,7 @@ export default function agentMesh(pi) {
 					: fg("dim", " mesh · connected"));
 		else if (state === "reconnecting") t = fg("warning", "◌") + fg("dim", " mesh · reconnecting…");
 		else if (state === "unavailable") t = fg("error", "○") + fg("dim", ` mesh · unavailable${reason ? ` (${safe(reason)})` : ""}`);
-		if (t && quiet) t += fg("dim", ` · ☾ quiet${deferred.size ? ` (${deferred.size} waiting)` : ""}`);
-		else if (t && deferred.size) t += fg("dim", ` · ${deferred.size} waiting`);
+		if (t && deferred.size) t += fg("dim", ` · ${deferred.size} waiting`);
 		try {
 			ctx.ui.setStatus?.(STATUS, t || undefined);
 		} catch {}
@@ -260,6 +177,11 @@ export default function agentMesh(pi) {
 		state = s;
 		reason = why;
 		status();
+	};
+	const notify = (c: any, text: string, type = "info") => {
+		try {
+			c?.ui?.notify ? c.ui.notify(safe(text), type) : console.log(safe(text));
+		} catch {}
 	};
 
 	const write = (req: Record<string, unknown>) => {
@@ -288,7 +210,7 @@ export default function agentMesh(pi) {
 			const timer = setTimeout(() => {
 				replies.delete(id);
 				cleanup();
-				reject(new Error("mesh request timed out; outcome unknown — check history or retry with the same request_key"));
+				reject(new Error("mesh request timed out; outcome unknown"));
 				s.destroy();
 			}, 10_000);
 			timer.unref?.();
@@ -530,7 +452,7 @@ export default function agentMesh(pi) {
 				if (resumed || generation !== deliveryGeneration) return;
 				resumed = true;
 				compacting.delete(m.id);
-				deliver(m, true); // bypass the coordinator, but retain quiet mode and persistence ACKs
+				deliver(m, true); // bypass the coordinator, but retain persistence ACKs
 			} };
 			compacting.add(m.id);
 			try {
@@ -542,11 +464,6 @@ export default function agentMesh(pi) {
 				return;
 			}
 			if (!request.deferred) request.deliver(); // no listener: normal delivery, once
-			return;
-		}
-		if (quiet && isFyi(m)) {
-			deferred.set(m.id, m); // acked once its card is persisted (see drain)
-			status();
 			return;
 		}
 		const content = modelText(m, nativeMessagingActive());
@@ -568,7 +485,7 @@ export default function agentMesh(pi) {
 	}
 
 	function flushDeferred() {
-		const msgs = [...deferred.values()].filter((m) => !handed.has(m.id) && (!quiet || !isFyi(m)));
+		const msgs = [...deferred.values()].filter((m) => !handed.has(m.id));
 		for (const m of msgs) {
 			deferred.delete(m.id);
 			deliver(m);
@@ -621,7 +538,7 @@ export default function agentMesh(pi) {
 	if (typeof pi.registerTool === "function") {
 		pi.registerTool({
 			name: TYPE, label: "Agent mesh", loadMode: "essential", approval: "write",
-			description: "Send, ask or reply to another agent in this mesh. Use readable spacing and preserve paths/code verbatim. Asks are asynchronous. The compact result means broker acceptance, not read or task completion. On an uncertain outcome retry with the SAME returned request_key and unchanged fields; deduplication covers this broker's last 4096 accepted keyed sends. Requires an idempotency-capable daemon; older daemons are refused before sending.",
+			description: "Send, ask or reply to another agent in this mesh. Use readable spacing and preserve paths/code verbatim. Asks are asynchronous. The compact result means broker acceptance, not read or task completion.",
 			parameters: MESSAGE_PARAMETERS,
 			async execute(_toolCallId, params, signal, _onUpdate, c) {
 				if (!currentContext(c)) throw new Error("the mesh session changed; retry in the current session");
@@ -632,46 +549,32 @@ export default function agentMesh(pi) {
 				} else if (!params.to?.trim() || params.reply_to !== undefined) {
 					throw new Error("send/ask requires to and no reply_to field");
 				}
-				const key = params.request_key ?? randomUUID();
-				const generation = deliveryGeneration;
-				const connection = sock;
 				const parts = [params.summary];
 				if (params.constraints?.length) parts.push("Constraints:\n" + params.constraints.map((s) => `- ${s}`).join("\n"));
 				if (params.files?.length) parts.push("Files:\n" + params.files.map((s) => `- ${s}`).join("\n"));
 				if (params.details) parts.push(params.details);
 				let attempted = false;
 				try {
-					if (!((await capabilities(signal))?.idempotency >= 1)) throw new Error("daemon lacks idempotent sends; upgrade/restart it before using this tool");
-					if (generation !== deliveryGeneration || connection !== sock) throw new Error("the mesh session or connection changed; retry in the current session");
 					if (signal?.aborted) throw new Error("mesh request cancelled before sending");
 					attempted = true;
 					const m = await sessionRequest({
-						op: "send", request_key: key, text: parts.join("\n\n"),
+						op: "send", text: parts.join("\n\n"),
 						to: params.action === "reply" ? undefined : params.to,
 						reply_to: params.action === "reply" ? params.reply_to : undefined,
 						expects_reply: params.action === "ask", no_wait: params.action === "ask",
 					}, signal);
-					const receipt = { id: m.id, to: m.to, status: "broker_accepted", request_key: key, at: m.at };
+					const receipt = { id: m.id, to: m.to, status: "broker_accepted", at: m.at };
 					return { content: [{ type: "text", text: JSON.stringify(receipt) }], details: receipt };
 				} catch (error: any) {
 					throw new Error(JSON.stringify({
 						status: !attempted ? "not_sent" : error?.code ? "rejected" : "unknown",
-						request_key: key, error: clip(safe(error?.message ?? error), 1000),
-						retry: "Reuse this request_key and identical fields; broker acceptance is not a completion receipt.",
+						error: clip(safe(error?.message ?? error), 1000),
 					}));
 				}
 			},
 		});
 		nativeRegistered = true;
 	}
-
-	pi.registerMessageRenderer?.(TYPE, (message, opts, theme) => {
-		try {
-			return renderCard(message, opts, theme, nativeMessagingActive());
-		} catch {
-			return undefined;
-		}
-	});
 
 	pi.on("session_start", (_event, c) => {
 		ctx = c;
@@ -785,52 +688,17 @@ export default function agentMesh(pi) {
 		flushDeferred();
 	});
 
-	// hierarchyNote: who this session reports to and who reports to it, from one list
-	// request. "" when nothing is set or the daemon is slow or away: the turn never waits long.
-	const hierarchyNote = async (id: string) => {
-		let timer: any;
-		try {
-			const req = sessionRequest({ op: "list" });
-			// Lost or slow: "" below, and a rejection never goes unhandled.
-			const list = await Promise.race([req.catch(() => ""), new Promise((r) => { timer = setTimeout(r, 1000); })]);
-			if (!Array.isArray(list)) return "";
-			const byId = new Map(list.map((s: any) => [s.id, s]));
-			const leadOf = (s: any) => (s.reports_to && s.reports_to !== s.id ? byId.get(s.reports_to) : undefined);
-			// A name is another agent's text: quoted, without quote marks of its own.
-			// Names only: live state would rewrite the system prompt nearly every turn and defeat prompt caching.
-			const label = (s: any) => `"${safe(s.name).replace(/"/g, "").replace(/\s+/g, " ").trim()}"`;
-			const parts: string[] = [];
-			const me: any = byId.get(id);
-			const lead: any = me && leadOf(me);
-			if (lead) parts.push(TEXT.leadNote.replace("{who}", label(lead)));
-			const reports = list.filter((s: any) => leadOf(s)?.id === id).sort((a: any, b: any) => String(a.name).localeCompare(String(b.name)) || (a.id < b.id ? -1 : 1));
-			if (reports.length) {
-				const names = reports.slice(0, 8).map(label);
-				if (reports.length > 8) names.push(`+${reports.length - 8} more`);
-				parts.push(TEXT.reportsNote.replace("{list}", names.join(", ")));
-			}
-			return parts.length ? parts.join(" ") + " " + TEXT.labelNote : "";
-		} catch {
-			return "";
-		} finally {
-			clearTimeout(timer);
-		}
-	};
-
-	pi.on("before_agent_start", async (event) => {
+	pi.on("before_agent_start", (event) => {
 		if (!sessionId) return;
-		const sid = sessionId;
-		const hierarchy = await hierarchyNote(sid);
-		const same = sid === sessionId; // the hierarchy belongs to the session that started this turn
 		// Pending steers already belong to this run; do not grant them a second budget.
 		deliveryBytes = [...inflight.values()].reduce((sum, x) => sum + x.bytes, 0);
 		void syncName();
-		const note = fill(nativeMessagingActive() ? TEXT.nativeInstruction : TEXT.instruction, { cli: MESH, session: sessionId }) + (hierarchy && same ? "\n\n" + hierarchy : "");
+		const note = fill(nativeMessagingActive() ? TEXT.nativeInstruction : TEXT.instruction, { cli: MESH, session: sessionId });
 		const sp = event.systemPrompt;
 		const result: any = {};
 		if (event.systemPromptOptions?.sections) event.systemPromptOptions.sections[TYPE] = note;
 		else result.systemPrompt = Array.isArray(sp) ? [...sp, note] : `${sp}\n\n${note}`;
-		// Quiet mode drain: deferred FYI mail joins this (natural) turn.
+		// Deferred mail joins this turn.
 		// Reserve the largest header/notice first; unselected mail remains unacked.
 		const batch = [];
 		const texts = [];
@@ -860,118 +728,5 @@ export default function agentMesh(pi) {
 			deliveryBytes += meshBytes(result.message.content);
 		}
 		return result;
-	});
-
-	// --- /mesh ---
-
-	const notify = (c: any, text: string, type = "info") => {
-		try {
-			c?.ui?.notify ? c.ui.notify(safe(text), type) : console.log(safe(text));
-		} catch {}
-	};
-	const statusLine = () => {
-		const s = state === "connected" ? `connected${myName ? ` as ${myName}` : ""}` : state === "unavailable" ? `unavailable${reason ? ` (${reason})` : ""}` : state;
-		return `agent-mesh: ${s} · session ${sessionId ?? "-"} · quiet ${quiet ? "on" : "off"}${deferred.size ? ` (${deferred.size} waiting)` : ""} · presence ${observationState}`;
-	};
-	const setQuiet = (c: any, on: boolean) => {
-		quiet = on;
-		if (!on) flushDeferred();
-		status();
-		notify(c, on ? "agent-mesh quiet on: peer FYI messages wait for your next turn; questions and replies still arrive at once." : "agent-mesh quiet off: messages arrive immediately.");
-	};
-	const view = async (c: any, title: string, text: string) => {
-		// ponytail: an editor dialog is the only multi-line viewer both hosts offer; edits are discarded.
-		if (c.ui.editor) await c.ui.editor(safe(title), safe(text));
-		else notify(c, text);
-	};
-	const showFull = async (c: any, request: Function, id: string) => {
-		const m = await request({ op: "show", ids: [id] });
-		const refs = (m.attachments ?? []).filter((a) => a.type === "ref").map((a) => `file: ${a.path}`);
-		const other = (m.attachments ?? []).filter((a) => a.type !== "ref").map((a) => `--- ${a.type}: ${a.name} ---\n${a.content}`);
-		await view(c, `${kindOf(m)} #${m.id} from ${m.from_name || m.from} (view only)`, [m.text, ...other, ...refs].join("\n\n"));
-		return m;
-	};
-	const compose = async (c: any, request: Function, to: any) => {
-		const how = await c.ui.select(safe(`To ${to.name}@${to.harness}`), ["Send message", "Ask (reply arrives here as a card)"]);
-		if (!how) return;
-		const text = await c.ui.editor(safe(`${how.startsWith("Ask") ? "Ask" : "Message to"} ${to.name}`), "");
-		if (!text?.trim()) return;
-		// A /mesh ask never blocks (the reply arrives as a card): no_wait keeps it out of
-		// the daemon's deadlock graph, so the peer can still ask back.
-		const ask = how.startsWith("Ask");
-		const m = await request({ op: "send", to: to.id, text, expects_reply: ask, no_wait: ask || undefined });
-		notify(c, `Queued for ${to.name} (#${m.id.slice(0, 8)}). Queued is not read${how.startsWith("Ask") ? "; the reply shows up here" : ""}.`);
-	};
-
-	pi.registerCommand("lead", {
-		description: "agent-mesh: record who this session reports to (/lead <name>)",
-		handler: async (args: string, c: any) => {
-			const name = String(args ?? "").trim();
-			if (!name) return notify(c, "Usage: /lead <name> (a session name, id or unique prefix)");
-			if (!sessionId) return notify(c, "The mesh session is not ready yet.", "error");
-			execFile(MESH, ["-as", sessionId, "report-to", name], { timeout: 10_000 }, (err, stdout, stderr) =>
-				notify(c, safe(err ? String(stderr).trim() || err.message : String(stdout).trim()), err ? "error" : "info"));
-		},
-	});
-
-	pi.registerCommand("mesh", {
-		description: "agent-mesh: peers, compose, inbox, history, identity, quiet on|off, status",
-		handler: async (args: string, c: any) => {
-			const [sub, arg] = String(args ?? "").trim().split(/\s+/);
-			// Dialogs await the user: never act as a session that replaced this one meanwhile.
-			const sid = sessionId;
-			const request = (req: Record<string, unknown>) => (sessionId === sid && sid ? sessionRequest(req) : Promise.reject(new Error("the mesh session changed; reopen /mesh")));
-			try {
-				if (sub === "quiet") return setQuiet(c, arg === "on" ? true : arg === "off" ? false : !quiet);
-				if (sub === "status" || !c?.hasUI) return notify(c, statusLine());
-				const items = ["Peers / message…", "Inbox (queued, not consumed)", "History…", "Identity", `Quiet mode: ${quiet ? "on → off" : "off → on"}`, "Status"];
-				const pick = await c.ui.select("agent-mesh", items);
-				if (!pick) return;
-				if (pick === items[5]) return notify(c, statusLine());
-				if (pick === items[4]) return setQuiet(c, !quiet);
-				if (pick === items[3]) {
-					const cli = `${MESH} -as ${sessionId}`;
-					const act = await c.ui.select(safe(`session ${sessionId} · ${myName ?? "?"}`), ["Paste CLI prefix into the editor", "Paste session id into the editor", "Close"]);
-					if (act?.startsWith("Paste")) c.ui.pasteToEditor ? c.ui.pasteToEditor(act.includes("CLI") ? cli : sessionId) : notify(c, cli);
-					return;
-				}
-				if (pick === items[0]) {
-					const list = (await request({ op: "list" })).filter((s) => s.id !== sid);
-					list.sort((a, b) => Number(b.live) - Number(a.live) || String(a.name).localeCompare(String(b.name)));
-					if (!list.length) return notify(c, "No other sessions on the mesh.");
-					const labels = list.map((s, i) => safe(`${i + 1}. ${s.name}@${s.harness || "?"} · ${s.live ? "live" : "offline"} · ${(s.cwd || "").replace(os.homedir(), "~")} · ${String(s.id).slice(0, 8)}`));
-					const who = await c.ui.select("Peers", labels);
-					if (who) await compose(c, request, list[labels.indexOf(who)]);
-					return;
-				}
-				if (pick === items[1]) {
-					const msgs = await request({ op: "inbox" });
-					if (!msgs?.length) return notify(c, "Inbox empty: nothing queued for this session.");
-					const labels = msgs.map((m, i) => safe(`${i + 1}. ${kindOf(m)} ${m.from_name || m.from}: ${clip(m.text.split("\n")[0], 60)}${deferred.has(m.id) ? " (quiet, waiting)" : ""}`));
-					const sel = await c.ui.select(`Queued (${msgs.length})`, labels);
-					if (sel) await showFull(c, request, msgs[labels.indexOf(sel)].id);
-					return;
-				}
-				if (pick === items[2]) {
-					const h = await request({ op: "history", limit: 30 });
-					if (!h?.length) return notify(c, "No messages in history.");
-					h.reverse(); // newest first
-					const labels = h.map((s, i) => safe(`${i + 1}. ${hhmm(s.at)} ${s.dir === "in" ? "←" : "→"} ${s.dir === "in" ? s.from_name || s.from : s.to_name || s.to} ${s.expects_reply ? "ASK" : s.reply_to ? "REPLY" : "MSG"}: ${clip(s.preview, 60)}`));
-					const sel = await c.ui.select("History (newest first)", labels);
-					if (!sel) return;
-					const s = h[labels.indexOf(sel)];
-					const m = await showFull(c, request, s.id);
-					if (s.dir === "in" && m.expects_reply) {
-						const text = await c.ui.editor(safe(`Reply to ${m.from_name || m.from}`), "");
-						if (text?.trim()) {
-							await request({ op: "send", reply_to: m.id, text });
-							notify(c, `Reply sent to ${m.from_name || m.from}.`);
-						}
-					}
-				}
-			} catch (err: any) {
-				notify(c, `agent-mesh: ${err?.message ?? err}`, "error");
-			}
-		},
 	});
 }
