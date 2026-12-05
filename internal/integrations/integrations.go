@@ -302,14 +302,14 @@ func refuseDroidShadowedHooks(home string, h *hookEdit, prev []byte) error {
 		}
 	}
 	if len(names) > 0 {
-		return fmt.Errorf("%s already defines hooks for %s; installing root hooks would disable them", settingsPath, strings.Join(names, ", "))
+		return fmt.Errorf("%s already defines hooks for %s; installing root hooks would disable them. Move those handlers into ~/.factory/hooks.json or remove them, then install again", settingsPath, strings.Join(names, ", "))
 	}
 	return nil
 }
 
 func (t *Target) Install(home, bin string) error {
-	if strings.Contains(bin, " ") {
-		return fmt.Errorf("executable path %q contains a space; install the binary at a path without a space first", bin)
+	if strings.ContainsAny(bin, " \t\n\r\f\v$;'\"\\`&|<>*?[]{}()!#") {
+		return fmt.Errorf("executable path %q contains a shell metacharacter or whitespace; install the binary at a simpler path first", bin)
 	}
 	if err := t.preflightEdits(home, bin, true); err != nil {
 		return err

@@ -296,14 +296,24 @@ func TestFactoryRefusesToShadowSettingsHooks(t *testing.T) {
 	if data, _ := os.ReadFile(filepath.Join(dir, "settings.json")); string(data) != string(settings) {
 		t.Fatalf("refused install changed settings.json: %s", data)
 	}
+	if err := os.WriteFile(filepath.Join(dir, "hooks.json"), []byte(`{"Stop":[]}`), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := tg.Install(home, "/opt/agm"); err != nil {
+		t.Fatalf("already shadowed settings hooks blocked install: %v", err)
+	}
 }
 
-func TestInstallRefusesExecutablePathWithSpace(t *testing.T) {
+func TestInstallRefusesExecutablePathWithShellCharacters(t *testing.T) {
 	home := t.TempDir()
 	tg, _ := Find("claude")
 	err := tg.Install(home, "/tmp/with space/agm")
-	if err == nil || !strings.Contains(err.Error(), "space") {
+	if err == nil || !strings.Contains(err.Error(), "shell metacharacter") {
 		t.Fatalf("unsafe executable path was not refused: %v", err)
+	}
+	err = tg.Install(home, "/tmp/agm;rm")
+	if err == nil || !strings.Contains(err.Error(), "shell metacharacter") {
+		t.Fatalf("shell character was not refused: %v", err)
 	}
 	if _, statErr := os.Stat(filepath.Join(home, ".claude/settings.json")); statErr == nil {
 		t.Fatal("refused install wrote settings.json")
