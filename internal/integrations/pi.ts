@@ -18,7 +18,7 @@ const TEXT = /*__MESH_TEXT__*/ null;
 const fill = (t: string, kv: Record<string, string>) => t.replace(/\{(cli|session|msg)\}/g, (_, k) => kv[k] ?? "");
 const PROTOCOL = 2; // broker.Protocol this adapter needs for /mesh Ask (no_wait)
 const SOCKET = process.env.AGM_SOCKET || path.join(os.homedir(), ".agent-mesh", "mesh.sock");
-const BATCH_MAX = 24_000; // UTF-8 bytes, including separators and deferred-mail notice
+const BATCH_MAX = TEXT.batchMax; // UTF-8 bytes, including separators and deferred-mail notice
 const MAX_FRAME = 1 << 20; // daemon protocol line limit (bytes)
 const STATUS = "agent-mesh";
 const TYPE = "agent_mesh";

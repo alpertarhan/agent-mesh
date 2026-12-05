@@ -428,7 +428,7 @@ if (process.argv[3] === "burst") {
 	for (let i = 0; i < 5; i++) incoming.push(await bob.call({ op: "send", to: sid, text: `burst${i} ` + "😀".repeat(6000) }));
 	await waitFor("burst backlog", () => /2 waiting/.test(status() ?? ""));
 	assert.equal(sent.length, 3);
-	assert.ok(sent.reduce((sum, x) => sum + Buffer.byteLength(x.m.content), 0) <= 24000, "immediate burst escaped run budget");
+	assert.ok(sent.reduce((sum, x) => sum + Buffer.byteLength(x.m.content), 0) <= 16000, "immediate burst escaped run budget");
 	assert.deepEqual(await queued(), incoming.map((m) => m.text), "budget-queued mail was acknowledged early");
 	assert.equal((await h.before_agent_start({ systemPrompt: "SP" })).message, undefined, "pending steers received a second budget");
 	adapterSockets.at(-1).emit("data", JSON.stringify({ event: "message", message: incoming[4] }) + "\n");
@@ -443,7 +443,7 @@ if (process.argv[3] === "burst") {
 	ctx.isIdle = () => true;
 	h.agent_settled({ aborted: false }, ctx);
 	await waitFor("next settled burst", () => sent.length === 5);
-	assert.ok(sent.slice(3).reduce((sum, x) => sum + Buffer.byteLength(x.m.content), 0) <= 24000);
+	assert.ok(sent.slice(3).reduce((sum, x) => sum + Buffer.byteLength(x.m.content), 0) <= 16000);
 	for (const x of sent.slice(3)) persist(x.m);
 	await queuedEventually([], "second burst did not persist");
 	// Hosts without agent_settled resume retained excess on their next natural run.
@@ -453,7 +453,7 @@ if (process.argv[3] === "burst") {
 	persist(sent[5].m);
 	const next = (await h.before_agent_start({ systemPrompt: "SP" })).message;
 	assert.equal(next.details.batch.length, 2);
-	assert.ok(Buffer.byteLength(next.content) <= 24000);
+	assert.ok(Buffer.byteLength(next.content) <= 16000);
 	persist(next);
 	await queuedEventually([], "natural run lost deferred messages");
 	h.session_shutdown({}, ctx);
@@ -816,7 +816,7 @@ await waitFor("5 deferred", () => /quiet \(5 waiting\)/.test(status() ?? ""));
 const drained = [];
 for (let turn = 0; turn < 5 && drained.length < 5; turn++) {
 	const r2 = (await h.before_agent_start({ systemPrompt: "SP" }));
-	assert.ok(Buffer.byteLength(r2.message.content) <= 24_000, "batch over UTF-8 byte budget");
+	assert.ok(Buffer.byteLength(r2.message.content) <= 16_000, "batch over UTF-8 byte budget");
 	assert.ok(!r2.message.content.includes("\ufffd"), "batch split a Unicode character");
 	drained.push(...r2.message.details.batch.map((m) => m.text.slice(0, 2)));
 	h.message_end({ message: r2.message });

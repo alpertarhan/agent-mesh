@@ -110,7 +110,7 @@ func TestWakerSettlesOnTheTailReadBeforeTheAttempt(t *testing.T) {
 func TestWakerSettlesALongQueueByItsTail(t *testing.T) {
 	b := wakerBroker(t)
 	c1 := join(t, b, "c1", "codex")
-	long := strings.Repeat("x", 7000)
+	long := strings.Repeat("x", 3000) // four fit one batch (integrations.BatchMax)
 	ids := queue(t, b, "peer", "c1", long, long, long, long)
 	if got := b.Tail("c1"); got != ids[3] {
 		t.Fatalf("tail %q, want %q", got, ids[3])

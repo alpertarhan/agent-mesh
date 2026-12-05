@@ -296,7 +296,7 @@ trust dialog. Start the harness there once yourself, accept the prompt, then spa
   [default hook output limit](https://developers.openai.com/codex/hooks#large-hook-output)
   is about 2,500 tokens per model-visible message. Above that threshold, Codex saves
   the full output to a file and gives the model the beginning and end plus the file path.
-  Agent-mesh formats up to 24,000 bytes of mail in one batch, so long batches may hit that limit.
+  Agent-mesh formats up to 16,000 bytes of mail in one batch, so long batches may hit that limit.
 - The CLI identifies the session through `CODEX_SESSION_ID`, or `CODEX_THREAD_ID` when
   only that is set, because Codex runs hooks and shell commands under a shared app-server
   process.
@@ -474,23 +474,23 @@ Delivered messages are framed as coming from other agents, not the user. Questio
 include the exact `agm reply <id> '<answer>'` command to run, after the body even when
 it is cut. Replies name the question they answer (`[REPLY id re question-id]` in hook,
 Codex and `inbox` output; `reply to <id>` in the pi/omp and opencode adapters). Hook and
-Codex deliveries keep a 2000-byte body preview and short attachment previews, with
-an aggregate ceiling of 8000 UTF-8 bytes per message and 24000 per delivery batch.
+Codex deliveries cut the body at 4000 UTF-8 bytes and keep short attachment previews,
+with an aggregate ceiling of 8000 bytes per message and 16000 per delivery batch.
 Headers and retrieval/reply hints count too; reference paths are whole or omitted.
 Hooks use negotiated `take_ids` selection so excess mail stays queued atomically;
 older daemons without this capability retain queued mail until upgraded. Codex wakes
 hand off one bounded batch per wake/sweep, not an immediate full-backlog loop.
-All JavaScript adapters use the same embedded UTF-8 formatter, with an 8000-byte
-total message ceiling and no added runtime dependency. Cut messages point to
+All JavaScript adapters use the same embedded UTF-8 formatter, with the same
+4000-byte body cut and 8000-byte message ceiling, and no added runtime dependency. Cut messages point to
 `agm show <id>`. File-reference attachments
 appear whole or are omitted with a retrieval hint.
 
-Pi/OMP charge immediate deliveries and deferred batches against the same 24000-byte
+Pi/OMP charge immediate deliveries and deferred batches against the same 16000-byte
 run budget. Pending steers are included, and excess remains unacked. The next batch
 can wake on a non-aborted `agent_settled` event with an idle host; older hosts without
 that event wait for the next natural run. Quiet FYI mail does not wake a turn.
 OpenCode limits input attempts (including ambiguous
-retries) to 24000 bytes between observed completed runs. Its TUI forwards the native
+retries) to 16000 bytes between observed completed runs. Its TUI forwards the native
 `Session.Info.time.idle`/`outcome` snapshot; unchanged, foreign or unknown data cannot
 reset the quota. Interrupted runs pause queued input. Hosts without that completion
 signal retain excess until session reselection. API admission is still not proof of

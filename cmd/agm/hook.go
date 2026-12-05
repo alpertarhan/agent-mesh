@@ -19,7 +19,6 @@ import (
 	"github.com/alpertarhan/agent-mesh/internal/integrations"
 )
 
-const hookBodyMax = 2000
 const museOutputMax = 16000 // Muse rejects the entire hook answer above 16 KiB.
 
 // exitCode makes main exit with code without printing an error.
@@ -509,7 +508,6 @@ func takeMail(c *client, format func([]*broker.Message, bool) (string, int)) (st
 }
 
 const mailMessageMax = 8000 // UTF-8 bytes, including metadata and retrieval/reply hints
-const mailBatchMax = 24000
 const queuedMailHint = "[agent-mesh] More mail remains queued for a later delivery.\n"
 
 // formatMail returns a bounded preview and the consumed prefix length. Callers must
@@ -523,7 +521,7 @@ func formatMail(msgs []*broker.Message) (string, int) {
 	count := 0
 	for _, m := range msgs {
 		text := formatMailMessage(m, mailMessageMax-overhead)
-		if overhead+body.Len()+len(text) > mailBatchMax {
+		if overhead+body.Len()+len(text) > integrations.BatchMax {
 			break
 		}
 		body.WriteString(text)
@@ -596,10 +594,10 @@ func formatMailMessage(m *broker.Message, budget int) string {
 		return "Message preview omitted: metadata exceeds the budget. Inspect inbox/history for the full message before acting.\n"
 	}
 	body := indentBody(m.Text)
-	bodyCut := len(body) > min(hookBodyMax, left)
+	bodyCut := len(body) > min(integrations.BodyMax, left)
 	cut := bodyCut || metadataCut
 	if bodyCut {
-		body = broker.CutUTF8(body, min(hookBodyMax, left)-len("... (truncated)")) + "... (truncated)"
+		body = broker.CutUTF8(body, min(integrations.BodyMax, left)-len("... (truncated)")) + "... (truncated)"
 	}
 	var out strings.Builder
 	out.WriteString(head + body + "\n")
