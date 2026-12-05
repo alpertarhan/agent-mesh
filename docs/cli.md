@@ -624,7 +624,7 @@ is specified in [protocol.md](protocol.md).
 |---|---|
 | `$AGM_SOCKET` (default `~/.agent-mesh/mesh.sock`) | Unix socket, mode `0600`; its directory is created `0700` when missing and must be private already when it exists |
 | `<socket dir>/spool.json` | Snapshot of the persisted state: sessions, queued mail, pending asks, recent message ids, message history, and the `journal_seq` it includes |
-| `<socket dir>/spool.log` | Append-only journal in front of the snapshot: one record per change since the snapshot; replayed at startup, then compacted away |
+| `<socket dir>/spool.log` | Append-only journal in front of the snapshot: one record per change since the snapshot; replayed at startup (a torn last line is ignored), then compacted away |
 | `<socket dir>/daemon.log` | Output of auto-started daemons (appended) |
 | `<socket>.lock` | `flock` held by the running daemon, so only one daemon runs per socket |
 | `<socket dir>/spool.json.lock` | `flock` held by the running daemon, so only one daemon uses a directory's state |
@@ -649,7 +649,8 @@ is specified in [protocol.md](protocol.md).
   else there stops the daemon with an error naming it. An auto-started daemon writes
   that error to `daemon.log`; the client only reports that the daemon did not come
   up.
-- **One daemon per directory.** The spool belongs to the socket's directory, not to
+- **One daemon per directory.** A second daemon on the same socket fails with
+  `daemon already running`. The spool belongs to the socket's directory, not to
   the socket: two daemons on different sockets in one directory would each load
   `spool.json` and overwrite the other's changes. The daemon therefore also holds
   `flock` on `<socket dir>/spool.json.lock`, from before it loads the spool until

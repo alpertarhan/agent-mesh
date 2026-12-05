@@ -12,17 +12,10 @@ The protocol version is 2 (see [Versioning](#versioning)).
 
 ## Transport
 
-- A Unix stream socket at `$AGM_SOCKET`, default `~/.agent-mesh/mesh.sock`. The daemon
-  sets the socket to mode `0600`. A missing socket directory is created `0700`; an
-  existing one must be private already (no access for group or other) or the daemon
-  refuses to start without touching it.
-- One daemon per socket, and per directory. The daemon holds an exclusive `flock` on
-  `<socket>.lock` for its life; a second daemon on that socket fails to start
-  (`daemon already running`). It also holds `<socket dir>/spool.json.lock`, because
-  the spool belongs to the directory: a daemon on another socket there fails with
-  `another daemon already uses the state in ...`. A leftover socket file without a
-  lock holder is removed at startup; anything else at the socket path is left alone
-  and the daemon refuses to start.
+- A Unix stream socket at `$AGM_SOCKET`, default `~/.agent-mesh/mesh.sock`, mode `0600`
+  in a private directory (`0700`). One daemon runs per socket and per directory. The
+  lock files and the startup checks are in
+  [cli.md](cli.md#socket-state-and-daemon-lifecycle).
 - **There is no authentication.** A session id is a claim, not a credential: any process
   that can connect can act as any session, read and ack its queue, and send as it.
   Socket file permissions are the only boundary, which is why the daemon listens on a
@@ -33,18 +26,9 @@ The protocol version is 2 (see [Versioning](#versioning)).
   for a few seconds. The daemon has no opinion about it.
 - `SIGINT`/`SIGTERM` stop the daemon and remove the socket file; any connection can
   request the same with `shutdown`. Queued mail and other state survive in
-  `<socket dir>/spool.json` plus the append-only journal `<socket dir>/spool.log` in
-  front of it: each accepted change is appended as one small record, and at startup
-  the daemon replays the records newer than the snapshot's `journal_seq` (a torn
-  last line is ignored), then compacts them into the snapshot. A snapshot without
-  `journal_seq` was written by an older daemon and is newer than every record: the
-  journal behind it is discarded (one log line) instead of replayed. A journal line
-  that does not parse ends the replay: the file is truncated at that offset (one log
-  line) and startup continues with the records before it. The journal is also
-  compacted once it passes the larger of 1 MiB and twice the snapshot size, or
-  10000 records. An older daemon on the same directory reads only the snapshot and
-  loses what is still only in the journal. State files, restarts and the daemon's
-  30 s tick are described in [cli.md](cli.md#socket-state-and-daemon-lifecycle).
+  `<socket dir>/spool.json` and its journal `spool.log`. Files, journal replay,
+  restarts and the daemon's 30 s tick are described in
+  [cli.md](cli.md#socket-state-and-daemon-lifecycle).
 
 For experiments, run an isolated daemon with `AGM_SOCKET` in a temp directory
 ([cli.md](cli.md#isolated-daemons-with-agm_socket)); never test against `~/.agent-mesh`.
