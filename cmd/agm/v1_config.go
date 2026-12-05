@@ -14,6 +14,8 @@ import (
 
 type v1JSON map[string]json.RawMessage
 
+var errDropConfig = errors.New("remove empty config")
+
 func v1EditSettings(path string, add, create bool, edit func(v1JSON) (bool, error)) error {
 	st, err := os.Lstat(path)
 	mode := os.FileMode(0o600)
@@ -45,6 +47,9 @@ func v1EditSettings(path string, add, create bool, edit func(v1JSON) (bool, erro
 		}
 	}
 	changed, err := edit(doc)
+	if err == errDropConfig {
+		return os.Remove(path)
+	}
 	if err != nil || !changed {
 		return err
 	}
