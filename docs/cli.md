@@ -589,8 +589,7 @@ message stays within **8000 bytes** and a delivery batch within **16000 bytes**,
 including headers, attachment previews, reference notes and retrieval/reply hints.
 These are byte budgets, not token counts. The header, the reply hint, reference paths
 and the `agm show` hint are kept outside the body cut. Hooks show short attachment
-previews. Reference paths appear
-whole or are omitted, never partially rendered. Cut messages point to `agm show`.
+previews. Reference paths appear whole or are omitted, never partially rendered. Cut messages point to `agm show`.
 Pathological metadata that cannot fit uses an inbox/history retrieval notice.
 
 Hooks atomically claim only the selected ids (`take_ids >= 1`); excess mail stays

@@ -1,5 +1,5 @@
 // Embedded into each standalone adapter by the installer; no runtime dependency.
-const MESH_CONTEXT_MAX = 8000; // UTF-8 bytes, including metadata and all hints
+const MESH_CONTEXT_MAX = TEXT.messageMax; // UTF-8 bytes, including metadata and all hints
 const meshBytes = (text) => Buffer.byteLength(String(text), "utf8");
 
 function meshCutUtf8(text, maxBytes) {

@@ -19,8 +19,8 @@ func TestHookBatchContextBudget(t *testing.T) {
 	if count == 0 || count >= len(messages) {
 		t.Fatalf("budget did not select a nonempty prefix: %d", count)
 	}
-	if len(text) > 16000 {
-		t.Fatalf("hook burst emitted %d UTF-8 bytes; maximum is 16000", len(text))
+	if len(text) > integrations.BatchMax {
+		t.Fatalf("hook burst emitted %d UTF-8 bytes; maximum is %d", len(text), integrations.BatchMax)
 	}
 	if !strings.Contains(text, integrations.Frame()) {
 		t.Fatal("budget removed the peer-not-user boundary")
@@ -169,7 +169,7 @@ func TestHookTakeBudgetRetainsSuffixAndRefusesOldCapability(t *testing.T) {
 func TestHookMetadataCannotConsumeBodyBudget(t *testing.T) {
 	m := &broker.Message{ID: "metadata", From: "peer", FromName: strings.Repeat("🧪", 4000), Text: "short", ExpectsReply: true}
 	text, count := formatMail([]*broker.Message{m})
-	if count != 1 || len(text) > mailMessageMax || !utf8.ValidString(text) {
+	if count != 1 || len(text) > integrations.MessageMax || !utf8.ValidString(text) {
 		t.Fatalf("invalid metadata budget: %d messages, %d bytes", count, len(text))
 	}
 	for _, required := range []string{integrations.Frame(), "show metadata", "reply metadata"} {
