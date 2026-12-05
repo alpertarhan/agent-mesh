@@ -36,7 +36,7 @@ func TestGivenNameIsRefused(t *testing.T) {
 	// A hook's hello carries the id its harness chose, not a typed value: no check there,
 	// even when it spells another session's name.
 	b.Hello(broker.SessionInfo{ID: "x-1", Name: "carol"}, nil, false, false)
-	c, err := helloAs("carol", broker.SessionInfo{Harness: "pi"}, false, false)
+	c, err := helloAs("carol", broker.SessionInfo{Harness: "pi"}, false, false, "")
 	if err != nil {
 		t.Fatalf("hook hello: %v", err)
 	}

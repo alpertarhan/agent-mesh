@@ -146,7 +146,15 @@ func TestHookReportsPresenceAndKeepsMail(t *testing.T) {
 		t.Fatalf("PostToolUse did not deliver the mail: %q", out)
 	}
 	seen("busy", "", "")
-	fire(`{"hook_event_name":"Stop","session_id":"c-1"}`)
+	if err := peer.call("send", broker.Request{SendReq: broker.SendReq{To: "c-1", Text: "queued at stop"}}, new(broker.Message)); err != nil {
+		t.Fatal(err)
+	}
+	if out := fire(`{"hook_event_name":"Stop","session_id":"c-1"}`); out != "" {
+		t.Fatalf("Claude Stop printed %q: sync Stop must not block, and mail waits for an injectable event", out)
+	}
+	if in, _ := b.Inbox("c-1"); len(in) != 1 {
+		t.Fatalf("Claude Stop took the mail: %d queued", len(in))
+	}
 	seen("idle", "", "")
 	if p := findSession(listOn(t, sock), func(s broker.SessionInfo) bool { return s.ID == "c-1" }).Presence; p.Model != "claude-opus-5" {
 		t.Fatalf("model from SessionStart lost: %+v", p)

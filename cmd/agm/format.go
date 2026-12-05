@@ -300,7 +300,12 @@ func printWhoami(w io.Writer, who whoami, list []broker.SessionInfo) {
 		fmt.Fprintln(w, "state    not registered with the daemon")
 		return
 	}
-	printSessionFields(w, *who.Session)
+	// Identity and declarations only: presence and metrics are inspect's.
+	fmt.Fprintf(w, "name     %s\n", peer(who.Session.Name))
+	if who.Session.Harness != "" {
+		fmt.Fprintf(w, "harness  %s\n", peer(who.Session.Harness))
+	}
+	printDeclarations(w, *who.Session)
 	byID := indexByID(list)
 	if lead, ok := leadOf(*who.Session, byID); ok {
 		fmt.Fprintf(w, "reports to %s (%s)\n", peer(lead.Name), peer(lead.ID))
@@ -403,7 +408,7 @@ func printTree(w, errOut io.Writer, list []broker.SessionInfo) {
 	for _, r := range roots {
 		walk(r, "")
 	}
-	// A cycle in the reporting chain has no root: its first member by name becomes one.
+	// A cycle in the parent chain has no root: its first member by name becomes one.
 	for _, s := range sorted {
 		if !seen[s.ID] {
 			walk(s, "")
@@ -411,7 +416,7 @@ func printTree(w, errOut io.Writer, list []broker.SessionInfo) {
 	}
 }
 
-// printSession prints one session in full (`agm resolve`): the full id, never a prefix.
+// printSession prints one session in full (`agm inspect`): the full id, never a prefix.
 func printSession(w io.Writer, s broker.SessionInfo) {
 	fmt.Fprintf(w, "session  %s\n", peer(s.ID))
 	printSessionFields(w, s)
@@ -422,8 +427,15 @@ func printSessionFields(w io.Writer, s broker.SessionInfo) {
 	if s.Live {
 		state = "live"
 	}
-	fmt.Fprintf(w, "name     %s\nharness  %s\nstate    %s\nqueued   %d\ncwd      %s\n", peer(s.Name), peer(cmp(s.Harness, "-")), state, s.Queued, peer(tildePath(s.Cwd)))
-	printCoordination(w, s)
+	fmt.Fprintf(w, "name     %s\nstate    %s\nqueued   %d\n", peer(s.Name), state, s.Queued)
+	if s.Harness != "" {
+		fmt.Fprintf(w, "harness  %s\n", peer(s.Harness))
+	}
+	if s.Cwd != "" {
+		fmt.Fprintf(w, "cwd      %s\n", peer(tildePath(s.Cwd)))
+	}
+	printDeclarations(w, s)
+	printPresence(w, s)
 }
 
 // ackResult is the output of `agm ack -json`.

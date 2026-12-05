@@ -116,15 +116,15 @@ different allowance:
 
 | Harness | Pre-approved | Scope |
 |---|---|---|
-| Claude Code | `Bash(<p> <verb> *)` for `list`, `send`, `ask`, `reply`, `inbox`, `history`, `show`, `whoami`, `resolve`, `wait`, `ack` (plus bare `list`/`inbox`/`history`/`whoami`), `<p>` = `agm` and `<bin>` | those verbs only. `install`, `uninstall`, `restart`, `daemon` and the `*-file` verbs go through Claude's normal permission policy |
-| Codex | `.codex/rules/agent-mesh.rules` `prefix_rule` | `agm`/`<bin>` followed by `list`, `send`, `ask`, `reply`, `inbox`, `history`, `show`, `whoami`, `resolve`, `wait` or `ack`; these run outside the Codex sandbox (the sandbox blocks the socket) |
-| crush | decided per call by `agm hook crush` (`"decision": "allow"`) | exactly one `agm [-as ID] list\|inspect\|watch\|task\|send\|ask\|reply\|inbox\|history\|show\|whoami\|resolve\|wait\|ack\|role ...` command, where `-as ID` names the session whose hook runs (any other ID goes through crush's prompt). Pipes, chaining, redirects, substitutions or globs outside quotes fall back to crush's normal permission prompt |
-| Antigravity CLI | anchored regex in `permissions.allow` | a single `agm`/`<bin>` `list\|inspect\|watch\|task\|send\|ask\|reply\|inbox\|history\|show\|whoami\|resolve\|wait\|ack\|track\|seen\|role ...` command with any number of arguments, each a bare word (a path may start with `~`) or a quoted string; chaining, pipes, redirects, comments and substitutions never match |
+| Claude Code | `Bash(<p> <verb> *)` for `list`, `send`, `ask`, `reply`, `inbox`, `history`, `show`, `whoami`, `wait`, `ack` (plus bare `list`/`inbox`/`history`/`whoami`), `<p>` = `agm` and `<bin>` | those verbs only. `install`, `uninstall`, `restart`, `daemon`, `watch` and the `*-file` verbs go through Claude's normal permission policy |
+| Codex | `.codex/rules/agent-mesh.rules` `prefix_rule` | `agm`/`<bin>` followed by `list`, `send`, `ask`, `reply`, `inbox`, `history`, `show`, `whoami`, `wait` or `ack`; these run outside the Codex sandbox (the sandbox blocks the socket) |
+| crush | decided per call by `agm hook crush` (`"decision": "allow"`) | exactly one `agm [-as ID] list\|inspect\|task\|send\|ask\|reply\|inbox\|history\|show\|whoami\|wait\|ack\|role ...` command, where `-as ID` names the session whose hook runs (any other ID goes through crush's prompt). Pipes, chaining, redirects, substitutions or globs outside quotes fall back to crush's normal permission prompt |
+| Antigravity CLI | anchored regex in `permissions.allow` | a single `agm`/`<bin>` `list\|inspect\|task\|send\|ask\|reply\|inbox\|history\|show\|whoami\|wait\|ack\|track\|seen\|role ...` command with any number of arguments, each a bare word (a path may start with `~`) or a quoted string; chaining, pipes, redirects, comments and substitutions never match |
 | Grok Build | nothing: `agm` commands follow Grok's permission mode (`ask` by default) | allow rules live in `~/.grok/config.toml` (`[permission] rules`), which agent-mesh does not edit |
 | Muse Code | nothing: Muse's own approvals and sandbox apply to the `agm` commands the model runs | no allow list is edited; permission profiles are the user's choice |
 | pi, omp, opencode | nothing | the harness's own shell-tool policy applies |
 
-Claude Code, Codex, crush and Antigravity also include `inspect`, `watch` and
+Claude Code, Codex, crush and Antigravity also include `inspect` and
 `task` in their managed command allowances; crush and Antigravity `role`; and
 Antigravity `track` and `seen`. Elsewhere the newer `track` and `seen` commands follow
 host permissions, as `role` does outside crush and Antigravity; using them may require
@@ -277,7 +277,8 @@ approve the agent-mesh hooks in `/hooks`. Until then no hook runs, including
   `decision: "block"` with the mail as the reason so Claude continues. Claude Code shows this
   to the user as a hook error, but the turn continues. The
   [default cap](https://code.claude.com/docs/en/hooks#stop) is eight consecutive continuations,
-  resetting each time Claude calls a tool. `SessionEnd` sends `bye`.
+  resetting each time Claude calls a tool. Agent-mesh caps each hook answer at
+  8000 UTF-8 bytes of decoded context, below Claude Code's per-field limit. `SessionEnd` sends `bye`.
 - Idle wake: the `--wait` `Stop` hook (`asyncRewake`) blocks until mail arrives, prints
   it to stderr and exits 2, which wakes Claude. A newer waiter replaces the older one.
   A waiter exits after 55 minutes or when the Claude process is gone.
@@ -289,7 +290,8 @@ approve the agent-mesh hooks in `/hooks`. Until then no hook runs, including
   [default hook output limit](https://developers.openai.com/codex/hooks#large-hook-output)
   is about 2,500 tokens per model-visible message. Above that threshold, Codex saves
   the full output to a file and gives the model the beginning and end plus the file path.
-  Agent-mesh formats up to 16,000 bytes of mail in one batch, so long batches may hit that limit.
+  Agent-mesh caps Codex hook context at 8000 UTF-8 bytes including the intro and
+  hierarchy, leaving excess mail queued.
 - The CLI identifies the session through `CODEX_SESSION_ID`, or `CODEX_THREAD_ID` when
   only that is set, because Codex runs hooks and shell commands under a shared app-server
   process.

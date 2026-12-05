@@ -61,7 +61,7 @@ func TestHookHarnessWinsOverTheEnvVariable(t *testing.T) {
 	b, _ := testBroker(t)
 	clearIdentityEnv(t)
 	t.Setenv("MUSE_SESSION_ID", "m-1")
-	c, err := helloAs("m-1", broker.SessionInfo{Harness: "claude"}, false, false)
+	c, err := helloAs("m-1", broker.SessionInfo{Harness: "claude"}, false, false, "")
 	if err != nil {
 		t.Fatal(err)
 	}
