@@ -20,8 +20,9 @@ import (
 )
 
 const hookBodyMax = 2000
-const museOutputMax = 16000       // Muse rejects the entire hook answer above 16 KiB.
-const claudeCodexOutputMax = 9500 // below 10,000 Claude characters or roughly 2,500 Codex tokens
+const museOutputMax = 16000 // Muse rejects the entire hook answer above 16 KiB.
+// Claude caps each decoded context string; Codex's token estimate needs extra margin.
+const claudeCodexOutputMax = 8000
 
 // exitCode makes main exit with code without printing an error.
 type exitCode int

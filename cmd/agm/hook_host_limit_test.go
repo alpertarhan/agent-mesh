@@ -21,40 +21,61 @@ func TestHookFitsClaudeAndCodexHostLimits(t *testing.T) {
 						t.Fatal(err)
 					}
 				}
-				for i := range 8 {
-					body := fmt.Sprintf("acme-%d ", i) + strings.Repeat("x", 1993)
-					if _, err := b.Send("sender", broker.SendReq{To: "acme-target", Text: body}, nil); err != nil {
+				var ids []string
+				for i := range 6 {
+					body := fmt.Sprintf("acme-%d ", i) + strings.Repeat("x\n", 420) + "x"
+					msg, err := b.Send("sender", broker.SendReq{To: "acme-target", Text: body}, nil)
+					if err != nil {
 						t.Fatal(err)
 					}
+					ids = append(ids, msg.ID)
 				}
-				var out bytes.Buffer
-				payload := fmt.Sprintf(`{"session_id":"acme-target","hook_event_name":%q}`, event)
-				if err := hook(harness, nil, strings.NewReader(payload), &out, io.Discard); err != nil {
-					t.Fatal(err)
+				deliver := func(event string) (string, []*broker.Message) {
+					t.Helper()
+					var out bytes.Buffer
+					payload := fmt.Sprintf(`{"session_id":"acme-target","hook_event_name":%q}`, event)
+					if err := hook(harness, nil, strings.NewReader(payload), &out, io.Discard); err != nil {
+						t.Fatal(err)
+					}
+					var result struct {
+						HookSpecificOutput struct{ AdditionalContext string }
+						Reason             string
+					}
+					if err := json.Unmarshal(out.Bytes(), &result); err != nil {
+						t.Fatal(err)
+					}
+					body := result.HookSpecificOutput.AdditionalContext
+					if event == "Stop" {
+						body = result.Reason
+					}
+					inbox, err := b.Inbox("acme-target")
+					if err != nil {
+						t.Fatal(err)
+					}
+					more := strings.Contains(body, "More mail remains queued")
+					if len(body) == 0 || len(body) > 8_000 || more != (len(inbox) > 0) {
+						t.Fatalf("%s: body = %d bytes, queued = %d, deferred-mail hint = %t",
+							event, len(body), len(inbox), more)
+					}
+					return body, inbox
 				}
-				var result struct {
-					HookSpecificOutput struct{ AdditionalContext string }
-					Reason             string
+				first, remaining := deliver(event)
+				if len(remaining) == 0 || len(remaining) == len(ids) {
+					t.Fatalf("first event left %d of %d messages; want a partial batch", len(remaining), len(ids))
 				}
-				if err := json.Unmarshal(out.Bytes(), &result); err != nil {
-					t.Fatal(err)
+				second, inbox := deliver("UserPromptSubmit")
+				if len(inbox) != 0 {
+					t.Fatalf("second event left %d messages queued", len(inbox))
 				}
-				body := result.HookSpecificOutput.AdditionalContext
-				if event == "Stop" {
-					body = result.Reason
+				cut := len(ids) - len(remaining)
+				for i, id := range ids {
+					if strings.Contains(first, id) != (i < cut) || strings.Contains(second, id) != (i >= cut) {
+						t.Errorf("message %s did not arrive in exactly its expected batch", id)
+					}
 				}
-				inbox, err := b.Inbox("acme-target")
-				if err != nil {
-					t.Fatal(err)
-				}
-				if len(body) > 9_500 || !strings.Contains(body, "acme-0") ||
-					len(inbox) == 0 || !strings.Contains(body, "More mail remains queued") {
-					t.Errorf("body = %d bytes, queued = %d; want bounded nonempty batch and deferred-mail hint",
-						len(body), len(inbox))
-				}
-				for _, m := range inbox {
-					if strings.Contains(body, m.ID) {
-						t.Errorf("deferred message %s was printed", m.ID)
+				for i, msg := range remaining {
+					if msg.ID != ids[cut+i] {
+						t.Errorf("deferred message %d = %s, want %s", i, msg.ID, ids[cut+i])
 					}
 				}
 			})
@@ -83,7 +104,7 @@ func TestClaudeStopWaitFitsHostLimit(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if out.Len() > 9500 || len(inbox) == 0 || !strings.Contains(out.String(), "More mail remains queued") {
+	if out.Len() > 8_000 || len(inbox) == 0 || !strings.Contains(out.String(), "More mail remains queued") {
 		t.Fatalf("waiter wrote %d bytes and left %d queued, want a bounded batch with a deferred-mail hint",
 			out.Len(), len(inbox))
 	}
