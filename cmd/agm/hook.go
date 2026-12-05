@@ -596,6 +596,13 @@ func formatMailMessage(m *broker.Message, budget int) string {
 // text may contain anything except substitution inside double quotes. -as is accepted only
 // when it names self, the session whose hook this is: any other id reads or sends as someone else.
 func isMeshMessaging(cmd, self string) bool {
+	bin, _ := binPath()
+	verb := meshCommandVerb(cmd, self, bin)
+	// Not the *-file verbs: they read local files and need normal approval.
+	return slices.Contains([]string{"list", "inspect", "task", "send", "ask", "reply", "inbox", "history", "show", "whoami", "wait", "ack", "role"}, verb)
+}
+
+func meshCommandVerb(cmd, self, bin string) string {
 	var words []string
 	var cur strings.Builder
 	inWord := false
@@ -614,7 +621,7 @@ func isMeshMessaging(cmd, self string) bool {
 			case '"':
 				quote = 0
 			case '`', '$', '\\':
-				return false // substitution / escapes inside double quotes
+				return "" // substitution / escapes inside double quotes
 			default:
 				cur.WriteByte(ch)
 			}
@@ -627,28 +634,30 @@ func isMeshMessaging(cmd, self string) bool {
 				inWord = false
 			}
 		case strings.IndexByte(";&|<>`$()\\\n\r{}*?[]~#!", ch) >= 0:
-			return false
+			return ""
 		default:
 			cur.WriteByte(ch)
 			inWord = true
 		}
 	}
 	if quote != 0 {
-		return false
+		return ""
 	}
 	if inWord {
 		words = append(words, cur.String())
 	}
-	if bin, _ := binPath(); len(words) < 2 || (words[0] != "agm" && words[0] != bin) {
-		return false
+	if len(words) < 2 || (words[0] != "agm" && words[0] != bin) {
+		return ""
 	}
 	args := words[1:]
 	if len(args) >= 2 && args[0] == "-as" {
 		if args[1] != self {
-			return false
+			return ""
 		}
 		args = args[2:]
 	}
-	// Not the *-file verbs: they read local files and need normal approval.
-	return len(args) > 0 && slices.Contains([]string{"list", "inspect", "task", "send", "ask", "reply", "inbox", "history", "show", "whoami", "wait", "ack", "role"}, args[0])
+	if len(args) == 0 {
+		return ""
+	}
+	return args[0]
 }
