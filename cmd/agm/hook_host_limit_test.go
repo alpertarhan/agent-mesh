@@ -14,6 +14,9 @@ import (
 func TestHookFitsClaudeAndCodexHostLimits(t *testing.T) {
 	for _, harness := range []string{"claude", "codex"} {
 		for _, event := range []string{"SessionStart", "UserPromptSubmit", "Stop"} {
+			if harness == "claude" && event == "Stop" {
+				continue // Claude's Stop is presence-only: its mail waits for the next prompt or the Stop waiter
+			}
 			t.Run(harness+"/"+event, func(t *testing.T) {
 				b, _ := testBroker(t)
 				for _, id := range []string{"sender", "acme-target"} {
