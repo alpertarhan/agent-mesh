@@ -322,7 +322,7 @@ reply handed straight to a blocking asker's live connection is pushed but not qu
 Your oldest queued messages that fit one response frame (at least one if any are
 queued). Result: array of Messages. Does not remove anything; an empty mailbox yields
 `result: null`. Pair with `ack` after handling each message. Read-only. Messages
-reserved for a delivery in flight (the Codex idle wake) are left out.
+reserved by a shell hook or a Codex idle wake are left out.
 
 ### `ack`
 
@@ -339,8 +339,8 @@ Like `inbox`, but atomically removes the returned batch (oldest first, one
 frame-sized batch; the rest stays queued for the next `take`). Concurrent deliverers
 cannot take the same queue entry twice; failed handoffs must requeue it. The removal
 is saved before the batch is returned: a failed save answers `persistence_failed`,
-nothing is taken and the mailbox is exactly as it was. Entries reserved for a delivery
-in flight (the Codex idle wake) are not returned. This is not an end-to-end
+nothing is taken and the mailbox is exactly as it was. Entries reserved by a shell
+hook or a Codex idle wake are not returned. This is not an end-to-end
 exactly-once or power-loss guarantee. State-changing.
 
 After negotiating `take_ids >= 1`, a nonempty `ids` array selects only those entries
@@ -358,8 +358,10 @@ of available messages in mailbox order, or `null` if none match. Unknown, foreig
 duplicate or already held IDs do not add results. Held messages stay queued and
 on disk but are not available to other deliverers. The hold ends on
 [`hook_commit`](#hook_commit), disconnect, or a 30-second connection read timeout.
-A daemon restart drops all holds. Older daemons without this capability leave
-shell hook mail queued rather than consuming it with `take`.
+When a hold ends without a successful commit, the messages still queued are
+pushed to current subscribers. A daemon restart drops all holds. Older daemons
+without this capability leave shell hook mail queued rather than consuming it
+with `take`.
 
 Errors: `not_registered` (no registered session), `bad_request` (no IDs or this
 connection already has an active hold).

@@ -21,7 +21,7 @@ const outQueue = 256                  // per-connection write buffer; overflow d
 const outBytes = 32 << 20             // at most this many queued bytes: four times the per-session mailbox cap, so a mailbox replay whose frames outgrow the counted bytes cannot close a healthy connection
 const writeTimeout = 30 * time.Second // a write that stalls this long closes the connection
 
-const hookHoldTimeout = 30 * time.Second // do not pin mail if the hook stops writing without disconnecting
+var hookHoldTimeout = 30 * time.Second // do not pin mail if the hook stops writing without disconnecting
 
 // A connection is closed when it has not sent its first line by then: every real client
 // speaks at once, and a silent one holds its buffers and counts as work for `agm daemon -auto`.
@@ -448,7 +448,7 @@ func dispatch(b *Broker, c *conn, self *string, req *Request) (any, error) {
 			return nil, errf(CodeBadRequest, "show needs exactly one id")
 		}
 		return b.Show(*self, req.IDs[0])
-	case "requeue": // hook could not hand taken mail to its harness; own mailbox only
+	case "requeue": // restore taken mail for older clients; own mailbox only
 		return nil, b.Requeue(*self, req.Messages)
 	case "bye":
 		log.Printf("bye %s", *self)

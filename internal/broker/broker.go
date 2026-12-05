@@ -111,6 +111,16 @@ func (s *session) fingerprintValue() uint64 {
 	return s.fingerprint
 }
 
+// pushToSubscribers drops dead sinks. Caller holds the broker mutex.
+func (s *session) pushToSubscribers(m *Message) {
+	push := &eventPush{m: m}
+	for sink := range s.subs {
+		if !push.push(sink) {
+			delete(s.subs, sink)
+		}
+	}
+}
+
 type pendingAsk struct {
 	From     string    `json:"from"`
 	To       string    `json:"to"`
@@ -641,12 +651,7 @@ func (b *Broker) Send(from string, r SendReq, sink Sink) (*Message, error) {
 		}
 	}
 	dst.mailbox = append(dst.mailbox, m)
-	push := &eventPush{m: m}
-	for s := range dst.subs {
-		if !push.push(s) {
-			delete(dst.subs, s)
-		}
-	}
+	dst.pushToSubscribers(m)
 	if len(dst.subs) == 0 {
 		info := dst.info
 		wake = &info
@@ -950,6 +955,7 @@ type Handoff struct {
 	b    *Broker
 	s    *session // as it was when held: a replaced session is never touched through it
 	msgs []*Message
+	done bool // protected by b.mu
 }
 
 // Hold reserves the given queued messages of session id for one delivery. While they
@@ -982,7 +988,7 @@ func (b *Broker) Hold(id string, ids ...string) (*Handoff, error) {
 // Messages returns the reserved messages in mailbox order.
 func (h *Handoff) Messages() []*Message { return h.msgs }
 
-// Release ends the handoff without removing anything: the host did not take the mail.
+// Release ends the handoff without removing anything and notifies subscribers.
 func (h *Handoff) Release() {
 	h.b.mu.Lock()
 	defer h.b.mu.Unlock()
@@ -998,6 +1004,9 @@ func (h *Handoff) Commit() error {
 func (h *Handoff) commit(delivery string) error {
 	h.b.mu.Lock()
 	defer h.b.mu.Unlock()
+	if h.done {
+		return nil
+	}
 	defer h.unhold()
 	if h.b.sessions[h.s.info.ID] != h.s {
 		return nil // the session was replaced meanwhile: its mailbox is not ours to change
@@ -1006,10 +1015,22 @@ func (h *Handoff) commit(delivery string) error {
 	return h.b.dropMailbox(h.s, delivery, func(m *Message) bool { return slices.Contains(h.msgs, m) })
 }
 
-// unhold drops the reservation. Caller holds b.mu.
+// unhold drops the reservation and replays any still-queued mail. Caller holds b.mu.
 func (h *Handoff) unhold() {
+	if h.done {
+		return
+	}
+	h.done = true
 	for _, m := range h.msgs {
 		delete(h.s.held, m.ID)
+	}
+	if len(h.msgs) == 0 || len(h.s.subs) == 0 || h.b.sessions[h.s.info.ID] != h.s {
+		return
+	}
+	for _, m := range h.s.mailbox {
+		if slices.Contains(h.msgs, m) {
+			h.s.pushToSubscribers(m)
+		}
 	}
 }
 
