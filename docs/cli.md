@@ -16,6 +16,11 @@ agm [-as SESSION] <command> [args]
 
 ## Commands
 
+`agm help` lists every command and flag. The table adds what it does not say: output, errors and
+limits. `hello`, `install`, `restart`, `daemon`, `hook` and `version` are in `agm help` only;
+install is described in [Install, refresh, uninstall and status](#install-refresh-uninstall-and-status)
+and the daemon in [Socket, state and daemon lifecycle](#socket-state-and-daemon-lifecycle).
+
 | Command | Purpose |
 |---|---|
 | `list [-state STATE] [-role NAME] [-harness H] [-metrics] [-tree] [-json]` | Discover known sessions and current work. Activity filter: `idle`, `busy`, `waiting`, `error`, `unknown`. `-role` and `-harness` keep the sessions whose role name, or harness, matches either way round in case. A filter nothing matches prints `no sessions match the filter` (`-json`: `[]`). `-metrics` adds last-request TPS/TTFT, context usage and metric age. `-tree` prints the reporting tree instead of the table (see [report-to](#report-to)); it cannot be combined with `-metrics`, and with `-json` the plain list is printed. No identity needed. |
@@ -41,16 +46,10 @@ agm [-as SESSION] <command> [args]
 | `track [-json] <msg-id>` | As the sender or recipient, check this broker's evidence of queueing, delivery, explicit acknowledgement of seeing the message, and any retained direct reply. No model wake. |
 | `seen [-json] <msg-id>` | As the recipient, explicitly confirm you saw the message. Does not remove it, accept a task or send a reply. |
 | `show [-json] <msg-id>` | One message from history in full (exact id; only messages you sent or received). |
-| `hello [-name N] [-harness H]` | Register or rename a session (normally done by adapters and hooks). |
-| `install [harness...]` | Install adapters/hooks. With no arguments: every harness detected in `$HOME`. |
 | `refresh` | Refresh only outdated, already managed integrations. No daemon start or restart. The default daemon also does this once at startup; custom sockets skip it. |
 | `uninstall <harness...>` | Remove adapters/hooks. Needs at least one name. |
 | `status [-json] [harness...]` | Whether the daemon is running (never starts it), the adapter install state per target, how each harness receives mail, and where each harness's agent is told that agent-mesh is installed (`TOLD`, `told` in JSON). Installed does not mean connected: `agm list` shows live sessions. |
-| `restart` | Stop the running daemon and start one from this binary. |
 | `studio [-no-open]` | Launch `agm-studio`, the local read-only live board of sessions and message traffic. It passes arguments, stdio and exit code through; use `-no-open` to print its private launch URL instead of opening the browser. |
-| `daemon [-auto]` | Run the broker in the foreground. Without flags it stays up; launchers pass `-auto` to allow idle exit. |
-| `hook <harness> [--wait]` | Hook entry point for `crush`, `claude`, `codex`, `agy`, `grok`, `droid` and `muse`, called by those harnesses. Not for interactive use. |
-| `version` | Print the version. |
 
 Multi-word text does not need quotes (`agm send bob PR is up`), but quoting avoids shell
 surprises: quote message text with single quotes (an apostrophe is `'"'"'`; double quotes
