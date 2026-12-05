@@ -539,7 +539,7 @@ func (b *Broker) Send(from string, r SendReq, sink Sink) (*Message, error) {
 		return nil, err
 	}
 	if !b.take(src) {
-		return nil, errf(CodeRateLimited, "more than %.0f messages/min", b.lim.SendPerMin)
+		return nil, errf(CodeRateLimited, "send rate limit: %.0f messages at once, then %.0f a minute", b.lim.SendBurst, b.lim.SendPerMin)
 	}
 	var nextAsk *pendingAsk
 	if r.ExpectsReply {

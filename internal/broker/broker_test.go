@@ -130,6 +130,8 @@ func TestRateLimit(t *testing.T) {
 	b.Send("a", SendReq{To: "b", Text: "2"}, nil)
 	if _, err := b.Send("a", SendReq{To: "b", Text: "3"}, nil); code(err) != CodeRateLimited {
 		t.Fatalf("got %v, want rate_limited", err)
+	} else if !strings.Contains(err.Error(), "2 messages at once, then 20 a minute") {
+		t.Fatalf("rate limit says %q, want the burst and the steady rate", err)
 	}
 	now = now.Add(3 * time.Second) // 20/min → 1 token
 	if _, err := b.Send("a", SendReq{To: "b", Text: "4"}, nil); err != nil {
