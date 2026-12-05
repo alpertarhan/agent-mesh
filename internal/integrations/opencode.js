@@ -98,9 +98,12 @@ function connectSession(sessionID, directory, toast, initialIdle) {
 	let ready = false; // hello written on the live socket: observe frames may follow
 	const write = (req) => sock?.write(JSON.stringify({ id: ++reqId, ...req }) + "\n");
 
-	// Durable per-session instruction (the opencode analog of a system prompt note).
+	// Durable per-session instruction (the opencode analog of a system prompt note). Every
+	// command carries the -as: run bare, agm resolves identity by process ancestry and acts
+	// as the newest session of this server, a sibling when two share one.
+	const c = cli(sessionID);
 	api("experimental.session.instructions.entry.put", { sessionID, key: "agent-mesh" }, {
-		value: fill(TEXT.instruction, { cli: cli(sessionID), session: sessionID }),
+		value: fill(TEXT.instruction, { cli: c, session: sessionID }).replaceAll("`agm ", "`" + c + " "),
 	});
 
 	// Ordered delivery: a failed synthetic call is retried (bounded backoff) while this
