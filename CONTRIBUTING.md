@@ -10,7 +10,6 @@ You need the Go version in `go.mod` and make. Node 22.18+ or 23.6+ runs the pi, 
 make build       # ./agm
 make test-short  # fast loop; skips tests that wait on real time
 make check       # gofmt, go vet, go test -race: what CI runs
-make lint        # golangci-lint, with .golangci.yml
 make fmt         # gofmt -w .
 ```
 

@@ -24,7 +24,7 @@ Binaries exist for macOS and Linux, on ARM64 and x86-64. `install.sh` verifies t
 agm list                                  # who is on the mesh, and their state
 agm send reviewer 'The auth changes are ready.'
 agm ask reviewer 'Any blocking issues in the diff?'
-agm reply MESSAGE_ID 'One: handle the expired token.'
+agm reply reviewer MESSAGE_ID 'One: handle the expired token.'
 agm inbox                                 # queued mail
 ```
 
