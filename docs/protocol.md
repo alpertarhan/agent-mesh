@@ -12,17 +12,10 @@ The protocol version is 2 (see [Versioning](#versioning)).
 
 ## Transport
 
-- A Unix stream socket at `$AGM_SOCKET`, default `~/.agent-mesh/mesh.sock`. The daemon
-  sets the socket to mode `0600`. A missing socket directory is created `0700`; an
-  existing one must be private already (no access for group or other) or the daemon
-  refuses to start without touching it.
-- One daemon per socket, and per directory. The daemon holds an exclusive `flock` on
-  `<socket>.lock` for its life; a second daemon on that socket fails to start
-  (`daemon already running`). It also holds `<socket dir>/spool.json.lock`, because
-  the spool belongs to the directory: a daemon on another socket there fails with
-  `another daemon already uses the state in ...`. A leftover socket file without a
-  lock holder is removed at startup; anything else at the socket path is left alone
-  and the daemon refuses to start.
+- A Unix stream socket at `$AGM_SOCKET`, default `~/.agent-mesh/mesh.sock`, mode `0600`
+  in a private directory (`0700`). One daemon runs per socket and per directory. The
+  lock files and the startup checks are in
+  [cli.md](cli.md#socket-state-and-daemon-lifecycle).
 - **There is no authentication.** A session id is a claim, not a credential: any process
   that can connect can act as any session, read and ack its queue, and send as it.
   Socket file permissions are the only boundary, which is why the daemon listens on a
@@ -33,18 +26,9 @@ The protocol version is 2 (see [Versioning](#versioning)).
   for a few seconds. The daemon has no opinion about it.
 - `SIGINT`/`SIGTERM` stop the daemon and remove the socket file; any connection can
   request the same with `shutdown`. Queued mail and other state survive in
-  `<socket dir>/spool.json` plus the append-only journal `<socket dir>/spool.log` in
-  front of it: each accepted change is appended as one small record, and at startup
-  the daemon replays the records newer than the snapshot's `journal_seq` (a torn
-  last line is ignored), then compacts them into the snapshot. A snapshot without
-  `journal_seq` was written by an older daemon and is newer than every record: the
-  journal behind it is discarded (one log line) instead of replayed. A journal line
-  that does not parse ends the replay: the file is truncated at that offset (one log
-  line) and startup continues with the records before it. The journal is also
-  compacted once it passes the larger of 1 MiB and twice the snapshot size, or
-  10000 records. An older daemon on the same directory reads only the snapshot and
-  loses what is still only in the journal. State files, restarts and the daemon's
-  30 s tick are described in [cli.md](cli.md#socket-state-and-daemon-lifecycle).
+  `<socket dir>/spool.json` and its journal `spool.log`. Files, journal replay,
+  restarts and the daemon's 30 s tick are described in
+  [cli.md](cli.md#socket-state-and-daemon-lifecycle).
 
 For experiments, run an isolated daemon with `AGM_SOCKET` in a temp directory
 ([cli.md](cli.md#isolated-daemons-with-agm_socket)); never test against `~/.agent-mesh`.
@@ -128,9 +112,9 @@ not nested):
 
 A connection starts anonymous. `hello` binds it to exactly one session id and creates
 or refreshes that session's record; non-empty `session` fields overwrite the stored
-ones, so a reconnecting adapter just says `hello` again. The result is
-`{"id": "…", "new": true|false}`: `new` is true when this call created the record. A
-daemon from before the field omits it; read that as false.
+ones, so a reconnecting adapter just says `hello` again. The result is described
+under [`hello`](#hello); a daemon from before the `new` field omits it, so read that
+as false.
 
 - Before `hello`, only `protocol`, `list`, `resolve`, `studio_traffic`, `studio_watch`, `studio_show` and `shutdown` work;
   everything else fails with `not_registered`.
@@ -315,18 +299,8 @@ message) and the **receiver reads that file itself**, seeing its content at read
 The CLI only produces `ref` attachments (`agm -ref`); the other types are rendered by
 receivers as inline attachments. Malformed refs fail with `bad_request`.
 
-Checks and errors, as a client must handle them: `bad_request` (blank text, sending to
-yourself, bad refs, `no_wait` without `expects_reply`), `unknown_message` (unknown
-`reply_to`), `unknown_target`/`ambiguous_target` (unresolvable `to`; several matches
-list `id (harness, cwd)`, live sessions preferred), `mailbox_full` (256 queued or
-8 MiB of text plus inline attachment content for the target, or 64 MiB across all
-mailboxes; a reply to a question the target is still waiting on is still accepted),
-`rate_limited` (20 messages/min per sender, burst 10), `too_many_asks` (4 questions
-pending, `no_wait` ones included), `would_deadlock` (a blocking ask that closes a wait
-cycle; `no_wait` asks never do), `too_large` (encoded message event over 1 MiB − 4 KiB
-with JSON escaping included; share big content as a `ref`), `persistence_failed`
-(storage failed before publishing; retry after recovery), `key_conflict` (the
-sender already used this request key with different send fields).
+Errors are listed under [Error codes](#error-codes); `too_large` means share big
+content as a `ref`.
 
 An accepted `send` is queued, pushed, archived in history, remembered for reply
 routing, and counted against the rate limit, in that one request. One exception: a
@@ -607,27 +581,9 @@ conversation), `preview` (the first 200 code points of the text on one line) and
 
 ## Limits and lifetimes clients observe
 
-The daemon's compiled-in defaults, unchanged from the [CLI tables](cli.md#limits):
-
-| Bound | Value | On violation |
-|---|---|---|
-| Frame | 1 MiB per NDJSON line, newline included | connection closed (no response) |
-| Message | 1 MiB − 4 KiB encoded (push event, escaping included) | `too_large` |
-| Mailbox | 256 queued or 8 MiB per session; 64 MiB across all sessions | `mailbox_full` |
-| Send rate | 20/min per sender, burst 10 | `rate_limited` |
-| Reply chain | 8 hops | `hop_limit` |
-| Pending asks | 4 per sender, 120 s each | `too_many_asks`; late replies go to the mailbox |
-| Reply routing | last 4096 message ids remembered | `unknown_message` |
-| History | 500 messages / 4 MiB, full bodies | `show` fails with `unknown_message`; an evicted reply is beyond `wait` too |
-| Connection queue | 256 outgoing lines | slow readers are disconnected |
-| Connections | 256 open at once; a further one is closed without being read | connection closed (no response) |
-| First request | within 30 s of connecting | connection closed (no response) |
-
-A sweep runs every 30 s and removes sessions with no subscriber, no observing
-connection and no live recorded PID: at the next sweep if the recorded PID is dead and the mailbox is empty, after
-10 minutes idle with an empty mailbox, and after 24 hours even with queued mail. A
-session with a `reports_to`, task or role is kept like one with queued mail, and so is
-any session a kept session reports to, up the line.
+The numbers are the daemon's compiled-in defaults, listed with their errors in the
+[CLI limits table](cli.md#limits); the garbage-collection rules are in
+[cli.md](cli.md#socket-state-and-daemon-lifecycle). A sweep runs every 30 s.
 
 Two consequences for clients:
 
@@ -655,10 +611,8 @@ firing on the started turn does not see the reserved batch.
 
 ## Versioning
 
-- `{"op":"protocol"}` returns `{"protocol":2,"coordination":1,"idempotency":1,"take_ids":1,"hook_hold":1,"task_lifecycle":1,"role":1,"report_to":1,"delivery_tracking":1,"studio_traffic":1,"studio_watch":1}`. Call it first, on every
-  connection, before using anything newer than protocol 1.
-- The `bridge` field of the `protocol` answer, present from 0.5 to 0.9.1, is gone with
-  `agm link`. A missing result field is ignored, so an older client is not affected.
+- Call [`protocol`](#protocol) first, on every connection, before using anything newer
+  than protocol 1.
 - **Older daemons silently ignore unknown request fields.** Sending a newer field to
   an old daemon looks successful while doing nothing (a `ref` would vanish, filters
   would not filter). This is why the CLI fails with `daemon_outdated` instead, and why
@@ -668,22 +622,10 @@ firing on the started turn does not see the reserved batch.
   daemon exits on its own within 30 s when its binary was replaced or removed, and
   the next client then starts the new one
   ([cli.md](cli.md#socket-state-and-daemon-lifecycle)).
-- Protocol 2 added: `ref` attachments, `history`/`show`, `resolve`, `no_wait` and
-  `wait`, history filters, and the `ack` result. Protocol-1 daemons predate the
-  `protocol` op itself: they answer an unknown op with `bad_request` (after `hello`)
-  or `not_registered` (before it).
-- Coordination is separately negotiated with `coordination >= 1`: old clients keep
-  protocol 2, while new clients refuse unsupported metadata operations rather than
-  silently losing fields.
-- Idempotent sends are separately negotiated with `idempotency >= 1`. Protocol 2
-  remains compatible with clients that do not send a `request_key`.
-- Linked task fields require `task_lifecycle >= 1`; old daemons may silently ignore
-  them, so clients must negotiate before publishing a task state/request link.
-- Selected queue consumption requires `take_ids >= 1`. Without it, use legacy
-  operations explicitly; never assume an old daemon honors `take.ids`.
-- The Studio ops are separately negotiated: `studio_traffic >= 1` for the snapshot and
-  `studio_watch >= 1` for previews, change pings and `studio_show`. A daemon without a
-  capability answers that op with `bad_request` (unknown op), so check `protocol` first.
+- Each capability is negotiated separately; the op or field that needs one says so
+  ("Requires ..."). A daemon without a capability may silently ignore its fields, or
+  answer a Studio op with `bad_request` (unknown op), so check `protocol` before use.
+  Studio itself requires `studio_watch` (v0.8.0 and later).
 - New event kinds and response fields may be added without a bump: clients must
   ignore frames they do not recognize. Unknown request fields are accepted and
   silently dropped (not stored, forwarded or echoed).
@@ -695,31 +637,25 @@ firing on the started turn does not see the reserved batch.
 Run for real against an isolated daemon (`AGM_SOCKET` in a temp directory), with two
 raw connections: A subscribes as `alpha`; B registers and asks A a question; A receives
 the event and replies; the reply is pushed to B's waiting connection. Timestamps are
-shortened; ids are as printed. The last `inbox` shows that a `send` does not consume
-the recipient's mailbox.
+shortened; ids are as printed.
 
 ```console
 $ export AGM_SOCKET="$(mktemp -d /tmp/agm-proto.XXXXXX)/m.sock"
 $ agm daemon &                          # a real client would auto-start it
-A -> {"id":1,"op":"protocol"}
-A <- {"id":1,"result":{"protocol":2}}
-A -> {"id":2,"op":"hello","session":{"id":"alpha-7","name":"alpha","harness":"demo","cwd":"~/app"},"subscribe":true}
-A <- {"id":2,"result":{"id":"alpha-7"}}
+A -> {"id":1,"op":"hello","session":{"id":"alpha-7","name":"alpha","harness":"demo","cwd":"~/app"},"subscribe":true}
+A <- {"id":1,"result":{"id":"alpha-7","new":true}}
 B -> {"id":1,"op":"hello","session":{"id":"beta-9","harness":"demo"}}
-B <- {"id":1,"result":{"id":"beta-9"}}
+B <- {"id":1,"result":{"id":"beta-9","new":true}}
 B -> {"id":2,"op":"send","to":"alpha","text":"auth diff is ready - review?","expects_reply":true}
 B <- {"id":2,"result":{"id":"36a30994e4632aa5","from":"beta-9","from_name":"polar-lemur","to":"alpha-7",
       "text":"auth diff is ready - review?","expects_reply":true,"hop":0,"at":"14:40:37"}}
 A <- {"event":"message","message":{"id":"36a30994e4632aa5","from":"beta-9","from_name":"polar-lemur",
       "to":"alpha-7","text":"auth diff is ready - review?","expects_reply":true,"hop":0,"at":"14:40:37"}}
-A -> {"id":3,"op":"send","reply_to":"36a30994e4632aa5","text":"yes, one comment on line 12"}
-A <- {"id":3,"result":{"id":"0f81ebac8655f7c0","from":"alpha-7","from_name":"alpha","to":"beta-9",
+A -> {"id":2,"op":"send","reply_to":"36a30994e4632aa5","text":"yes, one comment on line 12"}
+A <- {"id":2,"result":{"id":"0f81ebac8655f7c0","from":"alpha-7","from_name":"alpha","to":"beta-9",
       "text":"yes, one comment on line 12","reply_to":"36a30994e4632aa5","hop":1,"at":"14:40:37"}}
 B <- {"event":"message","message":{"id":"0f81ebac8655f7c0","from":"alpha-7","from_name":"alpha","to":"beta-9",
       "text":"yes, one comment on line 12","reply_to":"36a30994e4632aa5","hop":1,"at":"14:40:37"}}
-A -> {"id":4,"op":"inbox"}
-A <- {"id":4,"result":[{"id":"36a30994e4632aa5","from":"beta-9","from_name":"polar-lemur","to":"alpha-7",
-      "text":"auth diff is ready - review?","expects_reply":true,"hop":0,"at":"14:40:37"}]}
 ```
 
 B never sent a name, so the daemon generated one (`polar-lemur`, stable for that id).

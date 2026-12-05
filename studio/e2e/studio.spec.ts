@@ -4,7 +4,7 @@ import { existsSync } from "node:fs";
 import { once } from "node:events";
 import { mesh, urlOf } from "./mesh";
 
-test("watch a live mesh, read a thread in full and exit only Studio", async ({ page }, info) => {
+test("watch a live mesh, read a thread in full and exit only Studio", async ({ page }) => {
 	const m = mesh();
 	try {
 		const daemon = m.start(["daemon"]);
@@ -139,11 +139,7 @@ test("watch a live mesh, read a thread in full and exit only Studio", async ({ p
 		await inspector.getByRole("button", { name: "Copy: agm inspect 'dev'" }).click();
 		await expect(inspector.getByRole("button", { name: "Copy: agm inspect 'dev'" })).toHaveText("Copied");
 		expect(await page.evaluate(() => navigator.clipboard.readText())).toBe("agm inspect 'dev'");
-		// The tray fades in; let it land before the capture.
-		await page.waitForTimeout(600);
-		await page.screenshot({ path: info.outputPath("live-tray.png") });
 		await page.getByRole("button", { name: "Close details" }).click();
-		await page.screenshot({ path: info.outputPath("live-desktop.png") });
 		// The shelves can be arranged by state or by harness: named crews in a fixed order, every figure still on a plank.
 		const arrange = page.getByRole("group", { name: "Arrange the shelves by" });
 		await arrange.getByRole("button", { name: "State" }).click();
@@ -186,8 +182,6 @@ test("watch a live mesh, read a thread in full and exit only Studio", async ({ p
 		await page.keyboard.press("Escape");
 		// Night darkens the shelves and the nameplates; the notes stay white.
 		await page.emulateMedia({ colorScheme: "dark" });
-		await page.waitForTimeout(600);
-		await page.screenshot({ path: info.outputPath("live-night.png") });
 		// Without motion a note starts where it lands.
 		await page.emulateMedia({ colorScheme: "light", reducedMotion: "reduce" });
 		await lead("send", { to: "bridge", text: "calm one" });
@@ -202,8 +196,6 @@ test("watch a live mesh, read a thread in full and exit only Studio", async ({ p
 		await expect(note.filter({ hasText: "calm one" })).toHaveAttribute("data-gone", "true");
 		await expect(page.locator(".pass")).toContainText("Docs has 1 ask unanswered");
 		await expect(page.getByRole("button", { name: "2 need you" })).toBeEnabled();
-		await page.waitForTimeout(1800);
-		await page.screenshot({ path: info.outputPath("live-ask.png") });
 		await expect(page.locator(".row")).toHaveCount(7);
 		// A thread can be followed: who is talking, how much has been said and the newest word stay above the tape.
 		await page.locator(".row.ask").last().click();
@@ -254,7 +246,6 @@ test("watch a live mesh, read a thread in full and exit only Studio", async ({ p
 			.toBe(true);
 		await expect(page.locator(".shelf")).toHaveCount(3);
 		await expect(page.locator(".figure")).toHaveCount(8);
-		await page.screenshot({ path: info.outputPath("live-mobile.png"), fullPage: true });
 		// The key opens from the bar and says what each mark means.
 		await page.getByLabel("What the board means").click();
 		await expect(page.locator(".key-body")).toContainText("agm track");
