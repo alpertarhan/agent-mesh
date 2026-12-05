@@ -236,6 +236,22 @@ func TestReportToOpAfterHello(t *testing.T) {
 	}
 }
 
+func TestStudioWatchSeesReportsTo(t *testing.T) {
+	b, sock, _ := served(t)
+	hello(t, b, "b", "bob")
+	_, pinged := watched(t, sock)
+	a := dialRaw(t, sock)
+	a.ask(t, rawHelloA)
+	pinged(true, "hello")
+	a.ask(t, "{\"id\":2,\"op\":\"report_to\",\"lead\":\"b\"}")
+	pinged(true, "report_to")
+	a.ask(t, "{\"id\":3,\"op\":\"report_to\",\"lead\":\"b\"}")
+	pinged(false, "the same lead again")
+	a.ask(t, "{\"id\":4,\"op\":\"report_to\",\"lead\":\"\"}")
+	pinged(true, "a clear")
+}
+
+// The lead key must not shadow the embedded SendReq.To: a send still names its target.
 func TestSendKeepsToWhileLeadFieldExists(t *testing.T) {
 	var req Request
 	if err := json.Unmarshal([]byte(`{"id":1,"op":"send","to":"bob","text":"hi","lead":"x"}`), &req); err != nil {

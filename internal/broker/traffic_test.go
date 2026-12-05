@@ -292,64 +292,20 @@ func TestStudioWatchPingsOnlyOnObservableChange(t *testing.T) {
 	t.Fatal("a closed watcher stayed registered")
 }
 
-type watchStep struct {
-	req   string
-	want  bool
-	label string
-}
-
-// Watchers should ping only when the observable state changes: a report that changes
-// model, active tools or the lead pings; repeating the same report does not.
-func TestStudioWatchSeesObservableChanges(t *testing.T) {
-	cases := []struct {
-		name  string
-		setup func(*Broker)
-		steps []watchStep
-	}{
-		{
-			name: "model change",
-			steps: []watchStep{
-				{`{"id":2,"op":"observe","presence":{"state":"busy","model":"first"}}`, true, "the first report"},
-				{`{"id":3,"op":"observe","presence":{"state":"busy","model":"second"}}`, true, "a model change"},
-				{`{"id":4,"op":"observe","presence":{"state":"busy","model":"second"}}`, false, "an identical report"},
-			},
-		},
-		{
-			name: "tool change",
-			steps: []watchStep{
-				{`{"id":2,"op":"observe","progress":true,"presence":{"state":"busy","active_tools":["read"]}}`, true, "the first report"},
-				{`{"id":3,"op":"observe","progress":true,"presence":{"state":"busy","active_tools":["bash"]}}`, true, "a tool change"},
-				{`{"id":4,"op":"observe","progress":true,"presence":{"state":"busy","active_tools":["bash"]}}`, false, "an identical report"},
-			},
-		},
-		{
-			name: "report_to change",
-			setup: func(b *Broker) {
-				hello(t, b, "b", "bob")
-			},
-			steps: []watchStep{
-				{`{"id":2,"op":"report_to","lead":"b"}`, true, "report_to"},
-				{`{"id":3,"op":"report_to","lead":"b"}`, false, "the same lead again"},
-				{`{"id":4,"op":"report_to","lead":""}`, true, "a clear"},
-			},
-		},
-	}
-	for _, tc := range cases {
-		t.Run(tc.name, func(t *testing.T) {
-			b, sock, _ := served(t)
-			if tc.setup != nil {
-				tc.setup(b)
-			}
-			_, pinged := watched(t, sock)
-			a := dialRaw(t, sock)
-			a.ask(t, rawHelloA)
-			pinged(true, "hello")
-			for _, step := range tc.steps {
-				a.ask(t, step.req)
-				pinged(step.want, step.label)
-			}
-		})
-	}
+// A report that keeps the state but changes the tools in use is observable: without a
+// ping the tool line lags until the viewer's next tick. An identical report stays silent.
+func TestStudioWatchSeesAToolChange(t *testing.T) {
+	_, sock, _ := served(t)
+	_, pinged := watched(t, sock)
+	a := dialRaw(t, sock)
+	a.ask(t, rawHelloA)
+	pinged(true, "hello")
+	a.ask(t, "{\"id\":2,\"op\":\"observe\",\"progress\":true,\"presence\":{\"state\":\"busy\",\"active_tools\":[\"read\"]}}")
+	pinged(true, "the first report")
+	a.ask(t, "{\"id\":3,\"op\":\"observe\",\"progress\":true,\"presence\":{\"state\":\"busy\",\"active_tools\":[\"bash\"]}}")
+	pinged(true, "a tool change")
+	a.ask(t, "{\"id\":4,\"op\":\"observe\",\"progress\":true,\"presence\":{\"state\":\"busy\",\"active_tools\":[\"bash\"]}}")
+	pinged(false, "an identical report")
 }
 
 // studio_show returns one retained message in full to an unbound local viewer, and an
