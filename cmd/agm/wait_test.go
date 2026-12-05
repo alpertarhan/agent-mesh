@@ -35,8 +35,7 @@ func TestUntilMet(t *testing.T) {
 	}
 }
 
-// A session that is not up yet is waited for, not an error: agm spawn returns before the new session
-// says hello.
+// A session that is not up yet is waited for, not an error.
 func TestWaitForASessionNotUpYet(t *testing.T) {
 	b, _ := testBroker(t)
 	type result struct {

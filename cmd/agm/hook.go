@@ -9,10 +9,8 @@ import (
 	"os/exec"
 	"os/signal"
 	"path/filepath"
-	"regexp"
 	"slices"
 	"strings"
-	"sync"
 	"syscall"
 	"time"
 
@@ -110,10 +108,7 @@ func hook(harness string, args []string, in io.Reader, out, errOut io.Writer) er
 	}
 	// A dead harness closes our stdout: get EPIPE and release the hold on close.
 	signal.Ignore(syscall.SIGPIPE)
-	info := broker.SessionInfo{Name: cmp(spawnName(ev.Prompt), os.Getenv("AGM_NAME")), Harness: harness, Cwd: ev.Cwd, PID: harnessPID()}
-	if harness != "codex" { // Codex hooks run under its shared daemon: env is not the TUI's
-		info.Pane = herdrPane()
-	}
+	info := broker.SessionInfo{Name: os.Getenv("AGM_NAME"), Harness: harness, Cwd: ev.Cwd, PID: harnessPID()}
 
 	if len(args) == 1 && args[0] == "--wait" {
 		return wait(ev.SessionID, info, errOut)
@@ -313,19 +308,6 @@ func finishHookMail(c *client, msgs []*broker.Message, err error) error {
 	return nil // never fail the harness
 }
 
-var spawnPrompt = sync.OnceValue(func() *regexp.Regexp {
-	return regexp.MustCompile(`^\[agent-mesh\] You are "([^"]+)", an agent spawned by `)
-})
-
-// spawnName is the reserved name in a `agm spawn` first prompt. Harnesses whose hooks
-// cannot see the spawn tab's AGM_NAME (Codex) get their name from it.
-func spawnName(prompt string) string {
-	if m := spawnPrompt().FindStringSubmatch(prompt); m != nil {
-		return m[1]
-	}
-	return ""
-}
-
 // agyStopAllowsContinue reports whether an Antigravity Stop hook should take mail
 // and keep the turn going: only on a genuine completion that is not already a
 // Stop-hook continuation and has no background tasks still running.
@@ -451,14 +433,6 @@ func wait(id string, info broker.SessionInfo, errOut io.Writer) error {
 			return nil
 		}
 	}
-}
-
-// herdrPane is the herdr pane this process runs in, if any.
-func herdrPane() string {
-	if os.Getenv("HERDR_ENV") != "1" {
-		return ""
-	}
-	return os.Getenv("HERDR_PANE_ID")
 }
 
 // binPath is the path configs and agents should use to run this binary, and whether

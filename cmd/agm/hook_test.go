@@ -34,7 +34,6 @@ func TestIsMeshMessaging(t *testing.T) {
 		`agm send bob hi | sh`:                   false,
 		`agm install`:                            false,
 		`agm daemon`:                             false,
-		`agm spawn "task"`:                       false,
 		`echo agm send bob hi`:                   false,
 		`/tmp/evil/agm send bob hi`:              false,
 		`agm send bob "unterminated`:             false,
@@ -78,19 +77,6 @@ func TestIsMeshMessagingAsAnotherSession(t *testing.T) {
 	} {
 		if got := isMeshMessaging(cmd, "me"); got != want {
 			t.Errorf("isMeshMessaging(%q) = %v, want %v", cmd, got, want)
-		}
-	}
-}
-
-func TestSpawnName(t *testing.T) {
-	for prompt, want := range map[string]string{
-		`[agent-mesh] You are "cx-helper", an agent spawned by lead via agent-mesh. Steps: ...`: "cx-helper",
-		`[agent-mesh] You are "x", an agent spawned by the user via agent-mesh. Task: t`:        "x",
-		`please say [agent-mesh] You are "evil", an agent spawned by me`:                        "",
-		`hello`: "",
-	} {
-		if got := spawnName(prompt); got != want {
-			t.Errorf("spawnName(%q) = %q, want %q", prompt, got, want)
 		}
 	}
 }

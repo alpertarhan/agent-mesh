@@ -8,7 +8,7 @@ const calm = () => matchMedia("(prefers-reduced-motion: reduce)").matches;
 
 /** What a figure does with its hands for a note in the air: throw it toward a figure on one side, reach for one, or catch it and bring it down. */
 export type Act = {
-	kind: "throw" | "reach" | "catch" | "place";
+	kind: "throw" | "reach" | "catch";
 	key: string;
 	side: 1 | -1;
 	/** the kind of note it is for: each is wound up, thrown and taken differently */
@@ -32,7 +32,7 @@ type Props = {
 	/** how much mail reached it in the last twenty seconds */
 	mail?: number;
 	heat?: Heat | null;
-	/** it joined the mesh while the board was open: it drops onto the shelf, unless the one that spawned it sets it down */
+	/** it joined the mesh while the board was open: it drops onto the shelf */
 	born?: boolean;
 	/** the side its eyes go to while its hands are still */
 	look?: "l" | "r";
@@ -162,10 +162,6 @@ export const Figure = memo(function Figure({ s, under, lead, dim, selected, poin
 				[0, 0, 0],
 				[240, 1.5, -1.4],
 			], 240, "forwards");
-		} else if (act.kind === "place") {
-			// A spawned agent: the hand lifts a small figure from the chest and sets it down on the plank.
-			swing([[0, base, "ease-out"], [200, 215], [340, 215, "ease-in-out", 1.3], [700, 395, "ease-in-out", 1], [1000, 360 + base]], 1000);
-			glance([[0, 0, 0], [200, 1.2, -1.2], [340, 1.2, -1.2], [700, 0.6, 1.9], [1000, 0, 0]], 1000);
 		} else if (act.note === "ask") {
 			// A question: the hand closes on the plane, brings it up beside the face to read, and only then rests.
 			swing([[0, 215, "ease-in-out"], [70, 215, "ease-in-out", 1.3], [110, 215, undefined, 1], [300, 128, "ease-in-out"], [820, 126, "ease-in-out"], [1060, 360 + base]], 1060);
