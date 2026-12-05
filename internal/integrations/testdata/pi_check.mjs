@@ -62,11 +62,12 @@ net.Socket.prototype.setEncoding = function (enc) {
 let oldDaemon = false;
 let breakList = false; // the adapter's list request becomes an unknown op
 let abortAtSend;
-let afterProtocolWrite;
+let protocolWrites = 0;
 const noWaitSent = [];
 const observations = [];
 const write = net.Socket.prototype.write;
 net.Socket.prototype.write = function (chunk, ...rest) {
+	if (typeof chunk === "string" && chunk.includes('"op":"protocol"')) protocolWrites++;
 	if (typeof chunk === "string" && chunk.includes('"no_wait":true')) noWaitSent.push(chunk);
 	if (typeof chunk === "string" && chunk.includes('"op":"observe"')) observations.push(JSON.parse(chunk));
 	if (breakList && typeof chunk === "string") chunk = chunk.replace('"op":"list"', '"op":"list-unknown"');
@@ -79,11 +80,6 @@ net.Socket.prototype.write = function (chunk, ...rest) {
 			abortAtSend = undefined;
 			controller.abort();
 		}
-	}
-	if (typeof chunk === "string" && chunk.includes('"op":"protocol"') && afterProtocolWrite) {
-		const callback = afterProtocolWrite;
-		afterProtocolWrite = undefined;
-		queueMicrotask(callback);
 	}
 	return result;
 };
@@ -355,6 +351,19 @@ if (process.argv[3] === "native") {
 	const another = decode(await invoke(params));
 	assert.notEqual(another.request_key, first.request_key, "reused provider toolCallId suppressed a new message");
 	assert.notEqual(another.id, first.id);
+	const probes = protocolWrites;
+	decode(await invoke(params));
+	assert.equal(protocolWrites, probes, "a send asked the daemon's protocol again on the same connection");
+	// A new connection (here: switch away and back) asks once more.
+	const reconnect = async () => {
+		const before = protocolWrites;
+		const id = sid;
+		sid = id + "-away";
+		h.session_start({}, ctx);
+		sid = id;
+		h.session_start({}, ctx);
+		await waitFor("protocol asked on the new connection", () => protocolWrites > before);
+	};
 	const unicodeSummary = "😀".repeat(500);
 	const unicode = decode(await invoke({ action: "send", to: "bob", summary: unicodeSummary, files: ["/w/" + "😀".repeat(4093)] }));
 	assert.ok((await messages()).find((m) => m.id === unicode.id).text.startsWith(unicodeSummary), "schema lengths counted UTF-16 units instead of Unicode characters");
@@ -404,8 +413,10 @@ if (process.argv[3] === "native") {
 	assert.equal((await messages()).filter((m) => m.id === recovered.id).length, 1);
 	const beforeLegacy = (await messages()).length;
 	oldDaemon = true;
+	await reconnect();
 	await assert.rejects(invoke({ action: "send", to: "bob", summary: "old daemon" }), (error) => JSON.parse(error.message).status === "not_sent");
 	oldDaemon = false;
+	await reconnect();
 	assert.equal((await messages()).length, beforeLegacy);
 	const sections = { existing: "keep this section" };
 	const modern = (await h.before_agent_start({ systemPrompt: "SP", systemPromptOptions: { sections } }));
@@ -417,8 +428,11 @@ if (process.argv[3] === "native") {
 	nativeEnabled = false;
 	assert.match((await h.before_agent_start({ systemPrompt: "SP" })).systemPrompt, /Message:.*send/);
 	nativeEnabled = true;
-	afterProtocolWrite = () => { sid = "native-switched"; h.session_start({}, ctx); };
-	await assert.rejects(invoke({ action: "send", to: "bob", summary: "must not cross sessions" }), (error) => JSON.parse(error.message).status === "not_sent");
+	// A switch while the send waits on the daemon's capabilities must not send as the new session.
+	const crossing = invoke({ action: "send", to: "bob", summary: "must not cross sessions" });
+	sid = "native-switched";
+	h.session_start({}, ctx);
+	await assert.rejects(crossing, (error) => JSON.parse(error.message).status === "not_sent");
 	assert.ok(!(await messages()).some((m) => m.text === "must not cross sessions"));
 	h.session_shutdown({}, ctx);
 	bob.close(); own.close();
