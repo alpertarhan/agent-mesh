@@ -1,104 +1,50 @@
 package main
 
 import (
-	"context"
-	"flag"
+	"errors"
 	"fmt"
-	"net"
 	"os"
 	"os/exec"
-	"os/signal"
 	"path/filepath"
-	"runtime"
-	"strconv"
-
-	"syscall"
-
-	"github.com/alpertarhan/agent-mesh/internal/studio"
 )
 
+var lookPath = exec.LookPath // a test seam
+
 func studioCommand(args []string) error {
-	fs := flag.NewFlagSet("studio", flag.ContinueOnError)
-	noOpen := fs.Bool("no-open", false, "print the token URL instead of opening a browser")
-	if err := parse(fs, args); err != nil {
-		return err
-	}
-	if fs.NArg() != 0 {
-		return usageErr("studio [-no-open]")
-	}
-	secret, err := studio.NewSecret()
+	bin, err := findStudioBinary()
 	if err != nil {
 		return err
 	}
-	srv := studio.NewServer(socketPath(), secret, nil)
-	listener, err := net.Listen("tcp", "127.0.0.1:0")
-	if err != nil {
-		return err
-	}
-	port := listener.Addr().(*net.TCPAddr).Port
-	u := studio.URL("127.0.0.1", port, secret)
-	if *noOpen {
-		if err := printlnOut(u); err != nil {
-			listener.Close()
-			return err
-		}
-	} else {
-		fmt.Fprintln(os.Stderr, "Studio:", u)
-		if close, err := openBrowser(u); err == nil {
-			defer close()
+	return runStudio(bin, args)
+}
+
+func findStudioBinary() (string, error) {
+	if executable != nil {
+		if exe, err := executable(); err == nil && exe != "" {
+			candidate := filepath.Join(filepath.Dir(exe), "agm-studio")
+			if _, err := os.Stat(candidate); err == nil {
+				return candidate, nil
+			}
 		}
 	}
-	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
-	defer stop()
-	return studioRun(ctx, srv, listener)
+	if bin, err := lookPath("agm-studio"); err == nil {
+		return bin, nil
+	}
+	return "", fmt.Errorf("agm-studio not found: Studio ships with the release archive (install.sh or GitHub Releases) or next to agm")
 }
 
-func studioRun(ctx context.Context, srv *studio.Server, listener net.Listener) error {
-	stop := context.AfterFunc(ctx, func() { _ = srv.Close() })
-	defer stop()
-	wctx, cancel := context.WithCancel(ctx)
-	defer cancel()
-	go studio.NewWatcher(socketPath(), srv.Changed).Run(wctx)
-	return srv.Serve(listener)
-}
-
-// openBrowser opens Studio without the launch link in any process's arguments, where another account on
-// the machine could read it: a private file in the mesh's directory holds the link, the opener is given
-// only that file, and the file goes with Studio.
-func openBrowser(u string) (remove func(), err error) {
-	dir := filepath.Dir(socketPath())
-	if err := os.MkdirAll(dir, 0o700); err != nil {
-		return nil, err
+func runStudio(bin string, args []string) error {
+	cmd := exec.Command(bin, args...)
+	cmd.Stdin = os.Stdin
+	cmd.Stdout = os.Stdout
+	cmd.Stderr = os.Stderr
+	err := cmd.Run()
+	if err == nil {
+		return nil
 	}
-	f, err := os.CreateTemp(dir, "studio-open-*.html")
-	if err != nil {
-		return nil, err
+	var exitErr *exec.ExitError
+	if errors.As(err, &exitErr) && exitErr.ExitCode() >= 0 {
+		return exitCode(exitErr.ExitCode())
 	}
-	path := f.Name()
-	_, werr := f.WriteString(launchPage(u))
-	if cerr := f.Close(); werr == nil {
-		werr = cerr
-	}
-	if werr != nil {
-		_ = os.Remove(path)
-		return nil, werr
-	}
-	name := "xdg-open"
-	if runtime.GOOS == "darwin" {
-		name = "open"
-	}
-	cmd := exec.Command(name, path)
-	if err := cmd.Start(); err != nil {
-		_ = os.Remove(path)
-		return nil, err
-	}
-	go func() { _ = cmd.Wait() }()
-	return func() { _ = os.Remove(path) }, nil
-}
-
-// launchPage is the file the browser is given: it goes on to the launch link at once.
-func launchPage(u string) string {
-	return "<!doctype html><meta charset=\"utf-8\"><title>agent-mesh Studio</title>" +
-		"<script>location.replace(" + strconv.Quote(u) + ")</script>" +
-		"<p>Opening <a href=\"" + u + "\">agent-mesh Studio</a>.</p>"
+	return fmt.Errorf("agm-studio: %w", err)
 }
