@@ -636,31 +636,25 @@ firing on the started turn does not see the reserved batch.
 Run for real against an isolated daemon (`AGM_SOCKET` in a temp directory), with two
 raw connections: A subscribes as `alpha`; B registers and asks A a question; A receives
 the event and replies; the reply is pushed to B's waiting connection. Timestamps are
-shortened; ids are as printed. The last `inbox` shows that a `send` does not consume
-the recipient's mailbox.
+shortened; ids are as printed.
 
 ```console
 $ export AGM_SOCKET="$(mktemp -d /tmp/agm-proto.XXXXXX)/m.sock"
 $ agm daemon &                          # a real client would auto-start it
-A -> {"id":1,"op":"protocol"}
-A <- {"id":1,"result":{"protocol":2}}
-A -> {"id":2,"op":"hello","session":{"id":"alpha-7","name":"alpha","harness":"demo","cwd":"~/app"},"subscribe":true}
-A <- {"id":2,"result":{"id":"alpha-7"}}
+A -> {"id":1,"op":"hello","session":{"id":"alpha-7","name":"alpha","harness":"demo","cwd":"~/app"},"subscribe":true}
+A <- {"id":1,"result":{"id":"alpha-7","new":true}}
 B -> {"id":1,"op":"hello","session":{"id":"beta-9","harness":"demo"}}
-B <- {"id":1,"result":{"id":"beta-9"}}
+B <- {"id":1,"result":{"id":"beta-9","new":true}}
 B -> {"id":2,"op":"send","to":"alpha","text":"auth diff is ready - review?","expects_reply":true}
 B <- {"id":2,"result":{"id":"36a30994e4632aa5","from":"beta-9","from_name":"polar-lemur","to":"alpha-7",
       "text":"auth diff is ready - review?","expects_reply":true,"hop":0,"at":"14:40:37"}}
 A <- {"event":"message","message":{"id":"36a30994e4632aa5","from":"beta-9","from_name":"polar-lemur",
       "to":"alpha-7","text":"auth diff is ready - review?","expects_reply":true,"hop":0,"at":"14:40:37"}}
-A -> {"id":3,"op":"send","reply_to":"36a30994e4632aa5","text":"yes, one comment on line 12"}
-A <- {"id":3,"result":{"id":"0f81ebac8655f7c0","from":"alpha-7","from_name":"alpha","to":"beta-9",
+A -> {"id":2,"op":"send","reply_to":"36a30994e4632aa5","text":"yes, one comment on line 12"}
+A <- {"id":2,"result":{"id":"0f81ebac8655f7c0","from":"alpha-7","from_name":"alpha","to":"beta-9",
       "text":"yes, one comment on line 12","reply_to":"36a30994e4632aa5","hop":1,"at":"14:40:37"}}
 B <- {"event":"message","message":{"id":"0f81ebac8655f7c0","from":"alpha-7","from_name":"alpha","to":"beta-9",
       "text":"yes, one comment on line 12","reply_to":"36a30994e4632aa5","hop":1,"at":"14:40:37"}}
-A -> {"id":4,"op":"inbox"}
-A <- {"id":4,"result":[{"id":"36a30994e4632aa5","from":"beta-9","from_name":"polar-lemur","to":"alpha-7",
-      "text":"auth diff is ready - review?","expects_reply":true,"hop":0,"at":"14:40:37"}]}
 ```
 
 B never sent a name, so the daemon generated one (`polar-lemur`, stable for that id).
