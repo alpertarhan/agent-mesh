@@ -348,7 +348,9 @@ func (b *Broker) Shutdown()             { b.quitOnce.Do(func() { close(b.quit) }
 func (b *Broker) Quit() <-chan struct{} { return b.quit }
 
 // Bye ends session id: subscribers are closed; the session is removed, or, if mail
-// is queued, kept without PID so MailTTL applies (the harness may resume it).
+// is queued or it carries a label (reports_to, task, role), kept without PID so
+// MailTTL applies (the harness may resume it). Labels that point at it stay: pi
+// says bye on every shutdown and comes back with the same id.
 func (b *Broker) Bye(id string) {
 	b.mu.Lock()
 	defer b.mu.Unlock()
@@ -361,9 +363,8 @@ func (b *Broker) Bye(id string) {
 	}
 	clear(s.subs)
 	s.presenceOwner = nil
-	if len(s.mailbox) == 0 {
+	if len(s.mailbox) == 0 && !labeled(s) {
 		delete(b.sessions, id)
-		b.clearLeadLocked(id)
 	} else {
 		s.info.PID = 0
 	}
@@ -375,7 +376,7 @@ func (b *Broker) Sweep() []string {
 	b.mu.Lock()
 	defer b.mu.Unlock()
 	now := b.now()
-	var gone []string
+	expired := map[string]bool{}
 	for id, s := range b.sessions {
 		if b.live(s) {
 			continue
@@ -387,22 +388,39 @@ func (b *Broker) Sweep() []string {
 			// unreachable while the session should keep receiving mail, e.g. a
 			// sleeping laptop. MailTTL still applies.
 			if idle >= b.lim.MailTTL {
-				delete(b.sessions, id)
-				gone = append(gone, id)
+				expired[id] = true
 			}
 			continue
 		}
 		dead := s.info.PID != 0 // and not alive, per live()
-		if idle >= b.lim.MailTTL || (len(s.mailbox) == 0 && (dead || idle >= b.lim.IdleTTL)) {
-			delete(b.sessions, id)
-			gone = append(gone, id)
+		if idle >= b.lim.MailTTL || (len(s.mailbox) == 0 && !labeled(s) && (dead || idle >= b.lim.IdleTTL)) {
+			expired[id] = true
 		}
 	}
+	// A kept session's lead stays too, and so on up the line: after a reboot nobody says
+	// bye, and an unlabeled lead must not vanish from under its workers. So no kept
+	// session ever points at a removed one.
+	for changed := true; changed; {
+		changed = false
+		for id, s := range b.sessions {
+			if lead := s.info.ReportsTo; !expired[id] && expired[lead] {
+				delete(expired, lead)
+				changed = true
+			}
+		}
+	}
+	gone := slices.Sorted(maps.Keys(expired))
+	for _, id := range gone {
+		delete(b.sessions, id)
+	}
 	if len(gone) > 0 {
-		b.clearLeadLocked(gone...)
 		b.save()
 	}
 	return gone
+}
+
+func labeled(s *session) bool {
+	return s.info.ReportsTo != "" || s.info.Task != nil || s.info.Role != nil
 }
 
 // ponytail: kill(pid, 0) is fooled by PID reuse; a reused PID only delays GC, it never deletes a live session.
@@ -1007,7 +1025,7 @@ func (b *Broker) resolve(to string) (*session, error) {
 			desc[i] = fmt.Sprintf("%s (%s, %s)", s.info.ID, s.info.Harness, s.info.Cwd)
 		}
 		sort.Strings(desc)
-		return nil, errf(CodeAmbiguous, "%q matches %d live sessions, use an id: %s", to, len(cands), strings.Join(desc, "; "))
+		return nil, errf(CodeAmbiguous, "%q matches %d sessions, use an id: %s", to, len(cands), strings.Join(desc, "; "))
 	}
 	var live []string
 	for _, s := range b.sessions {
