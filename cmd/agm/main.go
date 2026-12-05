@@ -28,7 +28,7 @@ const usage = `usage: agm [-as SESSION] <command> [args]
   hello [-name N] [-harness H]    register/rename this session
   list [-state STATE] [-role NAME] [-harness H] [-metrics] [-tree] [-json]
                                   discover sessions and current work
-                                  -tree: the reporting tree (lead, else spawner) instead of the table
+                                  -tree: the reporting tree instead of the table
   inspect [-json] <target>         identity, presence, task and last-request metrics
   watch [-json]                   changed snapshots every second (Ctrl+C to stop)
   task set [-request MSG] [-state STATE] [-scope PATH]... [-waiting-for TEXT] <summary...>
@@ -67,14 +67,8 @@ const usage = `usage: agm [-as SESSION] <command> [args]
   status                          adapter status per harness
   restart                         restart the daemon
   version                         print the version
-  spawn [-harness pi] [-name N] [-cwd D] [-focus] <task...>
-                                  start an agent in a new herdr tab with a task
-                                  (max 8 spawned at once, 2 levels deep)
   hook <harness> [--wait]         hook entry point: crush | claude | codex | agy | grok | droid | muse
                                   (--wait: Claude asyncRewake waiter, exits 2 on mail)
-  link [-name NAME] [-remote-socket PATH] DEST
-                                  serve DEST's remote socket from this daemon
-                                  over ssh, restricted to NAME/ sessions (runs until interrupted)
   studio [-no-open]             launch the localhost Studio host (agm-studio)
                                   ephemeral port; opens the browser unless -no-open
 
@@ -140,9 +134,6 @@ func run(as, cmd string, args []string) error {
 	case "version":
 		return printlnOut(buildVersion())
 
-	case "spawn":
-		return spawn(as, args)
-
 	case "role":
 		return roleCommand(as, args)
 	case "task":
@@ -155,8 +146,6 @@ func run(as, cmd string, args []string) error {
 
 	case "hook":
 		return cmdHook(args)
-	case "link":
-		return cmdLink(args)
 	case "list":
 		return cmdList(cmd, args)
 	case "whoami":
@@ -206,28 +195,12 @@ func cmdHook(args []string) error {
 	return hook(args[0], args[1:], os.Stdin, os.Stdout, os.Stderr)
 }
 
-func cmdLink(args []string) error {
-	fs := flag.NewFlagSet("link", flag.ContinueOnError)
-	name := fs.String("name", "", "session prefix for the linked host (default DEST when it fits)")
-	remoteSocket := fs.String("remote-socket", linkRemoteSock, "remote socket path (relative to the remote home)")
-	bridge := fs.Bool("bridge", false, "also mirror sessions between the two daemons")
-	localName := fs.String("local-name", "", "prefix for this host's sessions on DEST (default: the short hostname)")
-	remoteAgm := fs.String("remote-agm", "agm", "the agm binary on DEST (with -bridge)")
-	if err := parse(fs, args); err != nil {
-		return err
-	}
-	if fs.NArg() != 1 {
-		return usageErr("link [-name NAME] [-remote-socket PATH] [-bridge [-local-name LOCAL] [-remote-agm PATH]] DEST")
-	}
-	return link(fs.Arg(0), *name, *remoteSocket, linkOpts{bridge: *bridge, localName: *localName, remoteAgm: *remoteAgm})
-}
-
 func cmdList(cmd string, args []string) error {
 	fs := flag.NewFlagSet(cmd, flag.ContinueOnError)
 	asJSON := jsonFlag(fs)
 	activity := fs.String("state", "", "activity: idle, busy, waiting, error, unknown")
 	metrics := fs.Bool("metrics", false, "show last-request TPS, TTFT, context usage and metric age")
-	tree := fs.Bool("tree", false, "print the reporting tree (reports_to, else the spawning parent) instead of the table")
+	tree := fs.Bool("tree", false, "print the reporting tree (reports_to) instead of the table")
 	role := fs.String("role", "", "only sessions whose role name is this (case-insensitive)")
 	byHarness := fs.String("harness", "", "only sessions of this harness (case-insensitive)")
 	if err := parse(fs, args); err != nil {
@@ -346,9 +319,6 @@ func cmdResolve(cmd string, args []string) error {
 	mode := ""
 	if cmd == "inspect" {
 		mode = delivery[info.Harness]
-		if strings.Contains(info.ID, "/") {
-			mode = "linked identity; final host delivery is not observed here"
-		}
 	}
 	if *asJSON {
 		return encodeOut(struct {
@@ -540,19 +510,27 @@ func cmdWait(as string, args []string) error {
 	return printReply(reply, *asJSON)
 }
 
+func openNoArgsSession(fs *flag.FlagSet, cmd, as string, args []string) (*client, error) {
+	if err := parse(fs, args); err != nil {
+		return nil, err
+	}
+	if fs.NArg() != 0 {
+		return nil, usageErr("%s takes no arguments, got %q (flags go before arguments)", cmd, fs.Args())
+	}
+	c, err := session(as, broker.SessionInfo{})
+	if err != nil {
+		return nil, err
+	}
+	return c, nil
+}
+
 func cmdHistory(cmd, as string, args []string) error {
 	fs := flag.NewFlagSet(cmd, flag.ContinueOnError)
 	n := fs.Int("n", 20, "number of messages (max 200)")
 	with := fs.String("with", "", "only messages between you and this peer")
 	thread := fs.String("thread", "", "only the reply thread of this message")
 	asJSON := jsonFlag(fs)
-	if err := parse(fs, args); err != nil {
-		return err
-	}
-	if fs.NArg() != 0 {
-		return usageErr("%s takes no arguments, got %q (flags go before arguments)", cmd, fs.Args())
-	}
-	c, err := session(as, broker.SessionInfo{})
+	c, err := openNoArgsSession(fs, cmd, as, args)
 	if err != nil {
 		return err
 	}
@@ -694,13 +672,7 @@ func cmdInbox(cmd, as string, args []string) error {
 	fs := flag.NewFlagSet(cmd, flag.ContinueOnError)
 	ack := fs.Bool("ack", false, "acknowledge (remove) shown messages")
 	asJSON := jsonFlag(fs)
-	if err := parse(fs, args); err != nil {
-		return err
-	}
-	if fs.NArg() != 0 {
-		return usageErr("%s takes no arguments, got %q (flags go before arguments)", cmd, fs.Args())
-	}
-	c, err := session(as, broker.SessionInfo{})
+	c, err := openNoArgsSession(fs, cmd, as, args)
 	if err != nil {
 		return err
 	}
@@ -780,8 +752,6 @@ var (
 	sweepEvery = 30 * time.Second
 )
 
-func daemon() error { return daemonMode(false) }
-
 func daemonMode(auto bool) error {
 	grace, every := idleGrace, sweepEvery
 	sock := socketPath()
@@ -801,7 +771,7 @@ func daemonMode(auto bool) error {
 	if gone := b.Sweep(); len(gone) > 0 { // apply elapsed TTLs before the first client can rebind
 		log.Printf("gc at startup: removed %v", gone)
 	}
-	w := &waker{b: b, inflight: map[string]bool{}, nudged: map[string]string{}}
+	w := &waker{b: b, inflight: map[string]bool{}}
 	b.Waker = w.schedule
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()

@@ -130,7 +130,8 @@ func TestHandoffKeepsMailUntilTheHostTookIt(t *testing.T) {
 		t.Fatalf("take of the free mail: %+v, %v", msgs, err)
 	}
 	// Only the free mail is replayed to a new subscriber: the reserved mail is not.
-	if late := hello(t, b, "bob", "bob"); late.len() != 0 {
+	late := hello(t, b, "bob", "bob")
+	if late.len() != 0 {
 		t.Fatalf("a new subscriber was replayed reserved mail: %d", late.len())
 	}
 	if got := onDisk(); !slices.Equal(got, want[:2]) {
@@ -140,15 +141,25 @@ func TestHandoffKeepsMailUntilTheHostTookIt(t *testing.T) {
 	if got := queued(b); !slices.Equal(got, want[:2]) {
 		t.Fatalf("after release: %v", got)
 	}
-	held, err = b.Hold("bob", want[:2]...)
+	if got := msgIDs(late.msgs); !slices.Equal(got, want[:2]) {
+		t.Fatalf("subscriber got %v on release, want %v", got, want[:2])
+	}
+	next, err := b.Hold("bob", want[:2]...)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := held.Commit(); err != nil {
+	held.Release()
+	if got := queued(b); len(got) != 0 {
+		t.Fatalf("a stale release made another handoff's mail available: %v", got)
+	}
+	if err := next.Commit(); err != nil {
 		t.Fatalf("commit: %v", err)
 	}
 	if len(queued(b)) != 0 || len(onDisk()) != 0 {
 		t.Fatal("committed mail is still queued")
+	}
+	if got := msgIDs(late.msgs); !slices.Equal(got, want[:2]) {
+		t.Fatalf("subscriber got %v after commit, want only %v", got, want[:2])
 	}
 }
 

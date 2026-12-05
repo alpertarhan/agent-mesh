@@ -67,29 +67,6 @@ func TestClosedConnPushReportsGone(t *testing.T) {
 	}
 }
 
-// Finding 5: a spawn reservation lives for spawnPendingTTL; a hello that arrives
-// after it must register as a plain session, not as the reserved spawn.
-func TestHelloIgnoresExpiredSpawnReservation(t *testing.T) {
-	b := newBroker(t, nil)
-	now := time.Now()
-	b.now = func() time.Time { return now }
-	hello(t, b, "parent", "parent")
-	if _, _, err := b.Spawn("parent", "late-worker"); err != nil {
-		t.Fatal(err)
-	}
-	now = now.Add(spawnPendingTTL + time.Second)
-	if err := b.Hello(SessionInfo{ID: "worker", Name: "late-worker"}, nil, false, false); err != nil {
-		t.Fatal(err)
-	}
-	got, err := b.Resolve("worker")
-	if err != nil {
-		t.Fatal(err)
-	}
-	if got.Parent != "" || got.Depth != 0 {
-		t.Fatalf("expired reservation linked the session: parent=%q depth=%d", got.Parent, got.Depth)
-	}
-}
-
 // Finding 6: a reply that arrives after the ask deadline falls back to the
 // mailbox, even when the reaper timer has not removed the ask yet.
 func TestReplyToExpiredAskGoesToMailbox(t *testing.T) {
@@ -251,44 +228,6 @@ func TestStudioWatchSeesAModelChange(t *testing.T) {
 	pinged(true, "a model change")
 	a.ask(t, "{\"id\":4,\"op\":\"observe\",\"presence\":{\"state\":\"busy\",\"model\":\"second\"}}")
 	pinged(false, "an identical report")
-}
-
-// Finding 9: clearing report_to falls back to the spawning parent as the
-// effective lead, so a clear that would close a lead cycle is refused like a
-// set that would.
-func TestReportsToClearCannotCloseLeadCycle(t *testing.T) {
-	b := newBroker(t, nil)
-	hello(t, b, "parent", "parent")
-	hello(t, b, "third", "third")
-	if _, _, err := b.Spawn("parent", "child"); err != nil {
-		t.Fatal(err)
-	}
-	if err := b.Hello(SessionInfo{ID: "child", Name: "child"}, nil, false, false); err != nil {
-		t.Fatal(err)
-	}
-	if err := b.SetReportsTo("child", "third"); err != nil {
-		t.Fatal(err)
-	}
-	if err := b.SetReportsTo("parent", "child"); err != nil {
-		t.Fatal(err)
-	}
-	if err := b.SetReportsTo("child", ""); code(err) != CodeReportCycle {
-		t.Fatalf("clear closing a lead cycle: err = %v, want report_cycle", err)
-	}
-	got, err := b.Resolve("child")
-	if err != nil {
-		t.Fatal(err)
-	}
-	if got.ReportsTo != "third" {
-		t.Fatalf("refused clear changed reports_to to %q", got.ReportsTo)
-	}
-	// A clear that closes no cycle still works.
-	if err := b.SetReportsTo("parent", ""); err != nil {
-		t.Fatal(err)
-	}
-	if err := b.SetReportsTo("child", ""); err != nil {
-		t.Fatalf("harmless clear: %v", err)
-	}
 }
 
 // Wave 2A: a mailbox is bounded in bytes per session, and all mailboxes

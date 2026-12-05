@@ -19,11 +19,11 @@ var mailArrival = map[string]string{
 }
 
 // mailNote is the line a sender gets after sending to a session that nothing will wake, or nothing. It is
-// the harness's documented behaviour, not a receipt; crush and agy are nudged when they run in herdr.
+// the harness's documented behaviour, not a receipt.
 func mailNote(s broker.SessionInfo) string {
 	h := strings.ToLower(s.Harness)
-	if strings.Contains(s.ID, "/") || broker.MailMode(h, s.Pane != "") != "prompt" && broker.MailMode(h, s.Pane != "") != "inbox" {
-		return "" // woken by the daemon, unknown, or a linked identity this host does not deliver to
+	if broker.MailMode(h) != "prompt" && broker.MailMode(h) != "inbox" {
+		return "" // woken by the daemon or unknown
 	}
 	when, ok := mailArrival[h]
 	if !ok {

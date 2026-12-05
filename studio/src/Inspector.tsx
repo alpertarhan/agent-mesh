@@ -206,7 +206,6 @@ export function Inspector({ selection, snapshot, names, pinned, onPin, follow, o
 					{s.role && (<><dt>Role</dt><dd>{s.role.name}{s.role.description ? ` · ${s.role.description}` : ""}</dd></>)}
 					{s.task?.summary && (<><dt>Task</dt><dd>{s.task.summary}</dd></>)}
 					{s.reports_to && (<><dt>Reports to</dt><dd>{who(s.reports_to)}</dd></>)}
-					{s.parent && (<><dt>Spawned by</dt><dd>{who(s.parent)}</dd></>)}
 					{reports.length ? (<><dt>Reports</dt><dd>{reports.map((r, i) => (<span key={r.id}>{i ? ", " : ""}{who(r.id)} <span className="dim">({stateOf(r) === "unknown" ? "no signal" : stateOf(r)})</span></span>))}</dd></>) : null}
 					{s.presence?.model && (<><dt>Model</dt><dd>{s.presence.model}</dd></>)}
 					{context?.window ? (<><dt>Context</dt><dd>{Math.round((context.tokens / context.window) * 100)}% of {context.window.toLocaleString()}</dd></>) : null}

@@ -446,7 +446,7 @@ if (process.argv[3] === "burst") {
 	for (let i = 0; i < 5; i++) incoming.push(await bob.call({ op: "send", to: sid, text: `burst${i} ` + "😀".repeat(6000) }));
 	await waitFor("burst backlog", () => /2 waiting/.test(status() ?? ""));
 	assert.equal(sent.length, 3);
-	assert.ok(sent.reduce((sum, x) => sum + Buffer.byteLength(x.m.content), 0) <= 24000, "immediate burst escaped run budget");
+	assert.ok(sent.reduce((sum, x) => sum + Buffer.byteLength(x.m.content), 0) <= 16000, "immediate burst escaped run budget");
 	assert.deepEqual(await queued(), incoming.map((m) => m.text), "budget-queued mail was acknowledged early");
 	assert.equal((await h.before_agent_start({ systemPrompt: "SP" })).message, undefined, "pending steers received a second budget");
 	adapterSockets.at(-1).emit("data", JSON.stringify({ event: "message", message: incoming[4] }) + "\n");
@@ -461,7 +461,7 @@ if (process.argv[3] === "burst") {
 	ctx.isIdle = () => true;
 	h.agent_settled({ aborted: false }, ctx);
 	await waitFor("next settled burst", () => sent.length === 5);
-	assert.ok(sent.slice(3).reduce((sum, x) => sum + Buffer.byteLength(x.m.content), 0) <= 24000);
+	assert.ok(sent.slice(3).reduce((sum, x) => sum + Buffer.byteLength(x.m.content), 0) <= 16000);
 	for (const x of sent.slice(3)) persist(x.m);
 	await queuedEventually([], "second burst did not persist");
 	// Hosts without agent_settled resume retained excess on their next natural run.
@@ -471,7 +471,7 @@ if (process.argv[3] === "burst") {
 	persist(sent[5].m);
 	const next = (await h.before_agent_start({ systemPrompt: "SP" })).message;
 	assert.equal(next.details.batch.length, 2);
-	assert.ok(Buffer.byteLength(next.content) <= 24000);
+	assert.ok(Buffer.byteLength(next.content) <= 16000);
 	persist(next);
 	await queuedEventually([], "natural run lost deferred messages");
 	h.session_shutdown({}, ctx);
@@ -765,29 +765,6 @@ await command.handler("", ctx);
 assert.match(notices.at(-1), /Queued for bob/);
 await bob.call({ op: "send", to: "tester", text: "clarify?", expects_reply: true, no_wait: false }).catch((e) => assert.fail(`bob cannot ask back: ${e.message}`));
 
-// Old daemon: /mesh Ask is refused before anything is sent; plain Send still works.
-oldDaemon = true;
-const sentBefore = noWaitSent.length;
-const askMenu = (text) => dialogs.push(
-	(_t, items) => items[0],
-	(_t, items) => items.find((l) => l.includes("bob@")),
-	(_t, items) => items[1],
-	() => text,
-);
-askMenu("question to an old daemon");
-await command.handler("", ctx);
-assert.match(notices.at(-1), /Not sent: .*older.* restart/);
-assert.equal(noWaitSent.length, sentBefore, "no_wait ask sent to an old daemon");
-dialogs.push(
-	(_t, items) => items[0],
-	(_t, items) => items.find((l) => l.includes("bob@")),
-	(_t, items) => items[0], // Send message: no probe needed
-	() => "plain message",
-);
-await command.handler("", ctx);
-assert.match(notices.at(-1), /Queued for bob/);
-oldDaemon = false;
-
 // /mesh: a session switch during a dialog must not act as the new session.
 dialogs.push(
 	(_t, items) => items[0],
@@ -833,7 +810,7 @@ await waitFor("5 deferred", () => /quiet \(5 waiting\)/.test(status() ?? ""));
 const drained = [];
 for (let turn = 0; turn < 5 && drained.length < 5; turn++) {
 	const r2 = (await h.before_agent_start({ systemPrompt: "SP" }));
-	assert.ok(Buffer.byteLength(r2.message.content) <= 24_000, "batch over UTF-8 byte budget");
+	assert.ok(Buffer.byteLength(r2.message.content) <= 16_000, "batch over UTF-8 byte budget");
 	assert.ok(!r2.message.content.includes("\ufffd"), "batch split a Unicode character");
 	drained.push(...r2.message.details.batch.map((m) => m.text.slice(0, 2)));
 	h.message_end({ message: r2.message });
@@ -901,6 +878,25 @@ h.session_start({}, ctx);
 await waitFor("unpersisted replay", () => sent.filter((x) => x.m.details.id === unpersisted.id).length === 2);
 for (let i = 0; i < 100 && await hasPending(unpersisted.id); i++) await sleep(20);
 assert.equal(await hasPending(unpersisted.id), false);
+
+// Esc clears pi's steer queue: the steered card never reaches message_end. It stays
+// queued on the daemon and joins the next natural turn.
+persistImmediately = false;
+ctx.isIdle = () => false;
+const dropped = await carol.call({ op: "send", to: "pi-3", text: "dropped from the steer queue" });
+await waitFor("dropped steer", () => sent.some((x) => x.m.details.id === dropped.id && x.o.deliverAs === "steer"));
+h.turn_end({});
+h.agent_end({}, ctx);
+ctx.isIdle = () => true;
+h.agent_settled({ aborted: true }, ctx);
+assert.equal(await hasPending(dropped.id), true, "a dropped steer was acked");
+assert.match(status(), /1 waiting/, "the footer missed the dropped steer");
+const next = await h.before_agent_start({ systemPrompt: "SP" });
+assert.ok(next.message?.details.batch?.some((m) => m.id === dropped.id), "a dropped steer was not shown again");
+persist(next.message);
+for (let i = 0; i < 100 && await hasPending(dropped.id); i++) await sleep(20);
+assert.equal(await hasPending(dropped.id), false, "the redelivered steer was not acked");
+persistImmediately = true;
 
 // No coordination capability: messaging still connects, but no observe requests leak.
 oldDaemon = true;

@@ -19,8 +19,6 @@ works day to day, for a lead and for a worker, is in [Agents on the mesh](agents
 
 See the [CLI guide](cli.md#coordination-and-metric-meaning) for commands, units and
 examples, and the [protocol reference](protocol.md) for capability negotiation.
-A link can publish tasks for its bound identity. The link gate rejects role writes,
-and mirrored sessions do not copy roles.
 
 ## Delivery
 

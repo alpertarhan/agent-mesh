@@ -8,6 +8,7 @@ import (
 	"unicode/utf8"
 
 	"github.com/alpertarhan/agent-mesh/internal/broker"
+	"github.com/alpertarhan/agent-mesh/internal/integrations"
 )
 
 func TestMessageBody(t *testing.T) {
@@ -60,7 +61,7 @@ func TestMessageBody(t *testing.T) {
 }
 
 func TestFormatMail(t *testing.T) {
-	body := strings.Repeat("é", hookBodyMax) // cut falls inside a 2-byte rune
+	body := strings.Repeat("é", integrations.BodyMax) // cut falls inside a 2-byte rune
 	out, _ := formatMail([]*broker.Message{
 		{ID: "m1", From: "a", FromName: "alice", Text: body, ExpectsReply: true,
 			Attachments: []broker.Attachment{{Type: "ref", Name: "x y.md", Path: "/tmp/x y.md"}, {Type: "snippet", Name: "s", Content: strings.Repeat("c", 5000)}}},

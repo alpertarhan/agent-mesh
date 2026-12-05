@@ -547,7 +547,7 @@ func TestViewSessionsCopiesPresenceAndDropsPaths(t *testing.T) {
 	at := time.Date(2026, 1, 2, 3, 4, 5, 0, time.UTC)
 	tools := []string{"a", "b", "c", "d", "e", "f", "g", "h", "i", "j"}
 	in := []broker.SessionInfo{
-		{ID: "x", Cwd: "/secret/dir", PID: 4242, Pane: "pane-9", Task: &broker.TaskInfo{Summary: "fix the build", Scope: []string{"/secret/scope"}, UpdatedAt: at},
+		{ID: "x", Cwd: "/secret/dir", PID: 4242, Task: &broker.TaskInfo{Summary: "fix the build", Scope: []string{"/secret/scope"}, UpdatedAt: at},
 			Presence: &broker.Presence{State: "waiting", WaitingFor: "permission", Stale: true, UpdatedAt: at, StateSince: at, ActiveTools: tools}},
 		{ID: "y", Cwd: "/secret/dir"},
 	}
@@ -562,7 +562,7 @@ func TestViewSessionsCopiesPresenceAndDropsPaths(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	for _, leak := range []string{"secret", "scope", "4242", "pane", "cwd", "pid"} {
+	for _, leak := range []string{"secret", "scope", "4242", "cwd", "pid"} {
 		if strings.Contains(string(raw), leak) {
 			t.Fatalf("%q leaked: %s", leak, raw)
 		}

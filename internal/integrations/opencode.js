@@ -18,7 +18,7 @@ const fill = (t, kv) => t.replace(/\{(cli|session|msg)\}/g, (_, k) => kv[k] ?? "
 const SOCKET = process.env.AGM_SOCKET || path.join(os.homedir(), ".agent-mesh", "mesh.sock");
 const OPENCODE = path.basename(process.execPath).startsWith("opencode") ? process.execPath : "opencode";
 const POLL_MS = 500;
-const BATCH_MAX = 24_000; // UTF-8 bytes attempted between observed run completions
+const BATCH_MAX = TEXT.batchMax; // UTF-8 bytes attempted between observed run completions
 
 // ponytail: always talks to the background service; TUIs started with --server or
 // --standalone are not supported (pass --server through if that is ever needed).
@@ -163,7 +163,7 @@ function connectSession(sessionID, directory, toast, initialIdle) {
 			write({
 				op: "hello",
 				subscribe: true,
-				session: { id: sessionID, name: process.env.AGM_NAME || undefined, harness: "opencode", cwd: directory, pid: process.pid, pane: process.env.HERDR_ENV === "1" ? process.env.HERDR_PANE_ID : undefined },
+				session: { id: sessionID, name: process.env.AGM_NAME || undefined, harness: "opencode", cwd: directory, pid: process.pid },
 			});
 			ready = true;
 		});
