@@ -684,7 +684,9 @@ is specified in [protocol.md](protocol.md).
   hours even with queued mail. A session with a reporting line, task or role is kept
   like one with queued mail, also after `bye`: `agm list` shows it as `offline`,
   and it gets its labels back when it says hello again with the same id. A session that
-  a kept session reports to is kept too, so a reboot keeps the tree. Sessions that only ever used the CLI have no PID, so
+  another session reports to is kept too, at `bye` and by garbage collection while a
+  kept session reports to it, so a session switch or a reboot keeps the tree and mail
+  to the lead queues. Sessions that only ever used the CLI have no PID, so
   the 10-minute rule applies. A reply to a question a removed session asked still
   reaches it: the daemon recreates the session as an offline mailbox under the same
   id, so `wait` or `inbox` with that `-as` id find the reply later; plain sends to a

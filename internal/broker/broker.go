@@ -358,9 +358,9 @@ func (b *Broker) Shutdown()             { b.quitOnce.Do(func() { close(b.quit) }
 func (b *Broker) Quit() <-chan struct{} { return b.quit }
 
 // Bye ends session id: subscribers are closed; the session is removed, or, if mail
-// is queued or it carries a label (reports_to, task, role), kept without PID so
-// MailTTL applies (the harness may resume it). Labels that point at it stay: pi
-// says bye on every shutdown and comes back with the same id.
+// is queued, it carries a label (reports_to, task, role) or another session reports
+// to it, kept without PID for the sweep (the harness may resume it): pi says bye on
+// every shutdown and session switch and comes back with the same id.
 func (b *Broker) Bye(id string) {
 	b.mu.Lock()
 	defer b.mu.Unlock()
@@ -373,7 +373,7 @@ func (b *Broker) Bye(id string) {
 	}
 	clear(s.subs)
 	s.presenceOwner = nil
-	if len(s.mailbox) == 0 && !labeled(s) {
+	if len(s.mailbox) == 0 && !labeled(s) && !b.isLeadLocked(id) {
 		delete(b.sessions, id)
 	} else {
 		s.info.PID = 0
@@ -418,6 +418,15 @@ func (b *Broker) Sweep() []string {
 		b.save()
 	}
 	return gone
+}
+
+func (b *Broker) isLeadLocked(id string) bool {
+	for _, s := range b.sessions {
+		if s.info.ReportsTo == id {
+			return true
+		}
+	}
+	return false
 }
 
 func labeled(s *session) bool {

@@ -145,9 +145,9 @@ daemon from before the field omits it; read that as false.
   that a harness might spawn repeatedly (the Claude Code `--wait` hook) use this.
 - `bye` ends the session: its subscribers are closed (the calling connection too, if
   it subscribed; it may close before the `bye` response), and the session is removed
-  if its mailbox is empty and it has no `reports_to`, task or role; otherwise it is
-  kept as an offline row (PID cleared) so mail and labels survive for a resumed
-  session until garbage collection. Other sessions' `reports_to` pointing at it stay. A connection that did not
+  if its mailbox is empty, it has no `reports_to`, task or role, and no session
+  reports to it; otherwise it is kept as an offline row (PID cleared) so mail, labels
+  and the reporting tree survive for a resumed session until garbage collection. A connection that did not
   subscribe survives its own `bye` and stays bound: if the session was removed, its
   later ops fail with `not_registered` until it says `hello` again with the same id;
   while queued mail still keeps the session, they keep working.
@@ -540,7 +540,7 @@ identities and are never rewritten.
 | `presence` | output only | ephemeral observation including freshness and last-request metrics |
 | `task` | output only | explicitly published, persisted work summary/scope/blocker |
 | `role` | output only | explicitly published, persisted recurring responsibility (`{name, description}`) |
-| `reports_to` | output only | session id this session reports to (`report_to`); a display label; garbage collection keeps a lead while a kept session reports to it, and readers ignore a lead that is not listed (it said `bye`) |
+| `reports_to` | output only | session id this session reports to (`report_to`); a display label; garbage collection keeps a lead while a kept session reports to it, and readers ignore a lead that is not listed (garbage collection or an older daemon removed it) |
 | `told` | output only | agent-mesh has been said to this agent in its own context (a `hello` other than `presence_only`), so no hook need introduce it |
 
 ### Message
