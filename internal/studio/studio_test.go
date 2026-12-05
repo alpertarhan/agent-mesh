@@ -501,10 +501,10 @@ func TestViewSessionsCopiesPresenceAndDropsPaths(t *testing.T) {
 		{ID: "y", Cwd: "/secret/dir"},
 	}
 	out := ViewSessions(in)
-	if !out[0].Stale || out[0].StateSince == nil || !out[0].StateSince.Equal(at) || out[0].UpdatedAt == nil || len(out[0].ActiveTools) != 8 || out[0].WaitingFor != "permission" {
+	if !out[0].Stale || out[0].StateSince == nil || !out[0].StateSince.Equal(at) || len(out[0].ActiveTools) != 8 || out[0].WaitingFor != "permission" {
 		t.Fatalf("presence fields %+v", out[0])
 	}
-	if out[1].Stale || out[1].StateSince != nil || out[1].UpdatedAt != nil || out[1].ActiveTools != nil {
+	if out[1].Stale || out[1].StateSince != nil || out[1].ActiveTools != nil {
 		t.Fatalf("no presence must carry nothing: %+v", out[1])
 	}
 	raw, err := json.Marshal(out)

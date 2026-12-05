@@ -25,7 +25,7 @@ type MessageView struct {
 }
 
 // SessionView is the part of broker.SessionInfo the browser sees. It has no
-// cwd or pid. The last five fields are copied from a present presence.
+// cwd or pid. The last four fields are copied from a present presence.
 type SessionView struct {
 	ID          string           `json:"id"`
 	Name        string           `json:"name,omitempty"`
@@ -40,7 +40,6 @@ type SessionView struct {
 	Role        *broker.RoleInfo `json:"role,omitempty"`
 	Stale       bool             `json:"stale,omitempty"`
 	StateSince  *time.Time       `json:"state_since,omitempty"`
-	UpdatedAt   *time.Time       `json:"updated_at,omitempty"`
 	ActiveTools []string         `json:"active_tools,omitempty"`
 	WaitingFor  string           `json:"waiting_for,omitempty"`
 	// How its harness takes in mail, when known: push, prompt or inbox (broker.MailMode).
@@ -67,9 +66,6 @@ func ViewSessions(in []broker.SessionInfo) []SessionView {
 			v.Stale = p.Stale
 			if !p.StateSince.IsZero() {
 				v.StateSince = &p.StateSince
-			}
-			if !p.UpdatedAt.IsZero() {
-				v.UpdatedAt = &p.UpdatedAt
 			}
 			v.ActiveTools = p.ActiveTools[:min(len(p.ActiveTools), maxActiveTools)]
 			v.WaitingFor = p.WaitingFor
