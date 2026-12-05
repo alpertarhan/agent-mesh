@@ -415,7 +415,8 @@ func labeled(s *session) bool {
 }
 
 // expireMailLocked records that the session's queued mail died with it, so a sender's
-// track says expired and not unknown. The broker knows only that no client took it.
+// track says expired and not unknown. A client may have taken that mail and put it
+// back; what the broker knows is that it was queued when the session went.
 // Caller holds b.mu and saves.
 func (b *Broker) expireMailLocked(s *session) {
 	if len(s.mailbox) == 0 {
