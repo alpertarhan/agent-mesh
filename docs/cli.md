@@ -594,17 +594,13 @@ is specified in [protocol.md](protocol.md).
   `spool.json` and overwrite the other's changes. The daemon therefore also holds
   `flock` on `<socket dir>/spool.json.lock`, from before it loads the spool until
   its last handler finished. A daemon on another socket in that directory fails with
-  `another daemon already uses the state in ...`. Daemons from versions before this lock do not
-  take it: after upgrading, let the old daemon exit (it does within 30 s of its binary
-  changing) or run `agm restart` before starting a daemon on another socket in the
-  same directory.
+  `another daemon already uses the state in ...`.
 - **Persistence.** Mailbox changes are saved synchronously on send, ack and take: each change is
   appended as a small record to `spool.log` instead of rewriting `spool.json`. Repeated
   identity binds can defer a freshness-only checkpoint for up to 30 seconds. Queued messages and unexpired
-  asks survive `agm restart`, crashes and upgrades. If an older daemon ran on the directory in
-  between, its snapshot has no `journal_seq`: the next start of this daemon discards `spool.log`
-  (one log line says so) and continues from that snapshot, rather than replaying the stale
-  records on top of it. A journal line that does not parse ends the replay there: the journal is
+  asks survive `agm restart`, crashes and upgrades. A snapshot without `journal_seq` (written by an older daemon) makes the next start
+  discard `spool.log` with one log line. A journal line that does not parse ends the
+  replay there: the journal is
   truncated at that line (one log line names the offset) and the daemon starts with what replayed.
   The journal is compacted into `spool.json`
   (which then carries the `journal_seq` it includes, and the journal is truncated) once it passes
