@@ -146,12 +146,12 @@ func reportToCommand(as string, args []string) error {
 	if err := c.call(broker.Request{Op: "report_to", Lead: lead.ID}, nil); err != nil {
 		return err
 	}
+	if *asJSON {
+		return encodeOut(map[string]any{"session": c.id, "reports_to": lead.ID, "cleared": *clear})
+	}
 	var self broker.SessionInfo
 	if err := c.call(broker.Request{Op: "resolve", SendReq: broker.SendReq{To: c.id}}, &self); err != nil {
 		return err
-	}
-	if *asJSON {
-		return encodeOut(map[string]any{"session": c.id, "reports_to": lead.ID, "cleared": *clear})
 	}
 	if *clear {
 		return printlnOut(peer(self.Name) + " reports to no one")

@@ -239,14 +239,17 @@ func cmdList(cmd string, args []string) error {
 			return (*role != "" && (s.Role == nil || !strings.EqualFold(s.Role.Name, *role))) || (*byHarness != "" && !strings.EqualFold(s.Harness, *byHarness))
 		})
 	}
+	if *asJSON {
+		if list == nil {
+			list = []broker.SessionInfo{}
+		}
+		return encodeOut(list)
+	}
 	if len(list) == 0 && (*activity != "" || *role != "" || *byHarness != "") {
 		return writeOut(func(w io.Writer) error {
 			_, err := fmt.Fprintln(w, "no sessions match the filter")
 			return err
 		})
-	}
-	if *asJSON {
-		return encodeOut(list)
 	}
 	if *tree {
 		return writeOut(func(w io.Writer) error { printTree(w, os.Stderr, list); return nil })
@@ -428,7 +431,7 @@ func cmdSend(cmd, as string, args []string) error {
 		}
 	}
 	var m broker.Message
-	if verb != "reply" {
+	if verb != "reply" && !*asJSON {
 		noteMail(c, fs.Arg(0))
 	}
 	if err := c.call(broker.Request{Op: "send", SendReq: req}, &m); err != nil {

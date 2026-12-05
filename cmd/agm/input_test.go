@@ -82,24 +82,3 @@ func TestFormatMail(t *testing.T) {
 		t.Error("show hint on a short message")
 	}
 }
-
-func TestShortIDs(t *testing.T) {
-	a, b := "0199aaaa-bbbb-7000-8000-000000000001", "0199aaaa-bbbb-7000-8000-000000000002"
-	got := shortIDs([]string{a, b, "0199aaab-cccc", "short", "ğğğğğğğğğx", "ğğğğğğğğğy"})
-	if got[a] != a || got[b] != b {
-		t.Errorf("colliding UUIDv7s must stay full: %v", got)
-	}
-	if got["0199aaab-cccc"] != "0199aaab" || got["short"] != "short" {
-		t.Errorf("%v", got)
-	}
-	if got["ğğğğğğğğğx"] != "ğğğğğğğğğx" || !utf8.ValidString(got["ğğğğğğğğğy"]) {
-		t.Errorf("rune-safe: %v", got)
-	}
-	for id, p := range got {
-		for other := range got {
-			if other != id && strings.HasPrefix(other, p) {
-				t.Errorf("%q is a prefix of %q too", p, other)
-			}
-		}
-	}
-}

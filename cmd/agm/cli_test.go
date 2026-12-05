@@ -123,6 +123,47 @@ func TestCLIJSONAndFlags(t *testing.T) {
 	}
 }
 
+func TestListDisplaysRoutableIDs(t *testing.T) {
+	b, _ := testBroker(t)
+	const id = "abcdefgh-0000-0000-a"
+	for _, s := range []broker.SessionInfo{
+		{ID: id, Name: "muse-worker", Harness: "muse"},
+		{ID: "abcdefgh-0000-0000-b", Name: "other", Harness: "codex"},
+		{ID: "name-collision", Name: "abcdefgh", Harness: "claude"},
+	} {
+		if err := b.Hello(s, nil, false, false); err != nil {
+			t.Fatal(err)
+		}
+	}
+	out := mustRun(t, "", "list", "-harness", "muse")
+	rows := strings.Split(strings.TrimSpace(out), "\n")
+	if len(rows) != 2 || len(strings.Fields(rows[1])) < 8 {
+		t.Fatalf("unexpected table: %q", out)
+	}
+	copied := strings.Fields(rows[1])[7]
+	raw := mustRun(t, "", "inspect", "-json", copied)
+	var info broker.SessionInfo
+	if err := json.Unmarshal([]byte(raw), &info); err != nil || copied != id || info.ID != id {
+		t.Fatalf("list ID %q resolved to %q; want %q", copied, info.ID, id)
+	}
+}
+
+func TestCLIJSONSuccessHasOnlyJSON(t *testing.T) {
+	b, _ := testBroker(t)
+	if err := b.Hello(broker.SessionInfo{ID: "target", Harness: "muse"}, nil, false, false); err != nil {
+		t.Fatal(err)
+	}
+	out, stderr, code := agm(t, "", "list", "-json", "-harness", "other")
+	if code != 0 || strings.TrimSpace(out) != "[]" || stderr != "" {
+		t.Errorf("empty filtered list: exit %d, stdout %q, stderr %q", code, out, stderr)
+	}
+	out, stderr, code = agm(t, "sender", "ask", "-no-wait", "-json", "target", "are you there?")
+	var msg broker.Message
+	if code != 0 || json.Unmarshal([]byte(out), &msg) != nil || msg.To != "target" || stderr != "" {
+		t.Errorf("JSON ask: exit %d, stdout %q, stderr %q", code, out, stderr)
+	}
+}
+
 func TestWhoamiInspect(t *testing.T) {
 	b, _ := testBroker(t)
 	b.Hello(broker.SessionInfo{ID: "alice-1", Name: "alice", Harness: "shell"}, nil, false, false)

@@ -390,10 +390,9 @@ case-insensitive, harness-qualified
 
 `list` shows live sessions first, then by name. Columns: name, harness, link state,
 activity, selected model, queued count, id, working directory (`~` for your home),
-and a short task summary. `inspect` shows full details. Ids longer than 12 characters are cut to the shortest prefix of at least 8
-characters that no other listed id starts with (usable as a target); an id is shown in
-full only when no shorter such prefix exists. `list -json` prints full records
-unchanged. With no sessions it prints nothing on stdout and a hint on stderr. Inbox
+and a short task summary. `inspect` shows full details. IDs are printed in full so
+they can be pasted as targets. `list -json` prints full records. With no sessions,
+plain `list` prints nothing on stdout and a hint on stderr. Inbox
 messages print as blocks: `[KIND id] from name (id) at HH:MM` (a reply also names its
 question: `[REPLY id re question-id]`), the full text, file references, and for questions
 the reply command. Sessions registered only through the CLI show
