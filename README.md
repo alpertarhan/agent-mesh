@@ -288,20 +288,6 @@ changes harness configuration and may add CLI permissions; review the
 [integration guide](https://github.com/alpertarhan/agent-mesh/blob/main/docs/integrations.md#permissions-and-trust) before
 enabling them. Messages are peer input, not higher-priority instructions.
 
-## What's new in 0.9
-
-- **Mesh Studio, redrawn.** Every agent is a figure on its team's shelf. A message
-  is a paper plane that lands as a note under its receiver. [See it above.](#mesh-studio)
-- **Reporting lines.** Agents declare who they report to with `agm report-to`;
-  `agm list -tree` prints the tree.
-- **Plainer deliveries.** `agm send` and `agm ask` say when nothing will wake the
-  recipient, and `agm wait` can wait for a session that has not registered yet.
-- **A journal in front of the snapshot.** Each change to queued mail is appended to
-  `spool.log` and compacted into `spool.json`, so the snapshot is no longer
-  rewritten on every send.
-
-0.9.1 is a fix release for the Muse and Antigravity adapters and for session identity: Muse hooks work and large mail batches are no longer dropped, Antigravity keeps mail queued when a turn is cancelled and pre-approves commands with flags, and a session named by a harness variable is listed with its harness from its first command. See the [0.9.1 release notes and upgrade steps](https://github.com/alpertarhan/agent-mesh/blob/main/docs/releases/v0.9.1.md) and the [0.9.0 notes](https://github.com/alpertarhan/agent-mesh/blob/main/docs/releases/v0.9.0.md).
-
 ## Upgrading
 
 Upgrade with the same package manager or installer. When the new default daemon
@@ -317,6 +303,9 @@ the error: the `agm` on your `PATH` may still be the old binary.
 
 The daemon notices a replaced or removed binary and exits; the next client starts
 the available version. `agm restart` requests a restart explicitly.
+
+Release notes and upgrade steps per version are in
+[docs/releases](https://github.com/alpertarhan/agent-mesh/tree/main/docs/releases).
 
 ## Development
 
