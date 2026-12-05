@@ -7,6 +7,7 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"regexp"
 	"slices"
 	"strings"
 )
@@ -57,12 +58,29 @@ func crushV1Hook(h v1Hook, in io.Reader) {
 	}
 }
 
-func v1MeshCommand(cmd, self, bin string) bool {
-	switch meshCommandVerb(cmd, self, bin) {
-	case "ask", "send", "reply", "inbox", "list", "whoami":
-		return true
+const (
+	meshGap    = `[ \t]+`
+	meshBare   = `[-A-Za-z0-9_./:=,+@%^~]`
+	meshQuoted = `|'[^']*'|"[^"$` + "`" + `\\]*"`
+	meshArgs   = "(" + meshGap + "(" + meshBare + meshQuoted + `)+)*[ \t]*$`
+)
+
+func meshCommandPattern(bin, self string) string {
+	prefix := ""
+	if self != "" {
+		id := regexp.QuoteMeta("'" + strings.ReplaceAll(self, "'", `'"'"'`) + "'")
+		if bare, _ := regexp.MatchString("^"+meshBare+"+$", self); bare {
+			q := regexp.QuoteMeta(self)
+			id += "|" + q + `|"` + q + `"`
+		}
+		prefix = "(-as" + meshGap + "(" + id + ")" + meshGap + ")?"
 	}
-	return false
+	return "^(agm|" + regexp.QuoteMeta(bin) + ")" + meshGap + prefix + "(send|ask|reply|inbox|list|whoami)" + meshArgs
+}
+
+func v1MeshCommand(cmd, self, bin string) bool {
+	ok, _ := regexp.MatchString(meshCommandPattern(bin, self), cmd)
+	return ok
 }
 
 func crushInstall(home, bin string, add bool) error {

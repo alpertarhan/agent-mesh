@@ -5,17 +5,10 @@ import (
 	"io"
 	"os"
 	"path/filepath"
-	"regexp"
 	"strings"
 )
 
-// The allow rule is anchored: agy matches unanchored regexes against any part of a chained command.
-const (
-	agyVerbs  = "send|ask|reply|inbox|list|whoami"
-	agyBare   = "[-A-Za-z0-9_./:=,+@%^!~]+"
-	agyQuoted = `|'[^']*'|"[^"$` + "`" + `\\]*"`
-	agyAtom   = agyBare + agyQuoted
-)
+const agyAtom = "[-A-Za-z0-9_./:=,+@%^!~]+" + meshQuoted
 
 func agyHook(h v1Hook, event string, in io.Reader) {
 	var ev struct {
@@ -118,7 +111,8 @@ func agyInstall(home, bin string, add bool) error {
 				return false, err
 			}
 		}
-		ours, _ := json.Marshal("command(regex:^(agm|" + regexp.QuoteMeta(bin) + ") (" + agyVerbs + ")( (" + agyAtom + "))*$)")
+		// Settings are shared across conversations; only a hook can check a literal -as.
+		ours, _ := json.Marshal("command(regex:" + meshCommandPattern(bin, "") + ")")
 		var kept []json.RawMessage
 		had, placed := false, false
 		for _, raw := range allow {
@@ -167,5 +161,6 @@ func agyInstall(home, bin string, add bool) error {
 // Generated rules share both the executable prefix and the argument grammar.
 func agyOurRule(rule string) bool {
 	return strings.HasPrefix(rule, "command(regex:^(agm|") &&
-		(strings.HasSuffix(rule, ")( ("+agyAtom+"))*$)") || strings.HasSuffix(rule, agyQuoted+")*)?)?$)"))
+		(strings.HasSuffix(rule, meshArgs+")") || strings.HasSuffix(rule, ")( ("+agyAtom+"))*$)") ||
+			strings.HasSuffix(rule, meshQuoted+")*)?)?$)"))
 }
