@@ -153,7 +153,7 @@ func TestHookHoldBudgetRetainsSuffixAndRefusesOldCapability(t *testing.T) {
 	}
 }
 
-func TestHookPreviewReportsMoreFromFirstFrame(t *testing.T) {
+func TestHookHoldReportsQueuedBehindFirstFrame(t *testing.T) {
 	b, _ := testBroker(t)
 	for _, id := range []string{"sender", "target"} {
 		if err := b.Hello(broker.SessionInfo{ID: id, Name: id}, nil, false, false); err != nil {

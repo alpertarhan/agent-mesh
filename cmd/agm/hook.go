@@ -490,23 +490,27 @@ func hold(c *client) (string, []*broker.Message) {
 
 // Inspect first, then reserve only the messages that fit this delivery.
 func holdMail(c *client, format func([]*broker.Message, bool) (string, int)) (string, []*broker.Message) {
-	if c.needProtocol("hook handoff") != nil || c.hookHold < broker.HookHoldSupport || c.hookPreview < broker.HookPreviewSupport {
-		return "", nil // leave mail queued instead of falling back to a destructive take
-	}
-	var preview broker.InboxPreview
-	if c.call(broker.Request{Op: "hook_preview"}, &preview) != nil || len(preview.Messages) == 0 {
+	var msgs []*broker.Message
+	if c.call(broker.Request{Op: "inbox"}, &msgs) != nil || len(msgs) == 0 {
 		return "", nil
 	}
-	msgs := preview.Messages
+	if c.needProtocol("hook handoff") != nil || c.hookHold < broker.HookHoldSupport {
+		return "", nil // leave mail queued instead of falling back to a destructive take
+	}
 	_, count := format(msgs, false)
-	more := preview.More || count < len(msgs)
 	ids := make([]string, count)
 	for i := range ids {
 		ids[i] = msgs[i].ID
 	}
-	if count == 0 || c.call(broker.Request{Op: "hook_hold", IDs: ids}, &msgs) != nil || len(msgs) == 0 {
+	var held struct {
+		Messages []*broker.Message `json:"messages"`
+		Queued   int               `json:"queued"`
+	}
+	if count == 0 || c.call(broker.Request{Op: "hook_hold", IDs: ids}, &held) != nil || len(held.Messages) == 0 {
 		return "", nil
 	}
+	msgs = held.Messages
+	more := held.Queued > 0 || count < len(msgs)
 	c.events = c.events[:0]
 	text, _ := format(msgs, more)
 	return text, msgs

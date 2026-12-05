@@ -155,10 +155,11 @@ func TestBulkFitsFrame(t *testing.T) {
 	if data, _ := json.Marshal(Response{ID: 1, Result: in}); len(in) != 2 || len(data) >= MaxFrame {
 		t.Fatalf("inbox: %d msgs, %d bytes", len(in), len(data))
 	}
-	preview, err := b.HookPreview("b")
-	if err != nil || len(preview.Messages) != 2 || !preview.More {
-		t.Fatalf("hook preview: %+v, %v", preview, err)
+	h, err := b.Hold("b", in[0].ID, in[1].ID)
+	if err != nil || len(h.Messages()) != 2 || h.Remaining() != 1 {
+		t.Fatalf("hook hold remaining: %+v, %v", h, err)
 	}
+	h.Release()
 	got := 0
 	for {
 		msgs, _ := b.Take("b")

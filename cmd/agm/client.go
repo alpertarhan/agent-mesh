@@ -29,7 +29,6 @@ type client struct {
 	coordination     int               // negotiated optional coordination capability
 	idempotency      int               // negotiated sender-scoped retry keys
 	hookHold         int               // connection-owned hook delivery
-	hookPreview      int               // hook delivery preview with an explicit more flag
 	deliveryTracking int
 	roleSupport      int
 	reportTo         int
@@ -263,7 +262,6 @@ func (c *client) needProtocol(feature string) error {
 	var r struct {
 		Protocol, Coordination, Idempotency, Role int
 		HookHold                                  int `json:"hook_hold"`
-		HookPreview                               int `json:"hook_preview"`
 		TaskLifecycle                             int `json:"task_lifecycle"`
 		DeliveryTracking                          int `json:"delivery_tracking"`
 		ReportTo                                  int `json:"report_to"`
@@ -280,7 +278,6 @@ func (c *client) needProtocol(feature string) error {
 		return err
 	}
 	c.coordination, c.idempotency, c.hookHold = r.Coordination, r.Idempotency, r.HookHold
-	c.hookPreview = r.HookPreview
 	c.taskLifecycle, c.roleSupport, c.reportTo = r.TaskLifecycle, r.Role, r.ReportTo
 	c.deliveryTracking = r.DeliveryTracking
 	if c.proto = r.Protocol; c.proto < broker.Protocol {
