@@ -46,18 +46,21 @@ trusting the installed hooks through `/hooks`; see the
 
 ### Other installation methods
 
-Choose one; each installs the same `agm` CLI. Then run `agm install`.
+Choose one; each installs the same `agm` CLI. The npm and Bun packages ship only
+the core `agm`; Studio (`agm-studio`) ships with release archives and install.sh.
+Then run `agm install`.
 
 ```sh
 # npm or Bun
 npm install -g @alpertarhan/agent-mesh
 # bun add -g @alpertarhan/agent-mesh
 
-# Standalone binary; installs to ~/.local/bin by default
+# Standalone binaries; installs to ~/.local/bin by default
 curl -fsSL https://raw.githubusercontent.com/alpertarhan/agent-mesh/main/install.sh | sh
 
 # From source; requires the Go version declared in go.mod
 go install github.com/alpertarhan/agent-mesh/cmd/agm@latest
+go install github.com/alpertarhan/agent-mesh/cmd/agm-studio@latest
 ```
 
 The standalone installer verifies the release checksum. Set `AGM_INSTALL_DIR` to
@@ -136,8 +139,9 @@ approvals and one-time setup, is in
 
 ## Mesh Studio
 
-Run `agm studio` for a read-only, live board of your mesh in the browser. The page
-ships inside the binary: no Node, nothing to install.
+Run `agm studio` for a read-only, live board of your mesh in the browser. It
+launches the separate `agm-studio` binary; release archives and install.sh
+include it, while the npm package ships only the core `agm`.
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="https://raw.githubusercontent.com/alpertarhan/agent-mesh/main/docs/assets/studio-dark.png">
