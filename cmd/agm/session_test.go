@@ -69,24 +69,27 @@ func (s *testSession) send(r broker.SendReq) *broker.Message {
 // waitMsg waits for a pushed message matching pred.
 func (s *testSession) waitMsg(pred func(*broker.Message) bool, what string) *broker.Message {
 	s.t.Helper()
-	deadline := time.Now().Add(5 * time.Second)
+	for _, m := range s.msgs {
+		if pred(m) {
+			return m
+		}
+	}
+	nc := s.conn.nc
+	// One deadline for the whole wait: a scanner does not recover from a read timeout,
+	// so a short deadline per attempt would fail every later read at once.
+	_ = nc.SetReadDeadline(time.Now().Add(5 * time.Second))
+	defer func() { _ = nc.SetReadDeadline(time.Now().Add(time.Minute)) }()
 	for {
-		for _, m := range s.msgs {
-			if pred(m) {
-				return m
+		var ev broker.Event
+		if err := s.conn.next(&ev); err != nil {
+			s.t.Fatalf("waiting for %s: %v", what, err)
+		}
+		if ev.Message != nil {
+			s.msgs = append(s.msgs, ev.Message)
+			if pred(ev.Message) {
+				return ev.Message
 			}
 		}
-		if time.Now().After(deadline) {
-			s.t.Fatalf("timed out waiting for %s", what)
-		}
-		_ = s.conn.nc.SetReadDeadline(time.Now().Add(50 * time.Millisecond))
-		var ev broker.Event
-		err := s.conn.next(&ev)
-		_ = s.conn.nc.SetReadDeadline(time.Now().Add(time.Minute))
-		if err != nil || ev.Message == nil {
-			continue // nothing pushed in that slice of time
-		}
-		s.msgs = append(s.msgs, ev.Message)
 	}
 }
 
