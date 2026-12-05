@@ -227,9 +227,9 @@ trust dialog. Start the harness there once yourself, accept the prompt, then spa
   `/mesh quiet off` delivers waiting mail immediately. On a session switch, waiting
   mail stays queued for the old session. Hook-based harnesses have no quiet mode.
 - Name: the pi/omp session name, else `$AGM_NAME`. Name-change events update the
-  broker and footer without starting a model turn. Hosts without a name subscription
-  use a 500 ms in-memory check that sends only on change; failed updates retry on
-  reconnect. Name watchers are removed on session switch/shutdown.
+  broker and footer without starting a model turn: pi's `session_info_changed`
+  (pi 0.80.3 and later) or omp's `onSessionNameChanged`. On hosts with neither, a
+  rename is sent at the next turn. Failed updates retry on reconnect. Name watchers are removed on session switch/shutdown.
 - Presence: after negotiating `coordination >= 1`, publish model, activity, active
   tool names and context estimates at most once/second, with a 10-second heartbeat.
   Native UI-prompt events report `waiting`; missing host events stay unknown rather
