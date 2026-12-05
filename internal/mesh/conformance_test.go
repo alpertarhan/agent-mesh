@@ -83,21 +83,26 @@ type reply struct {
 	JSONRPC string
 }
 
-func (c *conn) write(line []byte) {
-	c.t.Helper()
-	if _, err := c.nc.Write(append(line, '\n')); err != nil {
-		c.t.Fatalf("write: %v", err)
-	}
+func (c *conn) write(line []byte) error {
+	_, err := c.nc.Write(append(line, '\n'))
+	return err
 }
 
-// request writes one request and returns its id as the answer carries it.
-func (c *conn) request(method string, params any) string {
-	c.t.Helper()
+// send writes one request and returns its id as the answer carries it.
+func (c *conn) send(method string, params any) (string, error) {
 	c.id++
 	b, err := json.Marshal(map[string]any{"jsonrpc": "2.0", "id": c.id, "method": method, "params": params})
+	if err == nil {
+		_, err = c.nc.Write(append(b, '\n'))
+	}
+	return strconv.FormatInt(c.id, 10), err
+}
+
+func (c *conn) request(method string, params any) string {
+	c.t.Helper()
+	id, err := c.send(method, params)
 	must(c.t, err)
-	c.write(b)
-	return strconv.FormatInt(c.id, 10)
+	return id
 }
 
 func (c *conn) recv() reply {
@@ -128,8 +133,11 @@ func (c *conn) call(method string, params any) (json.RawMessage, *rpcError) {
 
 // ask is call for goroutines, where no helper may stop the goroutine.
 func (c *conn) ask(method string, params any) (json.RawMessage, error) {
-	id := c.request(method, params)
-	line, err := c.r.ReadBytes('\n')
+	id, err := c.send(method, params)
+	var line []byte
+	if err == nil {
+		line, err = c.r.ReadBytes('\n')
+	}
 	var r reply
 	if err == nil {
 		err = json.Unmarshal(line, &r)
