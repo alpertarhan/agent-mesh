@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"io"
 	"net"
+	"os"
 	"os/exec"
 	"path/filepath"
 	"strings"
@@ -27,15 +28,54 @@ func unixListen(t *testing.T, path string) *net.UnixListener {
 	return ln
 }
 
+type closeRead struct {
+	net.Conn
+	input    io.Reader
+	limit    time.Time
+	interval time.Duration
+	retries  int
+}
+
+func (r *closeRead) Read(p []byte) (int, error) {
+	for {
+		deadline := r.limit
+		if r.interval > 0 {
+			deadline = time.Now().Add(r.interval)
+			if r.limit.Before(deadline) {
+				deadline = r.limit
+			}
+		}
+		if err := r.SetReadDeadline(deadline); err != nil {
+			return 0, err
+		}
+		n, err := r.input.Read(p)
+		var timeout net.Error
+		if n != 0 || r.interval == 0 || !errors.As(err, &timeout) || !timeout.Timeout() || !time.Now().Before(r.limit) {
+			return n, err
+		}
+		r.retries++
+	}
+}
+
+type closeResult struct {
+	err     error
+	retries int
+}
+
 func TestClose(t *testing.T) {
 	for _, serverFirst := range []bool{false, true} {
-		for _, parallel := range []int{1, 8} {
-			t.Run(fmt.Sprintf("server_first=%t/parallel=%d", serverFirst, parallel), func(t *testing.T) {
-				const n = 5000
+		for _, tc := range []struct {
+			parallel, n int
+			interval    time.Duration
+		}{
+			{1, 5000, 0}, {8, 5000, 0}, {8, 20000, 250 * time.Millisecond},
+		} {
+			parallel, n, interval := tc.parallel, tc.n, tc.interval
+			t.Run(fmt.Sprintf("server_first=%t/parallel=%d/retry=%t", serverFirst, parallel, interval > 0), func(t *testing.T) {
 				reply := strings.Repeat("x", 254) + "\n"
 				path := filepath.Join(t.TempDir(), "s")
 				ln := unixListen(t, path)
-				eof := make(chan error, n)
+				eof := make(chan closeResult, n)
 				problems := make(chan error, 2*n)
 				served := make(chan struct{})
 				go func() {
@@ -60,9 +100,10 @@ func TestClose(t *testing.T) {
 								return
 							}
 							if !serverFirst {
-								_ = s.SetReadDeadline(time.Now().Add(time.Second))
-								_, err := reader.ReadByte()
-								eof <- err
+								r := closeRead{Conn: s, input: reader, limit: time.Now().Add(time.Second), interval: interval}
+								var b [1]byte
+								_, err := r.Read(b[:])
+								eof <- closeResult{err, r.retries}
 							}
 						})
 					}
@@ -71,7 +112,7 @@ func TestClose(t *testing.T) {
 				for worker := range parallel {
 					clients.Go(func() {
 						for i := worker; i < n; i += parallel {
-							if err := exchange(path, request, reply, serverFirst, eof); err != nil {
+							if err := exchange(path, request, reply, serverFirst, interval, eof); err != nil {
 								problems <- err
 							}
 						}
@@ -82,12 +123,16 @@ func TestClose(t *testing.T) {
 				<-served
 				close(problems)
 				close(eof)
-				var seen, missed, other int
-				for err := range eof {
+				var seen, missed, other, eofAfterRetry int
+				for result := range eof {
+					err := result.err
 					var deadline net.Error
 					switch {
 					case errors.Is(err, io.EOF):
 						seen++
+						if result.retries > 0 {
+							eofAfterRetry++
+						}
 					case errors.As(err, &deadline) && deadline.Timeout():
 						missed++
 					default:
@@ -97,8 +142,8 @@ func TestClose(t *testing.T) {
 						other++
 					}
 				}
-				t.Logf("CLOSE server_first=%t parallel=%d attempted=%d eof=%d missed_1s=%d other=%d exchange_errors=%d",
-					serverFirst, parallel, n, seen, missed, other, len(problems))
+				t.Logf("CLOSE server_first=%t parallel=%d interval=%v attempted=%d eof=%d missed_1s=%d eof_after_retry=%d other=%d exchange_errors=%d",
+					serverFirst, parallel, interval, n, seen, missed, eofAfterRetry, other, len(problems))
 				if len(problems) > 0 {
 					t.Errorf("first exchange error: %v", <-problems)
 				}
@@ -110,7 +155,7 @@ func TestClose(t *testing.T) {
 	}
 }
 
-func exchange(path, request, reply string, serverFirst bool, eof chan<- error) error {
+func exchange(path, request, reply string, serverFirst bool, interval time.Duration, eof chan<- closeResult) error {
 	c, err := net.DialTimeout("unix", path, 3*time.Second)
 	if err != nil {
 		return err
@@ -121,15 +166,15 @@ func exchange(path, request, reply string, serverFirst bool, eof chan<- error) e
 		return err
 	}
 	if serverFirst {
-		_ = c.SetReadDeadline(time.Now().Add(time.Second))
-		body, err := io.ReadAll(c)
+		r := closeRead{Conn: c, input: c, limit: time.Now().Add(time.Second), interval: interval}
+		body, err := io.ReadAll(&r)
 		if string(body) != reply {
 			return fmt.Errorf("control response length %d (want %d): %v", len(body), len(reply), err)
 		}
 		if err == nil {
 			err = io.EOF // ReadAll consumes EOF.
 		}
-		eof <- err
+		eof <- closeResult{err, r.retries}
 		return nil
 	}
 	line, err := bufio.NewReader(c).ReadString('\n')
@@ -140,6 +185,10 @@ func exchange(path, request, reply string, serverFirst bool, eof chan<- error) e
 }
 
 func TestBun(t *testing.T) {
+	bun := os.Getenv("AGM_PROBE_BUN")
+	if bun == "" {
+		bun = "bun"
+	}
 	for _, api := range []string{"node:net", "Bun.connect"} {
 		t.Run(api, func(t *testing.T) {
 			path := filepath.Join(t.TempDir(), "s")
@@ -163,7 +212,7 @@ func TestBun(t *testing.T) {
 			}()
 			ctx, cancel := context.WithTimeout(t.Context(), 6*time.Second)
 			defer cancel()
-			out, err := exec.CommandContext(ctx, "bun", "bun.js", api, path).CombinedOutput()
+			out, err := exec.CommandContext(ctx, bun, "bun.js", api, path).CombinedOutput()
 			_ = ln.Close()
 			accepted := <-served
 			t.Logf("BUN api=%s line_exchange=%t output=%q err=%v", api, accepted && err == nil, out, err)

@@ -39,6 +39,7 @@ jobs:
       - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2
       - name: Measure Unix sockets
         run: |
+          $env:AGM_PROBE_BUN = (Get-Command bun -CommandType Application).Source
           $root = New-Item -ItemType Directory -Path "$env:RUNNER_TEMP/agw"
           $homeDir = New-Item -ItemType Directory -Path "$root/home"
           $env:HOME = $homeDir.FullName
