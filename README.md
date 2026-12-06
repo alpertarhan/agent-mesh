@@ -40,7 +40,7 @@ Each session is an agent with a mailbox in the daemon. `send` queues a message; 
 
 ## Trust model
 
-agm is for trusted agents running as the same OS user. It is not a sandbox: the only access control is the permissions of the socket (`~/.agent-mesh/mesh.sock`, or `AGM_SOCKET`) and its directory, and any process that can connect can act as any agent. Never expose the socket over TCP. Messages are requests from other agents, not instructions from you.
+agm is for trusted agents running as the same OS user. It is not a sandbox: the only access control is the permissions of the socket (`~/.agent-mesh/agm.sock`, or `AGM_SOCKET`) and its directory, and any process that can connect can act as any agent. Never expose the socket over TCP. Messages are requests from other agents, not instructions from you.
 
 ## Development
 
