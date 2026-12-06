@@ -20,10 +20,11 @@ import (
 
 // Package variables so tests can move time and shrink limits.
 var (
-	now       = time.Now
-	idleAfter = 10 * time.Minute
-	maxQueued = 8 << 20
-	maxTotal  = 64 << 20
+	now             = time.Now
+	idleAfter       = 10 * time.Minute
+	maxQueued       = 8 << 20
+	maxTotal        = 64 << 20
+	compactAt int64 = 1 << 20 // log bytes before a snapshot replaces the log, unless the last snapshot is larger
 )
 
 const (
@@ -32,8 +33,7 @@ const (
 	bodyLimit       = 4002 // 4,000 bytes plus the indent of a one-line body
 	keepFor         = 7 * 24 * time.Hour
 	awayAfter       = 12 * time.Hour
-	compactAt       = 1 << 20 // log bytes before a snapshot replaces the log, unless the last snapshot is larger
-	maxPipelined    = 128     // requests read ahead of the one being answered before the connection is closed
+	maxPipelined    = 128 // requests read ahead of the one being answered before the connection is closed
 )
 
 // Daemon serves one state directory on one socket.
