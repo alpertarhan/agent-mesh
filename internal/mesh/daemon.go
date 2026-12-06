@@ -263,7 +263,7 @@ func (c *client) serve() {
 	}
 }
 
-// readLine reads one line without its newline, keeping at most maxLine+1 bytes of it.
+// readLine reads one line without its newline, keeping at most maxLine bytes plus one buffer of it.
 func readLine(r *bufio.Reader) ([]byte, error) {
 	var line []byte
 	for {
