@@ -47,7 +47,6 @@ type Daemon struct {
 	stateLogExists bool
 	closing        bool
 	done           chan struct{}
-	drain          bool
 	idle           *time.Timer
 }
 
@@ -102,20 +101,6 @@ type record struct {
 }
 
 func Start(socket, dir string) (*Daemon, error) {
-	if err := checkPrivateDir(dir, false); err != nil {
-		return nil, err
-	}
-	if fi, err := os.Lstat(socket); err == nil {
-		if fi.Mode()&os.ModeSocket == 0 {
-			return nil, fmt.Errorf("mesh: %s is not a socket", socket)
-		}
-		if conn, dialErr := net.Dial("unix", socket); dialErr == nil {
-			conn.Close()
-			return nil, fmt.Errorf("mesh: %s is already served", socket)
-		}
-	} else if !errors.Is(err, os.ErrNotExist) {
-		return nil, err
-	}
 	if err := ensurePrivateDir(dir, false); err != nil {
 		return nil, err
 	}
@@ -192,9 +177,6 @@ func (d *Daemon) close() error {
 		_ = syscall.Flock(int(d.lock.Fd()), syscall.LOCK_UN)
 		d.lock.Close()
 	}
-	if err := os.Chmod(d.dir, 0o700); err == nil {
-		_ = err
-	}
 	d.mu.Unlock()
 	return nil
 }
@@ -206,7 +188,7 @@ func (d *Daemon) acceptLoop() {
 			return
 		}
 		d.mu.Lock()
-		if d.drain || d.closing {
+		if d.closing {
 			d.mu.Unlock()
 			c.Close()
 			return
@@ -223,10 +205,11 @@ func (c *client) serve() {
 	defer c.done()
 	reader := bufio.NewReader(c.conn)
 	for {
-		raw, err := readLine(reader)
+		raw, err := reader.ReadBytes('\n')
 		if err != nil {
 			return
 		}
+		raw = bytes.TrimRight(raw, "\r\n")
 		if len(raw) > maxLine {
 			c.writeError(nil, errTooLarge.Code, errTooLarge.Msg)
 			continue
@@ -235,14 +218,6 @@ func (c *client) serve() {
 			return
 		}
 	}
-}
-
-func readLine(r *bufio.Reader) ([]byte, error) {
-	raw, err := r.ReadBytes('\n')
-	if err != nil && len(raw) == 0 {
-		return nil, err
-	}
-	return bytes.TrimRight(raw, "\r\n"), nil
 }
 
 func (c *client) handle(raw []byte) error {
@@ -260,17 +235,14 @@ func (c *client) handle(raw []byte) error {
 		return c.writeError(nil, -32700, "parse error")
 	}
 
-	if json.Unmarshal(raw, &req) != nil {
-		return c.writeError(nil, -32600, "invalid request")
-	}
-	if len(req) == 0 || req["jsonrpc"] == nil || !bytes.Equal(bytes.TrimSpace(req["jsonrpc"]), []byte("\"2.0\"")) {
+	if json.Unmarshal(raw, &req) != nil || len(req) == 0 || req["jsonrpc"] == nil || !bytes.Equal(bytes.TrimSpace(req["jsonrpc"]), []byte("\"2.0\"")) {
 		return c.writeError(nil, -32600, "invalid request")
 	}
 	id, ok := req["id"]
 	if !ok {
 		return nil
 	}
-	if bytes.Equal(id, []byte("null")) || strings.HasPrefix(string(id), "{") || strings.HasPrefix(string(id), "[") {
+	if bytes.Equal(id, []byte("null")) || len(id) == 0 || id[0] == '{' || id[0] == '[' {
 		return c.writeError(nil, -32600, "invalid request")
 	}
 	var method string
@@ -348,11 +320,6 @@ func (c *client) done() {
 		}
 		delete(c.live, a)
 	}
-	for _, w := range c.d.waiters {
-		if w.c == c {
-			w.done = true
-		}
-	}
 	c.d.scheduleMaybeIdleLocked()
 	c.d.mu.Unlock()
 	c.conn.Close()
@@ -371,7 +338,6 @@ func (d *Daemon) scheduleMaybeIdleLocked() {
 			d.mu.Lock()
 			if len(d.clients) == 0 && !d.closing {
 				d.closing = true
-				d.drain = true
 				d.ln.Close()
 				_ = os.Remove(d.sock)
 				d.log.Close()
@@ -413,10 +379,7 @@ func (d *Daemon) saveLocked(rec record) error {
 
 func (d *Daemon) compactLocked() error {
 	tmp := filepath.Join(d.dir, "state.json.new")
-	snap := snapshot{Seq: d.seq, Agents: map[string]*agent{}}
-	for id, a := range d.agents {
-		snap.Agents[id] = a
-	}
+	snap := snapshot{Seq: d.seq, Agents: d.agents}
 	data, err := json.Marshal(snap)
 	if err != nil {
 		return err
@@ -445,13 +408,9 @@ func (d *Daemon) compactLocked() error {
 	if err := d.log.Truncate(0); err != nil {
 		return err
 	}
-	if _, err := d.log.Seek(0, 0); err != nil {
-		return err
-	}
 	if err := d.log.Sync(); err != nil {
 		return err
 	}
-	_ = syncDir(d.dir)
 	d.logCount = 0
 	return nil
 }
@@ -509,6 +468,10 @@ func listen(socket string) (net.Listener, error) {
 	if fi, err := os.Stat(socket); err == nil {
 		if fi.Mode()&os.ModeSocket == 0 {
 			return nil, fmt.Errorf("mesh: %s is not a socket", socket)
+		}
+		if conn, err := net.Dial("unix", socket); err == nil {
+			conn.Close()
+			return nil, fmt.Errorf("mesh: %s is already served", socket)
 		}
 		if err := os.Remove(socket); err != nil {
 			return nil, err
@@ -577,15 +540,6 @@ func (d *Daemon) replay(path string) error {
 		return fmt.Errorf("mesh: empty state log")
 	}
 	pos := 0
-	next := 0
-	for next < len(data) {
-		if idx := bytes.IndexByte(data[next:], '\n'); idx >= 0 {
-			next += idx + 1
-		} else {
-			next = len(data)
-			break
-		}
-	}
 	// A torn tail is the part past the last newline; drop it.
 	if len(data) > 0 && data[len(data)-1] != '\n' {
 		data = data[:bytes.LastIndexByte(data, '\n')+1]
@@ -652,8 +606,7 @@ func bodyWeight(body string) int {
 	if body == "" {
 		return 0
 	}
-	lines := strings.Count(body, "\n") + 1
-	return len(body) + 2*lines
+	return len(body) + 2*strings.Count(body, "\n")
 }
 
 func cleanLine(s string) bool {

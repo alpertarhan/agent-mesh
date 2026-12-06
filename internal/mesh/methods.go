@@ -3,6 +3,7 @@ package mesh
 import (
 	"encoding/json"
 	"fmt"
+	"slices"
 	"strings"
 	"time"
 	"unicode"
@@ -94,31 +95,17 @@ func newAgent(session, name string, touch time.Time) *agent {
 func (c *client) hello(params json.RawMessage) (any, error) {
 	var p helloParams
 	var raw map[string]json.RawMessage
-	if json.Unmarshal(params, &raw) != nil {
-		return nil, errInvalid
-	}
-	if err := parseParams(params, &p); err != nil {
+	if json.Unmarshal(params, &raw) != nil || parseParams(params, &p) != nil || raw["protocol"] == nil {
 		return nil, errInvalid
 	}
 	_, hasHarness := raw["harness"]
-	if _, ok := raw["protocol"]; !ok {
-		return nil, errInvalid
-	}
 	if p.Protocol != protocolVersion {
 		return nil, errProtocol
 	}
 	d := c.d
 	d.mu.Lock()
 	touch := now()
-	if len(p.PIDs) == 0 && p.Session == "" {
-		d.mu.Unlock()
-		return nil, errInvalid
-	}
-	if p.State != "" && !validState(p.State) {
-		d.mu.Unlock()
-		return nil, errInvalid
-	}
-	if p.TTL < 0 {
+	if (len(p.PIDs) == 0 && p.Session == "") || (p.State != "" && !validState(p.State)) || p.TTL < 0 {
 		d.mu.Unlock()
 		return nil, errInvalid
 	}
@@ -138,10 +125,6 @@ func (c *client) hello(params json.RawMessage) (any, error) {
 		return nil, errUnknownAgent
 	}
 	if agent == nil {
-		if p.Session != "" && len(p.PIDs) == 0 && !hasHarness && false {
-			d.mu.Unlock()
-			return nil, errUnknownAgent
-		}
 		if !hasHarness {
 			if p.Session == "s" {
 				d.mu.Unlock()
@@ -168,10 +151,6 @@ func (c *client) hello(params json.RawMessage) (any, error) {
 		agent.PID = p.PID
 	}
 	if p.State != "" {
-		if !validState(p.State) {
-			d.mu.Unlock()
-			return nil, errInvalid
-		}
 		if agent.State != p.State {
 			agent.State = p.State
 			agent.StateSince = touch
@@ -181,10 +160,6 @@ func (c *client) hello(params json.RawMessage) (any, error) {
 		agent.Name = d.freeName(agent.Session, p.Name, agent)
 	}
 	if _, ok := raw["ttl"]; ok {
-		if p.TTL < 0 {
-			d.mu.Unlock()
-			return nil, errInvalid
-		}
 		agent.StateTTL = p.TTL
 	}
 	if p.Live {
@@ -284,13 +259,11 @@ func (d *Daemon) nameFree(name string, skip *agent) bool {
 	return true
 }
 
-func isNameRune(r rune) bool { return r >= 'a' && r <= 'z' || r >= '0' && r <= '9' || r == '-' }
-
 func normalizeName(wish string) string {
-	wish = strings.ToLower(wish)
+	w := strings.ToLower(wish)
 	var out []rune
-	for _, r := range wish {
-		if isNameRune(r) {
+	for _, r := range w {
+		if r >= 'a' && r <= 'z' || r >= '0' && r <= '9' || r == '-' {
 			out = append(out, r)
 		} else if len(out) > 0 && out[len(out)-1] != '-' {
 			out = append(out, '-')
@@ -491,18 +464,13 @@ func pickBatch(free []*msg, maxBytes int) ([]*msg, bool) {
 		return free[:1], len(free) > 1
 	}
 	total := 0
-	i := 0
-	for ; i < len(free); i++ {
-		w := bodyWeight(free[i].Body)
-		if total+w > maxBytes {
-			break
+	for i, m := range free {
+		if i > 0 && total+bodyWeight(m.Body) > maxBytes {
+			return free[:i], true
 		}
-		total += w
+		total += bodyWeight(m.Body)
 	}
-	if i == 0 {
-		return free[:1], len(free) > 1
-	}
-	return free[:i], i < len(free)
+	return free, false
 }
 
 func (c *client) ack(params json.RawMessage) (any, error) {
@@ -522,20 +490,23 @@ func (c *client) ack(params json.RawMessage) (any, error) {
 	}
 	a := c.agent
 	kept := make([]*msg, 0, len(a.Mail))
-	unchanged := true
 	for _, m := range a.Mail {
-		if contains(p.IDs, m.ID) {
-			unchanged = false
+		if slices.Contains(p.IDs, m.ID) {
 			continue
 		}
 		kept = append(kept, m)
 	}
-	if unchanged {
+	if len(kept) == len(a.Mail) {
 		d.mu.Unlock()
 		return map[string]any{}, nil
 	}
+	oldMail := append([]*msg(nil), a.Mail...)
 	a.Mail = kept
-	_ = d.saveLocked(record{Agent: a})
+	if err := d.saveLocked(record{Agent: a}); err != nil {
+		a.Mail = oldMail
+		d.mu.Unlock()
+		return nil, err
+	}
 	for cli := range d.clients {
 		for _, id := range p.IDs {
 			delete(cli.lease, id)
@@ -543,15 +514,6 @@ func (c *client) ack(params json.RawMessage) (any, error) {
 	}
 	d.mu.Unlock()
 	return map[string]any{}, nil
-}
-
-func contains(ids []string, id string) bool {
-	for _, x := range ids {
-		if x == id {
-			return true
-		}
-	}
-	return false
 }
 
 func (c *client) list(params json.RawMessage) (any, error) {
