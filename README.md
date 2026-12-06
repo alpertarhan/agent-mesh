@@ -11,7 +11,7 @@ brew install alpertarhan/tap/agent-mesh
 # or: go install github.com/alpertarhan/agent-mesh/cmd/agm@latest
 ```
 
-Binaries exist for macOS and Linux, on ARM64 and x86-64. `install.sh` verifies the release checksum, installs to `~/.local/bin` and honors `AGM_INSTALL_DIR`.
+Binaries exist for macOS and Linux, on ARM64 and x86-64; Windows is not supported yet ([#112](https://github.com/alpertarhan/agent-mesh/issues/112)). `install.sh` verifies the release checksum, installs to `~/.local/bin` and honors `AGM_INSTALL_DIR`.
 
 Upgrading from 0.x: read the [1.0.0 release notes](https://github.com/alpertarhan/agent-mesh/releases/tag/v1.0.0). Run `agm install` again after every agm upgrade.
 
@@ -31,6 +31,8 @@ agm inbox                                 # queued mail
 ```
 
 `ask` waits up to 100 s for the reply; a later reply arrives as a message. A message arrives in the receiving agent as `agm message <id> from <name>:` followed by the indented text.
+
+`agm uninstall` removes every integration and the skill and leaves the rest of your configuration; then delete the binary.
 
 ## Harnesses
 
