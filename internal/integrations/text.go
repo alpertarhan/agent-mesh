@@ -1,14 +1,9 @@
 package integrations
 
-import (
-	"encoding/json"
-	"strings"
-)
+import "strings"
 
-// Canonical agent-facing wording: one source for the hooks, the CLI and the pi/omp and
-// opencode adapters (inject the same templates at install time; see integrations.go).
-// Only the wording lives here; layout stays with each renderer (hook one-liners, pi
-// markdown, opencode brackets) and so do the truncation budgets.
+// Canonical agent-facing wording for the hooks and the CLI. Only the wording lives here;
+// layout stays with each renderer, and so do the truncation budgets.
 //
 // Templates use {cli}, {session} and {msg} placeholders. fill replaces them in one
 // pass (strings.NewReplacer never rescans what it inserted), and it runs only on these
@@ -110,30 +105,3 @@ const (
 	MessageMax = 8000
 	BatchMax   = 16000
 )
-
-// textToken is the placeholder the raw adapters carry so they stay valid JS/TS; install
-// replaces it with textJSON().
-const textToken = "/*__MESH_TEXT__*/ null" // #nosec G101 -- a template token, not a credential
-
-// textJSON renders the template set as a JSON object literal for the adapters'
-// `const TEXT = /*__MESH_TEXT__*/ null;` (the templates plus bodyMax, messageMax and batchMax).
-func textJSON() string {
-	b, err := json.Marshal(map[string]any{
-		"instruction":       instructionTmpl,
-		"nativeInstruction": nativeInstructionTmpl,
-		"nativeReply":       nativeReplyHintTmpl,
-		"frame":             frameTmpl,
-		"leadNote":          leadNoteTmpl,
-		"reportsNote":       reportsNoteTmpl,
-		"labelNote":         labelNoteTmpl, "reply": replyHintTmpl,
-		"fullText":   fullTextTmpl,
-		"refNote":    refNoteTmpl,
-		"bodyMax":    BodyMax,
-		"messageMax": MessageMax,
-		"batchMax":   BatchMax,
-	})
-	if err != nil {
-		panic(err) // static template strings: always marshalable
-	}
-	return string(b)
-}
