@@ -208,7 +208,7 @@ func editEvents(doc jsonConfig, key, host, bin string, add, stopWait bool, event
 			if event == "SessionEnd" {
 				timeout = 3
 			}
-			cmd := bin + " hook " + host
+			cmd := hookBin(bin) + " hook " + host
 			handlers := []map[string]any{{"type": "command", "command": cmd, "timeout": timeout}}
 			if stopWait && event == "Stop" {
 				handlers = append(handlers, map[string]any{
@@ -229,6 +229,15 @@ func editEvents(doc jsonConfig, key, host, bin string, add, stopWait bool, event
 		setField(doc, key, hooks, len(hooks) == 0)
 	}
 	return changed, nil
+}
+
+// hookBin is what a hook command runs: on Windows agm by name, one string for Git Bash and
+// PowerShell, which quote a path differently.
+func hookBin(bin string) string {
+	if runtime.GOOS == "windows" {
+		return "agm"
+	}
+	return bin
 }
 
 func ourBinary(path, bin string) bool {

@@ -91,7 +91,7 @@ func manage(names []string, add bool, out io.Writer) error {
 // windowsSupport refuses a harness agm cannot serve on Windows yet.
 func windowsSupport(name string) error {
 	switch name {
-	case "omp", "opencode", "skill":
+	case "omp", "opencode", "claude", "skill":
 		return nil
 	case "pi":
 		return errors.New("not on Windows: pi runs on Node, which cannot connect to a Unix socket there")
