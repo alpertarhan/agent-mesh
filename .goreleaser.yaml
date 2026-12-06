@@ -2,8 +2,7 @@ version: 2
 project_name: agent-mesh
 
 builds:
-  - id: agm
-    main: ./cmd/agm
+  - main: ./cmd/agm
     binary: agm
     env: [CGO_ENABLED=0]
     goos: [darwin, linux]

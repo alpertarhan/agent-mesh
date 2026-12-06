@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 // Runs the prebuilt agm binary for this platform (all four ship in dist/, filled by
 // the release workflow). No install scripts, so it works with npm, pnpm and bun.
-// ponytail: one package with every platform (~10 MB); split into per-platform
+// shortcut: one package with every platform (~10 MB); split into per-platform
 // optionalDependencies if the download size matters.
 const { spawnSync } = require("node:child_process");
 const { chmodSync } = require("node:fs");
