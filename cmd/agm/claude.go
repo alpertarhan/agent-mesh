@@ -12,7 +12,7 @@ import (
 var claudeEvents = eventSpecs{
 	"SessionStart": {state: "idle", mail: true}, "UserPromptSubmit": {state: "busy", mail: true},
 	"PreToolUse": {matcher: "Bash"}, "PostToolUse": {state: "busy", mail: true},
-	"PermissionRequest": {state: "waiting"}, "Notification": {}, "Stop": {state: "idle"}, "SessionEnd": {}, "": {},
+	"PermissionRequest": {state: "waiting"}, "Notification": {}, "Stop": {state: "idle"}, "SessionEnd": {},
 }
 
 func claudeHook(h hookClient, in io.Reader, errOut io.Writer, wait bool) int {

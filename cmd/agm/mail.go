@@ -40,14 +40,11 @@ type eventSpec struct {
 }
 
 func (s eventSpecs) names() []string {
-	return slices.DeleteFunc(slices.Sorted(maps.Keys(s)), func(name string) bool { return name == "" })
+	return slices.Sorted(maps.Keys(s))
 }
 
 func (h hookClient) register(ev hookEvent, harness string, specs eventSpecs) (me identity, mail, ok bool) {
 	spec, known := specs[ev.Event]
-	if !known {
-		spec, known = specs[""]
-	}
 	if ev.Session == "" || !known {
 		return me, false, false
 	}
