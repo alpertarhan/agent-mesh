@@ -13,6 +13,7 @@ func TestParseStat(t *testing.T) {
 		{"7 (pi) R 99 7 7 0", "pi", 99, true},
 		{"7 (node) S", "", 0, false},
 		{"7 no parentheses", "", 0, false},
+		{"7 x) S 1", "", 0, false},
 	} {
 		comm, ppid, ok := parseStat([]byte(c.data))
 		if comm != c.comm || ppid != c.ppid || ok != c.ok {

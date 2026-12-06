@@ -235,6 +235,12 @@ func TestInstallDetectsHarnesses(t *testing.T) {
 			t.Fatal("shared skill was not installed")
 		}
 	}
+	for _, cmd := range []string{"install", "uninstall"} {
+		requireOK(t, runCLI("", []string{cmd, "pi"}, io.Discard))
+	}
+	if _, err := os.Stat(filepath.Join(home, ".agents", "skills", "agent-mesh", "SKILL.md")); err != nil {
+		t.Fatalf("uninstall pi removed the shared skill: %v", err)
+	}
 }
 
 func TestCutoverIdentityAndInput(t *testing.T) {
@@ -277,6 +283,12 @@ func TestInstallSettingsParsing(t *testing.T) {
 			t.Fatal("blank settings file was not updated")
 		}
 	}
+	plain := `{"model":"x"}`
+	writeFixture(t, path, plain, 0o600)
+	requireOK(t, new(installer).claudeInstall(home, "", false))
+	if got := readFixture(t, path); got != plain {
+		t.Fatalf("uninstall with nothing to remove rewrote settings: %q", got)
+	}
 	for _, bad := range []string{"// mine\n{}", `{"a":1,}`, "null", "[]"} {
 		writeFixture(t, path, bad, 0o600)
 		err := new(installer).claudeInstall(home, "/opt/agm", true)
@@ -312,4 +324,7 @@ func TestCallRedialsWhenTheDaemonClosedTheFirstConnection(t *testing.T) {
 	requireOK(t, err)
 	defer func() { _ = c.Close() }()
 	requireOK(t, c.call("list", nil, nil))
+	if err := c.call("list", nil, nil); err == nil || errors.Is(err, os.ErrDeadlineExceeded) {
+		t.Fatalf("a request after the first was sent again on a new connection: %v", err)
+	}
 }
