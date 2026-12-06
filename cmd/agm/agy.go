@@ -116,5 +116,5 @@ func agyOurRule(rule string) bool {
 	}
 	return strings.HasPrefix(rule, "command(regex:^(agm|") &&
 		(strings.HasSuffix(rule, meshArgs+")") || strings.HasSuffix(rule, ")( ("+agyAtom+"))*$)") ||
-			strings.HasSuffix(rule, meshQuoted+")*)?)?$)"))
+			strings.HasSuffix(rule, meshQuoted+")*)?)?$)") || strings.HasSuffix(rule, `)( [^;&|<>$`+"`"+`\\\n\r]*)?$)`))
 }

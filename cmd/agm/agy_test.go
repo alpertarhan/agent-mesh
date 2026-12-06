@@ -129,8 +129,9 @@ func TestAgyInstaller(t *testing.T) {
 			t.Errorf("rule matches %q = %v, want %v", cmd, !want, want)
 		}
 	}
-	// The rules v0.10.0 and v1.0.2 wrote, whose single quotes fish could escape.
+	// The rules v0.8.0, v0.10.0 and v1.0.2 wrote; fish can run a second command through each.
 	for _, old := range []string{
+		"command(regex:^(agm|/opt/agm) (list|send|ask|reply|inbox|history|show|whoami|resolve|wait|ack|inspect|watch|task)( [^;&|<>$`\\\\\\n\\r]*)?$)",
 		"command(regex:^(agm|/opt/agm) (list|send|ask|reply|inbox|history|show|whoami|wait|ack|inspect|task|track|seen|role)( ([-A-Za-z0-9_./:=,+@%^!~]+|'[^']*'|\"[^\"$`\\\\]*\"))*$)",
 		"command(regex:^(/opt/agm)[ \\t]+(send|ask|reply|inbox|list|whoami)([ \\t]+([-A-Za-z0-9_./:=,+@%]|'[^']*'|\"[^\"$`\\\\]*\")+)*[ \\t]*$)",
 	} {
