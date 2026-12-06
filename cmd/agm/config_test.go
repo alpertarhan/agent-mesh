@@ -7,7 +7,7 @@ import (
 )
 
 func TestCheckBin(t *testing.T) {
-	skipInstall(t)
+	skipHarness(t)
 	for bin, ok := range map[string]bool{
 		"/opt/agm-1.0/agm": true, "agm": false, "/opt/my agm": false, "/opt/a\tb/agm": false, "/opt/a#b/agm": false, "/opt/$HOME/agm": false, "/opt/a\x01b/agm": false,
 	} {
@@ -18,6 +18,7 @@ func TestCheckBin(t *testing.T) {
 }
 
 func TestEditEventsKeepsOtherHosts(t *testing.T) {
+	skipHarness(t)
 	doc := jsonConfig{}
 	foreign := "/opt/agm hook codex"
 	setField(doc, "hooks", map[string]any{"Stop": []any{

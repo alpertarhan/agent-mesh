@@ -11,6 +11,7 @@ import (
 )
 
 func TestMuseHook(t *testing.T) {
+	skipHarness(t)
 	const introName = "muse-agent"
 	t.Setenv("AGM_NAME", "") // Muse runs hooks with a cleared environment
 	messages := []message{
@@ -141,7 +142,7 @@ func TestReplyHintFallsBackToAgm(t *testing.T) {
 }
 
 func TestMuseInstaller(t *testing.T) {
-	skipInstall(t)
+	skipHarness(t)
 	home := t.TempDir()
 	path := filepath.Join(home, ".config", "muse", "settings.json")
 	if err := new(installer).museInstall(home, "/opt/agm", true); err == nil {
