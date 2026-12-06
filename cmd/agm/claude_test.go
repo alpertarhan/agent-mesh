@@ -196,7 +196,7 @@ func TestClaudePreToolUseApproval(t *testing.T) {
 		command, session, tool string
 		ok                     bool
 	}{
-		{"/opt/agm list", "c", "Bash", true}, {"/opt/agm send bob hi", "c", "Bash", true}, {"/opt/agm ask bob 'why?'", "c", "Bash", true},
+		{"/opt/agm list", "c", "Bash", true}, {"/opt/agm list --all", "c", "Bash", true}, {"/opt/agm send bob hi", "c", "Bash", true}, {"/opt/agm ask bob 'why?'", "c", "Bash", true},
 		{"/opt/agm reply bob 0123456789abcdef yes", "c", "Bash", true}, {"/opt/agm inbox", "c", "Bash", true}, {"/opt/agm whoami", "c", "Bash", true},
 		{"agm list", "c", "Bash", false}, {"/opt/agm list && echo no", "c", "Bash", false},
 		{"/opt/agm list > file", "c", "Bash", false}, {"/opt/agm list", "c", "Read", false}, {"/opt/agm list", "", "Bash", false},

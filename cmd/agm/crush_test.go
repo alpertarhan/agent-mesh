@@ -81,7 +81,7 @@ func TestCrushHook(t *testing.T) {
 
 func TestCrushAllowsOnlyMessaging(t *testing.T) {
 	for _, cmd := range []string{
-		`/opt/agm send bob 'a; b | c && $(literal)'`, `/opt/agm send bob "done: 6*7 = 42"`, "/opt/agm list",
+		`/opt/agm send bob 'a; b | c && $(literal)'`, `/opt/agm send bob "done: 6*7 = 42"`, "/opt/agm list", "/opt/agm list --all",
 		`/opt/agm reply bob q "yes"`, `/opt/agm -as me inbox`,
 		"/opt/agm\t-as   me\t send  bob 'don'\"'\"'t wait'", `/opt/agm -as 'me' whoami`, `/opt/agm -as "me" inbox`,
 	} {
