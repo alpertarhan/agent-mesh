@@ -11,57 +11,60 @@ import (
 	"net"
 	"os"
 	"path/filepath"
-	"strings"
 	"sync"
 	"syscall"
 	"time"
-	"unicode"
 	"unicode/utf8"
 )
 
-var now = time.Now
-var idleAfter = 10 * time.Minute
-var maxQueued = 8 << 20
-var maxTotal = 64 << 20
+// Package variables so tests can move time and shrink limits.
+var (
+	now       = time.Now
+	idleAfter = 10 * time.Minute
+	maxQueued = 8 << 20
+	maxTotal  = 64 << 20
+)
 
 const (
 	protocolVersion = 3
-	maxLine         = 64 << 10
-	bodyLimit       = 4002
-	stateKeep       = 7 * 24 * time.Hour
-	stateAway       = 12 * time.Hour
+	maxLine         = 65536
+	bodyLimit       = 4002 // 4,000 bytes plus the indent of a one-line body
+	keepFor         = 7 * 24 * time.Hour
+	awayAfter       = 12 * time.Hour
+	compactAfter    = 1000 // log records before a snapshot replaces them
 )
 
+// Daemon serves one state directory on one socket.
 type Daemon struct {
-	mu             sync.Mutex
-	agents         map[string]*agent
-	clients        map[*client]bool
-	waiters        []*waiter
-	dir            string
-	sock           string
-	ln             net.Listener
-	log            *os.File
-	lock           *os.File
-	seq            int64
-	logCount       int
-	stateLogExists bool
-	closing        bool
-	done           chan struct{}
-	idle           *time.Timer
+	mu      sync.Mutex
+	dir     string
+	sock    string
+	ln      net.Listener
+	lockf   *os.File
+	log     *os.File
+	seq     int64 // last record written
+	records int   // records in the log since the last snapshot
+	agents  map[string]*agent
+	clients map[*client]bool
+	lease   map[string]*client // message id → the connection holding it
+	waiters []*waiter
+	idle    *time.Timer
+	closing bool
+	done    chan struct{}
 }
 
 type agent struct {
-	Session    string    `json:"session"`
-	Name       string    `json:"name"`
-	Harness    string    `json:"harness,omitempty"`
-	PID        int       `json:"pid,omitempty"`
-	State      string    `json:"state,omitempty"`
-	StateSince time.Time `json:"state_since,omitempty"`
-	LastHello  time.Time `json:"last_hello"`
-	StateTTL   int64     `json:"state_ttl,omitempty"`
-	Offline    bool      `json:"offline,omitempty"`
-	Intro      bool      `json:"intro,omitempty"`
-	Mail       []*msg    `json:"mail,omitempty"`
+	Session   string    `json:"session"`
+	Name      string    `json:"name"`
+	Harness   string    `json:"harness"`
+	PID       int       `json:"pid,omitempty"`
+	State     string    `json:"state"`
+	Since     time.Time `json:"since"`
+	LastHello time.Time `json:"last_hello"`
+	TTL       int64     `json:"ttl,omitempty"`
+	Offline   bool      `json:"offline,omitempty"`
+	Intro     bool      `json:"intro,omitempty"`
+	Mail      []*msg    `json:"mail,omitempty"`
 }
 
 type msg struct {
@@ -78,15 +81,21 @@ type client struct {
 	conn  net.Conn
 	agent *agent
 	live  map[*agent]bool
-	lease map[string]bool
+	gone  chan struct{} // closed once the peer closed the connection
 }
 
 type waiter struct {
-	c       *client
+	agent   *agent
 	replyTo string
 	ready   chan struct{}
-	done    bool
-	took    bool
+	ended   bool // ended without mail: replaced, bye or the connection closed
+}
+
+// record is one line of state.log: an agent as it now is, or the session of one removed.
+type record struct {
+	Seq   int64  `json:"seq"`
+	Agent *agent `json:"agent,omitempty"`
+	Gone  string `json:"gone,omitempty"`
 }
 
 type snapshot struct {
@@ -94,184 +103,217 @@ type snapshot struct {
 	Agents map[string]*agent `json:"agents"`
 }
 
-type record struct {
-	Seq   int64  `json:"seq"`
-	Agent *agent `json:"agent,omitempty"`
-}
-
+// Start makes dir (0700) if needed, loads the state kept there, listens on socket (0600) and serves.
+// A refused start changes nothing on disk.
 func Start(socket, dir string) (*Daemon, error) {
-	if err := ensurePrivateDir(dir, false); err != nil {
+	for _, p := range []string{dir, filepath.Dir(socket)} {
+		if err := privateDir(p); err != nil {
+			return nil, err
+		}
+	}
+	if fi, err := os.Lstat(socket); err == nil {
+		if fi.Mode().Type() != os.ModeSocket {
+			return nil, fmt.Errorf("mesh: %s exists and is not a socket", socket)
+		}
+		if c, err := net.Dial("unix", socket); err == nil {
+			c.Close()
+			return nil, fmt.Errorf("mesh: %s is already served", socket)
+		}
+	} else if !errors.Is(err, os.ErrNotExist) {
 		return nil, err
 	}
-	if err := ensurePrivateDir(filepath.Dir(socket), true); err != nil {
-		return nil, err
-	}
-	lock, err := os.OpenFile(filepath.Join(dir, "state.lock"), os.O_CREATE|os.O_RDWR, 0o600)
+	lockf, err := os.OpenFile(filepath.Join(dir, "state.lock"), os.O_CREATE|os.O_RDWR, 0o600)
 	if err != nil {
 		return nil, err
 	}
-	if err := syscall.Flock(int(lock.Fd()), syscall.LOCK_EX|syscall.LOCK_NB); err != nil {
-		lock.Close()
-		return nil, err
+	d := &Daemon{dir: dir, sock: socket, lockf: lockf, agents: map[string]*agent{}, clients: map[*client]bool{},
+		lease: map[string]*client{}, done: make(chan struct{})}
+	if err = syscall.Flock(int(lockf.Fd()), syscall.LOCK_EX|syscall.LOCK_NB); err == nil {
+		if err = d.load(); err == nil {
+			_ = os.Remove(socket) // left by a daemon that was killed
+			if d.ln, err = net.Listen("unix", socket); err == nil {
+				err = os.Chmod(socket, 0o600)
+			}
+		}
 	}
-	d := &Daemon{agents: map[string]*agent{}, clients: map[*client]bool{}, dir: dir, sock: socket, lock: lock, done: make(chan struct{})}
-	if err := d.openState(); err != nil {
-		lock.Close()
-		return nil, err
-	}
-	socketAt := socket
-	d.ln, err = listen(socketAt)
 	if err != nil {
-		d.log.Close()
-		lock.Close()
-		return nil, err
-	}
-	if err := os.Chmod(socketAt, 0o600); err != nil {
-		d.close()
+		d.mu.Lock()
+		d.stopLocked()
+		d.mu.Unlock()
 		return nil, err
 	}
 	d.mu.Lock()
-	d.scheduleMaybeIdleLocked()
+	d.idleLocked()
 	d.mu.Unlock()
-	go d.acceptLoop()
+	go d.accept()
 	return d, nil
 }
 
+// Wait returns when the daemon stops: after Close, or after idleAfter without connections.
 func (d *Daemon) Wait() error {
 	<-d.done
 	return nil
 }
 
 func (d *Daemon) Close() error {
-	if err := d.close(); err != nil {
-		return err
-	}
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	d.stopLocked()
 	return nil
 }
 
-func (d *Daemon) close() error {
-	d.mu.Lock()
+func (d *Daemon) stopLocked() {
 	if d.closing {
-		d.mu.Unlock()
-		return nil
+		return
 	}
 	d.closing = true
-	d.ln.Close()
-	_ = os.Remove(d.sock)
-	clients := make([]*client, 0, len(d.clients))
-	for c := range d.clients {
-		clients = append(clients, c)
+	if d.ln != nil {
+		d.ln.Close()
+		os.Remove(d.sock)
 	}
-	d.mu.Unlock()
-	for _, c := range clients {
-		c.conn.Close()
-	}
-	d.mu.Lock()
-	d.log.Close()
 	if d.idle != nil {
 		d.idle.Stop()
 	}
-	close(d.done)
-	if d.lock != nil {
-		_ = syscall.Flock(int(d.lock.Fd()), syscall.LOCK_UN)
-		d.lock.Close()
+	for c := range d.clients {
+		c.conn.Close()
 	}
-	d.mu.Unlock()
-	return nil
+	if d.log != nil {
+		d.log.Close()
+	}
+	d.lockf.Close() // releases the flock
+	close(d.done)
 }
 
-func (d *Daemon) acceptLoop() {
+// idleLocked arms the idle exit while no connection is open.
+func (d *Daemon) idleLocked() {
+	if d.idle != nil {
+		d.idle.Stop()
+	}
+	if len(d.clients) == 0 && !d.closing {
+		d.idle = time.AfterFunc(idleAfter, func() {
+			d.mu.Lock()
+			defer d.mu.Unlock()
+			if len(d.clients) == 0 {
+				d.stopLocked()
+			}
+		})
+	}
+}
+
+func (d *Daemon) accept() {
 	for {
-		c, err := d.ln.Accept()
+		conn, err := d.ln.Accept()
 		if err != nil {
 			return
 		}
+		c := &client{d: d, conn: conn, live: map[*agent]bool{}, gone: make(chan struct{})}
 		d.mu.Lock()
 		if d.closing {
 			d.mu.Unlock()
-			c.Close()
+			conn.Close()
 			return
 		}
-		cli := &client{d: d, conn: c, live: map[*agent]bool{}, lease: map[string]bool{}}
-		d.clients[cli] = true
-		d.scheduleMaybeIdleLocked()
+		d.clients[c] = true
+		d.idleLocked()
 		d.mu.Unlock()
-		go cli.serve()
+		go c.serve()
 	}
 }
 
+// serve answers one connection's requests in order. A separate reader notices a closed
+// connection even while a request waits.
 func (c *client) serve() {
+	lines, stop := make(chan []byte), make(chan struct{})
 	defer c.done()
-	reader := bufio.NewReader(c.conn)
-	for {
-		raw, err := reader.ReadBytes('\n')
-		if err != nil {
-			return
-		}
-		raw = bytes.TrimRight(raw, "\r\n")
-		if len(raw) > maxLine {
-			c.writeError(nil, errTooLarge.Code, errTooLarge.Msg)
-			continue
-		}
-		if err := c.handle(raw); err != nil {
-			return
-		}
-	}
-}
-
-func (c *client) handle(raw []byte) error {
-	var req map[string]json.RawMessage
-	if !utf8.Valid(raw) {
-		var anyFruit map[string]json.RawMessage
-		if json.Unmarshal(raw, &anyFruit) == nil {
-			if id, ok := anyFruit["id"]; ok {
-				return c.writeError(id, -32602, "invalid params")
+	defer close(stop)
+	go func() {
+		defer close(c.gone)
+		r := bufio.NewReader(c.conn)
+		for {
+			line, err := readLine(r)
+			if err != nil {
+				return
+			}
+			select {
+			case lines <- line:
+			case <-stop:
+				return
 			}
 		}
-		return c.writeError(nil, -32602, "invalid params")
+	}()
+	for {
+		select {
+		case line := <-lines:
+			if c.handle(line) != nil {
+				return
+			}
+		case <-c.gone:
+			return
+		}
 	}
-	if !json.Valid(raw) {
-		return c.writeError(nil, -32700, "parse error")
-	}
+}
 
-	if json.Unmarshal(raw, &req) != nil || len(req) == 0 || req["jsonrpc"] == nil || !bytes.Equal(bytes.TrimSpace(req["jsonrpc"]), []byte("\"2.0\"")) {
-		return c.writeError(nil, -32600, "invalid request")
+// readLine reads one line without its newline, keeping at most maxLine+1 bytes of it.
+func readLine(r *bufio.Reader) ([]byte, error) {
+	var line []byte
+	for {
+		chunk, err := r.ReadSlice('\n')
+		if len(line) <= maxLine {
+			line = append(line, chunk...)
+		}
+		if err != bufio.ErrBufferFull {
+			return bytes.TrimSuffix(line, []byte("\n")), err
+		}
 	}
-	id, ok := req["id"]
-	if !ok {
-		return nil
+}
+
+func (c *client) done() {
+	d := c.d
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	c.conn.Close()
+	delete(d.clients, c)
+	for id, holder := range d.lease {
+		if holder == c {
+			delete(d.lease, id)
+		}
 	}
-	if bytes.Equal(id, []byte("null")) || len(id) == 0 || id[0] == '{' || id[0] == '[' {
-		return c.writeError(nil, -32600, "invalid request")
+	for a := range c.live {
+		if !d.liveElsewhere(a, c) {
+			d.offlineLocked(a)
+		}
 	}
-	var method string
-	if json.Unmarshal(req["method"], &method) != nil || method == "" {
-		return c.writeError(id, -32600, "invalid request")
+	d.idleLocked()
+}
+
+func (d *Daemon) liveElsewhere(a *agent, skip *client) bool {
+	for c := range d.clients {
+		if c != skip && c.live[a] {
+			return true
+		}
 	}
-	params := req["params"]
-	if _, err := c.method(id, method, params); err != nil {
-		return err
-	}
-	return nil
+	return false
 }
 
 type wireError struct {
-	Code int    `json:"code"`
-	Msg  string `json:"message"`
-	Data any    `json:"data,omitempty"`
+	Code    int    `json:"code"`
+	Message string `json:"message"`
+	Data    any    `json:"data,omitempty"`
 }
 
-func (e *wireError) Error() string { return e.Msg }
+func (e *wireError) Error() string { return e.Message }
 
 var (
-	errInvalid       = &wireError{Code: -32602, Msg: "invalid params"}
-	errUnknownMethod = &wireError{Code: -32601, Msg: "method not found"}
-	errNotRegistered = &wireError{Code: 1, Msg: "not_registered"}
-	errUnknownAgent  = &wireError{Code: 2, Msg: "unknown_agent"}
-	errTooLarge      = &wireError{Code: 3, Msg: "too_large"}
-	errMailboxFull   = &wireError{Code: 4, Msg: "mailbox_full"}
-	errProtocol      = &wireError{Code: 5, Msg: "protocol", Data: map[string]any{"protocol": protocolVersion}}
-	errInternal      = &wireError{Code: -32603, Msg: "internal error"}
+	errParse         = &wireError{Code: -32700, Message: "parse error"}
+	errRequest       = &wireError{Code: -32600, Message: "invalid request"}
+	errMethod        = &wireError{Code: -32601, Message: "method not found"}
+	errInvalid       = &wireError{Code: -32602, Message: "invalid params"}
+	errInternal      = &wireError{Code: -32603, Message: "internal error"}
+	errNotRegistered = &wireError{Code: 1, Message: "not_registered"}
+	errUnknownAgent  = &wireError{Code: 2, Message: "unknown_agent"}
+	errTooLarge      = &wireError{Code: 3, Message: "too_large"}
+	errMailboxFull   = &wireError{Code: 4, Message: "mailbox_full"}
+	errProtocol      = &wireError{Code: 5, Message: "protocol", Data: map[string]int{"protocol": protocolVersion}}
 )
 
 type response struct {
@@ -281,284 +323,181 @@ type response struct {
 	Error   *wireError      `json:"error,omitempty"`
 }
 
-func (c *client) writeError(id json.RawMessage, code int, msg string) error {
-	return c.write(id, nil, &wireError{Code: code, Msg: msg})
-}
-func (c *client) writeResult(id json.RawMessage, result any) error { return c.write(id, result, nil) }
-func (c *client) write(id json.RawMessage, result any, err *wireError) error {
-	if id == nil {
-		id = json.RawMessage("null")
-	}
-	data, _ := json.Marshal(response{JSONRPC: "2.0", ID: id, Result: result, Error: err})
-	_, werr := c.conn.Write(append(data, '\n'))
-	return werr
-}
-
-func (c *client) done() {
-	c.d.mu.Lock()
-	delete(c.d.clients, c)
-	for a := range c.live {
-		stillLive := false
-		for other := range c.d.clients {
-			if other.live[a] {
-				stillLive = true
-				break
+// handle answers one line; only a failed write ends the connection.
+func (c *client) handle(line []byte) error {
+	var req map[string]json.RawMessage
+	var id json.RawMessage
+	var err error
+	switch {
+	case len(line) > maxLine:
+		err = errTooLarge
+	case !json.Valid(line):
+		err = errParse
+	case json.Unmarshal(line, &req) != nil || string(req["jsonrpc"]) != `"2.0"`:
+		err = errRequest
+	default:
+		raw, ok := req["id"]
+		if !ok {
+			return nil // a notification gets no answer
+		}
+		if raw[0] == 'n' || raw[0] == '{' || raw[0] == '[' {
+			err = errRequest
+			break
+		}
+		id = raw
+		var method string
+		if json.Unmarshal(req["method"], &method) != nil {
+			err = errRequest
+		} else if !utf8.Valid(line) {
+			err = errInvalid
+		} else {
+			var result any
+			if result, err = c.call(method, req["params"]); err == nil {
+				return c.write(response{JSONRPC: "2.0", ID: id, Result: result})
 			}
 		}
-		if !stillLive {
-			a.Offline = true
-			a.StateSince = now()
-			_ = c.d.saveLocked(record{Agent: a})
-		}
-		delete(c.live, a)
 	}
-	c.d.scheduleMaybeIdleLocked()
-	c.d.mu.Unlock()
-	c.conn.Close()
+	var we *wireError
+	if !errors.As(err, &we) {
+		we = errInternal
+	}
+	return c.write(response{JSONRPC: "2.0", ID: id, Error: we})
 }
 
-func (d *Daemon) scheduleMaybeIdleLocked() {
-	if len(d.clients) > 0 || d.closing {
-		if d.idle != nil {
-			d.idle.Stop()
-			d.idle = nil
-		}
-		return
-	}
-	if d.idle == nil {
-		d.idle = time.AfterFunc(idleAfter, func() {
-			d.mu.Lock()
-			if len(d.clients) == 0 && !d.closing {
-				d.closing = true
-				d.ln.Close()
-				_ = os.Remove(d.sock)
-				d.log.Close()
-				if d.lock != nil {
-					_ = syscall.Flock(int(d.lock.Fd()), syscall.LOCK_UN)
-					d.lock.Close()
-				}
-				close(d.done)
-			}
-			d.mu.Unlock()
-		})
-	}
-}
-
-func (d *Daemon) saveLocked(rec record) error {
-	if d.log == nil {
-		return nil
-	}
-	rec.Seq = d.seq + 1
-	data, err := json.Marshal(rec)
-	if err != nil {
-		return err
-	}
-	n, err := d.log.Write(append(data, '\n'))
-	if err != nil {
-		return err
-	}
-	if err := d.log.Sync(); err != nil {
-		return err
-	}
-	_ = n
-	d.seq = rec.Seq
-	d.logCount++
-	if d.logCount >= 1000 {
-		_ = d.compactLocked()
-	}
-	return nil
-}
-
-func (d *Daemon) compactLocked() error {
-	tmp := filepath.Join(d.dir, "state.json.new")
-	snap := snapshot{Seq: d.seq, Agents: d.agents}
-	data, err := json.Marshal(snap)
-	if err != nil {
-		return err
-	}
-	f, err := os.OpenFile(tmp, os.O_CREATE|os.O_TRUNC|os.O_WRONLY, 0o600)
-	if err != nil {
-		return err
-	}
-	if _, err := f.Write(data); err != nil {
-		f.Close()
-		return err
-	}
-	if err := f.Sync(); err != nil {
-		f.Close()
-		return err
-	}
-	if err := f.Close(); err != nil {
-		return err
-	}
-	if err := os.Rename(tmp, filepath.Join(d.dir, "state.json")); err != nil {
-		return err
-	}
-	if err := syncDir(d.dir); err != nil {
-		return err
-	}
-	if err := d.log.Truncate(0); err != nil {
-		return err
-	}
-	if err := d.log.Sync(); err != nil {
-		return err
-	}
-	d.logCount = 0
-	return nil
-}
-
-func syncDir(dir string) error {
-	f, err := os.Open(dir)
-	if err != nil {
-		return err
-	}
-	defer f.Close()
-	err = f.Sync()
-	if err != nil && (errors.Is(err, syscall.EINVAL) || errors.Is(err, os.ErrPermission)) {
-		return nil
-	}
+func (c *client) write(r response) error {
+	data, _ := json.Marshal(r)
+	_, err := c.conn.Write(append(data, '\n'))
 	return err
 }
 
-func ensurePrivateDir(path string, mayChmod bool) error {
+// privateDir makes path 0700 if it is missing, and refuses one that others can reach.
+func privateDir(path string) error {
 	fi, err := os.Stat(path)
 	if errors.Is(err, os.ErrNotExist) {
 		return os.MkdirAll(path, 0o700)
 	}
-	if err != nil {
-		return err
+	if err == nil && (!fi.IsDir() || fi.Mode().Perm()&0o077 != 0) {
+		err = fmt.Errorf("mesh: %s must be a directory only its owner can reach", path)
 	}
-	if !fi.IsDir() {
-		return fmt.Errorf("mesh: %s is not a directory", path)
-	}
-	if fi.Mode().Perm()&0o077 != 0 {
-		if !mayChmod {
-			return fmt.Errorf("mesh: %s must not be group- or world-readable", path)
-		}
-		if err := os.Chmod(path, 0o700); err != nil {
-			return err
-		}
-	}
-	return nil
+	return err
 }
 
-func listen(socket string) (net.Listener, error) {
-	if fi, err := os.Stat(socket); err == nil {
-		if fi.Mode()&os.ModeSocket == 0 {
-			return nil, fmt.Errorf("mesh: %s is not a socket", socket)
-		}
-		if conn, err := net.Dial("unix", socket); err == nil {
-			conn.Close()
-			return nil, fmt.Errorf("mesh: %s is already served", socket)
-		}
-		if err := os.Remove(socket); err != nil {
-			return nil, err
-		}
-	} else if !errors.Is(err, os.ErrNotExist) {
-		return nil, err
-	}
-	return net.Listen("unix", socket)
-}
-
-func (d *Daemon) openState() error {
+// load reads the snapshot and replays the log after it. A torn last line, a crash mid-write,
+// is dropped; any other damage refuses the start rather than lose state.
+func (d *Daemon) load() error {
 	logPath := filepath.Join(d.dir, "state.log")
-	snapPath := filepath.Join(d.dir, "state.json")
-	if err := d.loadSnapshot(snapPath); err != nil {
-		return err
-	}
-	d.stateLogExists = false
-	if _, err := os.Stat(logPath); err == nil {
-		d.stateLogExists = true
-	}
-	f, err := os.OpenFile(logPath, os.O_CREATE|os.O_RDWR|os.O_APPEND, 0o600)
-	if err != nil {
-		return err
-	}
-	d.log = f
-	if err := d.replay(logPath); err != nil {
-		return err
-	}
-	if !d.stateLogExists {
-		if err := d.saveLocked(record{}); err != nil {
-			return err
+	if data, err := os.ReadFile(filepath.Join(d.dir, "state.json")); err == nil {
+		var s snapshot
+		if err := json.Unmarshal(data, &s); err != nil {
+			return fmt.Errorf("mesh: damaged state.json: %w", err)
 		}
+		d.seq, d.agents = s.Seq, s.Agents
+	} else if !errors.Is(err, os.ErrNotExist) {
+		return err
 	}
-	return nil
-}
-
-func (d *Daemon) loadSnapshot(path string) error {
-	data, err := os.ReadFile(path)
-	if errors.Is(err, os.ErrNotExist) {
-		return nil
+	data, err := os.ReadFile(logPath)
+	if errors.Is(err, os.ErrNotExist) && d.seq == 0 {
+		// A new state directory: the log appears whole, with one record, or not at all.
+		data, err = json.Marshal(record{Seq: 1})
+		if err == nil {
+			data = append(data, '\n')
+			err = replaceFile(logPath, data)
+		}
 	}
 	if err != nil {
 		return err
 	}
-	if len(data) == 0 {
-		return fmt.Errorf("mesh: empty state snapshot")
+	if len(data) == 0 && d.seq == 0 {
+		return errors.New("mesh: state.log is empty")
 	}
-	var snap snapshot
-	if err := json.Unmarshal(data, &snap); err != nil {
-		return err
+	good := bytes.LastIndexByte(data, '\n') + 1 // drops a torn tail
+	for rest := data[:good]; len(rest) > 0; {
+		var line []byte
+		line, rest, _ = bytes.Cut(rest, []byte("\n"))
+		var r record
+		if err := json.Unmarshal(line, &r); err != nil {
+			return fmt.Errorf("mesh: damaged state.log: %w", err)
+		}
+		if r.Seq > d.seq {
+			d.apply(r)
+		}
+		d.records++
 	}
-	for id, a := range snap.Agents {
-		a.Session = id
-		d.agents[id] = a
+	if d.agents == nil {
+		d.agents = map[string]*agent{}
 	}
-	d.seq = snap.Seq
-	return nil
+	if d.log, err = os.OpenFile(logPath, os.O_RDWR|os.O_APPEND, 0o600); err == nil && good < len(data) {
+		err = d.log.Truncate(int64(good))
+	}
+	return err
 }
 
-func (d *Daemon) replay(path string) error {
-	data, err := os.ReadFile(path)
+func (d *Daemon) apply(r record) {
+	d.seq = r.Seq
+	if r.Agent != nil {
+		d.agents[r.Agent.Session] = r.Agent
+	}
+	delete(d.agents, r.Gone)
+}
+
+// saveLocked appends one record and syncs it before the caller answers.
+func (d *Daemon) saveLocked(r record) error {
+	r.Seq = d.seq + 1
+	data, err := json.Marshal(r)
 	if err != nil {
 		return err
 	}
-	if d.stateLogExists && len(data) == 0 {
-		return fmt.Errorf("mesh: empty state log")
+	if _, err = d.log.Write(append(data, '\n')); err == nil {
+		err = d.log.Sync()
 	}
-	pos := 0
-	// A torn tail is the part past the last newline; drop it.
-	if len(data) > 0 && data[len(data)-1] != '\n' {
-		data = data[:bytes.LastIndexByte(data, '\n')+1]
+	if err != nil {
+		return err
 	}
-	for len(data) > 0 {
-		lineEnd := bytes.IndexByte(data, '\n')
-		line := data[:lineEnd]
-		var rec record
-		if len(line) == 0 || json.Unmarshal(line, &rec) != nil {
-			if len(data) != lineEnd+1 {
-				return fmt.Errorf("mesh: damaged state log before the last line")
-			}
-			break
-		}
-		if rec.Seq > d.seq {
-			applyRecord(d, rec)
-			d.seq = rec.Seq
-		}
-		pos += lineEnd + 1
-		d.logCount++
-		data = data[lineEnd+1:]
+	d.seq = r.Seq
+	if d.records++; d.records >= compactAfter {
+		d.compactLocked()
 	}
-	_ = d.log.Truncate(int64(pos))
 	return nil
 }
 
-func applyRecord(d *Daemon, rec record) {
-	if rec.Agent != nil && rec.Agent.Session != "" {
-		d.agents[rec.Agent.Session] = rec.Agent
+// compactLocked replaces the log with a snapshot. A failure leaves the log as it was.
+func (d *Daemon) compactLocked() {
+	data, err := json.Marshal(snapshot{Seq: d.seq, Agents: d.agents})
+	if err == nil {
+		err = replaceFile(filepath.Join(d.dir, "state.json"), data)
+	}
+	if err == nil && d.log.Truncate(0) == nil && d.log.Sync() == nil {
+		d.records = 0
 	}
 }
 
-func (d *Daemon) wakeWaiters(recipient *agent, m *msg) {
-	for _, w := range d.waiters {
-		if w.done || w.took || w.c.agent != recipient || w.replyTo != m.ReplyTo {
-			continue
-		}
-		w.took = true
-		close(w.ready)
-		return
+// replaceFile writes data beside path, syncs it, renames it over path and syncs the directory.
+func replaceFile(path string, data []byte) error {
+	tmp := path + ".new"
+	f, err := os.OpenFile(tmp, os.O_CREATE|os.O_TRUNC|os.O_WRONLY, 0o600)
+	if err != nil {
+		return err
 	}
+	_, err = f.Write(data)
+	if err == nil {
+		err = f.Sync()
+	}
+	if cerr := f.Close(); err == nil {
+		err = cerr
+	}
+	if err == nil {
+		err = os.Rename(tmp, path)
+	}
+	if err != nil {
+		os.Remove(tmp)
+		return err
+	}
+	dir, err := os.Open(filepath.Dir(path))
+	if err != nil {
+		return err
+	}
+	defer dir.Close()
+	return dir.Sync()
 }
 
 func newID() string {
@@ -567,23 +506,8 @@ func newID() string {
 	return hex.EncodeToString(b[:])
 }
 
-func alive(pid int) bool { return pid > 0 && syscall.Kill(pid, 0) == nil }
-
-func bodyWeight(body string) int {
-	if body == "" {
-		return 0
-	}
-	return len(body) + 2*strings.Count(body, "\n") + 2
-}
-
-func cleanLine(s string) bool {
-	if !utf8.ValidString(s) {
-		return false
-	}
-	for _, r := range s {
-		if (r != '\n' && r != '\t' && unicode.IsControl(r)) || (unicode.Is(unicode.Cf, r) && r != 0x200c && r != 0x200d) {
-			return false
-		}
-	}
-	return true
+// alive reports whether pid runs; EPERM means it runs as another user.
+func alive(pid int) bool {
+	err := syscall.Kill(pid, 0)
+	return err == nil || errors.Is(err, syscall.EPERM)
 }

@@ -2,318 +2,145 @@ package mesh
 
 import (
 	"encoding/json"
-	"fmt"
+	"regexp"
 	"slices"
+	"strconv"
 	"strings"
 	"time"
 	"unicode"
-	"unicode/utf8"
 )
 
-type helloParams struct {
-	Protocol int    `json:"protocol"`
-	Session  string `json:"session"`
-	Harness  string `json:"harness"`
-	Name     string `json:"name"`
-	PID      int    `json:"pid"`
-	PIDs     []int  `json:"pids"`
-	State    string `json:"state"`
-	TTL      int64  `json:"ttl"`
-	Intro    bool   `json:"intro"`
-	Live     bool   `json:"live"`
+var ops = map[string]func(*client, json.RawMessage) (any, error){
+	"hello": (*client).hello, "send": (*client).send, "inbox": (*client).inbox,
+	"ack": (*client).ack, "list": (*client).list, "bye": (*client).bye,
 }
 
-type sendParams struct {
-	To      string `json:"to"`
-	Body    string `json:"body"`
-	ReplyTo string `json:"reply_to"`
-	Ask     bool   `json:"ask"`
-}
-
-type inboxParams struct {
-	MaxBytes int    `json:"max_bytes"`
-	ReplyTo  string `json:"reply_to"`
-	WaitMs   int64  `json:"wait_ms"`
-}
-
-type ackParams struct {
-	IDs []string `json:"ids"`
-}
-
-type agentOut struct {
-	Name    string `json:"name"`
-	Harness string `json:"harness"`
-	State   string `json:"state"`
-	Since   string `json:"since"`
-}
-
-func (c *client) method(id json.RawMessage, method string, params json.RawMessage) (any, error) {
-	ops := map[string]func(json.RawMessage) (any, error){"hello": c.hello, "send": c.send, "inbox": c.inbox, "ack": c.ack, "list": c.list, "bye": func(json.RawMessage) (any, error) { return c.bye() }}
-	fn, ok := ops[method]
-	if !ok {
-		return nil, c.write(id, nil, errUnknownMethod)
+// call runs one method under the daemon lock; inbox lets go of it while it waits.
+func (c *client) call(method string, params json.RawMessage) (any, error) {
+	op := ops[method]
+	if op == nil {
+		return nil, errMethod
 	}
-	if method != "hello" && method != "list" && c.agent == nil {
-		return nil, c.write(id, nil, errNotRegistered)
+	d := c.d
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	if c.agent == nil && method != "hello" && method != "list" {
+		return nil, errNotRegistered
 	}
-	result, err := fn(params)
-	if err != nil {
-		if rerr, ok := err.(*wireError); ok {
-			return nil, c.write(id, nil, rerr)
+	t := now()
+	for s, a := range d.agents {
+		if t.Sub(a.LastHello) > keepFor && d.saveLocked(record{Gone: s}) == nil {
+			delete(d.agents, s)
 		}
-		return nil, c.write(id, nil, errInternal)
 	}
-	return nil, c.write(id, result, nil)
+	return op(c, params)
 }
 
-func parseParams(params json.RawMessage, out any) error {
-	if len(params) == 0 || string(params) == "null" {
+// parse decodes params strictly by type; absent or null params leave v zero.
+func parse(params json.RawMessage, v any) error {
+	if len(params) == 0 {
 		return nil
 	}
-	if json.Unmarshal(params, out) != nil {
+	if json.Unmarshal(params, v) != nil {
 		return errInvalid
 	}
 	return nil
 }
 
-func newAgent(session, name string, touch time.Time) *agent {
-	return &agent{Session: session, Name: name, State: "idle", StateSince: touch, LastHello: touch}
+type helloParams struct {
+	Protocol    *int
+	Session     string
+	Harness     *string
+	Name        string
+	PID         int
+	PIDs        []int
+	State       string
+	TTL         int64
+	Intro, Live bool
 }
 
 func (c *client) hello(params json.RawMessage) (any, error) {
 	var p helloParams
-	var raw map[string]json.RawMessage
-	if json.Unmarshal(params, &raw) != nil || parseParams(params, &p) != nil || raw["protocol"] == nil {
+	if parse(params, &p) != nil || p.Protocol == nil {
 		return nil, errInvalid
 	}
-	_, hasHarness := raw["harness"]
-	if p.Protocol != protocolVersion {
+	if *p.Protocol != protocolVersion {
 		return nil, errProtocol
 	}
-	d := c.d
-	d.mu.Lock()
-	touch := now()
-	if (len(p.PIDs) == 0 && p.Session == "") || (p.State != "" && !validState(p.State)) || p.TTL < 0 {
-		d.mu.Unlock()
+	if p.State != "" && p.State != "busy" && p.State != "idle" && p.State != "waiting" || p.TTL < 0 {
 		return nil, errInvalid
 	}
-	agent := d.bySession(p.Session)
-	isRegister := p.Session != "" && p.Harness != ""
-	if agent == nil && len(p.PIDs) > 0 {
-		agent = d.byPID(p.PIDs)
-		if agent != nil && p.Session != "" {
-			if !validSession(p.Session) || p.Session != agent.Session {
-				d.mu.Unlock()
-				return nil, errUnknownAgent
-			}
-		}
-	}
-	if agent == nil && p.Session == "" && len(p.PIDs) > 0 {
-		d.mu.Unlock()
-		return nil, errUnknownAgent
-	}
-	if agent == nil {
-		if !hasHarness {
-			d.mu.Unlock()
-			return nil, errUnknownAgent
-		}
-		if p.Session == "" || !validSession(p.Session) {
-			d.mu.Unlock()
+	d, t := c.d, now()
+	a := d.agents[p.Session]
+	intro := false
+	if p.Harness == nil { // bind: an existing agent, unchanged
+		if p.Session == "" && len(p.PIDs) == 0 {
 			return nil, errInvalid
 		}
-		agent = newAgent(p.Session, d.freeName(p.Session, p.Name, nil), touch)
-		d.agents[p.Session] = agent
-	}
-	agent.Harness = p.Harness
-	if p.PID > 0 {
-		for _, other := range d.agents {
-			if other != agent && other.PID == p.PID {
-				other.PID = 0
-				_ = d.saveLocked(record{Agent: other})
+		for i := 0; a == nil && p.Session == "" && i < len(p.PIDs); i++ {
+			a = d.byPID(p.PIDs[i])
+		}
+		if a == nil {
+			return nil, errUnknownAgent
+		}
+	} else {
+		if !validSession(p.Session) {
+			return nil, errInvalid
+		}
+		// Change a copy and keep it only once it is on disk; other connections hold a.
+		n := agent{Session: p.Session, State: "idle", Since: t}
+		if a != nil {
+			n = *a
+		}
+		n.Harness = *p.Harness
+		if p.Name != "" || n.Name == "" {
+			n.Name = d.freeName(p.Name, p.Session, a)
+		}
+		if n.Offline || p.State != "" && p.State != n.State {
+			n.Since = t
+		}
+		if p.State != "" {
+			n.State = p.State
+		}
+		if p.PID > 0 {
+			n.PID = p.PID
+		}
+		intro = p.Intro && !n.Intro
+		n.Intro = n.Intro || p.Intro
+		n.Offline, n.LastHello, n.TTL = false, t, p.TTL
+		if err := d.saveLocked(record{Agent: &n}); err != nil {
+			return nil, err
+		}
+		if a == nil {
+			a = &agent{}
+			d.agents[p.Session] = a
+		}
+		*a = n
+		for _, o := range d.agents { // a pid belongs to the agent that registered it last
+			if o != a && p.PID > 0 && o.PID == p.PID {
+				o.PID = 0
+				_ = d.saveLocked(record{Agent: o})
 			}
 		}
-		agent.PID = p.PID
 	}
-	if p.State != "" {
-		if agent.State != p.State {
-			agent.State = p.State
-			agent.StateSince = touch
-		}
-	}
-	if _, ok := raw["name"]; ok && p.Name != "" {
-		agent.Name = d.freeName(agent.Session, p.Name, agent)
-	}
-	if _, ok := raw["ttl"]; ok {
-		agent.StateTTL = p.TTL
-	}
+	c.agent = a
 	if p.Live {
-		c.live[agent] = true
+		c.live[a] = true
 	}
-	agent.LastHello = touch
-	if agent.Offline && isRegister {
-		agent.Offline = false
-	}
-	intro := false
-	if p.Intro && !agent.Intro {
-		intro = true
-		agent.Intro = true
-	}
-	_ = d.saveLocked(record{Agent: agent})
-	c.agent = agent
-	out := map[string]any{"session": agent.Session, "name": agent.Name, "intro": intro}
-	d.mu.Unlock()
-	return out, nil
+	return map[string]any{"session": a.Session, "name": a.Name, "intro": intro}, nil
 }
 
 func validSession(s string) bool {
-	if len(s) == 0 || len(s) > 128 || !utf8.ValidString(s) {
-		return false
-	}
-	for _, r := range s {
-		if unicode.IsControl(r) {
-			return false
-		}
-	}
-	return true
+	return len(s) > 0 && len(s) <= 128 && !strings.ContainsFunc(s, unicode.IsControl)
 }
 
-func validState(s string) bool { return s == "busy" || s == "idle" || s == "waiting" }
-
-func (d *Daemon) bySession(session string) *agent {
-	if session == "" {
-		return nil
-	}
-	return d.agents[session]
-}
-
-func (d *Daemon) byPID(pids []int) *agent {
-	want := map[int]bool{}
-	for _, pid := range pids {
-		if pid > 0 {
-			want[pid] = true
-		}
-	}
-	for _, pid := range pids {
-		for _, a := range d.agents {
-			if a.PID == pid {
-				return a
-			}
+func (d *Daemon) byPID(pid int) *agent {
+	for _, a := range d.agents {
+		if pid > 0 && a.PID == pid {
+			return a
 		}
 	}
 	return nil
-}
-
-func (d *Daemon) freeName(session, wish string, skip *agent) string {
-	if wish != "" {
-		c := normalizeName(wish)
-		if c != "" {
-			if d.nameFree(c, skip) {
-				return c
-			}
-			for i := 2; ; i++ {
-				suf := fmt.Sprint(i)
-				candidate := c[:min(len(c), 32-len(suf)-1)] + "-" + suf
-				if d.nameFree(candidate, skip) {
-					return candidate
-				}
-			}
-		}
-	}
-	base := normalizeName(session)
-	if base == "" {
-		base = "agent"
-	}
-	for i := 1; ; i++ {
-		candidate := base
-		if i > 1 {
-			candidate = fmt.Sprintf("%s-%d", base, i)
-		}
-		if d.nameFree(candidate, skip) {
-			return candidate
-		}
-	}
-}
-
-func (d *Daemon) nameFree(name string, skip *agent) bool {
-	for _, a := range d.agents {
-		if a != skip && a.Name == name {
-			return false
-		}
-	}
-	return true
-}
-
-func normalizeName(wish string) string {
-	w := strings.ToLower(wish)
-	var out []rune
-	for _, r := range w {
-		if r >= 'a' && r <= 'z' || r >= '0' && r <= '9' || r == '-' {
-			out = append(out, r)
-		} else if len(out) > 0 && out[len(out)-1] != '-' {
-			out = append(out, '-')
-		}
-	}
-	for len(out) > 0 && out[len(out)-1] == '-' {
-		out = out[:len(out)-1]
-	}
-	if len(out) > 32 {
-		out = out[:32]
-		for len(out) > 0 && out[len(out)-1] == '-' {
-			out = out[:len(out)-1]
-		}
-	}
-	return string(out)
-}
-
-func (c *client) send(params json.RawMessage) (any, error) {
-	p := sendParams{}
-	d := c.d
-	d.mu.Lock()
-	sender := c.agent
-	if sender == nil {
-		d.mu.Unlock()
-		return nil, errNotRegistered
-	}
-	if err := parseParams(params, &p); err != nil {
-		d.mu.Unlock()
-		return nil, errInvalid
-	}
-	if p.To == "" || p.Body == "" || !cleanLine(p.Body) {
-		d.mu.Unlock()
-		return nil, errInvalid
-	}
-	weight := bodyWeight(p.Body)
-	if weight > bodyLimit {
-		d.mu.Unlock()
-		return nil, errTooLarge
-	}
-	recipient := d.byName(p.To)
-	if recipient == nil {
-		d.mu.Unlock()
-		return nil, errUnknownAgent
-	}
-	if mailboxBytes(recipient)+weight > maxQueued {
-		d.mu.Unlock()
-		return nil, errMailboxFull
-	}
-	nowTotal := 0
-	for _, a := range d.agents {
-		nowTotal += mailboxBytes(a)
-	}
-	if nowTotal+weight > maxTotal {
-		d.mu.Unlock()
-		return nil, errMailboxFull
-	}
-	m := &msg{ID: newID(), From: sender.Name, At: now().UTC(), Body: p.Body, ReplyTo: p.ReplyTo, Ask: p.Ask}
-	recipient.Mail = append(recipient.Mail, m)
-	if err := d.saveLocked(record{Agent: recipient}); err != nil {
-		recipient.Mail = recipient.Mail[:len(recipient.Mail)-1]
-		d.mu.Unlock()
-		return nil, err
-	}
-	d.wakeWaiters(recipient, m)
-	d.mu.Unlock()
-	return map[string]string{"id": m.ID}, nil
 }
 
 func (d *Daemon) byName(name string) *agent {
@@ -325,213 +152,214 @@ func (d *Daemon) byName(name string) *agent {
 	return nil
 }
 
-func mailboxBytes(a *agent) int {
-	n := 0
+var nonName = regexp.MustCompile("[^a-z0-9]+")
+
+func normalizeName(s string) string {
+	s = strings.Trim(nonName.ReplaceAllString(strings.ToLower(s), "-"), "-")
+	return strings.TrimRight(s[:min(len(s), 32)], "-")
+}
+
+// freeName turns the wish, or else the session, into a name no other agent holds.
+func (d *Daemon) freeName(wish, session string, self *agent) string {
+	base := normalizeName(wish)
+	if base == "" {
+		base = normalizeName(session)
+	}
+	if base == "" {
+		base = "agent"
+	}
+	for i := 1; ; i++ {
+		name := base
+		if i > 1 {
+			suf := "-" + strconv.Itoa(i)
+			name = strings.TrimRight(base[:min(len(base), 32-len(suf))], "-") + suf
+		}
+		if o := d.byName(name); o == nil || o == self {
+			return name
+		}
+	}
+}
+
+// weight is a body's size as delivered: two spaces of indent per line.
+func weight(body string) int { return len(body) + 2*strings.Count(body, "\n") + 2 }
+
+func queued(a *agent) (n int) {
 	for _, m := range a.Mail {
-		n += bodyWeight(m.Body)
+		n += weight(m.Body)
 	}
 	return n
 }
 
-func (c *client) inbox(params json.RawMessage) (any, error) {
-	p := inboxParams{}
+func cleanBody(s string) bool {
+	return !strings.ContainsFunc(s, func(r rune) bool {
+		return r != '\n' && r != '\t' && unicode.IsControl(r) || unicode.Is(unicode.Cf, r) && r != 0x200c && r != 0x200d
+	})
+}
+
+func (c *client) send(params json.RawMessage) (any, error) {
+	var p struct {
+		To, Body string
+		ReplyTo  string `json:"reply_to"`
+		Ask      bool
+	}
+	if parse(params, &p) != nil || p.To == "" || p.Body == "" || !cleanBody(p.Body) {
+		return nil, errInvalid
+	}
+	w := weight(p.Body)
+	if w > bodyLimit {
+		return nil, errTooLarge
+	}
 	d := c.d
-	d.mu.Lock()
-	if c.agent == nil {
-		d.mu.Unlock()
-		return nil, errNotRegistered
-	}
-	if err := parseParams(params, &p); err != nil {
-		d.mu.Unlock()
-		return nil, errInvalid
-	}
-	if p.MaxBytes != 0 && (p.MaxBytes < 4000 || p.MaxBytes > 30000) {
-		d.mu.Unlock()
-		return nil, errInvalid
-	}
-	if p.WaitMs < 0 || p.WaitMs > 3600000 {
-		d.mu.Unlock()
-		return nil, errInvalid
-	}
-	if p.WaitMs > 0 && d.displayState(c.agent, now()) == "offline" {
-		d.mu.Unlock()
-		return map[string]any{"messages": []msg{}, "more": false}, nil
-	}
-	for {
-		free := available(c.agent, p.ReplyTo, c)
-		if len(free) > 0 {
-			sel, rest := pickBatch(free, p.MaxBytes)
-			c.leaseMessages(sel)
-			more := len(free) > len(sel) || rest
-			result := map[string]any{"messages": sel, "more": more}
-			d.mu.Unlock()
-			return result, nil
-		}
-		if p.WaitMs == 0 {
-			d.mu.Unlock()
-			return map[string]any{"messages": []message{}, "more": false}, nil
-		}
-		w := &waiter{c: c, replyTo: p.ReplyTo, ready: make(chan struct{})}
-		for _, old := range d.waiters {
-			if old.c.agent == c.agent && old.replyTo == p.ReplyTo && !old.done {
-				old.done = true
-				close(old.ready)
-			}
-		}
-		d.waiters = append(d.waiters, w)
-		d.mu.Unlock()
-		wait := time.Until(deadline(now(), p.WaitMs))
-		select {
-		case <-w.ready:
-			d.mu.Lock()
-			removeWaiter(d, w)
-			if w.done || d.displayState(c.agent, now()) == "offline" {
-				d.mu.Unlock()
-				return map[string]any{"messages": []msg{}, "more": false}, nil
-			}
-			p.WaitMs = 0
-			continue
-		case <-time.After(wait):
-			d.mu.Lock()
-			removeWaiter(d, w)
-			d.mu.Unlock()
-			return map[string]any{"messages": []message{}, "more": false}, nil
-		}
-	}
-}
-
-func deadline(t time.Time, ms int64) time.Time { return t.Add(time.Duration(ms) * time.Millisecond) }
-
-func available(a *agent, replyTo string, from *client) []*msg {
-	out := []*msg{}
-	for _, m := range a.Mail {
-		if from != nil && from.lease[m.ID] {
-			continue
-		}
-		if from != nil && from.leasedBy(m.ID, from) {
-			continue
-		}
-		if replyTo != "" && m.ReplyTo != replyTo {
-			continue
-		}
-		out = append(out, m)
-	}
-	return out
-}
-
-func (c *client) leaseMessages(sel []*msg) {
-	for _, m := range sel {
-		c.lease[m.ID] = true
-	}
-}
-
-func (c *client) leasedBy(id string, who *client) bool {
-	for cl := range c.d.clients {
-		if cl != who && cl.lease[id] {
-			return true
-		}
-	}
-	return false
-}
-
-func pickBatch(free []*msg, maxBytes int) ([]*msg, bool) {
-	if maxBytes == 0 {
-		maxBytes = 16000
-	}
-	if len(free) == 0 {
-		return nil, false
-	}
-	if bodyWeight(free[0].Body) > maxBytes {
-		return free[:1], len(free) > 1
+	to := d.byName(p.To)
+	if to == nil {
+		return nil, errUnknownAgent
 	}
 	total := 0
-	for i, m := range free {
-		if i > 0 && total+bodyWeight(m.Body) > maxBytes {
-			return free[:i], true
-		}
-		total += bodyWeight(m.Body)
+	for _, a := range d.agents {
+		total += queued(a)
 	}
-	return free, false
+	if queued(to)+w > maxQueued || total+w > maxTotal {
+		return nil, errMailboxFull
+	}
+	m := &msg{ID: newID(), From: c.agent.Name, At: now().UTC(), Body: p.Body, ReplyTo: p.ReplyTo, Ask: p.Ask}
+	to.Mail = append(to.Mail, m)
+	if err := d.saveLocked(record{Agent: to}); err != nil {
+		to.Mail = to.Mail[:len(to.Mail)-1]
+		return nil, err
+	}
+	d.wake(to, m.ReplyTo)
+	return map[string]string{"id": m.ID}, nil
+}
+
+// wake hands new mail to the waiter asking for its reply_to, else to the plain waiter.
+func (d *Daemon) wake(a *agent, replyTo string) {
+	pick := -1
+	for i, w := range d.waiters {
+		if w.agent == a && w.replyTo == replyTo {
+			pick = i
+			break
+		}
+		if w.agent == a && w.replyTo == "" && pick < 0 {
+			pick = i
+		}
+	}
+	if pick >= 0 {
+		close(d.waiters[pick].ready)
+		d.waiters = slices.Delete(d.waiters, pick, pick+1)
+	}
+}
+
+// endWaiters answers the matching waiters with no mail.
+func (d *Daemon) endWaiters(match func(*waiter) bool) {
+	d.waiters = slices.DeleteFunc(d.waiters, func(w *waiter) bool {
+		if match(w) {
+			w.ended = true
+			close(w.ready)
+		}
+		return w.ended
+	})
+}
+
+func (c *client) inbox(params json.RawMessage) (any, error) {
+	var p struct {
+		MaxBytes int    `json:"max_bytes"`
+		ReplyTo  string `json:"reply_to"`
+		WaitMs   int64  `json:"wait_ms"`
+	}
+	if parse(params, &p) != nil || p.MaxBytes != 0 && (p.MaxBytes < 4000 || p.MaxBytes > 30000) || p.WaitMs < 0 || p.WaitMs > 3600000 {
+		return nil, errInvalid
+	}
+	if p.MaxBytes == 0 {
+		p.MaxBytes = 16000
+	}
+	d, a := c.d, c.agent
+	empty := map[string]any{"messages": []*msg{}, "more": false}
+	if p.WaitMs > 0 && d.state(a) == "offline" {
+		return empty, nil
+	}
+	timeout := time.NewTimer(time.Duration(p.WaitMs) * time.Millisecond)
+	defer timeout.Stop()
+	for {
+		var free []*msg
+		for _, m := range a.Mail {
+			if d.lease[m.ID] == nil && (p.ReplyTo == "" || m.ReplyTo == p.ReplyTo) {
+				free = append(free, m)
+			}
+		}
+		n, total := 0, 0
+		for ; n < len(free) && (n == 0 || total+weight(free[n].Body) <= p.MaxBytes); n++ {
+			total += weight(free[n].Body)
+		}
+		if n > 0 || p.WaitMs == 0 {
+			for _, m := range free[:n] {
+				d.lease[m.ID] = c
+			}
+			return map[string]any{"messages": append([]*msg{}, free[:n]...), "more": n < len(free)}, nil
+		}
+		d.endWaiters(func(o *waiter) bool { return o.agent == a && o.replyTo == p.ReplyTo })
+		w := &waiter{agent: a, replyTo: p.ReplyTo, ready: make(chan struct{})}
+		d.waiters = append(d.waiters, w)
+		woke := false
+		d.mu.Unlock()
+		select {
+		case <-w.ready:
+			woke = true
+		case <-timeout.C:
+		case <-c.gone:
+		}
+		d.mu.Lock()
+		d.waiters = slices.DeleteFunc(d.waiters, func(o *waiter) bool { return o == w })
+		if !woke || w.ended {
+			return empty, nil
+		}
+	}
 }
 
 func (c *client) ack(params json.RawMessage) (any, error) {
-	p := ackParams{}
-	if err := parseParams(params, &p); err != nil {
+	var p struct{ IDs []string }
+	if parse(params, &p) != nil {
 		return nil, errInvalid
 	}
-	d := c.d
-	d.mu.Lock()
-	if c.agent == nil {
-		d.mu.Unlock()
-		return nil, errNotRegistered
-	}
-	if len(p.IDs) == 0 {
-		d.mu.Unlock()
-		return map[string]any{}, nil
-	}
-	a := c.agent
-	kept := make([]*msg, 0, len(a.Mail))
-	for _, m := range a.Mail {
-		if slices.Contains(p.IDs, m.ID) {
-			continue
+	a, old := c.agent, c.agent.Mail
+	acked := func(m *msg) bool { return slices.Contains(p.IDs, m.ID) }
+	if kept := slices.DeleteFunc(slices.Clone(old), acked); len(kept) < len(old) {
+		a.Mail = kept
+		if err := c.d.saveLocked(record{Agent: a}); err != nil {
+			a.Mail = old
+			return nil, err
 		}
-		kept = append(kept, m)
-	}
-	if len(kept) == len(a.Mail) {
-		d.mu.Unlock()
-		return map[string]any{}, nil
-	}
-	oldMail := append([]*msg(nil), a.Mail...)
-	a.Mail = kept
-	if err := d.saveLocked(record{Agent: a}); err != nil {
-		a.Mail = oldMail
-		d.mu.Unlock()
-		return nil, err
-	}
-	for cli := range d.clients {
-		for _, id := range p.IDs {
-			delete(cli.lease, id)
+		for _, m := range old {
+			if acked(m) {
+				delete(c.d.lease, m.ID)
+			}
 		}
 	}
-	d.mu.Unlock()
-	return map[string]any{}, nil
+	return struct{}{}, nil
 }
 
 func (c *client) list(params json.RawMessage) (any, error) {
-	if len(params) > 0 && string(params) != "null" && string(params) != "{}" {
+	if parse(params, &struct{}{}) != nil {
 		return nil, errInvalid
 	}
-	d := c.d
-	d.mu.Lock()
-	d.sweep()
-	out := []agentOut{}
-	for _, a := range d.agents {
-		out = append(out, agentOut{Name: a.Name, Harness: a.Harness, State: d.displayState(a, now()), Since: displaySince(a, now()).Format(time.RFC3339)})
+	out := []map[string]any{}
+	for _, a := range c.d.agents {
+		out = append(out, map[string]any{"name": a.Name, "harness": a.Harness, "state": c.d.state(a), "since": a.Since})
 	}
-	d.mu.Unlock()
 	return map[string]any{"agents": out}, nil
 }
 
-func (d *Daemon) displayState(a *agent, t time.Time) string {
-	if a.Offline {
+func (d *Daemon) state(a *agent) string {
+	t := now()
+	switch {
+	case a.Offline, a.PID > 0 && !alive(a.PID), t.Sub(a.LastHello) > awayAfter && !d.connected(a):
 		return "offline"
-	}
-	if a.PID > 0 && !alive(a.PID) {
-		return "offline"
-	}
-	if t.Sub(a.LastHello) > stateAway && !d.hasOpenConn(a) {
-		return "offline"
-	}
-	if a.StateTTL > 0 && a.State != "" && t.Sub(a.LastHello) > time.Duration(a.StateTTL)*time.Second {
-		return "unknown"
-	}
-	if a.State == "" {
+	case a.TTL > 0 && t.Sub(a.LastHello) > time.Duration(a.TTL)*time.Second:
 		return "unknown"
 	}
 	return a.State
 }
 
-func (d *Daemon) hasOpenConn(a *agent) bool {
+func (d *Daemon) connected(a *agent) bool {
 	for c := range d.clients {
 		if c.agent == a {
 			return true
@@ -540,52 +368,14 @@ func (d *Daemon) hasOpenConn(a *agent) bool {
 	return false
 }
 
-func displaySince(a *agent, t time.Time) time.Time {
-	if a.StateTTL > 0 && a.State != "" && t.Sub(a.LastHello) > time.Duration(a.StateTTL)*time.Second {
-		return a.LastHello.Add(time.Duration(a.StateTTL) * time.Second)
-	}
-	if a.StateSince.IsZero() {
-		return a.LastHello
-	}
-	return a.StateSince
+func (c *client) bye(json.RawMessage) (any, error) {
+	c.d.offlineLocked(c.agent)
+	return struct{}{}, nil
 }
 
-func (c *client) bye() (any, error) {
-	d := c.d
-	d.mu.Lock()
-	if c.agent == nil {
-		d.mu.Unlock()
-		return nil, errNotRegistered
-	}
-	a := c.agent
-	a.Offline = true
-	a.StateSince = now()
-	for _, w := range d.waiters {
-		if !w.done && w.c.agent == a {
-			w.done = true
-			close(w.ready)
-		}
-	}
+// offlineLocked marks a offline and ends its blocking inboxes; its mail stays queued.
+func (d *Daemon) offlineLocked(a *agent) {
+	a.Offline, a.Since = true, now()
 	_ = d.saveLocked(record{Agent: a})
-	d.mu.Unlock()
-	return map[string]any{}, nil
-}
-
-func (d *Daemon) sweep() {
-	t := now()
-	for id, a := range d.agents {
-		if t.Sub(a.LastHello) > stateKeep {
-			delete(d.agents, id)
-		}
-	}
-}
-
-func removeWaiter(d *Daemon, w *waiter) {
-	keep := d.waiters[:0]
-	for _, x := range d.waiters {
-		if x != w {
-			keep = append(keep, x)
-		}
-	}
-	d.waiters = keep
+	d.endWaiters(func(w *waiter) bool { return w.agent == a })
 }
