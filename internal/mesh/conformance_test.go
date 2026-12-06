@@ -425,9 +425,11 @@ func TestTransport(t *testing.T) {
 	m := boot(t)
 	t.Run("malformed lines", func(t *testing.T) {
 		c := connect(t, m.sock)
+		const head = `{"jsonrpc":"2.0","id":7,"method":"list","params":{},"pad":"`
+		padded := func(size int) string { return head + strings.Repeat("x", size-len(head)-2) + `"}` }
 		for _, tc := range []struct {
 			line, id string
-			code     int
+			code     int // 0: answered
 		}{
 			{"not json", "null", parseError},
 			{"[1, 2]", "null", invalidRequest},
@@ -435,10 +437,16 @@ func TestTransport(t *testing.T) {
 			{`{"jsonrpc":"2.0","id":"two","method":"nope"}`, `"two"`, methodNotFound},
 			{`{"jsonrpc":"2.0","id":3,"method":"list","params":[]}`, "3", invalidParams},
 			{`{"jsonrpc":"2.0","id":4,"method":"hello","params":{"protocol":3,"session":42,"harness":"pi"}}`, "4", invalidParams},
+			{padded(65536), "7", 0},
+			{padded(65537), "null", tooLarge},
 		} {
 			c.write([]byte(tc.line))
 			r := c.recv()
-			require(t, string(r.ID) == tc.id && r.Error != nil && r.Error.Code == tc.code, "%q: got id %s error %+v, want id %s error %d", tc.line, r.ID, r.Error, tc.id, tc.code)
+			got := 0
+			if r.Error != nil {
+				got = r.Error.Code
+			}
+			require(t, string(r.ID) == tc.id && got == tc.code, "%.80q: got id %s error %+v, want id %s code %d", tc.line, r.ID, r.Error, tc.id, tc.code)
 		}
 		c.write([]byte(`{"jsonrpc":"2.0","method":"list","params":{}}`))
 		id := c.request("list", nil)
@@ -451,20 +459,6 @@ func TestTransport(t *testing.T) {
 		}
 		agents := many.ok("list", nil)
 		require(t, len(agents) > 65536, "a request is limited to one line, an answer is not: %d bytes", len(agents))
-	})
-	t.Run("line limit", func(t *testing.T) {
-		c := connect(t, m.sock)
-		padded := func(size int) string {
-			const head = `{"jsonrpc":"2.0","id":7,"method":"list","params":{},"pad":"`
-			return head + strings.Repeat("x", size-len(head)-2) + `"}`
-		}
-		c.write([]byte(padded(65536)))
-		r := c.recv()
-		require(t, string(r.ID) == "7" && r.Error == nil, "a line of 65,536 bytes: id %s error %+v", r.ID, r.Error)
-		c.write([]byte(padded(65537)))
-		if r := c.recv(); r.Error == nil || r.Error.Code != tooLarge {
-			t.Fatalf("a line of 65,537 bytes: %+v", r)
-		}
 	})
 	t.Run("in order", func(t *testing.T) {
 		c := peer(t, m.sock, "alice")
