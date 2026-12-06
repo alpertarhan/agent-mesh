@@ -13,7 +13,7 @@ brew install alpertarhan/tap/agent-mesh
 
 Binaries exist for macOS and Linux, on ARM64 and x86-64. `install.sh` verifies the release checksum, installs to `~/.local/bin` and honors `AGM_INSTALL_DIR`.
 
-Upgrading from 0.x: read [docs/releases/v1.0.0.md](docs/releases/v1.0.0.md). Run `agm install` again after every agm upgrade.
+Upgrading from 0.x: read the [1.0.0 release notes](https://github.com/alpertarhan/agent-mesh/releases/tag/v1.0.0). Run `agm install` again after every agm upgrade.
 
 ## Quick start
 
