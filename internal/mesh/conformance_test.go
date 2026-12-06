@@ -785,22 +785,38 @@ func TestMailboxCaps(t *testing.T) {
 }
 
 func TestStateGrowsWithQueuedMailNotWithSends(t *testing.T) {
-	m := boot(t)
-	peer(t, m.sock, "reader")
-	sender := peer(t, m.sock, "sender")
+	old := compactAt
+	compactAt = 64 << 10
+	t.Cleanup(func() { compactAt = old })
 	body := strings.Repeat("b", 3000)
-	for i := 0; i < 300; i++ {
-		sender.mail("reader", body)
-	}
-	entries, err := os.ReadDir(m.dir)
-	must(t, err)
-	var held int64
-	for _, e := range entries {
-		if info, err := e.Info(); err == nil && e.Type().IsRegular() {
-			held += info.Size()
+	held := func(m *mesh) int64 {
+		entries, err := os.ReadDir(m.dir)
+		must(t, err)
+		var n int64
+		for _, e := range entries {
+			if info, err := e.Info(); err == nil && e.Type().IsRegular() {
+				n += info.Size()
+			}
 		}
+		return n
 	}
-	require(t, held < int64(3*300*len(body)), "the state directory holds %d bytes for %d bytes of queued mail", held, 300*len(body))
+	t.Run("queued mail", func(t *testing.T) {
+		m := boot(t)
+		peer(t, m.sock, "reader")
+		sender := peer(t, m.sock, "sender")
+		for i := 0; i < 300; i++ {
+			sender.mail("reader", body)
+		}
+		require(t, held(m) < int64(3*300*len(body)), "the state directory holds %d bytes for %d bytes of queued mail", held(m), 300*len(body))
+	})
+	t.Run("acked sends", func(t *testing.T) {
+		m := boot(t)
+		reader, sender := peer(t, m.sock, "reader"), peer(t, m.sock, "sender")
+		for i := 0; i < 300; i++ {
+			reader.ack(sender.mail("reader", body))
+		}
+		require(t, held(m) < 256<<10, "the state directory holds %d bytes after %d bytes of sends, all acked", held(m), 300*len(body))
+	})
 }
 
 func TestInbox(t *testing.T) {
