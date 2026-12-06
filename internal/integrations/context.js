@@ -1,5 +1,5 @@
 // Shared by the pi/omp extension and the opencode plugin; embedded into both at install.
-const SOCKET = process.env.AGM_SOCKET || path.join(os.homedir(), ".agent-mesh", "agm.sock");
+const SOCKET = path.resolve(process.env.AGM_SOCKET || path.join(os.homedir(), ".agent-mesh", "agm.sock"));
 let meshStarted = false; // one daemon start per outage
 
 // meshConnect opens one JSON-RPC connection to the daemon. onClose runs once it closes;
@@ -37,7 +37,7 @@ function meshConnect(onClose) {
 		if (meshStarted || (err.code !== "ENOENT" && err.code !== "ECONNREFUSED")) return;
 		meshStarted = true;
 		try {
-			spawn(MESH, ["daemon"], { detached: true, stdio: "ignore" }).on("error", () => {}).unref();
+			spawn(MESH, ["daemon"], { cwd: os.homedir(), env: { ...process.env, AGM_SOCKET: SOCKET }, detached: true, stdio: "ignore" }).on("error", () => {}).unref();
 		} catch {}
 	});
 	s.on("close", () => {

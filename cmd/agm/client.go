@@ -21,6 +21,9 @@ type meshClient struct {
 
 func socketPath() string {
 	if p := os.Getenv("AGM_SOCKET"); p != "" {
+		if path, err := filepath.Abs(p); err == nil {
+			return path
+		}
 		return p
 	}
 	home, _ := os.UserHomeDir()
@@ -57,6 +60,12 @@ func detach(args ...string) error {
 		return err
 	}
 	cmd := exec.Command(bin, args...)
+	if args[0] == "daemon" {
+		if cmd.Dir, err = os.UserHomeDir(); err != nil {
+			return err
+		}
+		cmd.Env = append(os.Environ(), "AGM_SOCKET="+socketPath())
+	}
 	cmd.SysProcAttr = &syscall.SysProcAttr{Setsid: true}
 	if err := cmd.Start(); err != nil {
 		return err
