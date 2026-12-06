@@ -1151,6 +1151,7 @@ func TestDamagedStateNeverStartsEmpty(t *testing.T) {
 		name      string
 		harm      func(string) error
 		mustStart bool
+		snapshot  bool // the damage is to state.json, with the newest records still in the log
 	}{
 		{"a torn last line", func(path string) error {
 			fi, err := os.Stat(path)
@@ -1158,7 +1159,7 @@ func TestDamagedStateNeverStartsEmpty(t *testing.T) {
 				return err
 			}
 			return os.Truncate(path, fi.Size()-7)
-		}, true},
+		}, true, false},
 		{"a garbage line before the last", func(path string) error {
 			data, err := os.ReadFile(path)
 			if err != nil {
@@ -1168,13 +1169,25 @@ func TestDamagedStateNeverStartsEmpty(t *testing.T) {
 				data = []byte(string(data[:i+1]) + "not a record\n" + string(data[i+1:]))
 			}
 			return os.WriteFile(path, data, 0o600)
-		}, false},
-		{"an empty file", func(path string) error { return os.Truncate(path, 0) }, false},
+		}, false, false},
+		{"an empty file", func(path string) error { return os.Truncate(path, 0) }, false, false},
+		{"a damaged snapshot beside an intact log", func(path string) error {
+			if filepath.Base(path) != "state.json" {
+				return nil
+			}
+			return os.WriteFile(path, []byte(`{"seq":`), 0o600)
+		}, false, true},
 	} {
 		t.Run(harm.name, func(t *testing.T) {
+			prev := compactAt
+			if harm.snapshot {
+				compactAt = 1
+				t.Cleanup(func() { compactAt = prev })
+			}
 			m := boot(t)
 			old, keeper := peer(t, m.sock, "old"), peer(t, m.sock, "keeper")
 			keeper.mail("old", "first")
+			compactAt = prev
 			old.ack(keeper.mail("old", "gone"))
 			m.stop()
 			entries, err := os.ReadDir(m.dir)
