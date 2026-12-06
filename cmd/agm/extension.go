@@ -10,10 +10,7 @@ import (
 
 // installExtension manages an embedded adapter or skill.
 func (i *installer) installExtension(home, bin, name string, add bool) error {
-	t, err := integrations.Find(name)
-	if err != nil {
-		return err
-	}
+	t := integrations.Find(name)
 	if add {
 		if err := checkBin(bin); err != nil {
 			return err

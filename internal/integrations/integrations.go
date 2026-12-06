@@ -2,7 +2,6 @@ package integrations
 
 import (
 	_ "embed"
-	"fmt"
 	"slices"
 	"strings"
 )
@@ -38,11 +37,12 @@ var Targets = []Target{
 	{Name: "claude-skill", Path: ".claude/skills/agent-mesh/SKILL.md"},
 }
 
-func Find(name string) (Target, error) {
+// Find returns the zero Target for an unknown name.
+func Find(name string) Target {
 	if i := slices.IndexFunc(Targets, func(t Target) bool { return t.Name == name }); i >= 0 {
-		return Targets[i], nil
+		return Targets[i]
 	}
-	return Target{}, fmt.Errorf("unknown harness %q", name)
+	return Target{}
 }
 
 func (t Target) Render(bin string) string {
