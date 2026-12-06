@@ -13,7 +13,7 @@ export default function agentMesh(pi) {
 	let ctx;
 	let sessionId;
 	let session; // meshSession: hello, state, send and ack
-	let name, lastState;
+	let name;
 	let gen = 0; // bumped on every session switch and shutdown
 	let stopNameWatch;
 	let promptDepth = 0;
@@ -23,25 +23,14 @@ export default function agentMesh(pi) {
 	const persisted = new Set(); // reached message_end; acked at turn_end, again after a reconnect
 	let dropped = []; // steers pi set aside at agent_end: a retry may still persist them
 
-	const wish = () => {
-		try {
-			return pi.getSessionName?.() || process.env.AGM_NAME || undefined;
-		} catch {}
-	};
+	const wish = () => pi.getSessionName() || process.env.AGM_NAME || undefined;
 	const footer = (t) => {
 		try {
 			ctx?.ui?.setStatus?.("agm", t);
 		} catch {}
 	};
 	// agent_end can precede a retry or a recovery, so the host's own idle signal decides.
-	const current = () => {
-		if (promptDepth) return "waiting";
-		try {
-			const idle = ctx?.isIdle?.();
-			if (typeof idle === "boolean") return idle ? "idle" : "busy";
-		} catch {}
-		return lastState;
-	};
+	const current = () => (promptDepth ? "waiting" : ctx.isIdle() ? "idle" : "busy");
 	const ack = () => {
 		const ids = [...persisted];
 		if (ids.length) session?.call("ack", { ids }).then(() => ids.forEach((id) => persisted.delete(id)), () => {});
@@ -49,13 +38,7 @@ export default function agentMesh(pi) {
 	const nextBatch = () => {
 		if (!gated.size && !held.size && !dropped.length) batchDone?.();
 	};
-	const native = () => {
-		try {
-			return !!pi.registerTool && (!pi.getActiveTools || pi.getActiveTools().includes(TYPE));
-		} catch {
-			return false;
-		}
-	};
+	const native = () => pi.getActiveTools().includes(TYPE);
 	const render = (msgs) =>
 		msgs.map((m) => meshRender(m, (m) => native()
 			? `To reply: agent_mesh action "reply", to "${m.from}", reply_to "${m.id}".`
@@ -121,7 +104,7 @@ export default function agentMesh(pi) {
 	const tick = setInterval(changed, 10_000); // hosts without agent_settled report idle late
 	tick.unref?.(); // cleared at session_shutdown: pi builds a new instance per session
 
-	pi.registerTool?.({
+	pi.registerTool({
 		name: TYPE, label: "agm", loadMode: "essential", approval: "write",
 		description: "Send, ask or reply to another agent on agm. ask returns at once; the reply arrives later as a message. reply goes to the sender's name with reply_to the message id. The result means the daemon queued it, not that anyone read it.",
 		parameters: {
@@ -148,7 +131,7 @@ export default function agentMesh(pi) {
 		stop();
 		sessionId = id;
 		footer("agm · connecting");
-		session = meshSession(() => ({ session: id, harness: HARNESS, name: wish(), pid: process.pid, state: (lastState = current()) }), {
+		session = meshSession(() => ({ session: id, harness: HARNESS, name: wish(), pid: process.pid, state: current() }), {
 			named: (n, first) => {
 				name = n;
 				footer(`agm · ${n}`);
