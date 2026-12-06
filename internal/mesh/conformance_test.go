@@ -490,32 +490,27 @@ func TestHello(t *testing.T) {
 	m := boot(t)
 	alice := peer(t, m.sock, "alice")
 	t.Run("rejects", func(t *testing.T) {
-		base := func(edit func(map[string]any)) map[string]any {
-			p := map[string]any{"protocol": 3, "session": "s", "harness": "pi"}
-			edit(p)
-			return p
-		}
 		for _, tc := range []struct {
 			name   string
 			params map[string]any
 			code   int
 		}{
-			{"no protocol", base(func(p map[string]any) { delete(p, "protocol") }), invalidParams},
-			{"protocol as text", base(func(p map[string]any) { p["protocol"] = "3" }), invalidParams},
-			{"protocol 2", base(func(p map[string]any) { p["protocol"] = 2 }), wrongProtocol},
-			{"harness not text", base(func(p map[string]any) { p["harness"] = 7 }), invalidParams},
-			{"an empty harness", base(func(p map[string]any) { p["harness"] = "" }), invalidParams},
-			{"a harness with an uppercase letter", base(func(p map[string]any) { p["harness"] = "Pi" }), invalidParams},
-			{"a harness with an escape", base(func(p map[string]any) { p["harness"] = "pi\x1b" }), invalidParams},
-			{"a harness over 32 characters", base(func(p map[string]any) { p["harness"] = strings.Repeat("p", 33) }), invalidParams},
-			{"pid 0", base(func(p map[string]any) { p["pid"] = 0 }), invalidParams},
-			{"pid 2 to the 31st", base(func(p map[string]any) { p["pid"] = 1 << 31 }), invalidParams},
-			{"ttl 604,801", base(func(p map[string]any) { p["ttl"] = 604801 }), invalidParams},
-			{"no session", base(func(p map[string]any) { delete(p, "session") }), invalidParams},
-			{"empty session", base(func(p map[string]any) { p["session"] = "" }), invalidParams},
-			{"session over 128 bytes", base(func(p map[string]any) { p["session"] = strings.Repeat("s", 129) }), invalidParams},
-			{"session with a newline", base(func(p map[string]any) { p["session"] = "s\n" }), invalidParams},
-			{"state spelled otherwise", base(func(p map[string]any) { p["state"] = "online" }), invalidParams},
+			{"no protocol", map[string]any{"session": "s", "harness": "pi"}, invalidParams},
+			{"protocol as text", map[string]any{"protocol": "3", "session": "s", "harness": "pi"}, invalidParams},
+			{"protocol 2", map[string]any{"protocol": 2, "session": "s", "harness": "pi"}, wrongProtocol},
+			{"harness not text", map[string]any{"protocol": 3, "session": "s", "harness": 7}, invalidParams},
+			{"an empty harness", map[string]any{"protocol": 3, "session": "s", "harness": ""}, invalidParams},
+			{"a harness with an uppercase letter", map[string]any{"protocol": 3, "session": "s", "harness": "Pi"}, invalidParams},
+			{"a harness with an escape", map[string]any{"protocol": 3, "session": "s", "harness": "pi\x1b"}, invalidParams},
+			{"a harness over 32 characters", map[string]any{"protocol": 3, "session": "s", "harness": strings.Repeat("p", 33)}, invalidParams},
+			{"pid 0", map[string]any{"protocol": 3, "session": "s", "harness": "pi", "pid": 0}, invalidParams},
+			{"pid 2 to the 31st", map[string]any{"protocol": 3, "session": "s", "harness": "pi", "pid": 1 << 31}, invalidParams},
+			{"ttl 604,801", map[string]any{"protocol": 3, "session": "s", "harness": "pi", "ttl": 604801}, invalidParams},
+			{"no session", map[string]any{"protocol": 3, "harness": "pi"}, invalidParams},
+			{"empty session", map[string]any{"protocol": 3, "session": "", "harness": "pi"}, invalidParams},
+			{"session over 128 bytes", map[string]any{"protocol": 3, "session": strings.Repeat("s", 129), "harness": "pi"}, invalidParams},
+			{"session with a newline", map[string]any{"protocol": 3, "session": "s\n", "harness": "pi"}, invalidParams},
+			{"state spelled otherwise", map[string]any{"protocol": 3, "session": "s", "harness": "pi", "state": "online"}, invalidParams},
 		} {
 			t.Run(tc.name, func(t *testing.T) {
 				e := connect(t, m.sock).fail("hello", tc.params, tc.code)
