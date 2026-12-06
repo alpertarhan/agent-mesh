@@ -490,7 +490,7 @@ func TestHello(t *testing.T) {
 			{"no protocol", base(func(p map[string]any) { delete(p, "protocol") }), invalidParams},
 			{"protocol as text", base(func(p map[string]any) { p["protocol"] = "3" }), invalidParams},
 			{"protocol 2", base(func(p map[string]any) { p["protocol"] = 2 }), wrongProtocol},
-			{"no harness", base(func(p map[string]any) { delete(p, "harness") }), invalidParams},
+			{"harness not text", base(func(p map[string]any) { p["harness"] = 7 }), invalidParams},
 			{"no session", base(func(p map[string]any) { delete(p, "session") }), invalidParams},
 			{"empty session", base(func(p map[string]any) { p["session"] = "" }), invalidParams},
 			{"session over 128 bytes", base(func(p map[string]any) { p["session"] = strings.Repeat("s", 129) }), invalidParams},
