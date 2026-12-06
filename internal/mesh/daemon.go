@@ -91,10 +91,9 @@ type client struct {
 }
 
 type waiter struct {
-	agent   *agent
+	client  *client
 	replyTo string
-	ready   chan struct{}
-	ended   bool // ended without mail: replaced, bye or the connection closed
+	ready   chan *msg
 }
 
 // record is one line of state.log, one change: an agent without its mail, a message
@@ -294,7 +293,7 @@ func (c *client) done() {
 	seq := d.seq
 	for m, a := range c.held { // returned mail is available again: wake its waiters as send does
 		delete(d.lease, m)
-		d.wake(a, m.ReplyTo)
+		d.wake(a, m.ReplyTo, nil)
 	}
 	for a := range c.live {
 		if d.agents[a.Session] == a && !d.liveElsewhere(a) { // a swept agent must not come back

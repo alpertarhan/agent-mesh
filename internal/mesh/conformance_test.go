@@ -971,6 +971,54 @@ func TestInbox(t *testing.T) {
 		eventually(t, "ipse offline once its live connection closed", func() bool { return juno.list()["ipse"].State == "offline" })
 		require(t, bodies(other.inbox(nil)) == "held", "the lease came back only at the deadline of the blocking inbox")
 	})
+	t.Run("a ready reply cannot be taken by a plain inbox", func(t *testing.T) {
+		target := peer(t, m.sock, "target")
+		peer(t, m.sock, "sender")
+		asked := target.mail("sender", "question")
+		second := strings.Repeat("x", 3998) // exactly 4,000 with its indent
+		waiting, _ := bind(t, m.sock, map[string]any{"session": "target"})
+		waiting.request("inbox", map[string]any{"reply_to": asked, "wait_ms": 5000, "max_bytes": 4000})
+		var waiterClient *client
+		eventually(t, "the exact reply waiter", func() bool {
+			m.d.mu.Lock()
+			defer m.d.mu.Unlock()
+			for _, w := range m.d.waiters {
+				if w.replyTo == asked {
+					waiterClient = w.client
+					return true
+				}
+			}
+			return false
+		})
+		func() {
+			// Let a normal inbox run before the woken goroutine can reacquire mu.
+			d := m.d
+			d.mu.Lock()
+			defer d.mu.Unlock()
+			from := &client{d: d, agent: d.agents["sender"]}
+			plain := &client{d: d, agent: d.agents["target"], held: map[*msg]*agent{}}
+			_, err := from.send(json.RawMessage(fmt.Sprintf(`{"to":"target","body":"answer","reply_to":%q}`, asked)))
+			must(t, err)
+			v, err := plain.inbox(nil)
+			must(t, err)
+			data, err := json.Marshal(v)
+			must(t, err)
+			var got batch
+			must(t, json.Unmarshal(data, &got))
+			require(t, len(got.Messages) == 0, "plain inbox stole the ready reply: %q", bodies(got))
+			_, err = from.send(json.RawMessage(fmt.Sprintf(`{"to":"target","body":%q,"reply_to":%q}`, second, asked)))
+			must(t, err)
+		}()
+		got := answered(t, waiting)
+		require(t, bodies(got) == "answer" && got.More, "exact waiter got %d messages, more=%t", len(got.Messages), got.More)
+		must(t, waiting.nc.Close())
+		eventually(t, "exact waiter's connection closed", func() bool {
+			m.d.mu.Lock()
+			defer m.d.mu.Unlock()
+			return !m.d.clients[waiterClient]
+		})
+		require(t, bodies(target.inbox(nil)) == "answer,"+second, "close did not return the reply lease in order")
+	})
 	t.Run("waiters apart", func(t *testing.T) {
 		rex, sue := peer(t, m.sock, "rex"), peer(t, m.sock, "sue")
 		asked := sue.mail("rex", "question")

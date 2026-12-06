@@ -247,24 +247,30 @@ func (c *client) send(params json.RawMessage) (any, error) {
 	}
 	to.queued += w
 	d.total += w
-	d.wake(to, m.ReplyTo)
+	d.wake(to, m.ReplyTo, m)
 	return map[string]string{"id": m.ID}, nil
 }
 
-// wake hands new mail to the waiter asking for its reply_to, else to the plain waiter.
-func (d *Daemon) wake(a *agent, replyTo string) {
+// Lease a new reply before its waiter drops out of the queue and a plain inbox can take it.
+func (d *Daemon) wake(a *agent, replyTo string, sent *msg) {
 	pick := -1
 	for i, w := range d.waiters {
-		if w.agent == a && w.replyTo == replyTo {
+		if w.client.agent == a && w.replyTo == replyTo {
 			pick = i
 			break
 		}
-		if w.agent == a && w.replyTo == "" && pick < 0 {
+		if w.client.agent == a && w.replyTo == "" && pick < 0 {
 			pick = i
 		}
 	}
 	if pick >= 0 {
-		close(d.waiters[pick].ready)
+		w := d.waiters[pick]
+		var handoff *msg
+		if sent != nil && w.replyTo != "" {
+			d.lease[sent], w.client.held[sent] = w.client, a
+			handoff = sent
+		}
+		w.ready <- handoff
 		d.waiters = slices.Delete(d.waiters, pick, pick+1)
 	}
 }
@@ -272,11 +278,11 @@ func (d *Daemon) wake(a *agent, replyTo string) {
 // endWaiters answers the matching waiters with no mail.
 func (d *Daemon) endWaiters(match func(*waiter) bool) {
 	d.waiters = slices.DeleteFunc(d.waiters, func(w *waiter) bool {
-		if match(w) {
-			w.ended = true
-			close(w.ready)
+		if !match(w) {
+			return false
 		}
-		return w.ended
+		close(w.ready)
+		return true
 	})
 }
 
@@ -304,9 +310,14 @@ func (c *client) inbox(params json.RawMessage) (any, error) {
 	}
 	deadline := time.Now().Add(time.Duration(p.WaitMs) * time.Millisecond)
 	var timeout *time.Timer
+	var first *msg
 	for {
 		got := empty
 		total := 0
+		if first != nil {
+			got.Messages = append(got.Messages, first)
+			total = weight(first.Body)
+		}
 		for _, m := range a.Mail {
 			if d.lease[m] != nil || p.ReplyTo != "" && m.ReplyTo != p.ReplyTo {
 				continue
@@ -327,21 +338,26 @@ func (c *client) inbox(params json.RawMessage) (any, error) {
 			timeout = time.NewTimer(time.Until(deadline))
 			defer timeout.Stop()
 		}
-		d.endWaiters(func(o *waiter) bool { return o.agent == a && o.replyTo == p.ReplyTo })
-		w := &waiter{agent: a, replyTo: p.ReplyTo, ready: make(chan struct{})}
+		d.endWaiters(func(o *waiter) bool { return o.client.agent == a && o.replyTo == p.ReplyTo })
+		w := &waiter{client: c, replyTo: p.ReplyTo, ready: make(chan *msg, 1)}
 		d.waiters = append(d.waiters, w)
 		woke := false
 		d.mu.Unlock()
 		select {
-		case <-w.ready:
-			woke = true
+		case first, woke = <-w.ready:
 		case <-timeout.C:
 		case <-c.gone:
 		}
 		d.mu.Lock()
 		d.waiters = slices.DeleteFunc(d.waiters, func(o *waiter) bool { return o == w })
-		if !woke || w.ended {
-			return empty, nil
+		if !woke {
+			select {
+			case first = <-w.ready:
+			default:
+			}
+			if first == nil {
+				return empty, nil
+			}
 		}
 	}
 }
@@ -430,7 +446,7 @@ func (d *Daemon) offlineLocked(a *agent) error {
 		a.Offline, a.Since = was, since
 		return err
 	}
-	d.endWaiters(func(w *waiter) bool { return w.agent == a })
+	d.endWaiters(func(w *waiter) bool { return w.client.agent == a })
 	return nil
 }
 
