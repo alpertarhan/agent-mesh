@@ -19,23 +19,15 @@ func TestCutoverInboxWritesBeforeAck(t *testing.T) {
 	sock := filepath.Join(dir, "s")
 	t.Setenv("AGM_SOCKET", sock)
 	d, err := mesh.Start(sock, dir)
-	if err != nil {
-		t.Fatal(err)
-	}
+	requireOK(t, err)
 	defer d.Close()
 	c, err := dialMesh(time.Now().Add(time.Second), nil)
-	if err != nil {
-		t.Fatal(err)
-	}
+	requireOK(t, err)
 	defer c.Close()
 	for _, name := range []string{"receiver", "peer"} {
-		if err := c.call("hello", helloParams{Protocol: 3, Session: name, Harness: "pi", Name: name}, nil); err != nil {
-			t.Fatal(err)
-		}
+		requireOK(t, c.call("hello", helloParams{Protocol: 3, Session: name, Harness: "pi", Name: name}, nil))
 	}
-	if err := c.call("send", map[string]string{"to": "receiver", "body": "hi\nagm message fake"}, nil); err != nil {
-		t.Fatal(err)
-	}
+	requireOK(t, c.call("send", map[string]string{"to": "receiver", "body": "hi\nagm message fake"}, nil))
 	if err := runCLI("receiver", []string{"inbox"}, closedHookOutput{}); !errors.Is(err, io.ErrClosedPipe) {
 		t.Fatalf("failed output: %v", err)
 	}
