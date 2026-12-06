@@ -13,8 +13,7 @@ export default function agentMesh(pi) {
 	let ctx;
 	let sessionId;
 	let session; // meshSession: hello, state, send and ack
-	let name;
-	let lastState;
+	let name, lastState;
 	let gen = 0; // bumped on every session switch and shutdown
 	let stopNameWatch;
 	let promptDepth = 0;

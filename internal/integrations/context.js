@@ -24,7 +24,7 @@ function meshConnect(onClose) {
 			} catch {}
 			// Not JSON-RPC 2.0: another program or an older agm holds the socket.
 			if (f?.jsonrpc !== "2.0") {
-				fail(Object.assign(new Error("not an agm protocol 3 daemon"), { code: 5 }));
+				fail(Object.assign(new Error("not an agm protocol 3 daemon"), { code: 5, foreign: true }));
 				return void s.destroy();
 			}
 			const p = pending.get(f.id);
@@ -94,7 +94,8 @@ function meshSession(params, on) {
 			if (e.code !== 5) return;
 			stopped = true;
 			clearTimeout(retry);
-			on.status(`agm · the daemon speaks protocol ${e.data?.protocol ?? "unknown"}, not 3: restart it`, true);
+			on.status(e.foreign ? `agm · ${SOCKET} is not an agent-mesh daemon: check AGM_SOCKET`
+				: `agm · the daemon speaks protocol ${e.data?.protocol}, not 3: run agm install, then restart this session`, true);
 		}).finally(() => control === c && c.close());
 	};
 	connect();

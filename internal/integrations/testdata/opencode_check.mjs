@@ -150,7 +150,7 @@ await new Promise((r) => server.once("listening", r));
 const oddCtx = vm.createContext({ ...context, process: { ...context.process, env: { AGM_SOCKET: odd } } });
 vm.runInContext(fs.readFileSync(process.argv[2], "utf8").replace(/^import .*;$/gm, "").replace(/^export default .*$/m, ""), oddCtx);
 const stopped = vm.runInContext("connectSession", oddCtx)("oc-odd", (t) => toasts.push(t));
-await until("incompatible toast", () => toasts.at(-1)?.includes("protocol unknown, not 3"));
+await until("incompatible toast", () => toasts.at(-1) === `agm · ${odd} is not an agent-mesh daemon: check AGM_SOCKET`);
 await sleep(1500);
 assert.equal(dials, 1, "re-dialed a daemon of another protocol");
 stopped.close();
