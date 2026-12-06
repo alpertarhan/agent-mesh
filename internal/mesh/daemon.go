@@ -32,26 +32,29 @@ const (
 	bodyLimit       = 4002 // 4,000 bytes plus the indent of a one-line body
 	keepFor         = 7 * 24 * time.Hour
 	awayAfter       = 12 * time.Hour
-	compactAfter    = 1000 // log records before a snapshot replaces them
+	compactAt       = 1 << 20 // log bytes before a snapshot replaces the log, unless the last snapshot is larger
+	maxPipelined    = 128     // requests read ahead of the one being answered before the connection is closed
 )
 
 // Daemon serves one state directory on one socket.
 type Daemon struct {
-	mu      sync.Mutex
-	dir     string
-	sock    string
-	ln      net.Listener
-	lockf   *os.File
-	log     *os.File
-	seq     int64 // last record written
-	records int   // records in the log since the last snapshot
-	agents  map[string]*agent
-	clients map[*client]bool
-	lease   map[string]*client // message id → the connection holding it
-	waiters []*waiter
-	idle    *time.Timer
-	closing bool
-	done    chan struct{}
+	mu       sync.Mutex
+	dir      string
+	sock     string
+	ln       net.Listener
+	lockf    *os.File
+	log      *os.File
+	seq      int64 // last record written
+	logSize  int64
+	snapSize int64
+	total    int // queued bytes in all mailboxes, counted as in send
+	agents   map[string]*agent
+	clients  map[*client]bool
+	lease    map[*msg]*client // a leased message → the connection holding it
+	waiters  []*waiter
+	idle     *time.Timer
+	closing  bool
+	done     chan struct{}
 }
 
 type agent struct {
@@ -66,6 +69,7 @@ type agent struct {
 	Offline   bool      `json:"offline,omitempty"`
 	Intro     bool      `json:"intro,omitempty"`
 	Mail      []*msg    `json:"mail,omitempty"`
+	queued    int       // bytes in Mail, counted as in send
 }
 
 type msg struct {
@@ -82,7 +86,8 @@ type client struct {
 	conn  net.Conn
 	agent *agent
 	live  map[*agent]bool
-	gone  chan struct{} // closed once the peer closed the connection
+	held  map[*msg]*agent // what this connection leased, and whose mail it is
+	gone  chan struct{}   // closed once the peer closed the connection
 }
 
 type waiter struct {
@@ -132,7 +137,7 @@ func Start(socket, dir string) (*Daemon, error) {
 		return nil, err
 	}
 	d := &Daemon{dir: dir, sock: socket, lockf: lockf, agents: map[string]*agent{}, clients: map[*client]bool{},
-		lease: map[string]*client{}, done: make(chan struct{})}
+		lease: map[*msg]*client{}, done: make(chan struct{})}
 	if err = syscall.Flock(int(lockf.Fd()), syscall.LOCK_EX|syscall.LOCK_NB); err == nil {
 		if err = d.load(); err == nil {
 			_ = os.Remove(socket) // left by a daemon that was killed
@@ -211,7 +216,7 @@ func (d *Daemon) accept() {
 		if err != nil {
 			return
 		}
-		c := &client{d: d, conn: conn, live: map[*agent]bool{}, gone: make(chan struct{})}
+		c := &client{d: d, conn: conn, live: map[*agent]bool{}, held: map[*msg]*agent{}, gone: make(chan struct{})}
 		d.mu.Lock()
 		if d.closing {
 			d.mu.Unlock()
@@ -225,12 +230,11 @@ func (d *Daemon) accept() {
 	}
 }
 
-// serve answers one connection's requests in order. A separate reader notices a closed
-// connection even while a request waits.
+// serve answers one connection's requests in order. A separate reader that never blocks
+// notices a closed connection even while a request waits.
 func (c *client) serve() {
-	lines, stop := make(chan []byte), make(chan struct{})
+	lines := make(chan []byte, maxPipelined)
 	defer c.done()
-	defer close(stop)
 	go func() {
 		defer close(c.gone)
 		r := bufio.NewReader(c.conn)
@@ -241,7 +245,8 @@ func (c *client) serve() {
 			}
 			select {
 			case lines <- line:
-			case <-stop:
+			default:
+				c.conn.Close()
 				return
 			}
 		}
@@ -278,17 +283,13 @@ func (c *client) done() {
 	defer d.mu.Unlock()
 	c.conn.Close()
 	delete(d.clients, c)
-	for _, a := range d.agents { // returned mail is available again: wake its waiters as send does
-		for _, m := range a.Mail {
-			if d.lease[m.ID] == c {
-				delete(d.lease, m.ID)
-				d.wake(a, m.ReplyTo)
-			}
-		}
+	for m, a := range c.held { // returned mail is available again: wake its waiters as send does
+		delete(d.lease, m)
+		d.wake(a, m.ReplyTo)
 	}
 	for a := range c.live {
 		if !d.liveElsewhere(a, c) {
-			d.offlineLocked(a)
+			_ = d.offlineLocked(a)
 		}
 	}
 	d.idleLocked()
@@ -373,9 +374,9 @@ func (c *client) handle(line []byte) error {
 }
 
 func (c *client) write(r response) error {
-	data, _ := json.Marshal(r)
-	_, err := c.conn.Write(append(data, '\n'))
-	return err
+	e := json.NewEncoder(c.conn) // one Write per answer
+	e.SetEscapeHTML(false)
+	return e.Encode(r)
 }
 
 // privateDir makes path 0700 if it is missing, and refuses anything but a directory of
@@ -403,7 +404,7 @@ func (d *Daemon) load() error {
 		if err := json.Unmarshal(data, &s); err != nil {
 			return fmt.Errorf("mesh: damaged state.json: %w", err)
 		}
-		d.seq, d.agents = s.Seq, s.Agents
+		d.seq, d.agents, d.snapSize = s.Seq, s.Agents, int64(len(data))
 	} else if !errors.Is(err, os.ErrNotExist) {
 		return err
 	}
@@ -430,14 +431,23 @@ func (d *Daemon) load() error {
 		if err := json.Unmarshal(line, &r); err != nil {
 			return fmt.Errorf("mesh: damaged state.log: %w", err)
 		}
+		if r.Seq > d.seq+1 { // a lost or stale snapshot: the records between are gone
+			return fmt.Errorf("mesh: state.log jumps from record %d to %d", d.seq, r.Seq)
+		}
 		if r.Seq > d.seq {
 			d.apply(r)
 		}
-		d.records++
 	}
 	if d.agents == nil {
 		d.agents = map[string]*agent{}
 	}
+	for _, a := range d.agents {
+		for _, m := range a.Mail {
+			a.queued += weight(m.Body)
+		}
+		d.total += a.queued
+	}
+	d.logSize = int64(good)
 	if d.log, err = os.OpenFile(logPath, os.O_RDWR|os.O_APPEND, 0o600); err == nil && good < len(data) {
 		err = d.log.Truncate(int64(good))
 	}
@@ -456,7 +466,8 @@ func (d *Daemon) apply(r record) {
 		a.Mail = append(a.Mail, r.Msg)
 	}
 	if a := d.agents[r.Session]; a != nil && r.Acked != nil {
-		a.Mail = slices.DeleteFunc(a.Mail, func(m *msg) bool { return slices.Contains(r.Acked, m.ID) })
+		acked := idSet(r.Acked)
+		a.Mail = slices.DeleteFunc(a.Mail, func(m *msg) bool { return acked[m.ID] })
 	}
 	delete(d.agents, r.Gone)
 }
@@ -473,14 +484,17 @@ func (d *Daemon) saveLocked(r record) error {
 	if err != nil {
 		return err
 	}
-	if _, err = d.log.Write(append(data, '\n')); err == nil {
+	data = append(data, '\n')
+	if _, err = d.log.Write(data); err == nil {
 		err = d.log.Sync()
 	}
-	if err != nil {
+	if err != nil { // cut a partial record so the next one does not land behind it
+		_ = d.log.Truncate(d.logSize)
+		_ = d.log.Sync()
 		return err
 	}
-	d.seq = r.Seq
-	if d.records++; d.records >= compactAfter {
+	d.seq, d.logSize = r.Seq, d.logSize+int64(len(data))
+	if d.logSize > max(compactAt, d.snapSize) {
 		d.compactLocked()
 	}
 	return nil
@@ -493,7 +507,7 @@ func (d *Daemon) compactLocked() {
 		err = replaceFile(filepath.Join(d.dir, "state.json"), data)
 	}
 	if err == nil && d.log.Truncate(0) == nil && d.log.Sync() == nil {
-		d.records = 0
+		d.logSize, d.snapSize = 0, int64(len(data))
 	}
 }
 
