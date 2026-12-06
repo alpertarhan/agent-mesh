@@ -5,8 +5,22 @@ on:
 permissions:
   contents: read
 jobs:
+  # A tag can point at any commit; publish only one whose main-branch run passed on both OSes.
+  verify:
+    runs-on: ubuntu-latest
+    permissions:
+      checks: read
+    steps:
+      - env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          ok=$(gh api "repos/$GITHUB_REPOSITORY/commits/$GITHUB_SHA/check-runs?per_page=100" \
+            --jq '[.check_runs[] | select(.conclusion == "success") | .name | select(. == "test (ubuntu-latest)" or . == "test (macos-latest)")] | unique | length')
+          [ "$ok" = 2 ] || { echo "no passing test run on both OSes for $GITHUB_SHA; tag a commit from main after its checks finish" >&2; exit 1; }
+
   # GitHub release (archives + checksums, with build provenance).
   goreleaser:
+    needs: verify
     runs-on: ubuntu-latest
     permissions:
       attestations: write
@@ -33,6 +47,7 @@ jobs:
   # to alpertarhan/homebrew-tap; its bottles workflow builds, tests and uploads
   # bottles, then moves main.
   homebrew:
+    needs: verify
     runs-on: ubuntu-latest
     permissions: {}
     steps:
