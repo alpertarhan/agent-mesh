@@ -54,7 +54,9 @@ func (h hookClient) register(ev hookEvent, harness string, specs eventSpecs) (me
 	p := helloParams{Protocol: 3, Session: ev.Session}
 	switch ev.Event {
 	case "SessionEnd":
-		h.bye(p)
+		if h.call("hello", p, new(identity)) == nil {
+			_ = h.call("bye", nil, nil)
+		}
 		return me, false, false
 	case "SessionStart":
 		if ev.Source == "compact" {
@@ -119,12 +121,6 @@ type hookClient struct {
 	out  io.Writer
 	bin  string
 	pid  int
-}
-
-func (h hookClient) bye(p helloParams) {
-	if h.call("hello", p, new(identity)) == nil {
-		_ = h.call("bye", nil, nil)
-	}
 }
 
 func (h hookClient) intro(me identity, event string) string {
