@@ -25,3 +25,25 @@ jobs:
       - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
         with: {node-version: 24}
       - run: make check # gofmt, go vet, go test -race
+
+  windows:
+    runs-on: windows-latest
+    env:
+      CGO_ENABLED: '1'
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with: {persist-credentials: false}
+      - uses: actions/setup-go@40f1582b2485089dde7abd97c1529aa768e1baff # v5
+        with: {go-version-file: go.mod}
+      - name: Check the daemon
+        run: |
+          $PSNativeCommandUseErrorActionPreference = $true
+          $root = New-Item -ItemType Directory -Path "$env:RUNNER_TEMP/agw"
+          $homeDir = New-Item -ItemType Directory -Path "$root/home"
+          $env:HOME = $homeDir.FullName
+          $env:USERPROFILE = $homeDir.FullName
+          $env:AGM_SOCKET = "$root/unused.sock"
+          $env:TEMP = $root.FullName
+          $env:TMP = $root.FullName
+          go vet ./internal/mesh/...
+          go test -race ./internal/mesh/...
