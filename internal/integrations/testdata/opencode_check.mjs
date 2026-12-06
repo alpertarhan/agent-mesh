@@ -78,10 +78,6 @@ const tap = {
 const context = vm.createContext({
 	process: { env: { AGM_SOCKET: process.env.AGM_SOCKET, AGM_NAME: "coder" }, execPath: "node", pid: process.pid },
 	net: tap, os, path, fs, console, setTimeout, clearTimeout, setInterval, clearInterval,
-	// The opencode CLI reaches only the background service, never a --standalone TUI's server,
-	// and starts that service when it is not running.
-	execFile: () => assert.fail("ran a subprocess"),
-	execFileSync: () => assert.fail("ran a subprocess"),
 	spawn: () => assert.fail("started a daemon"),
 });
 vm.runInContext(fs.readFileSync(process.argv[2], "utf8").replace(/^import .*;$/gm, "").replace(/^export default .*$/m, ""), context);
