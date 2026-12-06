@@ -38,14 +38,30 @@ const agent = async (name) => (await bob.call("list")).agents.find((a) => a.name
 // The stand-in `opencode api`: each call waits for the check to answer it.
 const calls = [];
 const toasts = [];
+const controls = []; // the plugin's control connections, and the hellos each wrote
+const tap = {
+	...net,
+	createConnection(...a) {
+		const s = net.createConnection(...a);
+		const write = s.write.bind(s);
+		s.write = (chunk, ...rest) => {
+			if (chunk.includes('"live":true')) {
+				if (!controls.includes(s)) controls.push(s);
+				s.hellos = (s.hellos ?? 0) + 1;
+			}
+			return write(chunk, ...rest);
+		};
+		return s;
+	},
+};
 const context = vm.createContext({
 	process: { env: { AGM_SOCKET: process.env.AGM_SOCKET, AGM_NAME: "coder" }, execPath: "node", pid: process.pid },
-	net, os, path, console, setTimeout, clearTimeout, setInterval, clearInterval,
+	net: tap, os, path, console, setTimeout, clearTimeout, setInterval, clearInterval,
 	execFile: (_bin, args, _opts, cb) => calls.push({ op: args[1], body: JSON.parse(args.at(-1)), answer: (ok) => cb(ok ? null : new Error("busy")) }),
 	spawn: () => assert.fail("started a daemon"),
 });
 vm.runInContext(fs.readFileSync(process.argv[2], "utf8").replace(/^import .*;$/gm, "").replace(/^export default .*$/m, ""), context);
-const connect = (id) => vm.runInContext("connectSession", context)(id, (t) => toasts.push(t), 1);
+const connect = (id, info = { time: { idle: 1 } }) => vm.runInContext("connectSession", context)(id, (t) => toasts.push(t), info);
 const synthetic = () => calls.filter((c) => c.op === "session.synthetic");
 
 const s = connect("oc-1");
@@ -54,7 +70,8 @@ await until("registered", async () => (await agent("coder"))?.harness === "openc
 await until("instruction", () => calls.some((c) => c.op === "experimental.session.instructions.entry.put"));
 const note = calls.find((c) => c.op === "experimental.session.instructions.entry.put").body.value;
 assert.match(note, /^You are coder on agm/);
-assert.equal(note.match(/\/nonexistent\/agm -as oc-1 (send|ask|reply|list)/g).length, 4, note);
+assert.match(note, /Run agm as \/nonexistent\/agm -as oc-1 with send .*, ask .*, reply .*, or list\.$/);
+assert.ok(Buffer.byteLength(note) - "/nonexistent/agm -as oc-1".length <= 450, note); // 600 with a 150-byte command
 calls.find((c) => c.op === "experimental.session.instructions.entry.put").answer(true);
 
 // Server events set the state; another session's events do not.
@@ -63,8 +80,11 @@ for (const [type, state] of [["session.execution.started", "busy"], ["permission
 	await until(state, async () => (await agent("coder")).state === state);
 }
 s.event({ type: "session.execution.started", data: { sessionID: "oc-other" } });
+const sentHellos = controls[0].hellos;
+s.event({ type: "session.execution.succeeded", data: { sessionID: "oc-1" } });
 await sleep(100);
 assert.equal((await agent("coder")).state, "idle");
+assert.equal(controls[0].hellos, sentHellos, "an unchanged state sent another hello");
 
 // A failed synthetic call is retried with the same id, so a retry adds no second copy; the
 // message is acked only once the server took it.
@@ -98,5 +118,42 @@ const c = rpc();
 await c.call("hello", { protocol: 3, session: "oc-1" });
 assert.deepEqual((await c.call("inbox")).messages.map((m) => m.body), ["later"]);
 c.close();
+
+// A session selected while busy registers busy. A reconnect during a hand's backoff leaves
+// the message to the new connection's pull: one hand per id, no second retry loop.
+const s2 = connect("oc-2", { time: { busy: 5, idle: 3 } });
+await until("oc-2 busy", async () => (await agent("coder-2"))?.state === "busy");
+const x = await bob.call("send", { to: "coder-2", body: "across a reconnect" });
+const forX = () => synthetic().filter((c) => c.body.id === `msg_agentmesh${x.id}`);
+await until("x handed", () => forX().length === 1);
+forX()[0].answer(false);
+await sleep(100);
+controls.at(-1).destroy();
+await until("x handed by the new connection", () => forX().length === 2);
+await sleep(2500); // past the old hand's backoff
+assert.equal(forX().length, 2, "the old hand kept retrying after the reconnect");
+forX()[1].answer(true);
+await until("x acked", async () => {
+	const r = rpc();
+	await r.call("hello", { protocol: 3, session: "oc-2" });
+	const { messages } = await r.call("inbox");
+	r.close();
+	return !messages.length;
+});
+s2.close();
+
+// A socket that does not answer JSON-RPC 2.0 stops the plugin with a toast instead of re-dialing.
+const odd = path.join(path.dirname(process.env.AGM_SOCKET), "odd.sock");
+let dials = 0;
+const server = net.createServer((sock) => (dials++, sock.on("data", () => sock.write("OK 0.x\n")))).listen(odd);
+await new Promise((r) => server.once("listening", r));
+const oddCtx = vm.createContext({ ...context, process: { ...context.process, env: { AGM_SOCKET: odd } } });
+vm.runInContext(fs.readFileSync(process.argv[2], "utf8").replace(/^import .*;$/gm, "").replace(/^export default .*$/m, ""), oddCtx);
+const stopped = vm.runInContext("connectSession", oddCtx)("oc-odd", (t) => toasts.push(t));
+await until("incompatible toast", () => toasts.at(-1)?.includes("protocol unknown, not 3"));
+await sleep(1500);
+assert.equal(dials, 1, "re-dialed a daemon of another protocol");
+stopped.close();
+server.close();
 bob.close();
 console.log("opencode plugin: ok");

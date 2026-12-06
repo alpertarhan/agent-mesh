@@ -191,6 +191,18 @@ assert.equal(shown(d.id)[1].o.triggerTurn, true);
 persist(shown(d.id)[1].m);
 await until("d acked", () => acked().includes(d.id));
 
+// An error keeps pi's steer queue for the retry run, which persists the card after agent_end:
+// it is acked once and not handed again when the run settles.
+ctx.isIdle = () => false;
+const e = await send("kept through a retry");
+await until("steer e", () => shown(e.id).length === 1);
+h.agent_end({}, ctx);
+persist(shown(e.id)[0].m);
+ctx.isIdle = () => true;
+h.agent_settled({ aborted: false }, ctx);
+assert.equal(shown(e.id).length, 1, "a steer the retry persisted was handed again");
+await until("e acked", () => acked().includes(e.id));
+
 // A question for the user makes the agent waiting.
 h.ui_prompt_start({}, ctx);
 await until("waiting", async () => (await agent(me)).state === "waiting");

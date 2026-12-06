@@ -12,19 +12,17 @@ const TYPE = "agent_mesh";
 export default function agentMesh(pi) {
 	let ctx;
 	let sessionId;
-	let control; // the live connection: hello, state, send and ack
+	let session; // meshSession: hello, state, send and ack
 	let name;
-	let sentWish;
 	let lastState;
 	let gen = 0; // bumped on every session switch and shutdown
-	let retry;
 	let stopNameWatch;
 	let promptDepth = 0;
 	let batchDone; // resolves the pull loop's wait for the next batch
 	const gated = new Set(); // ids a compaction coordinator holds
 	const held = new Map(); // id → message handed to pi, not yet persisted
 	const persisted = new Set(); // reached message_end; acked at turn_end, again after a reconnect
-	let dropped = []; // steers pi discarded before persisting them
+	let dropped = []; // steers pi set aside at agent_end: a retry may still persist them
 
 	const wish = () => {
 		try {
@@ -45,18 +43,9 @@ export default function agentMesh(pi) {
 		} catch {}
 		return lastState;
 	};
-	const report = () => {
-		const c = control;
-		sentWish = wish();
-		lastState = current();
-		return c?.call("hello", { protocol: 3, session: sessionId, harness: HARNESS, name: sentWish, pid: process.pid, state: lastState, live: true }).then((r) => {
-			name = r.name;
-			footer(`agm · ${name}`);
-		}, () => c.close());
-	};
 	const ack = () => {
 		const ids = [...persisted];
-		if (ids.length) control?.call("ack", { ids }).then(() => ids.forEach((id) => persisted.delete(id)), () => {});
+		if (ids.length) session?.call("ack", { ids }).then(() => ids.forEach((id) => persisted.delete(id)), () => {});
 	};
 	const nextBatch = () => {
 		if (!gated.size && !held.size && !dropped.length) batchDone?.();
@@ -80,7 +69,7 @@ export default function agentMesh(pi) {
 			pi.sendMessage(card(msgs), ctx.isIdle() ? { triggerTurn: true } : { deliverAs: "steer" });
 		} catch {
 			for (const m of msgs) held.delete(m.id);
-			control?.close(); // the host refused: reconnecting returns the mail
+			session?.reset(); // the host refused: reconnecting returns the mail
 		}
 	}
 
@@ -103,40 +92,18 @@ export default function agentMesh(pi) {
 			pi.events.emit("smart-compact:defer-delivery", request);
 		} catch {
 			ungate();
-			return void control?.close();
+			return void session?.reset();
 		}
 		if (!request.deferred) request.deliver();
 	}
 
-	function connect() {
-		const g = gen;
-		const live = () => g === gen && control === c;
-		const c = meshConnect(() => {
-			if (g !== gen) return;
-			control = undefined;
-			footer("agm · reconnecting");
-			batchDone?.();
-			retry = setTimeout(connect, 1000);
-		});
-		control = c;
-		report()?.then(() => {
-			if (!live()) return;
-			ack();
-			meshPull(c, sessionId, live, (msgs) => new Promise((r) => {
-				batchDone = r;
-				deliver(msgs);
-			})).catch(() => {}).finally(() => live() && c.close());
-		});
-	}
-
 	function stop() {
 		gen++;
-		clearTimeout(retry);
 		stopNameWatch?.();
 		stopNameWatch = undefined;
-		ack(); // written before the connection ends
-		control?.close();
-		control = sessionId = name = undefined;
+		const ids = [...persisted];
+		session?.stop((c) => ids.length && c.call("ack", { ids }));
+		session = sessionId = name = undefined;
 		batchDone?.();
 		gated.clear();
 		held.clear();
@@ -151,10 +118,9 @@ export default function agentMesh(pi) {
 		if (c) ctx = c;
 		return true;
 	};
-	const changed = () => {
-		if (control && (wish() !== sentWish || current() !== lastState)) report();
-	};
-	setInterval(changed, 10_000).unref?.(); // hosts without agent_settled report idle late
+	const changed = () => session?.update();
+	const tick = setInterval(changed, 10_000); // hosts without agent_settled report idle late
+	tick.unref?.(); // cleared at session_shutdown: pi builds a new instance per session
 
 	pi.registerTool?.({
 		name: TYPE, label: "agm", loadMode: "essential", approval: "write",
@@ -169,9 +135,9 @@ export default function agentMesh(pi) {
 			},
 		},
 		async execute(_id, p, _signal, _update, c) {
-			if (!mine(c) || !control) throw new Error("agm is not connected");
+			if (!mine(c) || !session?.connected()) throw new Error("agm is not connected");
 			if ((p.action === "reply") !== !!p.reply_to) throw new Error("reply_to is required for reply and only for reply");
-			const r = await control.call("send", { to: p.to, body: p.body, reply_to: p.reply_to, ask: p.action === "ask" || undefined });
+			const r = await session.call("send", { to: p.to, body: p.body, reply_to: p.reply_to, ask: p.action === "ask" || undefined });
 			return { content: [{ type: "text", text: `queued ${r.id} for ${p.to}` }], details: r };
 		},
 	});
@@ -179,15 +145,28 @@ export default function agentMesh(pi) {
 	pi.on("session_start", (_e, c) => {
 		ctx = c;
 		const id = c.sessionManager.getSessionId();
-		if (id === sessionId && control) return;
+		if (id === sessionId && session?.connected()) return;
 		stop();
 		sessionId = id;
 		footer("agm · connecting");
-		connect();
+		session = meshSession(() => ({ session: id, harness: HARNESS, name: wish(), pid: process.pid, state: (lastState = current()) }), {
+			named: (n, first) => {
+				name = n;
+				footer(`agm · ${n}`);
+				if (first) ack();
+			},
+			status: footer,
+			closed: () => batchDone?.(),
+			take: (msgs) => new Promise((r) => {
+				batchDone = r;
+				deliver(msgs);
+			}),
+		});
 		stopNameWatch = c.sessionManager.onSessionNameChanged?.(changed);
 	});
 	pi.on("session_info_changed", changed);
 	pi.on("session_shutdown", () => {
+		clearInterval(tick);
 		stop();
 		footer(undefined);
 	});
@@ -200,13 +179,18 @@ export default function agentMesh(pi) {
 	pi.on("message_end", (e, c) => {
 		const d = e?.message?.customType === TYPE && e.message.details;
 		if (!mine(c) || d?.session !== sessionId) return;
-		for (const id of d.ids) if (held.delete(id)) persisted.add(id);
+		for (const id of d.ids) {
+			const n = dropped.length;
+			dropped = dropped.filter((m) => m.id !== id); // a retry run persisted a steer kept past agent_end
+			if (held.delete(id) || dropped.length < n) persisted.add(id);
+		}
 	});
 	pi.on("turn_end", () => {
 		ack();
 		nextBatch();
 	});
-	// pi empties its steer queue before agent_end (Esc clears it), so mail still held was dropped.
+	// Esc empties pi's steer queue before agent_end, but an error keeps it for the retry run;
+	// either way mail still held is set aside until the run settles.
 	pi.on("agent_end", (_e, c) => {
 		if (!mine(c)) return;
 		dropped.push(...held.values());
@@ -225,7 +209,7 @@ export default function agentMesh(pi) {
 	// The note lives in the system prompt, not the transcript, so compaction cannot lose it.
 	pi.on("before_agent_start", (e) => {
 		if (!sessionId) return;
-		if (wish() !== sentWish) report();
+		changed();
 		const how = native()
 			? "Use the agent_mesh tool to send, ask (the reply arrives later as a message) or reply."
 			: `Send with ${MESH} send NAME 'text', ask with ${MESH} ask NAME 'question' (the reply arrives later), answer with ${MESH} reply NAME ID 'text'.`;

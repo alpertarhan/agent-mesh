@@ -1,5 +1,5 @@
 // Shared by the pi/omp extension and the opencode plugin; embedded into both at install.
-const SOCKET = process.env.AGM_SOCKET || path.join(os.homedir(), ".agent-mesh", "mesh.sock");
+const SOCKET = process.env.AGM_SOCKET || path.join(os.homedir(), ".agent-mesh", "agm.sock");
 let meshStarted = false; // one daemon start per outage
 
 // meshConnect opens one JSON-RPC connection to the daemon. onClose runs once it closes;
@@ -10,6 +10,10 @@ function meshConnect(onClose) {
 	const pending = new Map();
 	let buf = "";
 	let n = 0;
+	const fail = (err) => {
+		for (const p of pending.values()) p.reject(err);
+		pending.clear();
+	};
 	s.on("connect", () => (meshStarted = false));
 	s.on("data", (d) => {
 		buf += d;
@@ -17,12 +21,15 @@ function meshConnect(onClose) {
 			let f;
 			try {
 				f = JSON.parse(buf.slice(0, i));
-			} catch {
-				continue;
+			} catch {}
+			// Not JSON-RPC 2.0: another program or an older agm holds the socket.
+			if (f?.jsonrpc !== "2.0") {
+				fail(Object.assign(new Error("not an agm protocol 3 daemon"), { code: 5 }));
+				return void s.destroy();
 			}
 			const p = pending.get(f.id);
 			pending.delete(f.id);
-			if (f.error) p?.reject(Object.assign(new Error(f.error.message), { code: f.error.code }));
+			if (f.error) p?.reject(Object.assign(new Error(f.error.message), { code: f.error.code, data: f.error.data }));
 			else p?.resolve(f.result);
 		}
 	});
@@ -30,12 +37,11 @@ function meshConnect(onClose) {
 		if (meshStarted || (err.code !== "ENOENT" && err.code !== "ECONNREFUSED")) return;
 		meshStarted = true;
 		try {
-			spawn(MESH, ["daemon"], { detached: true, stdio: "ignore" }).unref();
+			spawn(MESH, ["daemon"], { detached: true, stdio: "ignore" }).on("error", () => {}).unref();
 		} catch {}
 	});
 	s.on("close", () => {
-		for (const p of pending.values()) p.reject(new Error("agm connection closed"));
-		pending.clear();
+		fail(new Error("agm connection closed"));
 		conn.linked?.close();
 		onClose?.();
 	});
@@ -54,6 +60,63 @@ function meshConnect(onClose) {
 	return conn;
 }
 
+// meshSession keeps one agent on the mesh: a live control connection that says hello again
+// when params() changes, a blocking inbox that hands each batch to on.take(msgs, live), and
+// reconnects that back off to 30 s. A daemon of another protocol stops it, and on.status says why.
+function meshSession(params, on) {
+	let control, retry, sent; // sent: the last hello on this connection
+	let wait = 1000, stopped = false;
+	const hello = (c, first) => {
+		const p = { protocol: 3, ...params(), live: true };
+		const key = JSON.stringify(p);
+		if (key === sent) return Promise.resolve();
+		sent = key;
+		return c.call("hello", p).then((r) => void on.named(r.name, first), (e) => {
+			sent = undefined;
+			throw e;
+		});
+	};
+	const connect = () => {
+		const c = (control = meshConnect(() => {
+			if (control !== c) return;
+			control = sent = undefined;
+			on.closed?.();
+			if (stopped) return;
+			on.status("agm · reconnecting");
+			retry = setTimeout(connect, wait);
+			wait = Math.min(wait * 2, 30_000);
+		}));
+		const live = () => !stopped && control === c;
+		hello(c, true).then(() => {
+			wait = 1000;
+			if (live()) return meshPull(c, params().session, live, on.take);
+		}).catch((e) => {
+			if (e.code !== 5) return;
+			stopped = true;
+			clearTimeout(retry);
+			on.status(`agm · the daemon speaks protocol ${e.data?.protocol ?? "unknown"}, not 3: restart it`, true);
+		}).finally(() => control === c && c.close());
+	};
+	connect();
+	return {
+		connected: () => !!control,
+		call: (method, p) => (control ? control.call(method, p) : Promise.reject(new Error("agm is not connected"))),
+		update() {
+			const c = control;
+			if (c) hello(c).catch(() => c.close());
+		},
+		reset: () => control?.close(), // the daemon hands the unacked mail out again
+		// last(c) may write a final request; the connection closes once it is answered.
+		stop(last) {
+			stopped = true;
+			clearTimeout(retry);
+			const c = control;
+			control = undefined;
+			if (c) Promise.resolve(last?.(c)).catch(() => {}).finally(() => c.close());
+		},
+	};
+}
+
 // meshPull keeps a blocking inbox open for control's session and hands each batch to take,
 // which resolves once the next batch may come. Closing control closes the inbox, and that
 // returns the unacked mail.
@@ -63,7 +126,7 @@ async function meshPull(control, session, live, take) {
 		await inbox.call("hello", { protocol: 3, session });
 		while (live()) {
 			const { messages } = await inbox.call("inbox", { wait_ms: 3_000_000 }, 3_010_000);
-			if (live()) await (messages.length ? take(messages) : new Promise((r) => setTimeout(r, 1000)));
+			if (live()) await (messages.length ? take(messages, live) : new Promise((r) => setTimeout(r, 1000)));
 		}
 	} finally {
 		inbox.close();
