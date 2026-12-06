@@ -1,78 +1,141 @@
-// Embedded into each standalone adapter by the installer; no runtime dependency.
-const MESH_CONTEXT_MAX = TEXT.messageMax; // UTF-8 bytes, including metadata and all hints
-const meshBytes = (text) => Buffer.byteLength(String(text), "utf8");
-// fill replaces the {cli}/{session}/{msg} placeholders in one pass, known keys only;
-// never run it over peer text (a peer could send "{cli}").
-const fill = (t, kv) => t.replace(/\{(cli|session|msg)\}/g, (_, k) => kv[k] ?? "");
-const shq = (s) => "'" + String(s).replaceAll("'", "'\\''") + "'";
-const SOCKET = process.env.AGM_SOCKET || path.join(os.homedir(), ".agent-mesh", "mesh.sock");
+// Shared by the pi/omp extension and the opencode plugin; embedded into both at install.
+const SOCKET = process.env.AGM_SOCKET || path.join(os.homedir(), ".agent-mesh", "agm.sock");
+let meshStarted = false; // one daemon start per outage
 
-// meshStartDaemon starts the daemon when nothing listens on the socket; true when it tried.
-function meshStartDaemon(err) {
-	if (err.code !== "ENOENT" && err.code !== "ECONNREFUSED") return false;
+// meshConnect opens one JSON-RPC connection to the daemon. onClose runs once it closes;
+// closing it also closes the connection set as its linked one.
+function meshConnect(onClose) {
+	const s = net.createConnection(SOCKET);
+	s.setEncoding("utf8"); // a character split across chunks stays whole
+	const pending = new Map();
+	let buf = "";
+	let n = 0;
+	const fail = (err) => {
+		for (const p of pending.values()) p.reject(err);
+		pending.clear();
+	};
+	s.on("connect", () => (meshStarted = false));
+	s.on("data", (d) => {
+		buf += d;
+		for (let i; (i = buf.indexOf("\n")) >= 0; buf = buf.slice(i + 1)) {
+			let f;
+			try {
+				f = JSON.parse(buf.slice(0, i));
+			} catch {}
+			// Not JSON-RPC 2.0: another program or an older agm holds the socket.
+			if (f?.jsonrpc !== "2.0") {
+				fail(Object.assign(new Error("not an agm protocol 3 daemon"), { code: 5, foreign: true }));
+				return void s.destroy();
+			}
+			const p = pending.get(f.id);
+			pending.delete(f.id);
+			if (f.error) p?.reject(Object.assign(new Error(f.error.message), { code: f.error.code, data: f.error.data }));
+			else p?.resolve(f.result);
+		}
+	});
+	s.on("error", (err) => {
+		if (meshStarted || (err.code !== "ENOENT" && err.code !== "ECONNREFUSED")) return;
+		meshStarted = true;
+		try {
+			spawn(MESH, ["daemon"], { detached: true, stdio: "ignore" }).on("error", () => {}).unref();
+		} catch {}
+	});
+	s.on("close", () => {
+		fail(new Error("agm connection closed"));
+		conn.linked?.close();
+		onClose?.();
+	});
+	// A daemon that stops answering ends the connection, so callers never hang.
+	const call = (method, params, ms = 10_000) =>
+		new Promise((resolve, reject) => {
+			if (s.destroyed) return reject(new Error("agm connection closed"));
+			const id = ++n;
+			const timer = setTimeout(() => s.destroy(), ms);
+			timer.unref?.();
+			const done = (f) => (v) => (clearTimeout(timer), f(v));
+			pending.set(id, { resolve: done(resolve), reject: done(reject) });
+			s.write(JSON.stringify({ jsonrpc: "2.0", id, method, params }) + "\n");
+		});
+	const conn = { call, close: () => (s.end(), conn.linked?.close()) };
+	return conn;
+}
+
+// meshSession keeps one agent on the mesh: a live control connection that says hello again
+// when params() changes, a blocking inbox that hands each batch to on.take(msgs, live), and
+// reconnects that back off to 30 s. A daemon of another protocol stops it, and on.status says why.
+function meshSession(params, on) {
+	let control, retry, sent; // sent: the last hello on this connection
+	let wait = 1000, stopped = false;
+	const hello = (c, first) => {
+		const p = { protocol: 3, ...params(), live: true };
+		const key = JSON.stringify(p);
+		if (key === sent) return Promise.resolve();
+		sent = key;
+		return c.call("hello", p).then((r) => void on.named(r.name, first), (e) => {
+			sent = undefined;
+			throw e;
+		});
+	};
+	const connect = () => {
+		const c = (control = meshConnect(() => {
+			if (control !== c) return;
+			control = sent = undefined;
+			on.closed?.();
+			if (stopped) return;
+			on.status("agm · reconnecting");
+			retry = setTimeout(connect, wait);
+			wait = Math.min(wait * 2, 30_000);
+		}));
+		const live = () => !stopped && control === c;
+		hello(c, true).then(() => {
+			wait = 1000;
+			if (live()) return meshPull(c, params().session, live, on.take);
+		}).catch((e) => {
+			if (e.code !== 5) return;
+			stopped = true;
+			clearTimeout(retry);
+			on.status(e.foreign ? `agm · ${SOCKET} is not an agent-mesh daemon: check AGM_SOCKET`
+				: `agm · the daemon speaks protocol ${e.data?.protocol}, not 3: run agm install, then restart this session`, true);
+		}).finally(() => control === c && c.close());
+	};
+	connect();
+	return {
+		connected: () => !!control,
+		call: (method, p) => (control ? control.call(method, p) : Promise.reject(new Error("agm is not connected"))),
+		update() {
+			const c = control;
+			if (c) hello(c).catch(() => c.close());
+		},
+		reset: () => control?.close(), // the daemon hands the unacked mail out again
+		// last(c) may write a final request; the connection closes once it is answered.
+		stop(last) {
+			stopped = true;
+			clearTimeout(retry);
+			const c = control;
+			control = undefined;
+			if (c) Promise.resolve(last?.(c)).catch(() => {}).finally(() => c.close());
+		},
+	};
+}
+
+// meshPull keeps a blocking inbox open for control's session and hands each batch to take,
+// which resolves once the next batch may come. Closing control closes the inbox, and that
+// returns the unacked mail.
+async function meshPull(control, session, live, take) {
+	const inbox = (control.linked = meshConnect());
 	try {
-		spawn(MESH, ["daemon", "-auto"], { detached: true, stdio: "ignore" }).unref();
-	} catch {}
-	return true;
+		await inbox.call("hello", { protocol: 3, session });
+		while (live()) {
+			const { messages } = await inbox.call("inbox", { wait_ms: 3_000_000 }, 3_010_000);
+			if (live()) await (messages.length ? take(messages, live) : new Promise((r) => setTimeout(r, 1000)));
+		}
+	} finally {
+		inbox.close();
+	}
 }
 
-// meshBlocks: the body, then one block per attachment, and the reference note when any is a path.
-function meshBlocks(m, attachments) {
-	const blocks = [{ text: m.text }];
-	for (const a of attachments) {
-		blocks.push(a.type === "ref"
-			? { text: `\n\nfile: ${shq(a.path)}`, whole: true }
-			: { header: `\n\n--- ${a.type}: ${String(a.name ?? "")} ---\n`, text: a.content });
-	}
-	return [blocks, attachments.some((a) => a.type === "ref") ? "\n" + TEXT.refNote : ""];
-}
-
-function meshCutUtf8(text, maxBytes) {
-	const bytes = Buffer.from(String(text), "utf8");
-	if (bytes.length <= maxBytes) return String(text);
-	let end = Math.max(0, maxBytes);
-	while (end > 0 && (bytes[end] & 0xc0) === 0x80) end--;
-	return bytes.subarray(0, end).toString("utf8");
-}
-
-// Reserve trust/retrieval/reply text first, then whole blocks (reference paths),
-// which are included intact or omitted; the body is cut at TEXT.bodyMax and attachments
-// fill what is left, so a long body never crowds out a path. Headings never appear partially.
-function meshContext(prefix, blocks, suffix, fullHint, maxBytes = MESH_CONTEXT_MAX) {
-	let left = maxBytes - meshBytes(prefix + suffix + fullHint);
-	if (left < 0) {
-		const notice = `[agent-mesh]\n${TEXT.frame}\nMessage preview omitted: metadata exceeds its budget.`;
-		const fallback = notice + fullHint + suffix;
-		return meshBytes(fallback) <= maxBytes ? fallback : notice + " Inspect mesh history/inbox before responding or acting.";
-	}
-	const marker = "… (truncated)";
-	let output = prefix;
-	let cut = false;
-	const kept = new Set();
-	for (const block of blocks) {
-		const size = meshBytes(String(block.header ?? "") + String(block.text ?? ""));
-		if (block.whole && size <= left) {
-			kept.add(block);
-			left -= size;
-		}
-	}
-	for (const block of blocks) {
-		const header = String(block.header ?? "");
-		const text = String(block.text ?? "");
-		if (kept.has(block)) {
-			output += header + text;
-			continue;
-		}
-		const size = meshBytes(header + text);
-		const room = block.header ? left : Math.min(left, TEXT.bodyMax); // no header: the body
-		let shown = header + text;
-		if (block.whole || size > room) {
-			cut = true;
-			const textRoom = room - meshBytes(header + marker);
-			shown = !block.whole && textRoom > 0 ? header + meshCutUtf8(text, textRoom) + marker : "";
-		}
-		output += shown;
-		left -= meshBytes(shown);
-	}
-	return output + (cut ? fullHint : "") + suffix;
+// meshRender shows one message as docs/protocol.md specifies; reply(m) is a question's last line.
+function meshRender(m, reply) {
+	const head = `agm ${m.ask ? "question" : "message"} ${m.id} from ${m.from}${m.reply_to ? `, in reply to ${m.reply_to}` : ""}:\n  `;
+	return head + m.body.replaceAll("\n", "\n  ") + "\n" + (m.ask ? reply(m) + "\n" : "");
 }
