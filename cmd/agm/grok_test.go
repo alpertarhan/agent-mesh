@@ -57,7 +57,7 @@ func TestGrokHook(t *testing.T) {
 }
 
 func TestGrokInstall(t *testing.T) {
-	skipInstall(t)
+	skipHarness(t)
 	for _, existing := range []bool{false, true} {
 		t.Run(map[bool]string{false: "empty", true: "shared"}[existing], func(t *testing.T) {
 			home := t.TempDir()

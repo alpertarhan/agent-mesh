@@ -10,6 +10,7 @@ import (
 )
 
 func TestCrushHook(t *testing.T) {
+	skipHarness(t)
 	for _, c := range []struct {
 		id, event, tool, input, decision, state string
 		wantIntro, wantMail, bad                bool
@@ -80,6 +81,7 @@ func TestCrushHook(t *testing.T) {
 }
 
 func TestCrushAllowsOnlyMessaging(t *testing.T) {
+	skipHarness(t)
 	for _, cmd := range []string{
 		`/opt/agm send bob 'a; b | c && $(literal)'`, `/opt/agm send bob "done: 6*7 = 42"`, "/opt/agm list", "/opt/agm list --all",
 		`/opt/agm reply bob q "yes"`, `/opt/agm -as me inbox`,
@@ -107,7 +109,7 @@ func TestCrushAllowsOnlyMessaging(t *testing.T) {
 }
 
 func TestCrushRC(t *testing.T) {
-	skipInstall(t)
+	skipHarness(t)
 	home := t.TempDir()
 	rc := filepath.Join(home, ".config", "crush", "crushrc")
 	const orig = "# leave the two spaces\n  hook add PreToolUse --command \"x.py hook\" --name intercom\n" +

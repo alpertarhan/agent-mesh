@@ -72,7 +72,7 @@ func TestDroidHook(t *testing.T) {
 }
 
 func TestDroidInstaller(t *testing.T) {
-	skipInstall(t)
+	skipHarness(t)
 	home := t.TempDir()
 	dir := filepath.Join(home, ".factory")
 	path := filepath.Join(dir, "hooks.json")

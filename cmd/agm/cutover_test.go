@@ -27,6 +27,9 @@ func TestMain(m *testing.M) {
 		os.Exit(0)
 	}
 	dir, err := os.MkdirTemp(tempRoot, "agm")
+	if err == nil {
+		err = mesh.EnsurePrivateDir(filepath.Join(dir, "s"))
+	}
 	if err != nil {
 		panic(err)
 	}
@@ -100,7 +103,9 @@ func socketDir(t *testing.T) string {
 	dir, err := os.MkdirTemp(tempRoot, "agm")
 	requireOK(t, err)
 	t.Cleanup(func() { _ = os.RemoveAll(dir) })
-	return dir
+	private := filepath.Join(dir, "s") // a temp directory's inherited access list is not private on Windows
+	requireOK(t, mesh.EnsurePrivateDir(private))
+	return private
 }
 
 // setHome points os.UserHomeDir at dir: HOME on Unix, USERPROFILE on Windows.
@@ -110,11 +115,12 @@ func setHome(t *testing.T, dir string) {
 	t.Setenv("USERPROFILE", dir)
 }
 
-// skipInstall skips a test of agm install, which does not support Windows yet.
-func skipInstall(t *testing.T) {
+// skipHarness skips a test of agm install or of a harness hook's command rules, which
+// need an executable path that is absolute on Unix; Windows support is the next step.
+func skipHarness(t *testing.T) {
 	t.Helper()
 	if runtime.GOOS == "windows" {
-		t.Skip("agm install does not support Windows yet")
+		t.Skip("agm install and the harness hooks do not support Windows yet")
 	}
 }
 
@@ -250,7 +256,7 @@ func TestAskDoesNotHideWaitFailure(t *testing.T) {
 }
 
 func TestInstallDetectsHarnesses(t *testing.T) {
-	skipInstall(t)
+	skipHarness(t)
 	home := t.TempDir()
 	setHome(t, home)
 	requireOK(t, os.MkdirAll(filepath.Join(home, ".claude"), 0o750))
@@ -325,7 +331,7 @@ func TestCutoverIdentityAndInput(t *testing.T) {
 }
 
 func TestInstallSettingsParsing(t *testing.T) {
-	skipInstall(t)
+	skipHarness(t)
 	home := t.TempDir()
 	path := filepath.Join(home, ".claude", "settings.json")
 	requireOK(t, new(installer).claudeInstall(home, "/opt/agm", true))
@@ -497,9 +503,12 @@ func TestDaemonStartsDetached(t *testing.T) {
 			t.Fatal("the detached process never reported")
 		}
 	}
-	want, err := filepath.EvalSymlinks(home) // on macOS /tmp is a symlink to /private/tmp
+	// Not a string compare: macOS links /tmp to /private/tmp, Windows may use the short name.
+	got, err := os.Stat(wd)
 	requireOK(t, err)
-	if sid != pid && runtime.GOOS != "windows" || wd != want || sock != socketPath() {
+	want, err := os.Stat(home)
+	requireOK(t, err)
+	if sid != pid && runtime.GOOS != "windows" || !os.SameFile(got, want) || sock != socketPath() {
 		t.Fatalf("detached daemon: process group %d of pid %d, dir %q, AGM_SOCKET %q", sid, pid, wd, sock)
 	}
 }

@@ -8,7 +8,7 @@ import (
 )
 
 func TestOpencodeListEntry(t *testing.T) {
-	skipInstall(t)
+	skipHarness(t)
 	home := t.TempDir()
 	dir := filepath.Join(home, ".config", "opencode")
 	cfg := filepath.Join(dir, "cli.json")
@@ -32,7 +32,7 @@ func TestOpencodeListEntry(t *testing.T) {
 }
 
 func TestOpencodeRefusals(t *testing.T) {
-	skipInstall(t)
+	skipHarness(t)
 	home := t.TempDir()
 	dir := filepath.Join(home, ".config", "opencode")
 	requireOK(t, os.MkdirAll(dir, 0o755))
@@ -65,6 +65,7 @@ func TestOpencodeRefusals(t *testing.T) {
 }
 
 func TestPiExtensions(t *testing.T) {
+	skipHarness(t)
 	for _, c := range []struct{ name, dir string }{{"pi", ".pi"}, {"omp", ".omp"}} {
 		home := t.TempDir()
 		path := filepath.Join(home, c.dir, "agent", "extensions", "agent-mesh.ts")
@@ -86,7 +87,7 @@ func TestPiExtensions(t *testing.T) {
 }
 
 func TestOpencodeUninstallKeepsPluginWhenConfigWriteFails(t *testing.T) {
-	skipInstall(t)
+	skipHarness(t)
 	home := t.TempDir()
 	dir := filepath.Join(home, ".config", "opencode")
 	requireOK(t, new(installer).opencodeInstall(home, "/opt/agm", true))
