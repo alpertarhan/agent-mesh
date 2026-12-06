@@ -2,6 +2,9 @@
 // rendered both into a temporary profile: each adapter loads, starts or reaches the daemon at
 // its default path, registers, receives one message sent with the CLI, and acks it.
 // argv[2] is the agm binary. Checked here with stand-ins for the hosts, not the hosts themselves.
+// Run from a clean environment, as the Windows job does: agm takes its own identity from harness
+// variables around it, such as PI_SESSION_ID, so inside an agent session agm send fails with
+// "no agent matches this session".
 import { execFileSync } from "node:child_process";
 import { homedir } from "node:os";
 import { join } from "node:path";
