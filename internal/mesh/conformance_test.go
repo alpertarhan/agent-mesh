@@ -799,16 +799,18 @@ func TestInbox(t *testing.T) {
 	})
 	// a request queued behind a blocking inbox must not hide that its connection closed
 	t.Run("a close behind a pipelined request", func(t *testing.T) {
-		nico := peer(t, m.sock, "nico")
-		nico.mail("mia", "held")
-		slow, _ := bind(t, m.sock, map[string]any{"session": "mia"})
+		peer(t, m.sock, "ipse")
+		juno := peer(t, m.sock, "juno")
+		juno.mail("ipse", "held")
+		slow, _ := bind(t, m.sock, map[string]any{"session": "ipse"})
 		slow.inbox(nil)
 		slow.request("inbox", map[string]any{"wait_ms": 5000})
 		slow.request("list", nil)
 		slow.nc.Close()
-		other, _ := bind(t, m.sock, map[string]any{"session": "mia"})
-		other.request("inbox", map[string]any{"wait_ms": 5000})
-		require(t, bodies(answered(t, other)) == "held", "the lease came back only at the deadline of the wait")
+		time.Sleep(100 * time.Millisecond) // the daemon may take a moment to see the close
+		other, _ := bind(t, m.sock, map[string]any{"session": "ipse"})
+		other.request("inbox", map[string]any{"wait_ms": 500})
+		require(t, bodies(answered(t, other)) == "held", "the lease came back only at the deadline of the blocking inbox")
 	})
 	t.Run("two readers", func(t *testing.T) {
 		vera, wade := peer(t, m.sock, "vera"), peer(t, m.sock, "wade")
