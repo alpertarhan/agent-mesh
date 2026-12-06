@@ -14,7 +14,7 @@ Not in scope: networks and authentication, broadcast, history, threads beyond `r
 ## Transport
 
 - A Unix stream socket at `$AGM_SOCKET`, default `~/.agent-mesh/mesh.sock`. Mode 0600 in a 0700 directory the user owns. File permissions are the only access control: any process that can connect can act as any agent, so the socket must never be exposed over TCP.
-- JSON-RPC 2.0, one message per line, UTF-8, at most 65,536 bytes before the newline. No batches. A connection's requests are answered in order, so a blocking `inbox` needs its own connection.
+- JSON-RPC 2.0, one message per line, UTF-8. A request is at most 65,536 bytes before the newline; an answer can be longer. No batches, and a request without an id is ignored. A connection's requests are answered in order, so a blocking `inbox` needs its own connection.
 - A client that cannot connect may start `agm daemon` and retry. The daemon may exit after 10 minutes without connections; its state is on disk.
 
 ## Methods
