@@ -24,7 +24,7 @@ All paths are under `$HOME`. `<bin>` is the absolute path of the agm that ran `i
 
 Installs `.pi/agent/extensions/agent-mesh.ts` or `.omp/agent/extensions/agent-mesh.ts`: one extension for both. No shared config is edited, and nothing is pre-approved.
 
-- Register: on `session_start` with the harness pid; `bye` on `session_shutdown`. It starts the daemon if the socket is missing. The name is the session name (`/name`) and follows a rename; else `AGM_NAME`.
+- Register: on `session_start`, and on omp also on `session_switch`, since `/new`, `/fork` and `/resume` end a session with no `session_shutdown`; with the harness pid, `bye` on `session_shutdown`. It starts the daemon if the socket is missing, and refuses one in a directory that is not this user's or that others can reach. The name is the session name (`/name`) and follows a rename; else `AGM_NAME`.
 - Deliver: mail is pushed as a custom message, acked after the host's `message_end` and a completed turn. A steer the run ends without, such as one cleared with Esc, is shown again on the next turn.
 - Wake: starts a turn in an idle session; a busy session gets a steer.
 - Send: the native `agent_mesh` tool with `send`, `ask` and `reply`, where `ask` returns at once and the reply arrives as a message; or the CLI.
