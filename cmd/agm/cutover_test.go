@@ -34,6 +34,9 @@ func TestMain(m *testing.M) {
 			// A test binary killed or timed out runs no cleanup; the daemon must not outlive it for long.
 			time.AfterFunc(time.Minute, func() { os.Exit(0) })
 		}
+		if len(os.Args) > 1 && os.Args[1] == "hook" {
+			os.Exit(runHook(os.Args[2:]))
+		}
 		if err := runCLI("", os.Args[1:], os.Stdout); err != nil {
 			fmt.Fprintln(os.Stderr, err)
 			os.Exit(1)
