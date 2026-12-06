@@ -326,7 +326,6 @@ var (
 	errRequest       = &wireError{Code: -32600, Message: "invalid request"}
 	errMethod        = &wireError{Code: -32601, Message: "method not found"}
 	errInvalid       = &wireError{Code: -32602, Message: "invalid params"}
-	errInternal      = &wireError{Code: -32603, Message: "internal error"}
 	errNotRegistered = &wireError{Code: 1, Message: "not_registered"}
 	errUnknownAgent  = &wireError{Code: 2, Message: "unknown_agent"}
 	errTooLarge      = &wireError{Code: 3, Message: "too_large"}
@@ -377,7 +376,7 @@ func (c *client) handle(line []byte) error {
 	}
 	var we *wireError
 	if !errors.As(err, &we) {
-		we = errInternal
+		we = &wireError{Code: -32603, Message: "internal error: " + err.Error()}
 	}
 	return c.write(response{JSONRPC: "2.0", ID: id, Error: we})
 }
