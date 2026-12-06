@@ -2,7 +2,6 @@ package main
 
 import (
 	"encoding/json"
-	"os"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -107,29 +106,20 @@ func TestCrushRC(t *testing.T) {
 	home := t.TempDir()
 	rc := filepath.Join(home, ".config", "crush", "crushrc")
 	const orig = "# leave the two spaces\n  hook add PreToolUse --command \"x.py hook\" --name intercom\n"
-	if err := os.MkdirAll(filepath.Dir(rc), 0o700); err != nil {
-		t.Fatal(err)
-	}
-	if err := os.WriteFile(rc, []byte(orig), 0o600); err != nil {
-		t.Fatal(err)
-	}
+	writeFixture(t, rc, orig, 0o600)
 	for _, bin := range []string{"/opt/agm", "/new/agm", "/new/agm"} {
-		if err := crushInstall(home, bin, true); err != nil {
-			t.Fatal(err)
-		}
+		requireOK(t, crushInstall(home, bin, true))
 	}
-	raw, err := os.ReadFile(rc)
+	raw := readFixture(t, rc)
 	want := orig
 	for _, ev := range []string{"Interrupt", "PreToolUse", "TurnEnd", "TurnStart"} {
 		want += `hook add ` + ev + ` --command "/new/agm hook crush" --name agm` + "\n"
 	}
-	if err != nil || string(raw) != want {
-		t.Fatalf("install: %v, %q", err, raw)
+	if raw != want {
+		t.Fatalf("install: %q", raw)
 	}
-	if err := crushInstall(home, "/new/agm", false); err != nil {
-		t.Fatal(err)
-	}
-	if raw, err := os.ReadFile(rc); err != nil || string(raw) != orig {
-		t.Fatalf("uninstall: %v, %q", err, raw)
+	requireOK(t, crushInstall(home, "/new/agm", false))
+	if raw := readFixture(t, rc); raw != orig {
+		t.Fatalf("uninstall: %q", raw)
 	}
 }

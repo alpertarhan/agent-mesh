@@ -91,22 +91,16 @@ func TestDroidInstaller(t *testing.T) {
 	// A root Stop: [] already clears the settings.json handler, so installing is no new shadow.
 	const original = `{"hooksDisabled":true,"Empty":[],"Other":[{"foo":1},null],"Foreign":[{"matcher":"x"}],"Stop":[],"Notification":[{"hooks":[{"type":"command","command":"mine"}]}]}`
 	writeFixture(t, path, original, 0o600)
-	if err := droidInstall(home, "/other/agm", true); err != nil {
-		t.Fatal(err)
-	}
+	requireOK(t, droidInstall(home, "/other/agm", true))
 	for _, bin := range []string{"/opt/agm", "/opt/agm"} {
-		if err := droidInstall(home, bin, true); err != nil {
-			t.Fatal(err)
-		}
+		requireOK(t, droidInstall(home, bin, true))
 	}
 	body := readFixture(t, path)
 	if n := strings.Count(body, "/opt/agm hook droid"); n != 5 || strings.Contains(body, "/other/agm") || strings.Contains(body, `"hooks": []`) ||
 		!strings.Contains(body, `"hooksDisabled": true`) || !strings.Contains(body, `"Empty": []`) || !strings.Contains(body, `"foo": 1`) || !strings.Contains(body, `"command": "mine"`) {
 		t.Fatalf("installed: %s", body)
 	}
-	if err := droidInstall(home, "/opt/agm", false); err != nil {
-		t.Fatal(err)
-	}
+	requireOK(t, droidInstall(home, "/opt/agm", false))
 	body = readFixture(t, path)
 	if strings.Contains(body, "hook droid") || strings.Contains(body, "SessionStart") || !strings.Contains(body, `"Stop": []`) ||
 		!strings.Contains(body, `"command": "mine"`) || !strings.Contains(body, `"matcher": "x"`) || !strings.Contains(body, `"Empty": []`) {
@@ -116,16 +110,12 @@ func TestDroidInstaller(t *testing.T) {
 		t.Fatal("wrote a backup")
 	}
 
-	if err := os.Remove(dir + "/settings.json"); err != nil {
-		t.Fatal(err)
-	}
+	requireOK(t, os.Remove(dir+"/settings.json"))
 	writeFixture(t, path, `{"hooksDisabled":false}`, 0o600)
 	if err := droidInstall(home, "/opt/a;gm", true); err == nil || readFixture(t, path) != `{"hooksDisabled":false}` {
 		t.Fatalf("unsafe executable installed: %v", err)
 	}
-	if err := droidInstall(home, "/opt/agm", true); err != nil {
-		t.Fatal(err)
-	}
+	requireOK(t, droidInstall(home, "/opt/agm", true))
 	if err := droidInstall(home, "/opt/agm", false); err != nil || strings.Contains(readFixture(t, path), "Stop") || !strings.Contains(readFixture(t, path), "hooksDisabled") {
 		t.Fatalf("an absent event came back: %v %s", err, readFixture(t, path))
 	}
