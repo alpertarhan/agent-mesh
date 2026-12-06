@@ -45,9 +45,11 @@ const client = {
 };
 const toasts = [];
 const controls = []; // the plugin's control connections, and the hellos each wrote
+let made = 0; // sockets the plugin asked for
 const tap = {
 	...net,
 	createConnection(...a) {
+		made++;
 		const s = net.createConnection(...a);
 		s.done = new Promise((r) => s.once("close", r));
 		const write = s.write.bind(s);
@@ -64,7 +66,7 @@ const tap = {
 };
 const context = vm.createContext({
 	process: { env: { AGM_SOCKET: process.env.AGM_SOCKET, AGM_NAME: "coder" }, execPath: "node", pid: process.pid },
-	net: tap, os, path, console, setTimeout, clearTimeout, setInterval, clearInterval,
+	net: tap, os, path, fs, console, setTimeout, clearTimeout, setInterval, clearInterval,
 	// The opencode CLI reaches only the background service, never a --standalone TUI's server,
 	// and starts that service when it is not running.
 	execFile: () => assert.fail("ran a subprocess"),
@@ -264,5 +266,19 @@ await until("retry after the drop", () => outage.delays.length > seen);
 assert.equal(outage.delays[seen], 1000, "the backoff did not restart after a good connect");
 await until("a daemon for the second outage", () => outage.spawned.length === 2);
 outage.conn.close();
+
+// A socket in a directory others can reach is refused before any dial or daemon start.
+const shared = path.join(dir, "shared");
+fs.mkdirSync(shared, { recursive: true });
+fs.chmodSync(shared, 0o755);
+const started = [];
+const loose = load({ process: { ...context.process, env: { AGM_SOCKET: path.join(shared, "agm.sock") } }, spawn: () => (started.push(1), { on() { return this; }, unref() {} }) });
+const dialed = made;
+const refused = vm.runInContext("connectSession", loose)(client, "oc-shared", (t) => toasts.push(t));
+await until("refused", () => toasts.at(-1) === "agm · " + shared + " must be a directory of this user that no one else can reach");
+await sleep(1200); // past a first retry
+assert.equal(made, dialed, "dialed a socket in a shared directory");
+assert.equal(started.length, 0, "started a daemon for a shared directory");
+refused.close();
 bob.close();
 console.log("opencode plugin: ok");

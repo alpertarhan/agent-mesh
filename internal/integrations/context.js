@@ -1,11 +1,22 @@
 // Shared by the pi/omp extension and the opencode plugin; embedded into both at install.
 import { spawn } from "node:child_process";
+import fs from "node:fs";
 import net from "node:net";
 import os from "node:os";
 import path from "node:path";
 
 const SOCKET = path.resolve(process.env.AGM_SOCKET || path.join(os.homedir(), ".agent-mesh", "agm.sock"));
 let meshStarted = false; // one daemon start per outage
+
+// The daemon's rule for its directory: this user's, and closed to everyone else. A missing
+// one is left to the daemon, which makes it 0700.
+function untrustedDir() {
+	const dir = path.dirname(SOCKET);
+	const st = fs.lstatSync(dir, { throwIfNoEntry: false });
+	const uid = process.getuid?.();
+	return st && (!st.isDirectory() || (uid !== undefined && st.uid !== uid) || st.mode & 0o077)
+		? dir + " must be a directory of this user that no one else can reach" : "";
+}
 
 // meshConnect opens one JSON-RPC connection to the daemon. onClose runs once it closes;
 // closing it also closes the connection set as its linked one.
@@ -82,6 +93,11 @@ function meshSession(params, on) {
 		});
 	};
 	const connect = () => {
+		const refused = untrustedDir();
+		if (refused) {
+			stopped = true;
+			return on.status("agm · " + refused, true);
+		}
 		const c = (control = meshConnect(() => {
 			if (control !== c) return;
 			control = sent = undefined;
