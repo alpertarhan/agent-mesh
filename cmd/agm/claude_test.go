@@ -15,6 +15,7 @@ func TestClaudeDelivery(t *testing.T) {
 	}{
 		{event: "SessionStart", source: "compact"},
 		{event: "UserPromptSubmit", state: "busy"},
+		{event: "PostToolUse", state: "busy"},
 		{event: "PermissionRequest", state: "waiting"},
 		{event: "Notification", notice: "elicitation_dialog", state: "waiting"},
 		{event: "Notification", notice: "elicitation_url_dialog", state: "waiting"},
@@ -45,14 +46,15 @@ func TestClaudeDelivery(t *testing.T) {
 					*result.(*identity) = identity{Name: "claude-agent"}
 				case "inbox":
 					ms := p.(inboxParams).WaitMS
-					if (tc.wait && (ms <= 30000 || ms >= 3600000)) || (!tc.wait && ms != 0) {
+					if (tc.wait && ms != 55*60*1000) || (!tc.wait && ms != 0) {
 						t.Fatalf("wait_ms = %d", ms)
 					}
 					if !tc.empty {
 						body := strings.Repeat("<", 3800)
 						*result.(*inboxResult) = inboxResult{More: true, Messages: []message{
-							{ID: "one", From: "peer", Body: body},
+							{ID: "one", From: "peer", Body: body, ReplyTo: "rq"},
 							{ID: "two", From: "peer", Body: body},
+							{ID: "three", From: "peer", Body: body},
 						}}
 					}
 				case "ack":
@@ -73,7 +75,7 @@ func TestClaudeDelivery(t *testing.T) {
 				}
 				return
 			}
-			deliver := tc.wait || tc.event == "SessionStart" || tc.event == "UserPromptSubmit"
+			deliver := tc.wait || tc.event == "SessionStart" || tc.event == "UserPromptSubmit" || tc.event == "PostToolUse"
 			wantOps := []string{"hello"}
 			if deliver {
 				wantOps = append(wantOps, "inbox")
@@ -106,7 +108,7 @@ func TestClaudeDelivery(t *testing.T) {
 				ctx = r.HookSpecificOutput.AdditionalContext
 			}
 			if len(ctx) > 8000 || len(acked) != 2 || !slices.Equal(acked, []string{"one", "two"}) ||
-				!strings.Contains(ctx, "more mail") || strings.Contains(ctx, "agm message three") ||
+				!strings.Contains(ctx, "more mail") || !strings.Contains(ctx, ", in reply to rq:") || strings.Contains(ctx, "agm message three") ||
 				strings.Contains(ctx, "claude-agent") != (tc.event == "SessionStart") {
 				t.Fatalf("rendered %d bytes and acked %v, expected exactly two messages within the cap", len(ctx), acked)
 			}
@@ -114,25 +116,27 @@ func TestClaudeDelivery(t *testing.T) {
 	}
 }
 
-func TestClaudeWaitWriteFailure(t *testing.T) {
-	h := hookClient{call: func(op string, _, result any) error {
-		if op == "ack" {
-			t.Fatal("acked despite failed stderr")
+func TestClaudeWriteFailure(t *testing.T) {
+	for _, wait := range []bool{true, false} {
+		h := hookClient{out: closedHookOutput{}, call: func(op string, _, result any) error {
+			if op == "ack" {
+				t.Fatal("acked despite failed stderr")
+			}
+			if op == "inbox" {
+				result.(*inboxResult).Messages = []message{{ID: "m", From: "peer", Body: "hello"}}
+			}
+			return nil
+		}}
+		if status := claudeHook(h, strings.NewReader(`{"session_id":"c","hook_event_name":"`+map[bool]string{true: "Stop", false: "UserPromptSubmit"}[wait]+`"}`), closedHookOutput{}, wait); status != 0 {
+			t.Fatalf("wait %v: failed write returned status %d", wait, status)
 		}
-		if op == "inbox" {
-			result.(*inboxResult).Messages = []message{{ID: "m", From: "peer", Body: "hello"}}
-		}
-		return nil
-	}}
-	if status := claudeHook(h, strings.NewReader(`{"session_id":"c","hook_event_name":"Stop"}`), closedHookOutput{}, true); status != 0 {
-		t.Fatalf("failed write returned wake status %d", status)
 	}
 }
 
 func TestClaudeInstaller(t *testing.T) {
 	home := t.TempDir()
 	path := filepath.Join(home, ".claude", "settings.json")
-	const original = `{"hooks":{"SessionStart":[{"matcher":"x","hooks":[{"type":"command","command":"foreign-hook && check"}]}]},"permissions":{"allow":["Bash(ls:*)","Bash(agm *)","Bash(/old/agm:*)","Bash(agm restart *)","Bash(agm watch)"]},"theme":"auto"}`
+	const original = `{"hooks":{"SessionStart":[{"matcher":"x","hooks":[{"type":"command","command":"/old/agm hook claude"},{"type":"command","command":"foreign-hook && check"},{"type":"command","command":"/usr/bin/other hook claude"}]}]},"permissions":{"allow":["Bash(ls:*)","Bash(agm *)","Bash(/old/agm:*)","Bash(agm restart *)","Bash(agm watch)"]},"theme":"auto"}`
 	writeFixture(t, path, original, 0o600)
 
 	for _, bin := range []string{"/old/agm", "/old/agm", "/new/agm"} {
@@ -151,7 +155,7 @@ func TestClaudeInstaller(t *testing.T) {
 	}
 	requireOK(t, new(installer).claudeInstall(home, "/new/agm", false))
 	got := readFixture(t, path)
-	for _, want := range []string{"Bash(ls:*)", "Bash(agm restart *)", "foreign-hook", `"theme": "auto"`} {
+	for _, want := range []string{"Bash(ls:*)", "Bash(agm restart *)", "foreign-hook", "/usr/bin/other hook claude", `"theme": "auto"`} {
 		if !strings.Contains(got, want) {
 			t.Errorf("uninstall removed %q", want)
 		}
@@ -159,6 +163,12 @@ func TestClaudeInstaller(t *testing.T) {
 	for _, removed := range []string{"PermissionRequest", "asyncRewake", "agm send", "agm hook claude"} {
 		if strings.Contains(got, removed) {
 			t.Errorf("uninstall left %q", removed)
+		}
+	}
+	for _, bad := range []string{"{not json", "null", "[]"} {
+		writeFixture(t, path, bad, 0o600)
+		if new(installer).claudeInstall(home, "/new/agm", true) == nil || readFixture(t, path) != bad {
+			t.Fatalf("settings %q accepted or changed", bad)
 		}
 	}
 	if err := new(installer).claudeInstall(t.TempDir(), "/opt/agm", true); err != nil {
