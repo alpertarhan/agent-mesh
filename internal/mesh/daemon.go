@@ -430,9 +430,6 @@ func (d *Daemon) load() error {
 	if err != nil {
 		return err
 	}
-	if len(data) == 0 && d.seq == 0 {
-		return errors.New("mesh: state.log is empty")
-	}
 	good := bytes.LastIndexByte(data, '\n') + 1 // drops a torn tail
 	for rest := data[:good]; len(rest) > 0; {
 		var line []byte
@@ -447,6 +444,9 @@ func (d *Daemon) load() error {
 		if r.Seq > d.seq {
 			d.apply(r)
 		}
+	}
+	if d.seq == 0 {
+		return errors.New("mesh: state.log has no complete records")
 	}
 	if d.agents == nil {
 		d.agents = map[string]*agent{}
