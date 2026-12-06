@@ -68,6 +68,6 @@ jobs:
             agm install opencode
             bun internal/integrations/testdata/bun_smoke.mjs "$root/agm.exe"
           } finally {
-            # The daemon leaves on its own a minute after its last client; do not wait for that.
+            # The daemon leaves on its own after ten minutes without connections; do not wait for that.
             Get-Process agm -ErrorAction SilentlyContinue | Stop-Process -Force
           }
