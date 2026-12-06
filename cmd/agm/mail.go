@@ -33,9 +33,10 @@ func readHook(in io.Reader) hookEvent {
 type eventSpecs map[string]eventSpec
 
 type eventSpec struct {
-	state string
-	mail  bool
-	ttl   int
+	state   string
+	matcher string
+	mail    bool
+	ttl     int
 }
 
 func (s eventSpecs) names() []string {

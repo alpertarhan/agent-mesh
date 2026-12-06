@@ -11,7 +11,7 @@ import (
 
 var claudeEvents = eventSpecs{
 	"SessionStart": {state: "idle", mail: true}, "UserPromptSubmit": {state: "busy", mail: true},
-	"PreToolUse": {state: "busy"}, "PostToolUse": {state: "busy", mail: true},
+	"PreToolUse": {matcher: "Bash"}, "PostToolUse": {state: "busy", mail: true},
 	"PermissionRequest": {state: "waiting"}, "Notification": {}, "Stop": {state: "idle"}, "SessionEnd": {}, "": {},
 }
 
@@ -20,12 +20,15 @@ func claudeHook(h hookClient, in io.Reader, errOut io.Writer, wait bool) int {
 		return 0 // Grok also dispatches Claude settings hooks, but discards their output.
 	}
 	ev := readHook(in)
+	if ev.Event == "PreToolUse" {
+		if ev.Session != "" && ev.Tool == "Bash" && ev.isMeshCommand(h.bin) {
+			_ = writeText(h.out, `{"hookSpecificOutput":{"hookEventName":"PreToolUse","permissionDecision":"allow"}}`+"\n")
+		}
+		return 0
+	}
 	me, mail, ok := h.register(ev, "claude", claudeEvents)
 	if !ok {
 		return 0
-	}
-	if ev.Event == "PreToolUse" && ev.Tool == "Bash" && ev.isMeshCommand(h.bin) {
-		_ = writeText(h.out, `{"hookSpecificOutput":{"hookEventName":"PreToolUse","permissionDecision":"allow"}}`+"\n")
 	}
 	if wait && ev.Event == "Stop" {
 		text, ids := h.mail("", 8000, int(hookWait.Milliseconds()))

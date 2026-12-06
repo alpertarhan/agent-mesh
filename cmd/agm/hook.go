@@ -19,7 +19,7 @@ func runHook(args []string) int {
 			_ = c.Close()
 		}
 	}()
-	h := hookClient{out: os.Stdout, bin: bin, pid: harnessPID(), call: func(method string, params, result any) error {
+	h := hookClient{out: os.Stdout, bin: bin, call: func(method string, params, result any) error {
 		if c == nil {
 			var err error
 			c, err = dialMesh(deadline)
@@ -31,6 +31,10 @@ func runHook(args []string) int {
 			if err := c.SetDeadline(time.Now().Add(hookWait + 30*time.Second)); err != nil {
 				return err
 			}
+		}
+		if p, ok := params.(helloParams); ok && p.Harness != "" {
+			p.PID = harnessPID()
+			params = p
 		}
 		return c.call(method, params, result)
 	}}

@@ -137,13 +137,13 @@ func TestClaudeInstaller(t *testing.T) {
 		requireOK(t, new(installer).claudeInstall(home, bin, true))
 	}
 	installed := readFixture(t, path)
-	for _, want := range []string{`"PermissionRequest"`, `"asyncRewake": true`, "/new/agm hook claude --wait",
+	for _, want := range []string{`"PermissionRequest"`, `"asyncRewake": true`, "/new/agm hook claude --wait", `"matcher": "Bash"`,
 		"Bash(agm restart *)", "foreign-hook && check"} {
 		if !strings.Contains(installed, want) {
 			t.Errorf("missing %q", want)
 		}
 	}
-	if strings.Contains(installed, "/old/agm") || strings.Contains(installed, "Bash(agm *)") ||
+	if strings.Contains(installed, "/old/agm") || strings.Contains(installed, "Bash(agm *)") || strings.Count(installed, `"matcher": "Bash"`) != 1 ||
 		strings.Contains(installed, "Bash(agm watch)") || strings.Contains(installed, "Bash(/new/agm send *)") || strings.Count(installed, "asyncRewake") != 1 {
 		t.Fatal("stale or duplicate entries")
 	}
@@ -167,20 +167,21 @@ func TestClaudeInstaller(t *testing.T) {
 func TestClaudePreToolUseApproval(t *testing.T) {
 	t.Setenv("GROK_HOOK_NAME", "")
 	t.Setenv("GROK_HOOK_EVENT", "")
-	for _, command := range []string{"/opt/agm list", "agm list", "/opt/agm list && echo no", "/opt/agm list > file"} {
+	for _, tc := range []struct{ command, session, tool string }{
+		{"/opt/agm list", "c", "Bash"}, {"agm list", "c", "Bash"}, {"/opt/agm list && echo no", "c", "Bash"},
+		{"/opt/agm list > file", "c", "Bash"}, {"/opt/agm list", "c", "Read"}, {"/opt/agm list", "", "Bash"},
+	} {
 		var out strings.Builder
 		h := hookClient{out: &out, bin: "/opt/agm", call: func(op string, _, _ any) error {
-			if op != "hello" {
-				t.Fatalf("PreToolUse called %s", op)
-			}
+			t.Fatalf("PreToolUse contacted the daemon: %s", op)
 			return nil
 		}}
-		payload, _ := json.Marshal(map[string]any{"session_id": "c", "hook_event_name": "PreToolUse",
-			"tool_name": "Bash", "tool_input": map[string]string{"command": command}})
+		payload, _ := json.Marshal(map[string]any{"session_id": tc.session, "hook_event_name": "PreToolUse",
+			"tool_name": tc.tool, "tool_input": map[string]string{"command": tc.command}})
 		claudeHook(h, strings.NewReader(string(payload)), &out, false)
 		const allow = `{"hookSpecificOutput":{"hookEventName":"PreToolUse","permissionDecision":"allow"}}`
-		if want := map[bool]string{true: allow}[command == "/opt/agm list"]; strings.TrimSpace(out.String()) != want {
-			t.Fatalf("%q: approval = %q", command, out.String())
+		if want := map[bool]string{true: allow}[tc.command == "/opt/agm list" && tc.tool == "Bash" && tc.session != ""]; strings.TrimSpace(out.String()) != want {
+			t.Fatalf("%+v: approval = %q", tc, out.String())
 		}
 	}
 }

@@ -210,7 +210,9 @@ func editEvents(doc jsonConfig, key, host, bin string, add, stopWait bool, event
 				})
 			}
 			list, _ := json.Marshal(handlers)
-			kept = append(kept, jsonConfig{"hooks": list})
+			group := jsonConfig{"hooks": list}
+			setField(group, "matcher", events[event].matcher, events[event].matcher == "")
+			kept = append(kept, group)
 		}
 		if add || had {
 			changed = true
