@@ -8,7 +8,6 @@ You need the Go version in `go.mod` and make. Node 22.18+ or 23.6+ runs the pi, 
 
 ```sh
 make build       # ./agm
-make test-short  # go test with a 10-minute timeout instead of 30
 make check       # gofmt, go vet, go test -race: what CI runs
 make fmt         # gofmt -w .
 ```
