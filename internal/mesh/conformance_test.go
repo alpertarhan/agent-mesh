@@ -536,32 +536,24 @@ func TestHello(t *testing.T) {
 		require(t, got.Name == strings.Repeat("a", 32), "a session of 128 bytes with a name of 32 characters: %+v", got)
 	})
 	t.Run("names", func(t *testing.T) {
-		one, two, three := connect(t, m.sock), connect(t, m.sock), connect(t, m.sock)
-		if got := one.hi("s1", "", map[string]any{"name": "Alice Smith"}); got.Name != "alice-smith" {
-			t.Fatalf("the wish became %q", got.Name)
+		for _, tc := range []struct{ session, state, wish, want string }{
+			{"s1", "", "Alice Smith", "alice-smith"},
+			{"s2", "", "ALICE_SMITH", "alice-smith-2"},
+			{"s3", "", strings.Repeat("w", 40), strings.Repeat("w", 32)},
+			{"s1", "busy", "", "alice-smith"}, // no wish: a known agent keeps its name
+			{"s4", "", "", "pi"},
+			{"s5", "", "", "pi-2"},
+			{"s6", "", "--Alice Smith--", "alice-smith-3"},
+			{"s7", "", strings.Repeat("w", 40), strings.Repeat("w", 30) + "-2"},
+			{"s1", "", "alicia", "alicia"},
+			{"s2", "", "alice-smith", "alice-smith"},
+		} {
+			if got := connect(t, m.sock).hi(tc.session, tc.state, map[string]any{"name": tc.wish}); got.Name != tc.want {
+				t.Fatalf("%s wishing %q became %q, want %q", tc.session, tc.wish, got.Name, tc.want)
+			}
 		}
-		if got := two.hi("s2", "", map[string]any{"name": "ALICE_SMITH"}); got.Name != "alice-smith-2" {
-			t.Fatalf("a held name became %q", got.Name)
-		}
-		if got := three.hi("s3", "", map[string]any{"name": strings.Repeat("w", 40)}); got.Name != strings.Repeat("w", 32) {
-			t.Fatalf("a long wish became %q", got.Name)
-		}
-		one.hi("s1", "busy", nil) // no wish: a known agent keeps its name
-		picked, next := connect(t, m.sock).hi("s4", "", nil).Name, connect(t, m.sock).hi("s5", "", nil).Name
 		agents := alice.list()
-		require(t, picked == "pi" && next == "pi-2" && len(agents) == 7 && agents["pi"].Harness == "pi" && agents["alice-smith"].Harness == "pi" && agents["alice-smith"].State == "busy", "picked %q and %q among %+v", picked, next, agents)
-		if got := connect(t, m.sock).hi("s6", "", map[string]any{"name": "--Alice Smith--"}); got.Name != "alice-smith-3" {
-			t.Fatalf("a trimmed wish became %q", got.Name)
-		}
-		if got := connect(t, m.sock).hi("s7", "", map[string]any{"name": strings.Repeat("w", 40)}); got.Name != strings.Repeat("w", 30)+"-2" {
-			t.Fatalf("a held long wish became %q", got.Name)
-		}
-		if got := one.hi("s1", "", map[string]any{"name": "alicia"}); got.Name != "alicia" {
-			t.Fatalf("a new wish gave %q", got.Name)
-		}
-		if got := two.hi("s2", "", map[string]any{"name": "alice-smith"}); got.Name != "alice-smith" {
-			t.Fatalf("the freed name stayed taken: %q", got.Name)
-		}
+		require(t, len(agents) == 9 && agents["pi"].Harness == "pi" && agents["alicia"].State == "busy", "among %+v", agents)
 	})
 	t.Run("binds", func(t *testing.T) {
 		self, parent := os.Getpid(), os.Getppid()
