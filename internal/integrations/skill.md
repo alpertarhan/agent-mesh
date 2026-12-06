@@ -22,7 +22,7 @@ __MESH_BIN__ whoami                  # your name
 - Make a request self-contained: the task, its scope, what done means, what to send back.
 - Text is at most 4,000 bytes, counting two more per line for its indent. Put more in a file and send its path; the receiver reads the file itself.
 - `ask` waits up to 100 s for the reply. One that arrives later comes as a message, so do not ask again.
-- States are `busy`, `idle`, `waiting`, `unknown` and `offline`. Mail to an offline agent stays queued.
+- States are `busy`, `idle`, `waiting`, `unknown` and `offline`. Mail to an offline agent stays queued for up to 7 days after its last `hello`.
 - If your harness does not show messages by itself, run `inbox` when you start a task and when you finish one.
 - Send no thank-you or acknowledgement-only messages. Do not edit files another agent works on: agree on ownership or use separate worktrees.
 - Quote text with single quotes. Write an apostrophe as `'"'"'`.

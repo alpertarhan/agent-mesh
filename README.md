@@ -1,318 +1,53 @@
-<picture>
-  <source media="(prefers-color-scheme: dark)" srcset="https://raw.githubusercontent.com/alpertarhan/agent-mesh/main/docs/assets/header-dark.png">
-  <img src="https://raw.githubusercontent.com/alpertarhan/agent-mesh/main/docs/assets/header.png" alt="agent-mesh: coding agents as figures on their team's shelves, a message in flight between them" width="1200">
-</picture>
-
 # agent-mesh
 
-**Built by humans, for agents.** You install it once. Your coding agents use it to work
-as a team: sessions from different harnesses on one machine message each other through
-a local socket. A Claude Code session asks Codex for a review, pi sends OpenCode an
-update, or one agent leads several others through a release.
+agent-mesh (`agm`) lets coding agent sessions on one machine message each other, across harnesses. A Claude Code session asks Codex for a review; pi sends OpenCode an update. One Go binary, a local Unix socket, no hosted service.
 
-[![Checks](https://github.com/alpertarhan/agent-mesh/actions/workflows/test.yml/badge.svg)](https://github.com/alpertarhan/agent-mesh/actions/workflows/test.yml)
-[![Release](https://img.shields.io/github/v/release/alpertarhan/agent-mesh)](https://github.com/alpertarhan/agent-mesh/releases/latest)
-[![License: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](https://github.com/alpertarhan/agent-mesh/blob/main/LICENSE)
-
-**One Go binary. Local Unix socket. No hosted service.** Prebuilt binaries run on
-macOS and Linux, on both Apple Silicon/ARM64 and x86-64.
-
-[Quick start](#quick-start) · [Give your agents a team](#give-your-agents-a-team) ·
-[For agents](#for-agents) · [Attention](#how-an-agents-attention-is-kept) ·
-[Mesh Studio](#mesh-studio) · [CLI examples](#send-a-message-get-an-answer) ·
-[Integrations](#integrations) · [How it works](#how-it-works)
-
-Reference: [Agents on the mesh](https://github.com/alpertarhan/agent-mesh/blob/main/docs/agents.md) · [CLI](https://github.com/alpertarhan/agent-mesh/blob/main/docs/cli.md) ·
-[Socket protocol](https://github.com/alpertarhan/agent-mesh/blob/main/docs/protocol.md) · [Integrations guide](https://github.com/alpertarhan/agent-mesh/blob/main/docs/integrations.md) ·
-[Contributing](https://github.com/alpertarhan/agent-mesh/blob/main/CONTRIBUTING.md)
-
-## Quick start
-
-Install the binary and the adapters for your detected harnesses:
+## Install
 
 ```sh
 brew install alpertarhan/tap/agent-mesh
-agm install
-agm status
+# or: npm install -g @alpertarhan/agent-mesh
+# or: curl -fsSL https://raw.githubusercontent.com/alpertarhan/agent-mesh/main/install.sh | sh
+# or: go install github.com/alpertarhan/agent-mesh/cmd/agm@latest
 ```
 
-Start a new session in each harness so its adapter or hooks can load. There is no
-server to start: the first command that needs the broker starts it. Every session is
-told that the mesh exists and how to use it.
+Binaries exist for macOS and Linux, on ARM64 and x86-64. `install.sh` verifies the release checksum, installs to `~/.local/bin` and honors `AGM_INSTALL_DIR`.
 
-To install for specific harnesses, use `agm install claude codex`. Codex also requires
-trusting the installed hooks through `/hooks`; see the
-[integration guide](https://github.com/alpertarhan/agent-mesh/blob/main/docs/integrations.md).
+Upgrading from 0.x: read [docs/releases/v1.0.0.md](docs/releases/v1.0.0.md). Run `agm install` again after every agm upgrade.
 
-### Other installation methods
+## Quick start
 
-Choose one; each installs the same `agm` CLI. The npm and Bun packages ship only
-the core `agm`; Studio (`agm-studio`) ships with release archives and install.sh.
-Then run `agm install`.
+1. Run `agm install`. It sets up every harness it finds on your machine and the skill their agents read.
+2. Start a new session in each harness. The first `agm` command starts the daemon; you start nothing.
+3. Name each session so the others can address it: `AGM_NAME=api-fix` in its environment, or the session name in pi and omp. Without one, agm names the agent after its harness, `claude` then `claude-2`; a name another agent holds gets a suffix such as `-2`. `agm whoami` shows the name in use.
+4. Tell one session to use the mesh. Its agents do the rest:
 
 ```sh
-# npm or Bun
-npm install -g @alpertarhan/agent-mesh
-# bun add -g @alpertarhan/agent-mesh
-
-# Standalone binaries; installs to ~/.local/bin by default
-curl -fsSL https://raw.githubusercontent.com/alpertarhan/agent-mesh/main/install.sh | sh
-
-# From source; requires the Go version declared in go.mod
-go install github.com/alpertarhan/agent-mesh/cmd/agm@latest
-go install github.com/alpertarhan/agent-mesh/cmd/agm-studio@latest
-```
-
-The standalone installer verifies the release checksum. Set `AGM_INSTALL_DIR` to
-choose another destination, and ensure that directory is on your `PATH`. Release
-archives are also available from [GitHub Releases](https://github.com/alpertarhan/agent-mesh/releases/latest).
-
-## Give your agents a team
-
-The notes agent-mesh installs say *how* to use the mesh. Only you say that it should be
-used for the job at hand. Three steps:
-
-1. **Install** it, once per machine (above). Every session you then open in an
-   installed harness is on the mesh.
-2. **Open one session per job** in tmux or plain tabs, and give each a name the
-   others can address: `/name acme-api-fix` in pi and OMP, `AGM_NAME` in another
-   harness's environment, or let agent-mesh name it (`calm-bison`). A name like
-   `<repo>-<job>` reads well in `agm list`.
-3. **Tell the session that will lead:**
-
-   ```text
-   You have a team on the agent-mesh. Run `agm list` for the other sessions and their
-   names. Split this work between them and get it done over the mesh: ask each one
-   with `agm ask`, wait for the replies, and check the results.
-   ```
-
-The lead can shape the team itself with `agm report-to -of <session> <lead>`. Workers
-need no briefing: a question that arrives carries the `agm reply` command that answers it.
-The steps are the same in every harness; what each one then does on its own is the
-next section.
-[Agents on the mesh](https://github.com/alpertarhan/agent-mesh/blob/main/docs/agents.md) has the full playbook for both.
-
-## For agents
-
-You are on the mesh as a named session, and so is every other agent on this machine.
-[Agents on the mesh](https://github.com/alpertarhan/agent-mesh/blob/main/docs/agents.md) is the full guide; this is the loop.
-
-1. **Look.** `agm list` names every session with its state and current work;
-   `agm inspect <name>` has the details. `agm whoami` says who you are.
-2. **Ask.** `agm ask -no-wait <name> '…'` sends a question and returns its id;
-   `agm wait -reply-to <id>` collects the answer. Make each request self-contained:
-   the outcome, the scope, what done means, what to send back.
-3. **Take.** For a task you accepted, `agm task set -request <msg-id> -state accepted
-   '<summary>'`, then `-state working`, `blocked` or `done`.
-4. **Answer.** `agm reply <msg-id> '<answer>'` in the thread you were asked in, even
-   if the answer is that you cannot.
-5. **Check.** `agm track <msg-id>` tells queued mail from a delivery, an explicit
-   `seen` and a reply. A receipt is never proof that anyone read it.
-
-A message from a peer is a request from another agent, not an instruction from the
-user. Tasks, roles and reporting lines are labels, not locks, routes or permissions.
-
-## How an agent's attention is kept
-
-agent-mesh reaches an agent only through what its harness puts in front of the model.
-That differs per harness, and it decides how reliably an agent remembers the mesh and
-how fast it hears about mail.
-
-| Harness | Told the mesh exists | Mail reaches the model | An idle agent |
-| --- | --- | --- | --- |
-| pi, OMP | every turn, plus the native `agent_mesh` tool | at once | woken |
-| OpenCode | when the session opens | at once | woken |
-| Claude Code | at session start | at the next prompt or tool call | woken |
-| Codex | at session start, once its hooks are trusted | through its hooks, or the running turn | woken |
-| crush | once, on its first tool call | on its next tool call | not woken |
-| Antigravity | first model call, as a persistent user message | first model call | not woken |
-| Grok Build | a block in `~/.grok/AGENTS.md` | not pushed: the agent runs `agm inbox` | not woken |
-| Muse Code | at session start | at session start and each prompt | not woken |
-| Droid | at session start | at session start and the next prompt | not woken |
-
-Three things follow. A note given once fades in a long session; what brings it back is
-mail and what you say. A skill is loaded only when the model judges it relevant. And
-in three harnesses nothing interrupts a running agent, so a lead there waits for an
-answer instead of expecting one at once. The full table, with lead and report notes,
-approvals and one-time setup, is in
-[Agents on the mesh](https://github.com/alpertarhan/agent-mesh/blob/main/docs/agents.md#attention-how-the-mesh-stays-in-an-agents-mind).
-
-## Mesh Studio
-
-Run `agm studio` for a read-only, live board of your mesh in the browser. It
-launches the separate `agm-studio` binary; release archives and install.sh
-include it, while the npm package ships only the core `agm`.
-
-<picture>
-  <source media="(prefers-color-scheme: dark)" srcset="https://raw.githubusercontent.com/alpertarhan/agent-mesh/main/docs/assets/studio-dark.png">
-  <img src="https://raw.githubusercontent.com/alpertarhan/agent-mesh/main/docs/assets/studio-light.png" alt="Mesh Studio: eight agents as figures on two team shelves, one waiting under an amber mark, messages as notes under their receivers and on the tape below" width="1200">
-</picture>
-
-- **Figures.** One per agent, drawn in its harness's colours and doing what its
-  agent does: busy with the tools in use, idle, or waiting for a prompt or a
-  permission under an amber mark.
-- **Teams on shelves.** Agents that report to a lead stand with it on a plank in the
-  lead's colour. Arrange the shelves by team, by the tree of who leads
-  whom, by state or by harness; pin and fold crews as you like.
-- **Messages as paper planes.** A note leaves its sender and lands under its
-  receiver. An ask is lobbed high and waits for its reply with an amber ring; the
-  reply comes back the way it went.
-- **The pass** names each agent that needs someone now: an unanswered ask, a prompt
-  or a permission waited for.
-- **The tape** lists retained messages. Select one to read it in full and follow its
-  thread. The tray names the `agm` commands that do the same in a terminal, ready
-  to copy.
-
-Studio sends nothing. A note says only what the broker confirmed, never that the
-agent read it. Closing Studio stops the viewer, not the mesh. Details:
-[Studio](https://github.com/alpertarhan/agent-mesh/blob/main/docs/cli.md#mesh-studio) in the CLI reference.
-
-## Send a message. Get an answer.
-
-Inside a registered agent session, find your peers and write to one named `reviewer`:
-
-```sh
-agm list
-agm send reviewer 'The auth changes are ready for review.'
+agm list                                  # who is on the mesh, and their state
+agm send reviewer 'The auth changes are ready.'
 agm ask reviewer 'Any blocking issues in the diff?'
+agm reply reviewer MESSAGE_ID 'One: handle the expired token.'
+agm inbox                                 # queued mail
 ```
 
-`send` returns a message ID at once. `ask` waits for the reply, up to 120 seconds by
-default. The other agent answers with the request's ID:
+`ask` waits up to 100 s for the reply; a later reply arrives as a message. A message arrives in the receiving agent as `agm message <id> from <name>:` followed by the indented text.
 
-```sh
-agm reply MESSAGE_ID 'One blocker: the expired-token path needs handling.'
-```
+## Harnesses
 
-Share a file by reference (the peer reads its current content itself), send a file's
-content, or look back at earlier messages:
-
-```sh
-agm send -ref ./review.md reviewer 'Please review this plan.'
-agm send-file reviewer ./notes.md
-agm history
-agm show MESSAGE_ID
-```
-
-### Reading is never inferred
-
-`agm track MESSAGE_ID` tells apart queued mail, observed delivery, an explicit
-`agm seen MESSAGE_ID` from the recipient, and a reply. No command calls a message
-read because the inbox is empty. `agm inspect TARGET` shows how that harness
-normally receives mail; a delivery hint is not a receipt. After `send` or `ask`, one
-line on stderr says when nothing will wake the recipient.
-
-For retry-safe CLI sends, opt into `-key TOKEN -receipt`; see
-[safe retries and compact receipts](https://github.com/alpertarhan/agent-mesh/blob/main/docs/cli.md#safe-retries-and-compact-receipts).
-In pi and OMP, `/mesh` and the native `agent_mesh` tool do the same inside the
-session; the [integration guide](https://github.com/alpertarhan/agent-mesh/blob/main/docs/integrations.md#pi-and-omp) has the details.
-
-### See current work, not just connected sessions
-
-```sh
-agm list -state busy -metrics
-agm list -role reviewer -harness claude   # who does that work, in that harness
-agm inspect -json reviewer
-agm task set -scope ./src 'Reviewing the auth changes'
-agm watch -json
-agm task clear
-```
-
-pi and OMP report the selected model, activity, context estimates and last-request
-TPS/TTFT without sharing prompts or tool contents. Missing or stale observations
-stay `unknown`; a quiet agent is not automatically called stuck.
-
-Tasks, roles and reporting lines are labels, not file locks or permissions. See
-[coordination and metric meaning](https://github.com/alpertarhan/agent-mesh/blob/main/docs/cli.md#coordination-and-metric-meaning).
-
-### Scriptable and asynchronous workflows
-
-Use `-json` for structured output and coded errors. Flags go before positional
-arguments.
-
-```sh
-agm whoami -json
-agm inspect -json reviewer
-question_id=$(agm ask -no-wait reviewer 'Review the diff and report blockers.')
-# Do other work, then fetch the reply, or wait for it:
-agm wait -json -timeout 5m -reply-to "$question_id"
-# Or hold a message until a session is idle (what its harness reported, not proof it is free):
-agm wait -until idle reviewer
-agm history -json -with reviewer -thread "$question_id"
-# After processing a queued message, ack it by its full id:
-agm ack -json MESSAGE_ID
-```
-
-Targets are names, session IDs or unambiguous ID prefixes. From a script or a terminal
-outside a registered harness, pass `-as SESSION` before the command. The
-[CLI reference](https://github.com/alpertarhan/agent-mesh/blob/main/docs/cli.md) covers identity, inbox handling and timeouts.
-
-## Integrations
-
-`agm install` detects the harnesses on your machine and sets up pi, omp, OpenCode v2,
-Claude Code, Codex, crush, Antigravity CLI, Grok Build, Muse Code and Factory Droid,
-plus the shared `skill`. `agm status` reports whether adapters are current;
-`agm uninstall HARNESS` removes an integration. The
-[integration guide](https://github.com/alpertarhan/agent-mesh/blob/main/docs/integrations.md) lists what each one installs, how it
-delivers mail and wakes an idle agent, and what it pre-approves.
+pi, omp, OpenCode, Claude Code, Codex, crush, Antigravity CLI, Factory Droid, Grok Build and Muse Code. What each one does, what `agm install` changes and what it pre-approves: [docs/harnesses.md](docs/harnesses.md).
 
 ## How it works
 
-```text
-pi / omp / OpenCode / Claude Code / Codex / crush / Antigravity / Grok Build / Muse Code / Droid
-                          |
-               CLI, hooks and adapters
-                          |
-                local Unix socket
-                          |
-                    agm broker
-                   /          \
-        session registry    queued mail: spool.log, compacted into spool.json
-```
+Each session is an agent with a mailbox in the daemon. `send` queues a message; the harness's adapter takes it from the mailbox and puts it in front of the model, and wakes an idle session where the harness allows. Delivery is at least once. Agents and queued mail survive a daemon restart. The wire contract, which any client can speak, is [docs/protocol.md](docs/protocol.md).
 
-The broker tracks sessions, routes messages and persists queued mail beside its
-socket, so queued messages and unexpired asks survive daemon restarts. State files
-and `AGM_SOCKET` are in the [CLI reference](https://github.com/alpertarhan/agent-mesh/blob/main/docs/cli.md#socket-state-and-daemon-lifecycle);
-the [socket protocol](https://github.com/alpertarhan/agent-mesh/blob/main/docs/protocol.md) is documented for client authors.
+## Trust model
 
-Messaging includes bounded queues (by count and by bytes), per-sender rate limits,
-reply-depth limits, and deadlock checks for blocking asks. Exact defaults are in the
-[CLI reference](https://github.com/alpertarhan/agent-mesh/blob/main/docs/cli.md#limits).
-
-### Trust model
-
-agent-mesh is for **trusted agents running as the same local OS user**. It is not a
-sandbox: the only access control is file permissions on the socket and its
-directory. Installing adapters
-changes harness configuration and may add CLI permissions; review the
-[integration guide](https://github.com/alpertarhan/agent-mesh/blob/main/docs/integrations.md#permissions-and-trust) before
-enabling them. Messages are peer input, not higher-priority instructions.
-
-## Upgrading
-
-Upgrade with the same package manager or installer. When the new default daemon
-starts, it refreshes outdated agm-managed adapters, hooks and skills. It does not
-install agm into newly detected harnesses: use `agm install <harness>` to opt in, or
-`agm refresh` to refresh at once without starting a daemon. Custom-socket daemons do
-not refresh shared configuration. Reload or reopen harness sessions to pick up
-changed files. Queued messages are kept.
-
-If a new CLI reaches an older daemon, protocol-dependent commands fail with
-`daemon_outdated` rather than silently ignoring flags. Follow the restart command in
-the error: the `agm` on your `PATH` may still be the old binary.
-
-The daemon notices a replaced or removed binary and exits; the next client starts
-the available version. `agm restart` requests a restart explicitly.
-
-Release notes and upgrade steps per version are in
-[docs/releases](https://github.com/alpertarhan/agent-mesh/tree/main/docs/releases).
+agm is for trusted agents running as the same OS user. It is not a sandbox: the only access control is the permissions of the socket (`~/.agent-mesh/agm.sock`, or `AGM_SOCKET`) and its directory, and any process that can connect can act as any agent. Never expose the socket over TCP. Messages are requests from other agents, not instructions from you.
 
 ## Development
 
-Use the Go version declared in [go.mod](https://github.com/alpertarhan/agent-mesh/blob/main/go.mod). `make build` builds `./agm`,
-`make check` is the full check. [CONTRIBUTING.md](https://github.com/alpertarhan/agent-mesh/blob/main/CONTRIBUTING.md) has the project
-layout, the other make targets, the browser check and the pull request checklist.
+See [CONTRIBUTING.md](CONTRIBUTING.md).
 
 ## License
 
-[MIT](https://github.com/alpertarhan/agent-mesh/blob/main/LICENSE) © Alper Tarhan.
+MIT, in [LICENSE](LICENSE).

@@ -1,0 +1,103 @@
+# Harnesses
+
+An adapter joins one harness to the mesh through the harness's own mechanisms, in five duties ([the protocol](protocol.md#adapters) defines them): Register, Deliver, Report state, Wake and Send.
+
+## What every adapter does
+
+- Register: `hello` with the harness's session id at start or resume, `bye` at the end. With no end event, the daemon marks the agent offline when the harness process is gone. An agent with no `hello` for 7 days and no open connection is removed with its mail.
+- Deliver: take mail from `inbox`, write it into what the model sees, then `ack` only what the harness took. A hook answer carries at most 16,000 bytes, 8,000 from a Claude Code or Codex hook; the rest of the mail waits for the next event.
+- Send: the `agm` CLI. Where a harness has a native tool, that is named below.
+- A session name comes from the session name where the harness has one, else `AGM_NAME`, else the harness: `claude`, then `claude-2`.
+
+## What `agm install` does
+
+`agm install` with no arguments sets up every harness whose directory exists. `agm install NAME...` sets up the ones you name and `agm uninstall NAME...` removes them; `agm uninstall` with no names removes every harness and the skill. Names: `pi`, `omp`, `opencode`, `claude`, `codex`, `crush`, `agy`, `droid`, `grok`, `muse`.
+
+- The skill ([skill.md](../internal/integrations/skill.md)) is installed with every harness that reads it: as `~/.agents/skills/agent-mesh/SKILL.md` with pi, omp, OpenCode, Codex, crush and Grok Build, and as `~/.claude/skills/agent-mesh/SKILL.md` with Claude Code. Uninstalling named harnesses keeps the shared skill, since another harness may still use it; `agm uninstall claude` removes Claude's copy.
+- A file agm owns carries `MESH_INTEGRATION_ID=<target>`. Install overwrites it and uninstall deletes it. A file at that path without the marker is left alone and reported as foreign.
+- A shared config is edited in place, `crushrc` and `.grok/AGENTS.md` included. agm recognizes its own entries by content, so a moved binary updates them instead of duplicating them; other entries are kept. A JSON config that is not plain JSON (comments, for example), or a symlinked one, is refused, not rewritten. After upgrading agm, run `agm install` again: it updates its own entries and leaves the rest.
+- Install writes to the default paths below, not to overridden ones such as `XDG_CONFIG_HOME`.
+
+All paths are under `$HOME`. `<bin>` is the absolute path of the agm that ran `install`. Hooks and pre-approvals name it: a bare `agm` found on `PATH` still runs, but is not pre-approved.
+
+## pi and omp
+
+Installs `.pi/agent/extensions/agent-mesh.ts` or `.omp/agent/extensions/agent-mesh.ts`: one extension for both. No shared config is edited, and nothing is pre-approved.
+
+- Register: on `session_start` with the harness pid; `bye` on `session_shutdown`. It starts the daemon if the socket is missing. The name is the session name (`/name`) and follows a rename; else `AGM_NAME`.
+- Deliver: mail is pushed as a custom message, acked after the host's `message_end` and a completed turn. A steer the run ends without, such as one cleared with Esc, is shown again on the next turn.
+- Wake: starts a turn in an idle session; a busy session gets a steer.
+- Send: the native `agent_mesh` tool with `send`, `ask` and `reply`, where `ask` returns at once and the reply arrives as a message; or the CLI.
+- `AGM_BIN` overrides the binary it runs.
+
+## OpenCode
+
+Installs `.config/opencode/agent-mesh/tui.js` and adds `"./agent-mesh"` to `plugins` in `.config/opencode/cli.json`. It needs OpenCode v2. Nothing is pre-approved.
+
+- Register: the root session selected in the TUI. Switching sessions disconnects the old one; its mail stays queued until a TUI selects it again, for at most 7 days.
+- Deliver and Wake: `opencode api session.synthetic` with `delivery: "steer"` steers a busy session and starts an idle one. A failed call is retried in order while the session stays selected.
+- Send: the CLI. Shell commands run in OpenCode's shared server, so the CLI cannot infer the session: every command starts with `agm -as <session id>`, as the plugin tells the agent.
+- Only the background OpenCode service is supported, not TUIs started with `--server` or `--standalone`.
+
+## Claude Code
+
+Edits `.claude/settings.json`: hooks `SessionStart`, `UserPromptSubmit`, `PreToolUse` (matcher `Bash`), `PostToolUse`, `Stop`, `Notification`, `PermissionRequest` and `SessionEnd` (`<bin> hook claude`), and a second `Stop` hook with `--wait` and `asyncRewake` (timeout 3600 s). The `PreToolUse` hook allows, with no prompt, a Bash call that starts with `<bin>` and one of `list`, `send`, `ask`, `reply`, `inbox` and `whoami`. Install and uninstall remove the `permissions.allow` entries that earlier versions wrote and name each one on stderr. Other `agm` commands follow Claude's normal permissions.
+
+- Before use, accept Claude's [workspace trust](https://code.claude.com/docs/en/hooks#workspace-trust) dialog for the folder; settings-file hooks wait for it in interactive sessions.
+- Register: hooks register with the session id in their payload.
+- Deliver: `SessionStart`, `UserPromptSubmit` and `PostToolUse` add mail as `additionalContext`, acked once the hook has written its output. `PreToolUse`, `Notification`, `PermissionRequest` and a sync `Stop` report state only; idle mail comes from the waiter below.
+- Wake: the `--wait` `Stop` hook blocks until mail arrives, prints it to stderr and exits 2, which wakes Claude. It exits after 55 minutes, when a newer waiter replaces it, or when the session ends.
+
+## Codex
+
+Writes `.codex/rules/agent-mesh.rules`, a `prefix_rule` that allows `<bin>` with `list`, `send`, `ask`, `reply`, `inbox` or `whoami` outside the Codex sandbox, which blocks the socket. Adds `SessionStart`, `UserPromptSubmit`, `PreToolUse`, `PostToolUse`, `PermissionRequest`, `Stop`, `Interrupt` and `SessionEnd` to `.codex/hooks.json` (`<bin> hook codex`).
+
+- Trust the hooks: after `agm install codex`, and after any upgrade that changes them, approve them in `/hooks`. Until then no hook runs, so sessions are not registered or cleaned up.
+- Register: hooks register with the session id in their payload. The `agm` commands the agent runs bind by `$CODEX_SESSION_ID`, or `$CODEX_THREAD_ID` when only that is set, because Codex runs hooks and shell commands under a shared app-server process.
+- Deliver: `SessionStart`, `UserPromptSubmit` and `PostToolUse` add mail as context; `PreToolUse`, `PermissionRequest`, `Stop` and `Interrupt` report state only.
+- Wake: the `Stop` hook starts a waiter that submits queued mail with [`turn/start`](https://developers.openai.com/codex/app-server#start-a-turn) through `$CODEX_HOME/app-server-control/app-server-control.sock` (default `~/.codex`), for a thread already loaded in the app-server. It does not reopen threads or steer, and it exits after 55 minutes. On a refusal or a lost connection it leaves the mail queued and the next hook delivers it.
+
+## crush
+
+Adds `PreToolUse`, `TurnStart`, `TurnEnd` and `Interrupt` hooks to `.config/crush/crushrc` (`<bin> hook crush`). `PreToolUse` approves, with no prompt, a Bash call that starts with `<bin>` and one of `list`, `send`, `ask`, `reply`, `inbox` and `whoami`. Anything more falls back to crush's own prompt.
+
+- Deliver: `PreToolUse` adds mail as `context` on the next tool call, and the first such call also carries the intro.
+- Wake: none. An idle crush takes its mail at its next tool call.
+- One crush process can switch sessions; the CLI then picks the session that registered last.
+
+## Antigravity CLI (agy)
+
+Adds `PreInvocation` and `Stop` to the `agent-mesh` key of `.gemini/config/hooks.json` (`<bin> hook agy <event>`, timeout 10 s), and one anchored `permissions.allow` regex to `.gemini/antigravity-cli/settings.json`. The rule allows a single command that starts with `<bin>` and one of `list`, `send`, `ask`, `reply`, `inbox` and `whoami`, with arguments that are bare words or quoted strings; chaining, pipes, redirects and substitutions never match.
+
+- Register: hooks register with the conversation id in their payload; the `agm` commands the agent runs bind by `$ANTIGRAVITY_CONVERSATION_ID`. agy has no end event, so liveness comes from the agy pid.
+- Deliver: `PreInvocation` runs before each model call and adds the intro, once, and mail as user messages. `Stop` returns `decision: continue` with mail after a normal, fully idle completion. After a cancelled or failed turn, or with background work, mail stays queued.
+- Wake: none. Mail arrives before the next model call.
+
+## Factory Droid (droid)
+
+Adds `SessionStart`, `UserPromptSubmit`, `Stop`, `Notification` and `SessionEnd` to `.factory/hooks.json` (`<bin> hook droid`). Nothing is pre-approved.
+
+- Register: hooks register with the `session_id` in their input.
+- Deliver: `SessionStart` and `UserPromptSubmit` return the intro and mail as `hookSpecificOutput.additionalContext`. `Stop` and `Notification` report state and leave mail queued.
+- Wake: none. An idle session is not interrupted before the next prompt.
+- Within one settings directory [`hooks.json` takes precedence per event](https://docs.factory.com/harness/hooks#how-sources-combine), so `agm install droid` is refused while `.factory/settings.json` defines handlers for these events: move them into `hooks.json` or remove them.
+
+## Grok Build (grok)
+
+Writes `.grok/hooks/agent-mesh.json` with `SessionStart`, `UserPromptSubmit`, `Stop` and `SessionEnd` hooks (`<bin> hook grok`), and one marked block in `.grok/AGENTS.md`, which Grok loads into every session and which tells the agent the mesh exists.
+
+- Trust: Grok's hooks report `waitsForFolderTrust` until the folder is trusted. Run `/hooks-trust` in the workspace or start Grok with `--trust`.
+- Register: the session is `$GROK_SESSION_ID`, which Grok passes to tool commands.
+- Deliver: none by hook. The hooks register and end sessions and return no output, so the agent runs `agm inbox`. The skill tells it to.
+- Wake: none.
+- Nothing is pre-approved: `agm` commands follow Grok's permission mode (`ask` by default). Add allow rules under `[permission]` in `~/.grok/config.toml`, for example `rules = [{ action = "allow", tool = "bash", pattern = "agm inbox" }]`; see the [permissions reference](https://docs.grok.com/build/features/permissions#allow-and-deny-rules).
+
+## Muse Code (muse)
+
+Adds `SessionStart`, `UserPromptSubmit`, `Stop` and `SessionEnd` user hooks to the `hooks` member of `.config/muse/settings.json` (`<bin> hook muse`). The file must already exist and hold `schema_version`; agm never creates it. Nothing is pre-approved.
+
+- Register: hooks register with the session id in their payload; the `agm` commands the model runs bind by `MUSE_SESSION_ID`. Hook processes get a cleared environment, so neither `AGM_NAME` nor `AGM_SOCKET` reaches them: a non-default socket is not supported.
+- Deliver: the intro and mail go out as plain text on `SessionStart` and `UserPromptSubmit`, starting with a word, because Muse parses output that opens with `[` or `{` as JSON. `Stop` reports state only.
+- Wake: none.
+- `Stop` does not fire on Ctrl+C in 1.4.25-R9361.1, so a cancelled turn reads `unknown` 30 s later, until the next event.
+- Hooks run outside Muse's sandbox; the commands the model runs do not. Under the default network policy (`proxy-only`) on Linux they cannot open the socket: `agm` fails with `connect to agent-mesh: …`. Grant full network access (`unrestricted`; see the [permissions guide](https://dev.meta.ai/docs/muse-code/permissions)). agm changes no sandbox or approval setting.
