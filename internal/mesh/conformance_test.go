@@ -895,6 +895,9 @@ func TestInbox(t *testing.T) {
 		plain.nc.SetReadDeadline(time.Time{})
 		tina.mail("sam", "for the latest")
 		require(t, bodies(answered(t, plain)) == "for the latest", "the latest waiter did not get the plain message")
+		// a blocking inbox for a reply replaces an earlier one for the same reply
+		same, _ := pair(map[string]any{"reply_to": asked, "wait_ms": 5000}, map[string]any{"reply_to": asked, "wait_ms": 5000})
+		require(t, len(answered(t, same).Messages) == 0, "the earlier waiter for the reply was not replaced")
 		// bye on another connection ends the agent's blocking inbox, and its mail stays queued
 		replaced, blocking := pair(map[string]any{"wait_ms": 5000}, map[string]any{"wait_ms": 5000})
 		require(t, len(answered(t, replaced).Messages) == 0, "the replaced inbox waited for mail")
