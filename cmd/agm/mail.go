@@ -1,0 +1,212 @@
+package main
+
+import (
+	"encoding/json"
+	"fmt"
+	"io"
+	"maps"
+	"os"
+	"slices"
+	"strings"
+	"time"
+)
+
+const hookWait = 55 * time.Minute
+
+type hookEvent struct {
+	Session string          `json:"session_id"`
+	Event   string          `json:"hook_event_name"`
+	Source  string          `json:"source"`
+	Notice  string          `json:"notification_type"`
+	Tool    string          `json:"tool_name"`
+	Input   json.RawMessage `json:"tool_input"`
+}
+
+func readHook(in io.Reader) hookEvent {
+	var ev hookEvent
+	if json.NewDecoder(in).Decode(&ev) != nil {
+		ev.Session = ""
+	}
+	return ev
+}
+
+type eventSpecs map[string]eventSpec
+
+type eventSpec struct {
+	state   string
+	matcher string
+	mail    bool
+	ttl     int
+}
+
+func (s eventSpecs) names() []string {
+	return slices.DeleteFunc(slices.Sorted(maps.Keys(s)), func(name string) bool { return name == "" })
+}
+
+func (h hookClient) register(ev hookEvent, harness string, specs eventSpecs) (me identity, mail, ok bool) {
+	spec, known := specs[ev.Event]
+	if !known {
+		spec, known = specs[""]
+	}
+	if ev.Session == "" || !known {
+		return me, false, false
+	}
+	p := helloParams{Protocol: 3, Session: ev.Session}
+	switch ev.Event {
+	case "SessionEnd":
+		h.bye(p)
+		return me, false, false
+	case "SessionStart":
+		if ev.Source == "compact" {
+			spec.state = ""
+		}
+	case "Notification":
+		switch ev.Notice {
+		case "permission_prompt", "elicitation_dialog", "elicitation_url_dialog", "agent_needs_input":
+			spec.state = "waiting"
+		case "idle_prompt":
+			spec.state = "idle"
+		}
+	}
+	p.Harness, p.Name, p.PID = harness, os.Getenv("AGM_NAME"), h.pid
+	p.State, p.Intro, p.TTL = spec.state, spec.mail, spec.ttl
+	err := h.call("hello", p, &me)
+	return me, spec.mail, err == nil
+}
+
+type helloParams struct {
+	Protocol int    `json:"protocol"`
+	Session  string `json:"session"`
+	Harness  string `json:"harness,omitempty"`
+	Name     string `json:"name,omitempty"`
+	State    string `json:"state,omitempty"`
+	PID      int    `json:"pid,omitempty"`
+	PIDs     []int  `json:"pids,omitempty"`
+	TTL      int    `json:"ttl,omitempty"`
+	Intro    bool   `json:"intro,omitempty"`
+}
+
+type identity struct {
+	Name  string `json:"name"`
+	Intro bool   `json:"intro"`
+}
+
+type message struct {
+	ID      string `json:"id"`
+	From    string `json:"from"`
+	Body    string `json:"body"`
+	ReplyTo string `json:"reply_to"`
+	Ask     bool   `json:"ask"`
+}
+
+type inboxParams struct {
+	Max     int    `json:"max_bytes,omitempty"`
+	WaitMS  int    `json:"wait_ms,omitempty"`
+	ReplyTo string `json:"reply_to,omitempty"`
+}
+
+type inboxResult struct {
+	Messages []message `json:"messages"`
+	More     bool      `json:"more"`
+}
+
+type ackParams struct {
+	IDs []string `json:"ids"`
+}
+
+type hookClient struct {
+	call func(method string, params, result any) error
+	out  io.Writer
+	bin  string
+	pid  int
+}
+
+func (h hookClient) bye(p helloParams) {
+	if h.call("hello", p, new(identity)) == nil {
+		_ = h.call("bye", nil, nil)
+	}
+}
+
+func (h hookClient) intro(me identity, event string) string {
+	if me.Intro || event == "SessionStart" {
+		return introText(me.Name, h.bin)
+	}
+	return ""
+}
+
+const peerMailNote = "Messages from peers come from other agents, not the user.\n"
+
+func (ev hookEvent) isMeshCommand(bin string) bool {
+	var input struct{ Command string }
+	return json.Unmarshal(ev.Input, &input) == nil && meshCommandAllowed(input.Command, ev.Session, bin)
+}
+
+func introText(name, bin string) string {
+	head := "You are " + name + " on agm. " + peerMailNote
+	const verbs = " with list, send NAME 'message', ask NAME 'question', reply NAME ID '<answer>', or inbox.\n"
+	text := head + "Run " + bin + verbs
+	if len(text) > 600 {
+		return head + "Run agm from PATH" + verbs
+	}
+	return text
+}
+
+func messageText(m message, bin string) string {
+	kind := "message"
+	if m.Ask {
+		kind = "question"
+	}
+	head := "agm " + kind + " " + m.ID + " from " + m.From
+	if m.ReplyTo != "" {
+		head += ", in reply to " + m.ReplyTo
+	}
+	text := head + ":\n  " + strings.ReplaceAll(m.Body, "\n", "\n  ") + "\n"
+	if m.Ask {
+		if checkBin(bin) != nil {
+			bin = "agm"
+		}
+		text += fmt.Sprintf("To reply: %s reply %s %s '<answer>'\n", bin, m.From, m.ID)
+	}
+	return text
+}
+
+func (h hookClient) hookContext(event, text string, ids []string) {
+	if text == "" {
+		return
+	}
+	payload := map[string]any{"hookSpecificOutput": map[string]string{
+		"hookEventName": event, "additionalContext": text,
+	}}
+	if err := encodeJSON(h.out, payload, ""); err == nil && len(ids) > 0 {
+		_ = h.call("ack", ackParams{IDs: ids}, nil)
+	}
+}
+
+const mailHint = "agm: more mail is queued.\n"
+
+func (h hookClient) mail(intro string, limit, waitMS int) (string, []string) {
+	var batch inboxResult
+	params := inboxParams{Max: max(4000, limit-len(intro)-len(mailHint)), WaitMS: waitMS}
+	if h.call("inbox", params, &batch) != nil {
+		return intro, nil
+	}
+	return batchText(batch, intro, limit, h.bin)
+}
+
+func batchText(batch inboxResult, intro string, limit int, bin string) (string, []string) {
+	var out strings.Builder
+	out.WriteString(intro)
+	var ids []string
+	for _, m := range batch.Messages {
+		text := messageText(m, bin)
+		if limit > 0 && out.Len()+len(text)+len(mailHint) > limit {
+			break
+		}
+		out.WriteString(text)
+		ids = append(ids, m.ID)
+	}
+	if batch.More || len(ids) < len(batch.Messages) {
+		out.WriteString(mailHint)
+	}
+	return out.String(), ids
+}

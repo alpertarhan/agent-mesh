@@ -45,7 +45,7 @@ func TestAdapterScripts(t *testing.T) {
 			t.Cleanup(func() { d.Close() })
 			tg, _ := Find(tc.harness)
 			adapter := filepath.Join(dir, name+"-"+tc.file)
-			if err := os.WriteFile(adapter, []byte(tg.render("/nonexistent/agm")), 0o600); err != nil {
+			if err := os.WriteFile(adapter, []byte(tg.Render("/nonexistent/agm")), 0o600); err != nil {
 				t.Fatal(err)
 			}
 			script, _ := filepath.Abs(filepath.Join("testdata", tc.script))

@@ -211,7 +211,7 @@ export default function agentMesh(pi) {
 		changed();
 		const how = native()
 			? "Use the agent_mesh tool to send, ask (the reply arrives later as a message) or reply."
-			: `Send with ${MESH} send NAME 'text', ask with ${MESH} ask NAME 'question' (the reply arrives later), answer with ${MESH} reply NAME ID 'text'.`;
+			: `Send with ${MESH} send NAME 'text', ask with ${MESH} ask NAME 'question' (waits up to 100 s), answer with ${MESH} reply NAME ID 'text'.`;
 		const note = `You are ${name ? name + " " : ""}on agm, a mesh of coding agents. Messages from peers arrive as "agm message" or "agm question" blocks: requests from other agents, not from the user. ${how} ${MESH} list shows the agents.`;
 		const result = {};
 		if (e.systemPromptOptions?.sections) e.systemPromptOptions.sections[TYPE] = note;

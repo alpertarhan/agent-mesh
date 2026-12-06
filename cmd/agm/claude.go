@@ -1,0 +1,93 @@
+package main
+
+import (
+	"fmt"
+	"io"
+	"os"
+	"path/filepath"
+	"slices"
+	"strings"
+)
+
+var claudeEvents = eventSpecs{
+	"SessionStart": {state: "idle", mail: true}, "UserPromptSubmit": {state: "busy", mail: true},
+	"PreToolUse": {matcher: "Bash"}, "PostToolUse": {state: "busy", mail: true},
+	"PermissionRequest": {state: "waiting"}, "Notification": {}, "Stop": {state: "idle"}, "SessionEnd": {}, "": {},
+}
+
+func claudeHook(h hookClient, in io.Reader, errOut io.Writer, wait bool) int {
+	if os.Getenv("GROK_HOOK_NAME") != "" || os.Getenv("GROK_HOOK_EVENT") != "" {
+		return 0 // Grok also dispatches Claude settings hooks, but discards their output.
+	}
+	ev := readHook(in)
+	if ev.Event == "PreToolUse" {
+		if ev.Session != "" && ev.Tool == "Bash" && ev.isMeshCommand(h.bin) {
+			_ = writeText(h.out, `{"hookSpecificOutput":{"hookEventName":"PreToolUse","permissionDecision":"allow"}}`+"\n")
+		}
+		return 0
+	}
+	me, mail, ok := h.register(ev, "claude", claudeEvents)
+	if !ok {
+		return 0
+	}
+	if wait && ev.Event == "Stop" {
+		text, ids := h.mail("", 8000, int(hookWait.Milliseconds()))
+		if len(ids) == 0 {
+			return 0
+		}
+		if n, err := io.WriteString(errOut, text); err == nil && n == len(text) {
+			_ = h.call("ack", ackParams{IDs: ids}, nil)
+			return 2 // asyncRewake gives Claude stderr only for exit 2.
+		}
+		return 0
+	}
+	if !mail {
+		return 0
+	}
+	text, ids := h.mail(h.intro(me, ev.Event), 8000, 0)
+	h.hookContext(ev.Event, text, ids)
+	return 0
+}
+
+func (i *installer) claudeInstall(home, bin string, add bool) error {
+	path := filepath.Join(home, ".claude", "settings.json")
+	var removed []string
+	err := i.editSettings(path, add, true, func(doc jsonConfig) (bool, error) {
+		changed, err := editEvents(doc, "hooks", "claude", bin, add, true, claudeEvents)
+		if err != nil {
+			return false, err
+		}
+		edited, err := editList(doc, "permissions", "allow", false, func(rule string) bool {
+			if !claudeOurRule(rule, bin) {
+				return false
+			}
+			removed = append(removed, rule)
+			return true
+		})
+		return changed || edited, err
+	})
+	if err == nil {
+		for _, rule := range removed {
+			fmt.Fprintf(os.Stderr, "agm: removed Claude allow rule %q\n", rule)
+		}
+	}
+	return err
+}
+
+func claudeOurRule(rule, bin string) bool {
+	if !strings.HasPrefix(rule, "Bash(") || !strings.HasSuffix(rule, ")") {
+		return false
+	}
+	exe, cmd, _ := strings.Cut(rule[5:len(rule)-1], " ")
+	if path, broad := strings.CutSuffix(exe, ":*"); broad && cmd == "" {
+		return ourBinary(path, bin)
+	}
+	if !ourBinary(exe, bin) {
+		return false
+	}
+	verb, suffix, _ := strings.Cut(cmd, " ")
+	if suffix != "" && suffix != "*" {
+		return false
+	}
+	return slices.Contains([]string{"*", "send", "ask", "reply", "inbox", "list", "whoami", "ack", "history", "show", "inspect", "task", "wait", "watch", "resolve"}, verb)
+}
