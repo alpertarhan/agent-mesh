@@ -28,6 +28,8 @@ func (c *client) call(method string, params json.RawMessage) (any, error) {
 	if c.agent == nil && method != "hello" && method != "list" {
 		return nil, errNotRegistered
 	}
+	seq := d.seq
+	defer d.compactLocked(seq)
 	t := now()
 	for s, a := range d.agents {
 		if t.Sub(a.LastHello) > keepFor && !d.connected(a) && d.saveLocked(record{Gone: s}) == nil {
