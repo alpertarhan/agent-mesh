@@ -108,7 +108,7 @@ export default function agentMesh(pi) {
 			properties: {
 				action: { type: "string", enum: ["send", "ask", "reply"] },
 				to: { type: "string", minLength: 1, description: "The recipient's agm name." },
-				body: { type: "string", minLength: 1, description: "At most 4,000 bytes; put longer content in a file and send its path." },
+				body: { type: "string", minLength: 1, description: "At most 4,000 bytes, two more for each line after the first; put longer content in a file and send its path." },
 				reply_to: { type: "string", minLength: 1, description: "For reply: the id of the message answered." },
 			},
 		},

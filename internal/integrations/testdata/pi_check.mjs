@@ -253,6 +253,8 @@ assert.ok(shown(cliQuestion.id)[0].m.content.endsWith(`To reply: /override/agm r
 persist(shown(cliQuestion.id)[0].m);
 toolActive = true;
 
+assert.match(tool.parameters.properties.body.description, /two more for each line after the first/, "the body rule is not the daemon's");
+
 // The native tool: send, ask and reply reach the peer; reply needs reply_to, and only reply.
 const invoke = (p) => tool.execute("call-1", p, undefined, undefined, ctx);
 const bobInbox = async () => {
