@@ -10,7 +10,6 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
-	"syscall"
 	"time"
 
 	"github.com/alpertarhan/agent-mesh/internal/mesh"
@@ -45,7 +44,7 @@ func dialMesh(deadline time.Time) (*meshClient, error) {
 	}
 	d := net.Dialer{Deadline: deadline}
 	c, err := d.Dial("unix", sock)
-	if errors.Is(err, syscall.ENOENT) || errors.Is(err, syscall.ECONNREFUSED) {
+	if daemonAbsent(err) {
 		if err := launchDaemon(); err != nil {
 			return nil, err
 		}
@@ -79,7 +78,7 @@ func detach(args ...string) error {
 		}
 		cmd.Env = append(os.Environ(), "AGM_SOCKET="+socketPath())
 	}
-	cmd.SysProcAttr = &syscall.SysProcAttr{Setsid: true}
+	cmd.SysProcAttr = detachAttr
 	if err := cmd.Start(); err != nil {
 		return err
 	}
@@ -100,7 +99,7 @@ func (c *meshClient) call(method string, params, out any) error {
 	if err != nil && len(line) == 0 {
 		// A daemon exiting for idle can close a connection it accepted without reading it.
 		// The first request is hello or list, so it is safe to send once more on a new connection.
-		if c.id == 1 && (errors.Is(err, io.EOF) || errors.Is(err, syscall.EPIPE) || errors.Is(err, syscall.ECONNRESET)) {
+		if c.id == 1 && (errors.Is(err, io.EOF) || connDropped(err)) {
 			n, err := dialMesh(c.deadline)
 			if err != nil {
 				return err

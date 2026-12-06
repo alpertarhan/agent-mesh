@@ -6,6 +6,7 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"runtime"
 
 	"github.com/alpertarhan/agent-mesh/internal/integrations"
 )
@@ -20,6 +21,9 @@ func (i *installer) record(err error) error {
 func (i *installer) remove(path string) error { return i.record(os.Remove(path)) }
 
 func manage(names []string, add bool, out io.Writer) error {
+	if runtime.GOOS == "windows" {
+		return errors.New("agm install and uninstall do not support Windows yet")
+	}
 	home, err := os.UserHomeDir()
 	if err != nil {
 		return err
