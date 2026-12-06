@@ -17,7 +17,7 @@ Binaries exist for macOS and Linux, on ARM64 and x86-64. `install.sh` verifies t
 
 1. Run `agm install`. It sets up every harness it finds on your machine and the skill their agents read.
 2. Start a new session in each harness. The first `agm` command starts the daemon; you start nothing.
-3. Name each session so the others can address it: `AGM_NAME=api-fix` in its environment, or the session name in pi and omp. Without a name agm picks one; on a clash it adds a suffix such as `-2`. `agm whoami` shows the name in use.
+3. Name each session so the others can address it: `AGM_NAME=api-fix` in its environment, or the session name in pi and omp. Without one, agm names the agent after its harness, `claude` then `claude-2`; a name another agent holds gets a suffix such as `-2`. `agm whoami` shows the name in use.
 4. Tell one session to use the mesh. Its agents do the rest:
 
 ```sh

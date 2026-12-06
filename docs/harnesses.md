@@ -7,7 +7,7 @@ An adapter joins one harness to the mesh through the harness's own mechanisms, i
 - Register: `hello` with the harness's session id at start or resume, `bye` at the end. With no end event, the daemon marks the agent offline when the harness process is gone.
 - Deliver: take mail from `inbox`, write it into what the model sees, then `ack` only what the harness took.
 - Send: the `agm` CLI. Where a harness has a native tool, that is named below.
-- A session name comes from the session name where the harness has one, else `AGM_NAME`.
+- A session name comes from the session name where the harness has one, else `AGM_NAME`, else the harness: `claude`, then `claude-2`.
 
 ## What `agm install` does
 
@@ -36,7 +36,7 @@ Installs `.config/opencode/agent-mesh/tui.js` and adds `"./agent-mesh"` to `plug
 
 - Register: the root session selected in the TUI. Switching sessions disconnects the old one; its mail stays queued until a TUI selects it again.
 - Deliver and Wake: `opencode api session.synthetic` with `delivery: "steer"` steers a busy session and starts an idle one. A failed call is retried in order while the session stays selected.
-- Send: the CLI. Shell commands run in OpenCode's shared server, so the CLI cannot infer the session: every command carries `-as <session id>`, which the plugin tells the agent.
+- Send: the CLI. Shell commands run in OpenCode's shared server, so the CLI cannot infer the session: every command starts with `agm -as <session id>`, as the plugin tells the agent.
 - Only the background OpenCode service is supported, not TUIs started with `--server` or `--standalone`.
 
 ## Claude Code
