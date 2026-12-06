@@ -48,11 +48,13 @@ const tap = {
 	...net,
 	createConnection(...a) {
 		const s = net.createConnection(...a);
+		s.done = new Promise((r) => s.once("close", r));
 		const write = s.write.bind(s);
 		s.write = (chunk, ...rest) => {
 			if (chunk.includes('"live":true')) {
 				if (!controls.includes(s)) controls.push(s);
 				s.hellos = (s.hellos ?? 0) + 1;
+				s.session = /"session":"([^"]+)"/.exec(chunk)[1];
 			}
 			return write(chunk, ...rest);
 		};
@@ -150,6 +152,21 @@ await until("x acked", async () => {
 	return !messages.length;
 });
 s2.close();
+
+// setup registers the root of the selected session, follows the route, and stops cleanly.
+const sessions = { "oc-root": {}, fork: { parentID: "oc-root" } };
+let route;
+const api = { client, ui: { router: { current: () => route }, toast() {} }, data: { session: { get: (id) => sessions[id] }, listen: () => () => {} } };
+route = { type: "session", sessionID: "fork" };
+const dispose = vm.runInContext("setup", context)(api);
+await until("the fork's root registers", () => controls.at(-1)?.session === "oc-root");
+const chosen = controls.at(-1);
+route = { type: "home" };
+await chosen.done;
+route = { type: "session", sessionID: "fork" };
+await until("selected again", () => controls.at(-1) !== chosen && controls.at(-1)?.session === "oc-root");
+dispose();
+await controls.at(-1).done;
 
 // A socket that does not answer JSON-RPC 2.0 stops the plugin with a toast instead of re-dialing.
 const odd = path.join(path.dirname(process.env.AGM_SOCKET), "odd.sock");
