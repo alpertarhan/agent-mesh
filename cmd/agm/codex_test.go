@@ -75,7 +75,7 @@ func TestCodexHook(t *testing.T) {
 			requireOK(t, json.Unmarshal([]byte(out.String()), &r))
 			p := r.HookSpecificOutput
 			if p.HookEventName != tc.event || len(p.AdditionalContext) > 8000 ||
-				!strings.Contains(p.AdditionalContext, "more mail") ||
+				!strings.Contains(p.AdditionalContext, "more mail") || strings.Count(p.AdditionalContext, peerMailNote) != 1 ||
 				strings.Contains(p.AdditionalContext, "You are coder") != (tc.event == "SessionStart") {
 				t.Fatalf("invalid response for %s (%d bytes)", tc.event, len(p.AdditionalContext))
 			}
