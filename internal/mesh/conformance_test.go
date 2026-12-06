@@ -645,17 +645,20 @@ func TestStateOverTime(t *testing.T) {
 	t.Run("gone after seven days", func(t *testing.T) {
 		gail, hugo := peer(t, m.sock, "gail"), peer(t, m.sock, "hugo")
 		hugo.mail("gail", "old mail")
+		iris := peer(t, m.sock, "iris")
+		iris.nc.Close()
 		k.Advance(7*24*time.Hour - time.Minute)
-		if _, ok := hugo.list()["gail"]; !ok {
-			t.Fatal("removed a minute early")
-		}
+		require(t, hugo.list()["iris"].Name == "iris", "removed a minute early")
+		k.Advance(2 * time.Minute)
+		require(t, hugo.list()["iris"].Name == "", "the next call kept an agent with no connection for seven days")
+		require(t, hugo.list()["gail"].Name == "gail" && bodies(gail.inbox(nil)) == "old mail", "an agent with an open connection was removed after seven days or lost its mail")
 		gailAgain, _ := bind(t, m.sock, map[string]any{"session": "gail"}) // a bind refreshes nothing
 		gailAgain.nc.Close()
-		k.Advance(2 * time.Minute)
-		eventually(t, "gail removed", func() bool { _, ok := hugo.list()["gail"]; return !ok })
+		gail.nc.Close()
+		require(t, hugo.list()["gail"].Name == "", "the next call kept an agent whose connection closed after seven days")
 		hugo.fail("send", map[string]any{"to": "gail", "body": "hi"}, unknownAgent)
-		require(t, gail.hi("gail", "idle", map[string]any{"name": "gail"}).Name == "gail", "the name stayed taken")
-		require(t, len(gail.inbox(nil).Messages) == 0, "the mailbox outlived the agent")
+		fresh := connect(t, m.sock)
+		require(t, fresh.hi("gail", "idle", map[string]any{"name": "gail"}).Name == "gail" && len(fresh.inbox(nil).Messages) == 0, "the name or the mailbox outlived the agent")
 	})
 }
 
@@ -695,11 +698,11 @@ func TestSend(t *testing.T) {
 	asked := jack.mail("ivy", "first")
 	jack.ok("bye", nil)
 	ivy.ok("send", map[string]any{"to": "jack", "body": "a question", "ask": true, "reply_to": asked})
-	ivy.ok("send", map[string]any{"to": "jack", "body": "a tab\tand\nlines"})
+	ivy.ok("send", map[string]any{"to": "jack", "body": "a tab\tand\nlines\u200c\u200d"}) // the joiners pass
 	back := connect(t, m.sock)
 	back.hi("jack", "", nil)
 	got := back.inbox(nil)
-	if len(got.Messages) != 4 || got.Messages[2].Body != "a question" || !got.Messages[2].Ask || got.Messages[0].Ask {
+	if len(got.Messages) != 4 || got.Messages[2].Body != "a question" || !got.Messages[2].Ask || got.Messages[0].Ask || got.Messages[3].Body != "a tab\tand\nlines\u200c\u200d" {
 		t.Fatalf("got %+v", got)
 	}
 }
@@ -892,6 +895,9 @@ func TestInbox(t *testing.T) {
 		plain.nc.SetReadDeadline(time.Time{})
 		tina.mail("sam", "for the latest")
 		require(t, bodies(answered(t, plain)) == "for the latest", "the latest waiter did not get the plain message")
+		// a blocking inbox for a reply replaces an earlier one for the same reply
+		same, _ := pair(map[string]any{"reply_to": asked, "wait_ms": 5000}, map[string]any{"reply_to": asked, "wait_ms": 5000})
+		require(t, len(answered(t, same).Messages) == 0, "the earlier waiter for the reply was not replaced")
 		// bye on another connection ends the agent's blocking inbox, and its mail stays queued
 		replaced, blocking := pair(map[string]any{"wait_ms": 5000}, map[string]any{"wait_ms": 5000})
 		require(t, len(answered(t, replaced).Messages) == 0, "the replaced inbox waited for mail")
