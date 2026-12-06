@@ -288,16 +288,16 @@ func (c *client) done() {
 		d.wake(a, m.ReplyTo)
 	}
 	for a := range c.live {
-		if d.agents[a.Session] == a && !d.liveElsewhere(a, c) { // a swept agent must not come back
+		if d.agents[a.Session] == a && !d.liveElsewhere(a) { // a swept agent must not come back
 			_ = d.offlineLocked(a)
 		}
 	}
 	d.idleLocked()
 }
 
-func (d *Daemon) liveElsewhere(a *agent, skip *client) bool {
+func (d *Daemon) liveElsewhere(a *agent) bool {
 	for c := range d.clients {
-		if c != skip && c.live[a] {
+		if c.live[a] {
 			return true
 		}
 	}
