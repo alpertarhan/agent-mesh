@@ -49,3 +49,25 @@ jobs:
           go test -race ./internal/mesh/... ./internal/integrations/... ./cmd/agm/...
           go build -o npm/dist/agm-win32-x64.exe ./cmd/agm
           node npm/bin/agm.js version
+      # omp and OpenCode run on Bun: the adapters agm install rendered into a temporary profile
+      # register, receive a message sent with the CLI and ack it, against the daemon's default path.
+      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2
+        with: {bun-version: 1.4.5}
+      - name: Smoke test omp and OpenCode under Bun
+        run: |
+          $PSNativeCommandUseErrorActionPreference = $true
+          $root = New-Item -ItemType Directory -Path "$env:RUNNER_TEMP/ags"
+          $homeDir = New-Item -ItemType Directory -Path "$root/home"
+          go build -o "$root/agm.exe" ./cmd/agm
+          $env:HOME = $homeDir.FullName
+          $env:USERPROFILE = $homeDir.FullName
+          $env:PATH = "$root;$env:PATH"
+          Remove-Item Env:AGM_SOCKET -ErrorAction SilentlyContinue
+          try {
+            agm install omp
+            agm install opencode
+            bun internal/integrations/testdata/bun_smoke.mjs "$root/agm.exe"
+          } finally {
+            # The daemon leaves on its own a minute after its last client; do not wait for that.
+            Get-Process agm -ErrorAction SilentlyContinue | Stop-Process -Force
+          }
