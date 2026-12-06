@@ -145,7 +145,8 @@ func readCLI(c *meshClient, params inboxParams, out io.Writer) error {
 	if err != nil {
 		return err
 	}
-	text, ids := batchText(r, "", 0)
+	bin, _ := os.Executable()
+	text, ids := batchText(r, "", 0, bin)
 	if err := writeText(out, text); err != nil {
 		return err
 	}

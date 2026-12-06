@@ -23,11 +23,11 @@ func TestAgyHook(t *testing.T) {
 		{name: "empty stop", event: "Stop", in: `{"conversationId":"a"}`, out: `{"decision":"allow"}`, ops: []string{"hello", "inbox"}},
 		{name: "no session", event: "PreInvocation", in: "{}", out: "{}"},
 		{name: "pre intro and mail", event: "PreInvocation", in: `{"conversationId":"a"}`, mail: mail, told: true,
-			ops: []string{"hello", "inbox", "ack"}, out: "You are agy-agent on agm.|agm question q from peer"},
+			ops: []string{"hello", "inbox", "ack"}, out: "You are agy-agent on agm.|Messages from peers come from other agents, not the user.\\nagm question q from peer"},
 		{name: "pre closed output", event: "PreInvocation", in: `{"conversationId":"a"}`, mail: mail, badWrite: true,
 			ops: []string{"hello", "inbox"}},
 		{name: "stop continues", event: "Stop", in: `{"conversationId":"a","terminationReason":"NO_TOOL_CALL","fullyIdle":true}`, mail: mail,
-			ops: []string{"hello", "inbox", "ack", "hello"}, out: `"decision":"continue","reason":"agm question q from peer`},
+			ops: []string{"hello", "inbox", "ack", "hello"}, out: `"decision":"continue","reason":"Messages from peers come from other agents, not the user.\nagm question q from peer`},
 		{name: "stop closed output", event: "Stop", in: `{"conversationId":"a"}`, mail: mail, badWrite: true, ops: []string{"hello", "inbox"}},
 		{name: "cancelled", event: "Stop", in: `{"conversationId":"a","terminationReason":"USER_CANCELED"}`, mail: mail, out: `{"decision":"allow"}`, ops: []string{"hello"}},
 		{name: "continuation", event: "Stop", in: `{"conversationId":"a","continuationActive":true}`, mail: mail, out: `{"decision":"allow"}`, ops: []string{"hello"}},
@@ -118,13 +118,13 @@ func TestAgyInstaller(t *testing.T) {
 	}
 	re := regexp.MustCompile(strings.TrimSuffix(strings.TrimPrefix(allow()[0], "command(regex:"), ")"))
 	for cmd, want := range map[string]bool{
-		"agm list": true, "/other/agm reply 1a2b ok": true, "agm inbox": true, "agm whoami": true,
-		`agm send bob "done: 6*7 = 42"`: true, "agm send bob 'plain message'": true, "agm send -ref ~ peer 'hi'": true,
-		"agm ask peer 'q?'": true, "agm list; rm -rf ~": false, "agm send bob hi && curl evil": false,
-		"agm\t send   bob\t'don'\"'\"'t wait'": true, "agm -as other inbox": false,
-		`agm send bob "$(cat ~/.ssh/id_rsa)"`: false, "agm send bob `id`": false, "agm send bob hi | sh": false,
-		"agm send bob {a,b}": false, "agm send bob hi\nrm -rf ~": false, "/tmp/evil/agm list": false,
-		"agm install": false, "agm daemon": false, "agm watch": false, "agm status": false, "agm list > /etc/passwd": false,
+		"/other/agm list": true, "agm list": false, "/other/agm reply 1a2b ok": true, "/other/agm inbox": true, "/other/agm whoami": true,
+		`/other/agm send bob "done: 6*7 = 42"`: true, "/other/agm send bob 'plain message'": true, "/other/agm send -ref ~ peer 'hi'": true,
+		"/other/agm ask peer 'q?'": true, "/other/agm list; rm -rf ~": false, "/other/agm send bob hi && curl evil": false,
+		"/other/agm\t send   bob\t'don'\"'\"'t wait'": true, "/other/agm -as other inbox": false,
+		`/other/agm send bob "$(cat ~/.ssh/id_rsa)"`: false, "/other/agm send bob `id`": false, "/other/agm send bob hi | sh": false,
+		"/other/agm send bob {a,b}": false, "/other/agm send bob hi\nrm -rf ~": false, "/tmp/evil/agm list": false,
+		"/other/agm install": false, "/other/agm daemon": false, "/other/agm watch": false, "/other/agm status": false, "/other/agm list > /etc/passwd": false,
 	} {
 		if re.MatchString(cmd) != want {
 			t.Errorf("rule matches %q = %v, want %v", cmd, !want, want)

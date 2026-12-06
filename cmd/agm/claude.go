@@ -1,6 +1,7 @@
 package main
 
 import (
+	"fmt"
 	"io"
 	"os"
 	"path/filepath"
@@ -23,6 +24,9 @@ func claudeHook(h hookClient, in io.Reader, errOut io.Writer, wait bool) int {
 	if !ok {
 		return 0
 	}
+	if ev.Event == "PreToolUse" && ev.Tool == "Bash" && ev.isMeshCommand(h.bin) {
+		_ = writeText(h.out, `{"hookSpecificOutput":{"hookEventName":"PreToolUse","permissionDecision":"allow"}}`+"\n")
+	}
 	if wait && ev.Event == "Stop" {
 		text, ids := h.mail("", 8000, int(hookWait.Milliseconds()))
 		if len(ids) == 0 {
@@ -44,22 +48,27 @@ func claudeHook(h hookClient, in io.Reader, errOut io.Writer, wait bool) int {
 
 func claudeInstall(home, bin string, add bool) error {
 	path := filepath.Join(home, ".claude", "settings.json")
-	return editSettings(path, add, true, func(doc jsonConfig) (bool, error) {
+	var removed []string
+	err := editSettings(path, add, true, func(doc jsonConfig) (bool, error) {
 		changed, err := editEvents(doc, "hooks", "claude", bin, add, true, claudeEvents)
 		if err != nil {
 			return false, err
 		}
-		var rules []string
-		for _, exe := range slices.Compact([]string{bin, "agm"}) {
-			for _, word := range []string{"send *", "ask *", "reply *", "inbox", "list", "whoami"} {
-				rules = append(rules, "Bash("+exe+" "+word+")")
+		edited, err := editList(doc, "permissions", "allow", false, func(rule string) bool {
+			if !claudeOurRule(rule, bin) {
+				return false
 			}
-		}
-		edited, err := editList(doc, "permissions", "allow", add, func(rule string) bool {
-			return claudeOurRule(rule, bin)
-		}, rules...)
+			removed = append(removed, rule)
+			return true
+		})
 		return changed || edited, err
 	})
+	if err == nil {
+		for _, rule := range removed {
+			fmt.Fprintf(os.Stderr, "agm: removed Claude allow rule %q\n", rule)
+		}
+	}
+	return err
 }
 
 func claudeOurRule(rule, bin string) bool {
@@ -77,9 +86,5 @@ func claudeOurRule(rule, bin string) bool {
 	if suffix != "" && suffix != "*" {
 		return false
 	}
-	switch verb {
-	case "*", "send", "ask", "reply", "inbox", "list", "whoami", "ack", "history", "show", "inspect", "task", "wait", "watch", "resolve":
-		return true
-	}
-	return false
+	return slices.Contains([]string{"*", "send", "ask", "reply", "inbox", "list", "whoami", "ack", "history", "show", "inspect", "task", "wait", "watch", "resolve"}, verb)
 }

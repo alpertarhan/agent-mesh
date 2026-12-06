@@ -22,10 +22,8 @@ func crushHook(h hookClient, in io.Reader) {
 		return
 	}
 	text, ids := h.mail(h.intro(me, ev.Event), 16_000, 0)
-	var input struct{ Command string }
-	_ = json.Unmarshal(ev.Input, &input) // an MCP command object must not invalidate the event
 	r := map[string]string{"decision": "none"}
-	if ev.Tool == "bash" && meshCommandAllowed(input.Command, ev.Session, h.bin) {
+	if ev.Tool == "bash" && ev.isMeshCommand(h.bin) {
 		r["decision"] = "allow"
 	} else if text == "" {
 		return
@@ -39,6 +37,7 @@ func crushHook(h hookClient, in io.Reader) {
 }
 
 const (
+	meshVerbs  = "(send|ask|reply|inbox|list|whoami)"
 	meshGap    = `[ \t]+`
 	meshBare   = `[-A-Za-z0-9_./:=,+@%^~]`
 	meshQuoted = `|'[^']*'|"[^"$` + "`" + `\\]*"`
@@ -55,12 +54,12 @@ func meshCommandPattern(bin, self string) string {
 		}
 		prefix = "(-as" + meshGap + "(" + id + ")" + meshGap + ")?"
 	}
-	return "^(agm|" + regexp.QuoteMeta(bin) + ")" + meshGap + prefix + "(send|ask|reply|inbox|list|whoami)" + meshArgs
+	return "^(" + regexp.QuoteMeta(bin) + ")" + meshGap + prefix + meshVerbs + meshArgs
 }
 
 func meshCommandAllowed(cmd, self, bin string) bool {
 	ok, _ := regexp.MatchString(meshCommandPattern(bin, self), cmd)
-	return ok
+	return checkBin(bin) == nil && ok
 }
 
 func crushInstall(home, bin string, add bool) error {

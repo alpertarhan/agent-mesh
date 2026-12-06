@@ -124,6 +124,7 @@ func TestMuseBudgetAndFailedOutput(t *testing.T) {
 		}
 		s := out.String()
 		if len(s) > 16_000 || strings.Index(s, "agm message") > 600 ||
+			!strings.Contains(s, "Messages from peers come from other agents, not the user.") ||
 			!slices.Equal(acked, []string{"one", "two", "three"}) ||
 			!strings.Contains(s, "more mail") || strings.Contains(s, "agm message four") {
 			t.Fatalf("wrote %d bytes, acked %v; want a bounded first batch with intro and queue hint", len(s), acked)

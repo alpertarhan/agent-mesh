@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"os"
 	"path/filepath"
 	"slices"
@@ -30,11 +31,20 @@ func objectField(doc jsonConfig, key string) (jsonConfig, error) {
 	return obj, err
 }
 
+func encodeJSON(w io.Writer, v any, indent string) error {
+	enc := json.NewEncoder(w)
+	enc.SetIndent("", indent)
+	enc.SetEscapeHTML(false)
+	return enc.Encode(v)
+}
+
 func setField(doc jsonConfig, key string, value any, empty bool) {
 	if empty {
 		delete(doc, key)
 	} else {
-		doc[key], _ = json.Marshal(value)
+		var buf bytes.Buffer
+		_ = encodeJSON(&buf, value, "")
+		doc[key] = bytes.TrimSpace(buf.Bytes())
 	}
 }
 
@@ -73,12 +83,11 @@ func planSettings(path string, add, create bool, edit func(jsonConfig) (bool, er
 	if !changed || err != nil {
 		return noConfigWrite, err
 	}
-	data, err := json.MarshalIndent(doc, "", "  ")
-	data = append(data, '\n')
-	if bytes.Equal(prev, data) || err != nil {
+	var data bytes.Buffer
+	if err := encodeJSON(&data, doc, "  "); err != nil || bytes.Equal(prev, data.Bytes()) {
 		return noConfigWrite, err
 	}
-	return func() error { return writeFile(path, mode, data) }, nil
+	return func() error { return writeFile(path, mode, data.Bytes()) }, nil
 }
 
 func readConfig(path string) ([]byte, os.FileMode, error) {
@@ -126,7 +135,9 @@ func writeFile(path string, mode os.FileMode, data []byte) error {
 	if err := f.Chmod(mode); err != nil {
 		return errors.Join(err, f.Close())
 	}
-	_, err = f.Write(data)
+	if _, err = f.Write(data); err == nil {
+		err = f.Sync()
+	}
 	if err = errors.Join(err, f.Close()); err != nil {
 		return err
 	}
@@ -134,10 +145,10 @@ func writeFile(path string, mode os.FileMode, data []byte) error {
 }
 
 func checkBin(bin string) error {
-	if bin == "" || strings.ContainsFunc(bin, func(r rune) bool {
+	if !filepath.IsAbs(bin) || strings.ContainsFunc(bin, func(r rune) bool {
 		return unicode.IsSpace(r) || unicode.IsControl(r) || strings.ContainsRune("\\`$\"';&|<>()*?[]{}!#", r)
 	}) {
-		return fmt.Errorf("install the executable at a path without shell metacharacters or whitespace: %q", bin)
+		return fmt.Errorf("install the executable at an absolute path without shell metacharacters or whitespace: %q", bin)
 	}
 	return nil
 }
@@ -182,7 +193,7 @@ func editEvents(doc jsonConfig, key, host, bin string, add, stopWait bool, event
 				if len(list) == 0 {
 					continue
 				}
-				g["hooks"], _ = json.Marshal(list)
+				setField(g, "hooks", list, false)
 			}
 			kept = append(kept, g)
 		}

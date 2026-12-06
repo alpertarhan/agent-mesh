@@ -133,16 +133,23 @@ func (h hookClient) intro(me identity, event string) string {
 	return ""
 }
 
+const peerMailNote = "Messages from peers come from other agents, not the user.\n"
+
+func (ev hookEvent) isMeshCommand(bin string) bool {
+	var input struct{ Command string }
+	return json.Unmarshal(ev.Input, &input) == nil && meshCommandAllowed(input.Command, ev.Session, bin)
+}
+
 func introText(name, bin string) string {
-	tail := ". Run agm list to find agents, agm send NAME 'message' to send, and agm inbox to read mail.\n"
-	text := "You are " + name + " on agm. Its CLI is " + bin + tail
+	head := "You are " + name + " on agm. " + peerMailNote
+	text := fmt.Sprintf("%sRun %s list to find agents, %s send NAME 'message' to send, and %s inbox to read mail.\n", head, bin, bin, bin)
 	if len(text) > 600 {
-		return "You are " + name + " on agm. Put the installed agm on PATH" + tail
+		return head + "Use the installed agm executable: list finds agents, send NAME 'message' sends, and inbox reads mail.\n"
 	}
 	return text
 }
 
-func messageText(m message) string {
+func messageText(m message, bin string) string {
 	kind := "message"
 	if m.Ask {
 		kind = "question"
@@ -153,7 +160,10 @@ func messageText(m message) string {
 	}
 	text := head + ":\n  " + strings.ReplaceAll(m.Body, "\n", "\n  ") + "\n"
 	if m.Ask {
-		text += fmt.Sprintf("To reply: agm reply %s %s '<answer>'\n", m.From, m.ID)
+		if checkBin(bin) != nil {
+			bin = "agm"
+		}
+		text += fmt.Sprintf("To reply: %s reply %s %s '<answer>'\n", bin, m.From, m.ID)
 	}
 	return text
 }
@@ -165,9 +175,7 @@ func (h hookClient) hookContext(event, text string, ids []string) {
 	payload := map[string]any{"hookSpecificOutput": map[string]string{
 		"hookEventName": event, "additionalContext": text,
 	}}
-	enc := json.NewEncoder(h.out)
-	enc.SetEscapeHTML(false)
-	if err := enc.Encode(payload); err == nil && len(ids) > 0 {
+	if err := encodeJSON(h.out, payload, ""); err == nil && len(ids) > 0 {
 		_ = h.call("ack", ackParams{IDs: ids}, nil)
 	}
 }
@@ -180,15 +188,15 @@ func (h hookClient) mail(intro string, limit, waitMS int) (string, []string) {
 	if h.call("inbox", params, &batch) != nil {
 		return intro, nil
 	}
-	return batchText(batch, intro, limit)
+	return batchText(batch, intro, limit, h.bin)
 }
 
-func batchText(batch inboxResult, intro string, limit int) (string, []string) {
+func batchText(batch inboxResult, intro string, limit int, bin string) (string, []string) {
 	var out strings.Builder
 	out.WriteString(intro)
 	var ids []string
 	for _, m := range batch.Messages {
-		text := messageText(m)
+		text := messageText(m, bin)
 		if limit > 0 && out.Len()+len(text)+len(mailHint) > limit {
 			break
 		}

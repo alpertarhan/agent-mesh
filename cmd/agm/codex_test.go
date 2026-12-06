@@ -124,7 +124,7 @@ func TestCodexWake(t *testing.T) {
 			}
 			deliver := func(id, text string) error {
 				ops = append(ops, "turn/start")
-				if id != "thread" || !strings.Contains(text, "wake me") {
+				if id != "thread" || !strings.HasPrefix(text, "Messages from peers come from other agents, not the user.\n") || !strings.Contains(text, "wake me") {
 					t.Fatalf("wake sent to %q: %q", id, text)
 				}
 				if !tc.accept {
@@ -156,7 +156,7 @@ func TestCodexInstall(t *testing.T) {
 	hooks := filepath.Join(home, ".codex", "hooks.json")
 	raw, err := os.ReadFile(rule)
 	if err != nil || !strings.HasPrefix(string(raw), "# installed by agent-mesh") ||
-		!strings.Contains(string(raw), `["/opt/agm", "agm"]`) ||
+		!strings.Contains(string(raw), `pattern = ["/opt/agm", [`) ||
 		!strings.Contains(string(raw), `decision = "allow"`) ||
 		strings.Contains(string(raw), "\n//") || strings.Contains(string(raw), `"daemon"`) {
 		t.Fatalf("invalid execpolicy: %v, %s", err, raw)

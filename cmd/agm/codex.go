@@ -25,7 +25,11 @@ func codexHook(h hookClient, in io.Reader, start func(string) error) {
 	if !mail {
 		return
 	}
-	text, ids := h.mail(h.intro(me, ev.Event), 8000, 0)
+	intro := h.intro(me, ev.Event)
+	text, ids := h.mail(intro, 8000-len(peerMailNote), 0)
+	if intro == "" && len(ids) > 0 {
+		text = peerMailNote + text
+	}
 	h.hookContext(ev.Event, text, ids)
 }
 
@@ -33,7 +37,7 @@ func codexWait(h hookClient, id string, deliver func(string, string) error) {
 	if h.call("hello", helloParams{Protocol: 3, Session: id}, new(identity)) != nil {
 		return
 	}
-	text, ids := h.mail("", 16_000, int(hookWait.Milliseconds()))
+	text, ids := h.mail(peerMailNote, 16_000, int(hookWait.Milliseconds()))
 	if len(ids) > 0 && deliver(id, text) == nil {
 		_ = h.call("ack", ackParams{IDs: ids}, nil)
 	}
@@ -54,7 +58,7 @@ func codexInstall(home, bin string, add bool) error {
 		data = []byte(fmt.Sprintf(`# installed by agent-mesh
 # MESH_INTEGRATION_ID=codex
 prefix_rule(
-    pattern = [[%q, "agm"], ["send", "ask", "reply", "inbox", "list", "whoami"]],
+    pattern = [%q, ["send", "ask", "reply", "inbox", "list", "whoami"]],
     decision = "allow",
     justification = "agent-mesh uses a local socket outside the sandbox",
 )

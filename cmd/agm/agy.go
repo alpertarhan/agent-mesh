@@ -45,7 +45,7 @@ func agyHook(h hookClient, event string, in io.Reader) {
 	if !stop && me.Intro {
 		steps = append(steps, map[string]string{"userMessage": introText(me.Name, h.bin)})
 	}
-	text, ids := h.mail("", 16_000, 0)
+	text, ids := h.mail(peerMailNote, 16_000, 0)
 	resp := noop
 	switch {
 	case len(ids) > 0 && stop:
@@ -67,9 +67,7 @@ func agyHook(h hookClient, event string, in io.Reader) {
 }
 
 func (h hookClient) agyWrite(resp any) bool {
-	enc := json.NewEncoder(h.out)
-	enc.SetEscapeHTML(false)
-	return enc.Encode(resp) == nil
+	return encodeJSON(h.out, resp, "") == nil
 }
 
 func agyInstall(home, bin string, add bool) error {
@@ -88,7 +86,7 @@ func agyInstall(home, bin string, add bool) error {
 		handler := func(event string) []map[string]any {
 			return []map[string]any{{"type": "command", "command": bin + " hook agy " + event, "timeout": 10}}
 		}
-		doc["agent-mesh"], _ = json.Marshal(map[string]any{"PreInvocation": handler("PreInvocation"), "Stop": handler("Stop")})
+		setField(doc, "agent-mesh", map[string]any{"PreInvocation": handler("PreInvocation"), "Stop": handler("Stop")}, false)
 		return true, nil
 	})
 	if err != nil {
@@ -111,6 +109,9 @@ func agyInstall(home, bin string, add bool) error {
 
 // Generated rules share both the executable prefix and the argument grammar.
 func agyOurRule(rule string) bool {
+	if strings.HasPrefix(rule, "command(regex:^(/") && strings.HasSuffix(rule, meshVerbs+meshArgs+")") {
+		return true
+	}
 	return strings.HasPrefix(rule, "command(regex:^(agm|") &&
 		(strings.HasSuffix(rule, meshArgs+")") || strings.HasSuffix(rule, ")( ("+agyAtom+"))*$)") ||
 			strings.HasSuffix(rule, meshQuoted+")*)?)?$)"))
