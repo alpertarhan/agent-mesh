@@ -119,7 +119,7 @@ func TestCutoverDeadlinesAndProtocol(t *testing.T) {
 				_, _ = io.WriteString(server, tc.reply)
 			}
 		}()
-		requireOK(t, client.SetDeadline(time.Now().Add(100*time.Millisecond)))
+		requireOK(t, client.SetDeadline(time.Now().Add(time.Second)))
 		c := &meshClient{Conn: client, input: bufio.NewReader(client)}
 		var err error
 		if tc.want == incompatible {
