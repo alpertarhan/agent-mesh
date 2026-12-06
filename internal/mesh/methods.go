@@ -2,7 +2,6 @@ package mesh
 
 import (
 	"encoding/json"
-	"maps"
 	"regexp"
 	"slices"
 	"strconv"
@@ -294,28 +293,38 @@ func (c *client) inbox(params json.RawMessage) (any, error) {
 		p.MaxBytes = 16000
 	}
 	d, a := c.d, c.agent
-	empty := map[string]any{"messages": []*msg{}, "more": false}
+	type batch struct {
+		Messages []*msg `json:"messages"`
+		More     bool   `json:"more"`
+	}
+	empty := batch{Messages: []*msg{}}
 	if p.WaitMs > 0 && d.state(a) == "offline" {
 		return empty, nil
 	}
-	timeout := time.NewTimer(time.Duration(p.WaitMs) * time.Millisecond)
-	defer timeout.Stop()
+	deadline := time.Now().Add(time.Duration(p.WaitMs) * time.Millisecond)
+	var timeout *time.Timer
 	for {
-		var free []*msg
+		got := empty
+		total := 0
 		for _, m := range a.Mail {
-			if d.lease[m] == nil && (p.ReplyTo == "" || m.ReplyTo == p.ReplyTo) {
-				free = append(free, m)
+			if d.lease[m] != nil || p.ReplyTo != "" && m.ReplyTo != p.ReplyTo {
+				continue
 			}
-		}
-		n, total := 0, 0
-		for ; n < len(free) && (n == 0 || total+weight(free[n].Body) <= p.MaxBytes); n++ {
-			total += weight(free[n].Body)
-		}
-		if n > 0 || p.WaitMs == 0 {
-			for _, m := range free[:n] {
-				d.lease[m], c.held[m] = c, a
+			w := weight(m.Body)
+			if len(got.Messages) > 0 && total+w > p.MaxBytes {
+				got.More = true
+				break
 			}
-			return map[string]any{"messages": append([]*msg{}, free[:n]...), "more": n < len(free)}, nil
+			total += w
+			got.Messages = append(got.Messages, m)
+			d.lease[m], c.held[m] = c, a
+		}
+		if len(got.Messages) > 0 || p.WaitMs == 0 {
+			return got, nil
+		}
+		if timeout == nil {
+			timeout = time.NewTimer(time.Until(deadline))
+			defer timeout.Stop()
 		}
 		d.endWaiters(func(o *waiter) bool { return o.agent == a && o.replyTo == p.ReplyTo })
 		w := &waiter{agent: a, replyTo: p.ReplyTo, ready: make(chan struct{})}
@@ -373,10 +382,17 @@ func (c *client) list(params json.RawMessage) (any, error) {
 	if parse(params, &struct{}{}) != nil {
 		return nil, errInvalid
 	}
-	out := []map[string]any{}
-	for _, a := range slices.SortedFunc(maps.Values(c.d.agents), func(a, b *agent) int { return strings.Compare(a.Name, b.Name) }) {
-		out = append(out, map[string]any{"name": a.Name, "harness": a.Harness, "state": c.d.state(a), "since": a.Since.UTC()})
+	type status struct {
+		Name    string    `json:"name"`
+		Harness string    `json:"harness"`
+		State   string    `json:"state"`
+		Since   time.Time `json:"since"`
 	}
+	out := make([]status, 0, len(c.d.agents))
+	for _, a := range c.d.agents {
+		out = append(out, status{a.Name, a.Harness, c.d.state(a), a.Since.UTC()})
+	}
+	slices.SortFunc(out, func(a, b status) int { return strings.Compare(a.Name, b.Name) })
 	return map[string]any{"agents": out}, nil
 }
 
