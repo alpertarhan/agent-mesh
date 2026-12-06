@@ -24,8 +24,6 @@ const (
 	codexMaxMessage = 16 << 20
 )
 
-var errCodexNotLoaded = errors.New("codex thread not loaded")
-
 // A lost response may replay accepted mail later; never ack without acceptance.
 func codexDeliverTurn(thread, text string) error {
 	userHome, _ := os.UserHomeDir()
@@ -54,7 +52,7 @@ func codexDeliverTurn(thread, text string) error {
 		return err
 	}
 	if !slices.Contains(loaded.Data, thread) {
-		return errCodexNotLoaded
+		return errors.New("codex thread not loaded")
 	}
 	input := []map[string]string{{"type": "text", "text": text}}
 	return w.call("turn/start", map[string]any{"threadId": thread, "input": input}, nil)

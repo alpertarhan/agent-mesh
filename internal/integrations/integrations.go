@@ -55,7 +55,6 @@ func (t Target) Render(bin string) string {
 	case "opencode":
 		text = opencodeAdapter
 	}
-	const contextToken = "/*__MESH_CONTEXT__*/" // #nosec G101 -- template placeholder
 	return "// installed by agent-mesh\n// MESH_INTEGRATION_ID=" + t.Name + "\n" +
-		strings.NewReplacer("__MESH_BIN__", bin, "__MESH_HARNESS__", t.Name, contextToken, contextHelper).Replace(text)
+		strings.NewReplacer("__MESH_BIN__", bin, "__MESH_HARNESS__", t.Name, "/*__MESH_CONTEXT__*/", contextHelper).Replace(text)
 }
