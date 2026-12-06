@@ -529,12 +529,20 @@ func (d *Daemon) openState() error {
 	if _, err := os.Stat(logPath); err == nil {
 		d.stateLogExists = true
 	}
-	f, err := os.OpenFile(logPath, os.O_CREATE|os.O_RDWR, 0o600)
+	f, err := os.OpenFile(logPath, os.O_CREATE|os.O_RDWR|os.O_APPEND, 0o600)
 	if err != nil {
 		return err
 	}
 	d.log = f
-	return d.replay(logPath)
+	if err := d.replay(logPath); err != nil {
+		return err
+	}
+	if !d.stateLogExists {
+		if err := d.saveLocked(record{}); err != nil {
+			return err
+		}
+	}
+	return nil
 }
 
 func (d *Daemon) loadSnapshot(path string) error {
@@ -615,10 +623,15 @@ func applyRecord(d *Daemon, rec record) {
 
 func (d *Daemon) wakeWaiters(recipient *agent, m *msg) {
 	for _, w := range d.waiters {
-		if w.done || w.took || w.c.agent != recipient {
+		if w.done || w.took || w.c.agent != recipient || w.replyTo != m.ReplyTo || w.replyTo == "" {
 			continue
 		}
-		if w.replyTo != "" && w.replyTo != m.ReplyTo {
+		w.took = true
+		close(w.ready)
+		return
+	}
+	for _, w := range d.waiters {
+		if w.done || w.took || w.c.agent != recipient || w.replyTo != "" {
 			continue
 		}
 		w.took = true

@@ -430,6 +430,7 @@ func (c *client) inbox(params json.RawMessage) (any, error) {
 		select {
 		case <-w.ready:
 			d.mu.Lock()
+			removeWaiter(d, w)
 			if w.done || d.displayState(c.agent, now()) == "offline" {
 				d.mu.Unlock()
 				return map[string]any{"messages": []msg{}, "more": false}, nil
