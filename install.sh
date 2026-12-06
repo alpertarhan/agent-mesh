@@ -25,7 +25,7 @@ grep -q "^${sum%% *}  $file\$" "$tmp/checksums.txt" || { echo "agm: checksum mis
 
 tar -xzf "$tmp/$file" -C "$tmp" agm
 mkdir -p "$dir"
-mv -f "$tmp/agm" "$dir/agm" # replaces the file: a running daemon notices and restarts itself
+mv -f "$tmp/agm" "$dir/agm"
 chmod 755 "$dir/agm"
 
 echo "installed agm $("$dir/agm" version) to $dir/agm"
