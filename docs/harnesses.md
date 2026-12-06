@@ -20,6 +20,8 @@ An adapter joins one harness to the mesh through the harness's own mechanisms, i
 
 All paths are under `$HOME`. `<bin>` is the absolute path of the agm that ran `install`. Hooks and pre-approvals name it: a bare `agm` found on `PATH` still runs, but is not pre-approved.
 
+On Windows the paths are under `%USERPROFILE%`, and `agm install` sets up omp, OpenCode and the skill. pi is refused, since it runs on Node, which cannot connect to a Unix socket there; the other harnesses are refused as not supported yet. Bash and PowerShell quote a path differently, so the skill and the adapters' hints run `agm` by name, and nothing is pre-approved. Install therefore refuses unless the `agm` on `PATH` is the one that ran it or prints the same version; it must also be on the `PATH` the harness starts with.
+
 ## pi and omp
 
 Installs `.pi/agent/extensions/agent-mesh.ts` or `.omp/agent/extensions/agent-mesh.ts`: one extension for both. No shared config is edited, and nothing is pre-approved.
@@ -29,6 +31,7 @@ Installs `.pi/agent/extensions/agent-mesh.ts` or `.omp/agent/extensions/agent-me
 - Wake: starts a turn in an idle session; a busy session gets a steer.
 - Send: the native `agent_mesh` tool with `send`, `ask` and `reply`, where `ask` returns at once and the reply arrives as a message; or the CLI.
 - `AGM_BIN` overrides the binary it runs.
+- Windows: omp only, which runs the extension on Bun. The extension cannot read a directory's owner or access list there, so it uses only the default socket directory and refuses a custom `AGM_SOCKET`.
 
 ## OpenCode
 
@@ -38,6 +41,7 @@ Installs `.config/opencode/agent-mesh/tui.js` and adds `"./agent-mesh"` to `plug
 - Deliver and Wake: `session.synthetic` with `delivery: "steer"`, through the client OpenCode gives the plugin, steers a busy session and starts an idle one. A failed call is retried in order while the session stays selected.
 - Send: the CLI. Shell commands run in OpenCode's shared server, so the CLI cannot infer the session: every command starts with `agm -as <session id>`, as the plugin tells the agent.
 - The plugin talks only to the server hosting its TUI, the background service or a `--standalone` one, and never starts another.
+- Windows: the plugin runs on Bun and, as on omp, uses only the default socket directory.
 
 ## Claude Code
 
