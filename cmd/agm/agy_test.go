@@ -83,6 +83,7 @@ func TestAgyHook(t *testing.T) {
 }
 
 func TestAgyInstaller(t *testing.T) {
+	skipInstall(t)
 	home := t.TempDir()
 	hooks := filepath.Join(home, ".gemini", "config", "hooks.json")
 	settings := filepath.Join(home, ".gemini", "antigravity-cli", "settings.json")

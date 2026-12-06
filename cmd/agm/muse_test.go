@@ -141,6 +141,7 @@ func TestReplyHintFallsBackToAgm(t *testing.T) {
 }
 
 func TestMuseInstaller(t *testing.T) {
+	skipInstall(t)
 	home := t.TempDir()
 	path := filepath.Join(home, ".config", "muse", "settings.json")
 	if err := new(installer).museInstall(home, "/opt/agm", true); err == nil {

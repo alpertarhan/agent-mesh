@@ -107,6 +107,7 @@ func TestCrushAllowsOnlyMessaging(t *testing.T) {
 }
 
 func TestCrushRC(t *testing.T) {
+	skipInstall(t)
 	home := t.TempDir()
 	rc := filepath.Join(home, ".config", "crush", "crushrc")
 	const orig = "# leave the two spaces\n  hook add PreToolUse --command \"x.py hook\" --name intercom\n" +

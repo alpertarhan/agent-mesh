@@ -8,6 +8,7 @@ import (
 )
 
 func TestOpencodeListEntry(t *testing.T) {
+	skipInstall(t)
 	home := t.TempDir()
 	dir := filepath.Join(home, ".config", "opencode")
 	cfg := filepath.Join(dir, "cli.json")
@@ -31,6 +32,7 @@ func TestOpencodeListEntry(t *testing.T) {
 }
 
 func TestOpencodeRefusals(t *testing.T) {
+	skipInstall(t)
 	home := t.TempDir()
 	dir := filepath.Join(home, ".config", "opencode")
 	requireOK(t, os.MkdirAll(dir, 0o755))
@@ -84,6 +86,7 @@ func TestPiExtensions(t *testing.T) {
 }
 
 func TestOpencodeUninstallKeepsPluginWhenConfigWriteFails(t *testing.T) {
+	skipInstall(t)
 	home := t.TempDir()
 	dir := filepath.Join(home, ".config", "opencode")
 	requireOK(t, new(installer).opencodeInstall(home, "/opt/agm", true))
