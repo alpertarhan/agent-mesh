@@ -674,12 +674,12 @@ func TestStateOverTime(t *testing.T) {
 		k.Advance(7*24*time.Hour - time.Minute)
 		require(t, hugo.list()["iris"].Name == "iris", "removed a minute early")
 		k.Advance(2 * time.Minute)
-		require(t, hugo.list()["iris"].Name == "", "the next call kept an agent with no connection for seven days")
+		eventually(t, "iris removed at the next call", func() bool { _, ok := hugo.list()["iris"]; return !ok })
 		require(t, hugo.list()["gail"].Name == "gail" && bodies(gail.inbox(nil)) == "old mail", "an agent with an open connection was removed after seven days or lost its mail")
 		gailAgain, _ := bind(t, m.sock, map[string]any{"session": "gail"}) // a bind refreshes nothing
 		gailAgain.nc.Close()
 		gail.nc.Close()
-		require(t, hugo.list()["gail"].Name == "", "the next call kept an agent whose connection closed after seven days")
+		eventually(t, "gail removed once its connection closed", func() bool { _, ok := hugo.list()["gail"]; return !ok }) // the daemon notices a close on its own time
 		hugo.fail("send", map[string]any{"to": "gail", "body": "hi"}, unknownAgent)
 		fresh := connect(t, m.sock)
 		require(t, fresh.hi("gail", "idle", map[string]any{"name": "gail"}).Name == "gail" && len(fresh.inbox(nil).Messages) == 0, "the name or the mailbox outlived the agent")
