@@ -98,7 +98,7 @@ export default function agentMesh(pi) {
 	};
 	const changed = () => session?.update();
 	const tick = setInterval(changed, 10_000); // hosts without agent_settled report idle late
-	tick.unref?.(); // cleared at session_shutdown: pi builds a new instance per session
+	tick.unref(); // cleared at session_shutdown: pi builds a new instance per session
 
 	pi.registerTool({
 		name: TYPE, label: "agm", loadMode: "essential", approval: "write",

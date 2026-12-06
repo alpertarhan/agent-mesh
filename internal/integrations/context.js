@@ -56,7 +56,7 @@ function meshConnect(onClose) {
 			if (s.destroyed) return reject(new Error("agm connection closed"));
 			const id = ++n;
 			const timer = setTimeout(() => s.destroy(), ms);
-			timer.unref?.();
+			timer.unref();
 			const done = (f) => (v) => (clearTimeout(timer), f(v));
 			pending.set(id, { resolve: done(resolve), reject: done(reject) });
 			s.write(JSON.stringify({ jsonrpc: "2.0", id, method, params }) + "\n");

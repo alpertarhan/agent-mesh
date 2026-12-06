@@ -60,6 +60,7 @@ const sent = [];
 const statuses = [];
 let tool;
 let toolActive = true;
+let refuse = false;
 let sessionName = "tester";
 let gate;
 let sid = "pi-1";
@@ -68,7 +69,13 @@ ext({
 	on: (e, f) => (h[e] = f),
 	registerTool: (t) => (tool = t),
 	getActiveTools: () => (toolActive ? ["agent_mesh"] : []),
-	sendMessage: (m, o) => sent.push({ m, o }),
+	sendMessage: (m, o) => {
+		if (refuse) {
+			refuse = false;
+			throw new Error("fixture: host refused the card");
+		}
+		sent.push({ m, o });
+	},
 	getSessionName: () => sessionName,
 	events: process.argv[3] === "compaction" ? { emit: (_channel, request) => gate?.(request) } : undefined,
 });
@@ -89,7 +96,7 @@ await start("pi-1");
 assert.equal(statuses.at(-1), "agm · tester");
 const first = hellos()[0].params;
 assert.deepEqual([first.protocol, first.pid, first.live, first.name], [3, process.pid, true, "tester"]);
-assert.ok(["pi", "omp"].includes(first.harness));
+assert.equal(first.harness, process.argv[4]);
 
 if (process.argv[3] === "compaction") {
 	// The coordinator holds mail: nothing reaches pi and nothing is acked until it releases it.
@@ -203,6 +210,13 @@ h.agent_settled({ aborted: false }, ctx);
 assert.equal(shown(e.id).length, 1, "a steer the retry persisted was handed again");
 await until("e acked", () => acked().includes(e.id));
 
+// A host that refuses the card reconnects: the daemon hands the mail out again.
+refuse = true;
+const k = await send("refused once");
+await until("handed after the host refused", () => shown(k.id).length === 1);
+persist(sent.at(-1).m);
+await until("k acked", () => acked().includes(k.id));
+
 // A question for the user makes the agent waiting.
 h.ui_prompt_start({}, ctx);
 await until("waiting", async () => (await agent(me)).state === "waiting");
@@ -247,6 +261,10 @@ await invoke({ action: "ask", to: "bob", body: "question" });
 await invoke({ action: "reply", to: "bob", body: "answer", reply_to: q.id });
 const got = await bobInbox();
 assert.deepEqual(got.map((m) => [m.body, !!m.ask, m.reply_to]), [["plain", false, undefined], ["question", true, undefined], ["answer", false, q.id]]);
+const ans = await bob.call("send", { to: me, body: "the answer", reply_to: got[1].id });
+await until("reply shown", () => shown(ans.id).length === 1);
+assert.equal(shown(ans.id)[0].m.content, `agm message ${ans.id} from bob, in reply to ${got[1].id}:\n  the answer\n`);
+persist(shown(ans.id)[0].m);
 await assert.rejects(invoke({ action: "reply", to: "bob", body: "x" }), /reply_to/);
 await assert.rejects(invoke({ action: "send", to: "bob", body: "x", reply_to: q.id }), /reply_to/);
 
@@ -266,7 +284,13 @@ const listeners = new Set();
 ctx.sessionManager.onSessionNameChanged = (fn) => (listeners.add(fn), () => listeners.delete(fn));
 await start("omp-1");
 assert.equal(listeners.size, 1);
+// Mail pi persisted without a turn_end is acked at shutdown.
+const omp = (await bob.call("list")).agents.find((a) => a.name.startsWith("second-name") && a.state !== "offline").name;
+const f = await bob.call("send", { to: omp, body: "quit before turn_end" });
+await until("f shown", () => shown(f.id).length === 1);
+h.message_end({ message: sent.at(-1).m }, ctx);
 h.session_shutdown({}, ctx);
+await until("f acked at shutdown", () => acked().includes(f.id));
 assert.equal(listeners.size, 0);
 assert.equal(statuses.at(-1), undefined);
 const n = sent.length;
