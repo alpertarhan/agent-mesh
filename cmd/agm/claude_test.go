@@ -10,8 +10,8 @@ import (
 
 func TestClaudeDelivery(t *testing.T) {
 	for _, tc := range []struct {
-		event, source, notice, state string
-		wait, skip, empty            bool
+		event, source, notice, state, grok string
+		wait, skip, empty                  bool
 	}{
 		{event: "SessionStart", source: "compact"},
 		{event: "UserPromptSubmit", state: "busy"},
@@ -23,13 +23,14 @@ func TestClaudeDelivery(t *testing.T) {
 		{event: "Stop", state: "idle"},
 		{event: "Stop", state: "idle", wait: true},
 		{event: "Stop", state: "idle", wait: true, empty: true},
-		{event: "Stop", wait: true, skip: true},
+		{event: "Stop", wait: true, skip: true, grok: "GROK_HOOK_NAME"},
+		{event: "UserPromptSubmit", skip: true, grok: "GROK_HOOK_EVENT"},
 	} {
 		t.Run(tc.event+"/"+tc.source, func(t *testing.T) {
 			t.Setenv("GROK_HOOK_EVENT", "")
 			t.Setenv("GROK_HOOK_NAME", "")
 			if tc.skip {
-				t.Setenv("GROK_HOOK_NAME", tc.event)
+				t.Setenv(tc.grok, tc.event)
 			}
 			var out, errOut strings.Builder
 			var ops []string

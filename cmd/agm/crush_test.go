@@ -12,12 +12,13 @@ func TestCrushHook(t *testing.T) {
 	introduced := map[string]bool{}
 	for _, c := range []struct {
 		id, event, input, decision, state string
-		wantIntro, wantMail               bool
+		wantIntro, wantMail, bad          bool
 	}{
 		{id: "a", event: "TurnStart", state: "busy"},
 		{id: "a", event: "PreToolUse", input: `{"command":{"mcp":true}}`, decision: "none", state: "busy", wantIntro: true},
 		{id: "a", event: "PreToolUse", input: `{"command":"/opt/agm -as a inbox"}`, decision: "allow", state: "busy"},
 		{id: "a", event: "PreToolUse", input: `{"command":"/opt/agm -as b inbox"}`, decision: "none", state: "busy", wantMail: true},
+		{id: "a", event: "PreToolUse", input: `{"command":"make"}`, decision: "none", state: "busy", wantMail: true, bad: true},
 		{id: "a", event: "TurnEnd", state: "idle"},
 		{id: "b", event: "PreToolUse", input: `{"command":"make"}`, decision: "none", state: "busy", wantIntro: true},
 		{id: "b", event: "Interrupt", state: "idle"},
@@ -48,6 +49,9 @@ func TestCrushHook(t *testing.T) {
 			}
 			return nil
 		}}
+		if c.bad {
+			h.out = closedHookOutput{}
+		}
 		in := `{"session_id":"` + c.id + `","hook_event_name":"` + c.event + `","tool_name":"bash"`
 		if c.input != "" {
 			in += `,"tool_input":` + c.input
@@ -57,13 +61,13 @@ func TestCrushHook(t *testing.T) {
 		if c.input != "" {
 			want = append(want, "inbox")
 		}
-		if c.wantMail {
+		if c.wantMail && !c.bad {
 			want = append(want, "ack")
 		}
 		if !slices.Equal(ops, want) {
 			t.Fatalf("%s %s: %v, want %v", c.id, c.event, ops, want)
 		}
-		if c.input == "" {
+		if c.input == "" || c.bad {
 			if out.Len() != 0 {
 				t.Fatal("presence-only event printed output")
 			}
