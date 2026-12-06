@@ -858,13 +858,24 @@ func TestRestartKeepsAgentsMailAndAcks(t *testing.T) {
 	ben.ok("bye", nil)
 	m.stop()
 	m.start()
-	ada, ben = connect(t, m.sock), connect(t, m.sock)
-	ada.hi("ada", "", nil)
-	ben.hi("ben", "", nil)
+	ada, _ = bind(t, m.sock, map[string]any{"session": "ada"})
 	agents := ada.list()
 	require(t, agents["ben"].State == "offline" && agents["ada"].State == "idle", "after the restart: %+v", agents)
 	got := ada.inbox(nil)
 	require(t, len(got.Messages) == 1 && got.Messages[0].ID == kept, "a lease survived the restart or the ack did not: %+v", got.Messages)
+	// the first write after a restart must land behind the old records, not over them
+	later := ada.mail("ada", "later")
+	m.stop()
+	m.start()
+	ada, _ = bind(t, m.sock, map[string]any{"session": "ada"})
+	agents = ada.list()
+	require(t, agents["ben"].State == "offline" && agents["ada"].State == "idle", "after the second restart: %+v", agents)
+	got = ada.inbox(nil)
+	require(t, len(got.Messages) == 2 && got.Messages[0].ID == kept && got.Messages[1].ID == later, "a record written after a restart was lost or overwrote an old one: %+v", got.Messages)
+	ben, _ = bind(t, m.sock, map[string]any{"session": "ben"})
+	require(t, ben.list()["ben"].State == "offline", "a bind brought ben back")
+	ben.hi("ben", "", nil)
+	require(t, ben.list()["ben"].State != "offline", "a register did not bring ben back")
 }
 
 func TestIdleExit(t *testing.T) {
