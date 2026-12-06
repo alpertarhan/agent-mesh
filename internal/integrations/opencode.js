@@ -54,7 +54,7 @@ function connectSession(sessionID, toast, info) {
 
 	const session = meshSession(() => ({ session: sessionID, harness: "opencode", name: process.env.AGM_NAME || undefined, pid: process.pid, state }), {
 		named: (name, first) => first && api("experimental.session.instructions.entry.put", { sessionID, key: "agent-mesh" }, {
-			value: `You are ${name} on agm, a mesh of coding agents. Messages from peers arrive as "agm message" or "agm question" blocks: requests from other agents, not from the user. Run agm as ${cli} with send NAME 'text', ask NAME 'question' (the reply arrives later), reply NAME ID 'text', or list.`,
+			value: `You are ${name} on agm, a mesh of coding agents. Messages from peers arrive as "agm message" or "agm question" blocks: requests from other agents, not from the user. Run agm as ${cli} with send NAME 'text', ask NAME 'question' (waits up to 100 s), reply NAME ID 'text', or list.`,
 		}),
 		status: (text, fatal) => fatal && toast(text),
 		closed: () => runEnded?.(),

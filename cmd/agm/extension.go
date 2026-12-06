@@ -3,11 +3,12 @@ package main
 import (
 	"os"
 	"path/filepath"
+	"strings"
 
 	"github.com/alpertarhan/agent-mesh/internal/integrations"
 )
 
-// installExtension installs or removes the file agent-mesh owns for pi, omp or opencode.
+// installExtension manages an embedded adapter or skill.
 func installExtension(home, bin, name string, add bool) error {
 	t, err := integrations.Find(name)
 	if err != nil {
@@ -23,7 +24,11 @@ func installExtension(home, bin, name string, add bool) error {
 	if add {
 		data = []byte(t.Render(bin))
 	}
-	if err := ownedFile(path, name+"\n", data); err != nil {
+	suffix := "\n"
+	if strings.HasSuffix(name, "skill") {
+		suffix = ";"
+	}
+	if err := ownedFile(path, name+suffix, data); err != nil {
 		return err
 	}
 	if !add && name == "opencode" {
