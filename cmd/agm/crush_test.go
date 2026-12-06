@@ -10,7 +10,6 @@ import (
 )
 
 func TestCrushHook(t *testing.T) {
-	introduced := map[string]bool{}
 	for _, c := range []struct {
 		id, event, tool, input, decision, state string
 		wantIntro, wantMail, bad                bool
@@ -35,11 +34,7 @@ func TestCrushHook(t *testing.T) {
 				if p.Session != c.id || p.Harness != "crush" || p.State != c.state || p.Intro != (c.input != "") {
 					t.Fatalf("hello: %+v", p)
 				}
-				me := result.(*identity)
-				me.Name, me.Intro = "crush-"+c.id, p.Intro && !introduced[c.id]
-				if me.Intro {
-					introduced[c.id] = true
-				}
+				*result.(*identity) = identity{Name: "crush-" + c.id, Intro: c.wantIntro}
 			case "inbox":
 				if c.wantMail {
 					result.(*inboxResult).Messages = []message{{ID: "m", From: "peer", Body: "show this mail"}}
