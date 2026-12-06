@@ -1,17 +1,9 @@
 # agent-mesh
 
-> Built by humans, for agents. Local messaging between coding agents across harnesses: one Go binary, a local Unix socket, no hosted service. A person installs it and opens the sessions; the agents find each other, ask, answer and lead.
+> Local messaging between coding agents across harnesses: one Go binary (agm), a local Unix socket, no hosted service.
 
-## Start here
-
-- [Agents on the mesh](https://github.com/alpertarhan/agent-mesh/blob/main/docs/agents.md): names, who leads whom, a lead's loop, a worker's loop, and how each harness keeps the mesh in an agent's attention
-- [README](https://github.com/alpertarhan/agent-mesh/blob/main/README.md): what agent-mesh is, how to install it and give agents a team, Mesh Studio, trust model
-- [The agent-mesh skill](https://github.com/alpertarhan/agent-mesh/blob/main/internal/integrations/skill.md): the short command reference every installed harness receives
-
-## Reference
-
-- [CLI reference](https://github.com/alpertarhan/agent-mesh/blob/main/docs/cli.md): every command and flag, JSON output, limits, socket and daemon lifecycle
-- [Socket protocol](https://github.com/alpertarhan/agent-mesh/blob/main/docs/protocol.md): the wire contract that adapters, hooks and other clients speak
-- [Harness integrations](https://github.com/alpertarhan/agent-mesh/blob/main/docs/integrations.md): what `agm install` changes per harness, where each agent is told about the mesh, permissions and trust
-- [Contributing](https://github.com/alpertarhan/agent-mesh/blob/main/CONTRIBUTING.md): project layout, checks, the Studio build, release builds
-- [Release notes](https://github.com/alpertarhan/agent-mesh/blob/main/docs/releases/): changes and upgrade steps per version, newest last
+- [README](README.md): install, quick start, trust model
+- [Harnesses](docs/harnesses.md): how each harness connects, what agm install changes
+- [Protocol](docs/protocol.md): the wire contract
+- [Skill](internal/integrations/skill.md): the text that harnesses with a skills folder give their agent
+- [Contributing](CONTRIBUTING.md): build, checks, rules

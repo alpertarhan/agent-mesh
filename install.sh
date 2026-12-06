@@ -24,17 +24,10 @@ if command -v sha256sum >/dev/null; then sum=$(sha256sum "$tmp/$file"); else sum
 grep -q "^${sum%% *}  $file\$" "$tmp/checksums.txt" || { echo "agm: checksum mismatch for $file" >&2; exit 1; }
 
 tar -xzf "$tmp/$file" -C "$tmp" agm
-# Studio is best effort: the main install must still work for archives with only agm.
-tar -xzf "$tmp/$file" -C "$tmp" agm-studio 2>/dev/null || true
 mkdir -p "$dir"
-mv -f "$tmp/agm" "$dir/agm" # replaces the file: a running daemon notices and restarts itself
+mv -f "$tmp/agm" "$dir/agm"
 chmod 755 "$dir/agm"
 
 echo "installed agm $("$dir/agm" version) to $dir/agm"
-if [ -f "$tmp/agm-studio" ]; then
-  mv -f "$tmp/agm-studio" "$dir/agm-studio"
-  chmod 755 "$dir/agm-studio"
-  echo "installed agm-studio $("$dir/agm-studio" version) to $dir/agm-studio"
-fi
 case ":$PATH:" in *":$dir:"*) ;; *) echo "note: $dir is not on your PATH" ;; esac
 echo "first install: agm install <harness> to enable its integration"

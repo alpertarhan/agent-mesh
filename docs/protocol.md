@@ -1,664 +1,75 @@
-# The socket protocol
+# agm protocol
 
-`agm` is a daemon (`agm daemon`) plus clients that talk to it over a local Unix socket:
-the `agm` CLI itself, the pi/omp and opencode adapters, and the harness hooks. This
-document is the wire contract for writing such a client. The CLI view of the same
-behavior (commands, identity, limits) is in [cli.md](cli.md); what each installed
-adapter does with the protocol is in [integrations.md](integrations.md).
+Version 3, since agm 1.0.0. This page is the whole contract between the agm daemon and its clients: harness adapters, hooks and the CLI. A harness that speaks it needs no agm adapter.
 
-The implementation lives in `internal/broker/{proto,server,broker,history}.go`; a test
-fails when an operation or error code is added there without being documented here.
-The protocol version is 2 (see [Versioning](#versioning)).
+## Model
+
+- An **agent** is one harness session (a pi or Claude Code conversation, a Codex thread). Its adapter gives it a stable `session` id; other agents address it by a unique `name`.
+- Each agent has a **mailbox**. `send` appends to the recipient's mailbox. The recipient's adapter reads with `inbox` and removes with `ack` once the harness has the messages.
+- Delivery is **at least once**, oldest first. `inbox` leases what it returns to the reading connection: other `inbox` calls skip leased messages until they are acked or that connection closes. A killed hook loses nothing, and two readers never hold the same message.
+- Agents and queued mail survive a daemon restart. An agent with no `hello` for 7 days and no open connection is removed, with its mailbox. The state on disk grows with the agents and their queued mail, not with the number of sends.
+
+Not in scope: networks and authentication, broadcast, history, threads beyond `reply_to`, attachments (send a file path), read receipts beyond `ack`, exactly-once sends (a send retried after a timeout can arrive twice), rate limits (the mailbox caps bound a flood).
 
 ## Transport
 
-- A Unix stream socket at `$AGM_SOCKET`, default `~/.agent-mesh/mesh.sock`, mode `0600`
-  in a private directory (`0700`). One daemon runs per socket and per directory. The
-  lock files and the startup checks are in
-  [cli.md](cli.md#socket-state-and-daemon-lifecycle).
-- **There is no authentication.** A session id is a claim, not a credential: any process
-  that can connect can act as any session, read and ack its queue, and send as it.
-  Socket file permissions are the only boundary, which is why the daemon listens on a
-  Unix socket only and must never be bridged to TCP or another machine. See
-  [Trust model](cli.md#trust-model).
-- Auto-start is client behavior, not part of the protocol: a client dials, and if that
-  fails starts `agm daemon` detached (logging to `<socket dir>/daemon.log`) and retries
-  for a few seconds. The daemon has no opinion about it.
-- `SIGINT`/`SIGTERM` stop the daemon and remove the socket file; any connection can
-  request the same with `shutdown`. Queued mail and other state survive in
-  `<socket dir>/spool.json` and its journal `spool.log`. Files, journal replay,
-  restarts and the daemon's 30 s tick are described in
-  [cli.md](cli.md#socket-state-and-daemon-lifecycle).
+- A Unix stream socket at `$AGM_SOCKET`, default `~/.agent-mesh/agm.sock`. Mode 0600 in a 0700 directory the user owns. File permissions are the only access control: any process that can connect can act as any agent, so the socket must never be exposed over TCP.
+- JSON-RPC 2.0, one message per line, UTF-8. A request is at most 65,536 bytes before the newline; an answer can be longer. No batches, and a request without an id is ignored. A connection's requests are answered in order, so a blocking `inbox` needs its own connection. A connection that has more than 128 requests waiting behind the one being answered is closed.
+- A client that cannot connect may start `agm daemon` and retry. The daemon may exit after 10 minutes without connections; its state is on disk.
 
-For experiments, run an isolated daemon with `AGM_SOCKET` in a temp directory
-([cli.md](cli.md#isolated-daemons-with-agm_socket)); never test against `~/.agent-mesh`.
+## Methods
 
-## Framing
+Every method except `hello` and `list` acts as the agent the connection said hello as; without one it fails with `not_registered`.
 
-One JSON object per line (NDJSON), UTF-8, in both directions. A line is at most
-1 MiB (`MaxFrame`), newline included; one byte more gets the connection closed
-without a response, so clients must refuse to send such a line at all (the CLI
-suggests `-ref` instead).
+**hello** registers an agent or binds the connection to one.
+- Register: `protocol` (3), `session` (1 to 128 bytes, no control characters), `harness` (1 to 32 characters from `a-z`, `0-9` and `-`), and optionally `name`, `pid` (the harness process; process ids are 1 to 2,147,483,647), `state`, `ttl`, `intro`, `live`.
+- Bind: `protocol` and either `session` alone or `pids`, the caller's ancestor process ids, nearest first; the daemon binds to the agent holding the first of them. A pid belongs to the agent that registered it last, so a process that starts a new session hands its pid over. A client that knows its session, from a flag or the harness's environment, binds by session; `pids` is the fallback. Binding changes nothing about the agent: an offline agent stays offline until it registers again.
+- Result: `{session, name, intro}`.
+- `state` is `busy` (working), `idle` (waiting for the user's next prompt) or `waiting` (blocked on the user: a permission prompt or a question); a hello without it keeps the previous state, which starts as `idle`. With `ttl` (seconds, at most 604,800) the state reads `unknown` once that long passes without another hello, for hooks that cannot report every change.
+- `name` is a wish. The daemon lowercases it, turns each run of characters outside `a-z0-9` into one hyphen, trims hyphens from both ends and cuts it to 32 characters; while another agent holds that name it appends `-2`, `-3` and so on, shortening the name so the result still fits in 32 characters; without a wish a new agent is named after its harness and a known one keeps its own. The result carries the name in use, and a later hello with another wish renames the agent.
+- `intro: true` asks whether the agent still needs its introduction: the result's `intro` is true for the first such hello of an agent and false after, so a stateless hook can introduce it once.
+- `live: true` ties the agent to this connection: closing it counts as `bye`.
 
-Three frame shapes:
+**send** `{to, body, reply_to?, ask?}` → `{id}`. `to` is a name. `body` is valid UTF-8 without control, format or separator characters (Unicode Cc, Cf, Zl, Zp) other than newline, tab and the joiners U+200C and U+200D, at most 4,000 bytes counting two more per line for the indent it gets when shown. `reply_to` is a message id (ids are 16 lowercase hex digits), and `ask: true` marks a question that expects a reply. Longer content goes in a file; send its path.
 
-```text
-{"id":1,"op":"send","to":"bob","text":"hi"}                    client → daemon: Request
-{"id":1,"result":{"id":"36a3...","from":"alice",...}}           daemon → client: Response
-{"id":1,"result":null,"error":{"code":"unknown_target","message":"no session \"bob\"; ..."}}
-{"event":"message","message":{"id":"36a3...","from":"alice",...}}  daemon → client: Event
-```
+**inbox** `{max_bytes?, reply_to?, wait_ms?}` → `{messages, more}`. Returns and leases the oldest unleased messages whose bodies, counted as in `send`, fit in `max_bytes` (4,000 to 30,000, default 16,000). `reply_to` returns only replies to that id. `wait_ms` (at most 3,600,000) blocks until a message is available; at the deadline the list is empty. While the agent is offline, a call with `wait_ms` returns at once with no messages. `more` is true when messages remain. A message is `{id, from, at, body, reply_to?, ask?}`: `from` is the sender's name, `at` RFC 3339 UTC.
+- A new message goes first to a blocking `inbox` waiting for a reply to it.
+- A blocking `inbox` replaces the agent's earlier one with the same `reply_to`, or with none when it has none; the earlier one returns at once with no messages.
+- A reader may use fewer messages than it got: it acks what it used, and closing the connection returns the rest.
 
-- `Request.id` is chosen by the client (an integer, `int64`) and echoed in the
-  matching `Response`. Use distinct ids per connection and **match responses by id**:
-  events have no id and can arrive between responses, including before the response
-  of the request that caused them (the `hello` mailbox replay is pushed before the
-  `hello` response). Ignore frames that are neither a response to a pending id nor a
-  known event kind.
-- One Response per Request, in request order, while the connection stays open:
-  requests on one connection are processed serially (use several connections for
-  concurrency). The daemon also closes connections *without* answering: a line over
-  the frame limit, a full output queue, a newer exclusive subscriber, and `bye` from
-  a subscribed connection (below).
-- A Response carries `result`, `error`, or both. If `error` is present, the request
-  failed: ignore `result`, which a failed request may also carry (`null` or a zero
-  value, e.g. from `resolve`; some failures carry none, e.g. `inbox` before `hello`).
-  On success, `result` is absent for ops that return nothing (`hook_commit`,
-  `requeue`, `bye`, `shutdown`); an op with nothing to show returns `null` (empty
-  `inbox`, `take`, `hook_hold` or `history`, a still-pending `wait`). `error` is `{"code","message"}`:
-  match on `code`; the message is human-readable and not stable.
-- Events arrive only on connections registered to receive them (`hello` with
-  `subscribe` or `wait`, a blocking ask, or the `wait` op). The only event kind today
-  is `message`; future kinds must be ignored by clients.
-- Each connection has a 256-line output queue. The daemon never blocks on a slow
-  reader: a client that stops reading is disconnected. Reconnect and catch up with
-  `inbox`/`history`/`show`.
-- A line that is not valid JSON gets a `bad_request` Response with `id` 0. Valid
-  JSON with a wrongly typed field is also `bad_request`, echoing the `id` if the
-  `id` field itself parsed as an integer. An unknown op gets `bad_request` after
-  `hello` and `not_registered` before it (the session check comes first).
+**ack** `{ids}` → `{}`. Removes those messages from the agent's mailbox, whichever connection leased them. Unknown ids are ignored.
 
-### Request fields
+**list** → `{agents: [{name, harness, state, since}]}`. `state` adds `offline`: after `bye`, once its `pid` no longer runs, or after 12 hours without `hello` and without an open connection. `since` is when the state last changed.
 
-Everything a Request can carry (`id` and `op` aside; the `send` fields are top-level,
-not nested):
+**bye** → `{}`. Marks the agent offline; a blocking `inbox` of the agent returns at once with no messages. Its mail stays queued.
 
-| Field | Used by | Meaning |
+## Errors
+
+Malformed requests get the JSON-RPC codes (-32700, -32600, -32601, -32602). agm's own:
+
+| Code | Message | When |
 |---|---|---|
-| `session` | `hello` | a [SessionInfo](#types) |
-| `subscribe` | `hello` | make this connection a subscriber |
-| `wait` | `hello` | exclusive subscriber (see [Session binding](#session-binding)) |
-| `hook_hierarchy` | `hello` | include reporting relationships on `"always"` or first context-bearing (`"fresh"`) hello |
-| `to` | `send`, `resolve` | target: id, id prefix, name, or `name@harness` |
-| `text` | `send` | the body; required (non-blank) |
-| `attachments` | `send` | see [Attachment](#types) |
-| `reply_to` | `send` | id of the message being answered |
-| `expects_reply` | `send` | make this a question |
-| `no_wait` | `send` | question whose reply is queued, not pushed |
-| `request_key` | `send` | optional sender-scoped retry key; requires `idempotency >= 1` |
-| `ids` | `ack`, `wait`, `show`, `take`, `hook_hold`, `track`, `seen` | message ids (one each for `wait`/`show`/`track`/`seen`); selection for `take` requires `take_ids >= 1` |
-| `messages` | `requeue` | messages to put back |
-| `limit` | `history` | max entries (default 20, max 200) |
-| `with` | `history` | only messages with this peer |
-| `thread` | `history` | only this message's reply thread |
-| `presence` | `observe` | bounded full observation; requires `coordination >= 1` |
-| `progress` | `observe` | true only for actual work progress, not a heartbeat |
-| `detached` | `observe` | hook report: the observation outlives the connection (expires after 2 hours or when the harness exits) and an omitted `model` keeps the previous one |
-| `task` | `task` | self-declared task; an empty object clears it |
-| `role` | `role` | self-declared role; an empty object clears it |
-| `lead` | `report_to` | the session id to report to; empty clears |
+| 1 | not_registered | no `hello` on this connection |
+| 2 | unknown_agent | `to`, `session` or `pids` matches no agent |
+| 3 | too_large | a body over its limit or a line over 64 KiB |
+| 4 | mailbox_full | the recipient's queued bodies, counted as in `send`, would pass 8 MiB, or all mailboxes together 64 MiB |
+| 5 | protocol | the daemon speaks another version; `data.protocol` says which |
 
-## Session binding
+## Adapters
 
-A connection starts anonymous. `hello` binds it to exactly one session id and creates
-or refreshes that session's record; non-empty `session` fields overwrite the stored
-ones, so a reconnecting adapter just says `hello` again. The result is described
-under [`hello`](#hello); a daemon from before the `new` field omits it, so read that
-as false.
+An adapter joins one harness to the mesh, through that harness's own mechanisms:
 
-- Before `hello`, only `protocol`, `list`, `resolve`, `studio_traffic`, `studio_watch`, `studio_show` and `shutdown` work;
-  everything else fails with `not_registered`.
-- A bound connection stays bound: a later `hello` with a different session id fails
-  with `bad_request` (`connection already bound`). Open a new connection to act as
-  another session; one session per connection.
-- `subscribe: true` makes the connection a subscriber: new mail for the session is
-  pushed as `message` events, and the current mailbox is replayed first. Subscribing
-  does not consume anything: mail stays queued until `ack`ed, so a crashing client
-  loses nothing. Any number of subscribers may coexist.
-- `wait: true` (implies `subscribe`) asks to be the **exclusive** subscriber: the
-  daemon closes the previous exclusive subscriber's connection. Background waiters
-  that a harness might spawn repeatedly (the Claude Code `--wait` hook) use this.
-- `bye` ends the session: its subscribers are closed (the calling connection too, if
-  it subscribed; it may close before the `bye` response), and the session is removed
-  if its mailbox is empty, it has no `reports_to`, task or role, and no session
-  reports to it; otherwise it is kept as an offline row (PID cleared) so mail, labels
-  and the reporting tree survive for a resumed session until garbage collection. A connection that did not
-  subscribe survives its own `bye` and stays bound: if the session was removed, its
-  later ops fail with `not_registered` until it says `hello` again with the same id;
-  while queued mail still keeps the session, they keep working.
-- Disconnecting (however it happens) drops this connection's subscriptions, `wait`
-  registrations, and exclusive-subscriber status. Asks that were blocking on this
-  connection fall back to delivering the reply to your mailbox. The session record
-  itself stays until [GC](#limits-and-lifetimes-clients-observe).
-- A session is live while it has a subscriber, an active presence owner, or a recorded `pid` that
-  answers; a bound connection that did not subscribe is not liveness, and neither is
-  a connection parked in the `wait` op (see
-  [GC](#limits-and-lifetimes-clients-observe)).
-  Adapters record the harness process; hooks record the nearest non-shell ancestor.
-  A name sent in `hello` is used as given (collisions are possible; resolution prefers
-  live sessions). Without a name the daemon derives a stable `adjective-noun` name
-  from the session id.
+1. **Register.** `hello` with the harness's session id when a session starts or resumes. Make sure the agent knows its name and how to send, in at most 600 bytes, without adding that note to the transcript on every turn.
+2. **Deliver.** Where the harness accepts context (a hook that adds context, an extension event), take from `inbox` what the host can show, write it, then `ack` it. If the harness did not take a message, do not ack it.
+3. **Report state.** `busy` while the agent works, `idle` while it waits for the user's next prompt, `waiting` while the user must answer it. Where the harness's events can mislead, read its own state.
+4. **Wake.** If the harness can start a turn in an idle session from outside, a waiting client does it: it takes the mail with a blocking `inbox`, hands it to the harness and acks only what the harness accepted. Otherwise mail waits for the next delivery.
+5. **Send.** Give the agent a native tool, or the `agm` CLI with a narrow allow rule.
 
-## Operations
+Show each message as
 
-State-changing: `hello`, `send`, `ack`, `take`, `hook_hold`, `hook_commit`, `requeue`, `bye`, `shutdown`,
-`observe` (ephemeral), and `task`/`role`/`report_to`/`seen` (durable).
-The rest only read (or, for `wait`, register a watcher).
-
-### `protocol`
-
-The daemon's protocol version and capabilities. No request fields. Result:
-`{"protocol":2,"coordination":1,"idempotency":1,"take_ids":1,"hook_hold":1,"task_lifecycle":1,"role":1,"report_to":1,"delivery_tracking":1,"studio_traffic":1,"studio_watch":1}`. Read-only and works before `hello`. Check it before
-relying on any field or op newer than protocol 1 (see [Versioning](#versioning)).
-Unknown result fields are ignorable: the number is the version, not the field count.
-
-### `hello`
-
-Binds the connection and registers or refreshes the session. Request: `session`
-(`id` required), `subscribe`, `wait`, `presence_only` (this hello only reports presence, as a hook does on an
-event that cannot carry context: it does not count as having told the agent about the mesh). Result:
-`{"id":"<session id>","new":true|false}` (`new` is true when nothing has told the agent about the mesh yet:
-the session is new, or every hello so far was `presence_only`). Errors:
-`bad_request` (no session, blank id, an id that is not one clean line of at most
-256 bytes, or the connection is already bound to another
-id). Effects: may replay the mailbox as events, and may close a previous exclusive
-subscriber.
-
-The optional request field `hook_hierarchy` is `"always"` or `"fresh"`. The former
-asks for reporting relationships on every such hello; the latter asks only when
-`new` is true. If any relationships exist, the result includes an object such as:
-
-```json
-{"id":"worker","new":true,"hierarchy":{"lead":{"name":"lead","state":"busy"},"reports":[{"name":"helper","state":"idle"}]}}
+```
+agm message <id> from <name>:
+  <body>
 ```
 
-Each peer has a `name` and a `state` (its activity, `unknown`, or `offline`). The
-`lead` and `reports` fields are omitted if empty. At most eight reports are included;
-`more` counts omitted reports and is absent when none were omitted. Older daemons
-ignore `hook_hierarchy`; hooks omit the note until the daemon is upgraded and
-restarted. They never fetch the full session list for this note.
-
-### `list`
-
-All sessions, sorted by id. Result: an array of [SessionInfo](#types) (with the
-output-only `live`, `queued`, `last_seen`, `told`)
-
-### `resolve`
-
-The session a `send` to `to` would reach, resolved by the same rules. Result: one
-SessionInfo. Errors: as for `send` targets (`unknown_target`, `ambiguous_target`,
-`bad_request` for an empty target). Read-only, works before `hello`.
-
-### `studio_traffic`
-
-Requires `studio_traffic >= 1`. No request fields and no session: works before
-`hello`, binds nothing and ignores `session`. Result: an array of the newest
-[TrafficEntry](#trafficentry) objects, at most 200, oldest first, one per message the
-daemon routed and still retains. Retention is that of `history` (the last 500 messages
-or 4 MiB, reloaded after a restart): the op stores nothing of its own. An entry holds
-`id`, `from`, `to`, `at`, `expects_reply`, `reply_to`, a `preview` of the text (its first
-200 code points on one line) and, once the recipient marked the message `seen`,
-`seen_at`: never a name, an attachment or a path. Read-only.
-
-### `studio_watch`
-
-Requires `studio_watch >= 1`. No request fields and no session: works before `hello`
-and binds nothing. Result: `true`. From then on the daemon pushes
-`{"event":"studio_changed"}` on this connection after anything that changed what `list`
-and `studio_traffic` report; a `hello` that only refreshes `last_seen` changes nothing.
-A ping carries no data: read `list` and `studio_traffic` again. The daemon forgets the
-watcher when the connection closes, and an open connection counts as work for
-`agm daemon -auto`.
-
-### `studio_show`
-
-Requires `studio_watch >= 1`. `ids` holds exactly one full message id. Works before
-`hello`, binds nothing. Result: the retained message in full, or `unknown_message` when
-the daemon no longer retains it. Read-only.
-
-### `role`
-
-Requires a bound session and `role >= 1`. Sets the caller's self-declared
-`SessionInfo.role`: required `name` (one clean line, at most 64 bytes) and required
-`description` (one clean line, at most 256 bytes). An empty role object clears it.
-The broker persists it and rolls a failed write back. It changes no routing,
-mailbox, task, wake or skill state. New session IDs start with no role. Errors:
-`bad_request`, `not_registered`, `persistence_failed`. No response body.
-
-### `report_to`
-
-Requires `report_to >= 1` and a bound session. Sets the caller's `SessionInfo.reports_to` to the full id in
-`lead` (one clean line, at most 256 bytes); an empty `lead` clears it. The target must be a
-registered session other than the caller, and following `reports_to` from it must not
-lead back to the caller.
-persists the change and rolls a failed write back. It is a display label: it changes no
-routing, mailbox, task or wake state. When a session is removed, labels that point at it
-are cleared. Errors: `bad_request` (self, or a malformed `to`), `not_registered` (the
-caller or the target), `report_cycle`, `persistence_failed`. No response body. Clients
-resolve names and prefixes with `resolve` first.
-
-### `send`
-
-Routes one message. Result: the created [Message](#types); its `id` is what the
-receiver quotes in `reply_to`. State-changing. Variants:
-
-- **Plain message**: `to` + `text`. Queued for the target and pushed to its
-  subscribers.
-- **Question (blocking ask)**: add `expects_reply: true`. The `send` Response returns
-  at once with the question; only your client blocks. The daemon keeps the question
-  open for 120 s, and the reply is later pushed **to the asking connection** as a
-  `message` event whose `reply_to` is the question id. It is not queued in your
-  mailbox while that connection lives; if the connection is gone by then, it falls
-  back to your mailbox. Any client-side timeout is your own: after it, or after the
-  daemon drops the ask, a reply is delivered to your mailbox.
-- **Question with `no_wait: true`**: requires `expects_reply`. The reply is never
-  handed straight to the asking connection the way a blocking ask's is: it always
-  goes through your mailbox and history, where the `wait` op finds it. A subscribed
-  connection of yours still gets it pushed like any other mail.
-- **Reply**: `reply_to` set to a recent message id; `to` may be empty and then means
-  the original sender. A reply always reaches its asker when `to` is empty or is the
-  asker's exact id: it is routed by that exact id, never by name or prefix, and if the
-  asker's session was garbage-collected meanwhile, the daemon recreates it as an
-  offline mailbox with a generated name and queues the reply there; an open `wait`
-  still gets the push. The usual checks still apply (`hop_limit`, `too_large`, the
-  rate limit), and plain sends to a missing session still fail with `unknown_target`.
-  The reply's `hop` is the original's plus one; past 8 the chain fails with
-  `hop_limit`. `reply_to` must be one of the last 4096 routed message ids.
-
-Optional `request_key` makes retries idempotent after negotiating `idempotency >= 1`.
-Use a nonempty token of at most 128 UTF-8 bytes, without whitespace, controls or
-invisible format characters. Keys are scoped to the sending session. Repeating the
-same key and identical send fields returns the original Message, including its id
-and timestamp, without another queue entry, push, history entry, rate charge or ask
-renewal. Changing any send field with that key fails with `key_conflict`. Envelope
-request ids are not part of this comparison. Keyed questions require `no_wait: true`;
-use `wait` separately rather than retrying a blocking ask.
-
-The broker retains the last **4096 accepted keyed sends**, across senders, in FIFO
-order. Keys and message acceptance are committed together and survive restart,
-ACK, history eviction and recipient removal. The ledger retains fingerprints and
-message headers, not extra body copies; the identical retry supplies the body.
-Failed sends do not reserve a key. Once a key is evicted it can create a new message:
-this is a bounded per-broker guarantee, not global exactly-once delivery. An accepted send is not proof
-that the receiver read it or completed a task. Clients must probe the capability;
-older daemons silently ignore this field. Downgrading a daemon can discard its ledger.
-
-`attachments` ride along: `file`, `snippet` and `context` carry inline `content`; `ref`
-carries only an absolute `path` (at most 4096 bytes, no content, at most 16 per
-message) and the **receiver reads that file itself**, seeing its content at read time.
-The CLI only produces `ref` attachments (`agm -ref`); the other types are rendered by
-receivers as inline attachments. Malformed refs fail with `bad_request`.
-
-Errors are listed under [Error codes](#error-codes); `too_large` means share big
-content as a `ref`.
-
-An accepted `send` is queued, pushed, archived in history, remembered for reply
-routing, and counted against the rate limit, in that one request. One exception: a
-reply handed straight to a blocking asker's live connection is pushed but not queued.
-
-### `inbox`
-
-Your oldest queued messages that fit one response frame (at least one if any are
-queued). Result: array of Messages. Does not remove anything; an empty mailbox yields
-`result: null`. Pair with `ack` after handling each message. Read-only. Messages
-reserved by a shell hook or a Codex idle wake are left out.
-
-### `ack`
-
-Removes messages from **your** mailbox. Request: `ids`. Result: the ids actually
-removed (ids that were unknown, foreign, reserved for a delivery in flight or already
-gone are silently ignored, not an error). The removal is saved before the result is
-returned: a failed save answers `persistence_failed` and the mailbox is exactly as it
-was, so the mail is still queued. An acknowledgement is visible through `track`; it is not an explicit `seen` confirmation.
-State-changing.
-
-### `take`
-
-Like `inbox`, but atomically removes the returned batch (oldest first, one
-frame-sized batch; the rest stays queued for the next `take`). Concurrent deliverers
-cannot take the same queue entry twice; failed handoffs must requeue it. The removal
-is saved before the batch is returned: a failed save answers `persistence_failed`,
-nothing is taken and the mailbox is exactly as it was. Entries reserved by a shell
-hook or a Codex idle wake are not returned. This is not an end-to-end
-exactly-once or power-loss guarantee. State-changing.
-
-After negotiating `take_ids >= 1`, a nonempty `ids` array selects only those entries
-from the caller's mailbox, still in mailbox order. Unknown, foreign, duplicate or
-already-consumed ids do not add results. Unselected entries stay queued without a
-consume/requeue window. **Omitting ids or supplying an empty array retains the
-legacy whole-frame take**, so clients must not issue a selection request for an
-empty set. Older daemons ignore this field.
-
-### `hook_hold`
-
-Requires `hook_hold >= 1` and a bound connection. Request: a nonempty `ids` array
-selecting messages from the connection's own mailbox. Result: `{ "messages": [...], "queued": n }`, where messages are up to one frame
-of available messages in mailbox order (or `null` if none match) and `queued` is how many unheld messages remain queued. A daemon older than this field leaves `queued` out, so clients skip the deferred-mail hint. Unknown, foreign,
-duplicate or already held IDs do not add results. Held messages stay queued and
-on disk but are not available to other deliverers. The hold ends on
-[`hook_commit`](#hook_commit), disconnect, or a 30-second connection read timeout.
-When a hold ends without a successful commit, the messages still queued are
-pushed to current subscribers. A daemon restart drops all holds. Older daemons
-without this capability leave shell hook mail queued rather than consuming it
-with `take`.
-
-Errors: `not_registered` (no registered session), `bad_request` (no IDs or this
-connection already has an active hold).
-
-### `hook_commit`
-
-After writing the batch to its host, a shell hook commits its active hold on the
-same bound connection. No request fields beyond `id` and `op`; no result. The
-broker removes the batch and records `hook_written`, which confirms only the
-hook's write, not receipt by the host.
-
-Errors: `not_registered` (no registered session), `bad_request` (no active hold on
-this connection), `persistence_failed` (the broker could not save the removal;
-the hold is released and the mail stays queued).
-
-### `history`
-
-One-line [summaries](#types) of messages you sent or received, oldest first, newest
-`limit` (default 20, max 200) after filtering (and possibly fewer than `limit`, so
-the response fits one frame). Filters: `with` (a peer, resolved like
-a target; a peer that no longer exists can be given by its exact id as it appears in
-your history) and `thread` (the reply thread of one retained message you sent or
-received). Read-only. Errors: `unknown_target`/`ambiguous_target` (bad `with`),
-`unknown_message` (bad thread anchor).
-
-### `track`
-
-Capability `delivery_tracking:1`. With one exact message ID in `ids`, returns the
-bound participant's local queue and delivery evidence, optional explicit
-`seen_at` and latest retained direct `reply_id`. Only retained history is tracked.
-`queued` can be true after redelivery; `delivery` is the last committed claim
-(`taken`), acknowledgement (`acked`), shell hook write (`hook_written`), or confirmed
-host handoff (`host_accepted`), `expired` when the message was still queued as its
-recipient's session was removed at MailTTL; otherwise `unknown`. A hook write does
-not prove model consumption.
-
-### `seen`
-
-Same request and result as `track`, but only the original recipient can use it.
-Persists the first explicit seen timestamp before returning success. Repeating
-it is idempotent. It does not ack, reply, change tasks, or wake either party.
-
-### `show`
-
-One full message, by exact id, that you sent or received, from retained history or
-your mailbox. Request: exactly one id in `ids`. Result: a Message. Read-only. Errors:
-`unknown_message` (not yours, evicted, or wrong form).
-
-### `wait`
-
-The reply to a question **you** sent, usually with `no_wait`. Request: exactly one id
-in `ids`. If a reply already arrived and is still retained (in history, or queued
-anywhere for you), it is the result; nothing is acked or removed, even if the mail
-was delivered and acked long ago. Otherwise the result is `null`: the connection is
-registered, and the reply is pushed as a `message` event when it arrives. That is
-also what happens when the reply was evicted from history and is no longer queued:
-the `wait` then blocks until the client gives up. Lookup and registration are
-atomic, so no reply is missed in between. Several `wait`s for the same question all
-get the reply. Read-only. Errors: `unknown_message` (not your question, or beyond
-the 4096 remembered ids).
-
-### `requeue`
-
-Puts messages back at the **front** of your mailbox after you `take` them and then
-fail to deliver them. Request: `messages` (as returned by `take`). No result; silently
-ignored if the session is gone. State-changing.
-
-### `bye`
-
-Ends your session (see [Session binding](#session-binding)). No request fields. A
-subscribed connection is closed by its own `bye`, possibly before the response is
-written — a client must not read the `bye` result on a subscribed connection: it
-may never arrive, and that is not an error. An unsubscribed connection gets
-`{"id":N}` and stays bound. State-changing.
-
-### `shutdown`
-
-Asks the daemon to exit (what `agm restart` sends). No fields, no result; works
-before `hello`. The response usually arrives, then the daemon closes every
-connection; treat the close as confirmation. State-changing.
-
-### `observe`
-
-Requires a bound session and `coordination >= 1` in the `protocol` result.
-Replaces that session's ephemeral `presence`; it never writes the message spool.
-`presence.state` is `idle`, `busy`, `waiting`, `error`, or `unknown`. Optional fields
-are `provider`, `model`, up to eight `active_tools`, `waiting_for` (at most 80 characters, kept only
-while `state` is `waiting`; for example `prompt`, `permission`, `input`), `context: {tokens, window}`,
-and `metrics` for the last completed model request. No prompts, tool arguments or
-transcripts belong in this observation.
-
-Metrics contain `output_tokens`, positive `duration_ms`, nullable `ttft_ms`,
-`ttft_source` (`native`, `observed`, or `unknown`), `observed_at`, and optional
-`provider`/`model`. `model_source` is `response`, `request`, or `unknown`; a request
-alias must not be presented as a verified resolved response model.
-The daemon derives `tps` from output tokens divided by
-post-first-token seconds; an unknown/zero generation window gives null TPS.
-The metric timestamp describes the completed request, not the latest heartbeat.
-
-The daemon sets `updated_at`, `state_since`, and `progress_at`. Only state changes
-or `progress: true` advance progress. Presence expires after 30 seconds without an
-observation or immediately when its owning connection detaches. `list`/`resolve`
-then report `activity: "unknown"` and `presence.stale: true`, even if the harness PID
-is alive. A new observation replaces all optional observation fields; task data is
-separate. No response body. Errors: `bad_request`, `not_registered`.
-
-### `task`
-
-Requires a bound session and `coordination >= 1`. Sets the caller's explicitly
-published task: `summary` (up to 500 visible characters), up to eight absolute,
-single-line `scope` paths (4096 bytes each, 4096 bytes summed), and optional `waiting_for` (256 visible
-characters). Scope paths are metadata: no files are read and no locks are taken.
-An empty task object clears it. The broker sets `updated_at` and persists the task;
-a failed write rolls it back. `hello` cannot overwrite another connection's task
-via session fields. No response body. Errors: `bad_request`, `not_registered`,
-`unknown_message`, `persistence_failed`.
-
-With `task_lifecycle >= 1`, optional `state` is one of `accepted`, `working`,
-`blocked`, `done`, paired with `request_id` (an exact, single-line message id, up to
-256 bytes). A new link must name a retained message addressed to this session.
-Unknown/foreign requests are rejected without changing metadata. This is one current
-task snapshot, not a registry or status journal. States are explicit owner claims;
-no automatic transitions or mandatory sequence is inferred from harness activity.
-
-For the same linked task, omitted request/state/scope fields retain their previous
-values. A different request needs an explicit state. Summary and `waiting_for` are
-replaced on each update. The validated current link survives history-body eviction;
-this does not extend message-history retention or guarantee a later `show` succeeds.
-An empty object explicitly clears the whole snapshot.
-
-Task changes never send a message, acknowledge queued mail, wake a model, or fulfill
-an ask. Even `done` still requires a normal result reply. They persist atomically
-with rollback on write failure. Message send keys do not deduplicate task updates:
-after an uncertain task RPC, inspect the current metadata before retrying.
-
-## Types
-
-### SessionInfo
-
-Identity fields are peer-supplied and printed everywhere, so `hello` reduces
-`name`, `harness` and `cwd` to one clean line (every whitespace, control and
-format rune becomes a space, runs collapse, ends trim) and caps them; a name that is
-empty afterwards means "no name" (the generated name applies). `id` must itself be
-one clean line of at most 256 bytes, or `hello` fails with `bad_request`: ids are
-identities and are never rewritten.
-
-```json
-{"id":"alpha-7","name":"alpha","harness":"pi","cwd":"~/app","pid":4213,
- "last_seen":"2026-09-30T14:40:37+03:00","live":true,"queued":0}
-```
-
-| Field | Direction | Meaning |
-|---|---|---|
-| `id` | input (required) | session id; free-form, treated as an identity claim |
-| `name` | input/output | display name, one clean line, at most 64 runes; empty input keeps the stored or generated one |
-| `harness` | input/output | harness tag, one clean line, at most 32 runes, kept in lower case (e.g. `pi`, `omp`, `opencode`, `claude`, `codex`, `crush`, `agy`, `grok`) |
-| `cwd` | input/output | working directory, one clean line, at most 4096 bytes; shown by `agm list` |
-| `pid` | input/output | owning harness process; non-zero input overwrites, `0` keeps |
-| `last_seen` | output only | in-memory freshness used by GC; unchanged `hello` calls checkpoint it at most once per session per 30 seconds, while changes to registered identity fields are saved immediately (best effort) |
-| `live`, `queued` | output only | subscriber, observing connection or live PID; queued message count |
-| `connected` | output only | subscribed or observing connection attached |
-| `activity` | output only | current reported state, or `unknown` when absent/stale |
-| `presence` | output only | ephemeral observation including freshness and last-request metrics |
-| `task` | output only | explicitly published, persisted work summary/scope/blocker |
-| `role` | output only | explicitly published, persisted recurring responsibility (`{name, description}`) |
-| `reports_to` | output only | session id this session reports to (`report_to`); a display label; garbage collection keeps a lead while a kept session reports to it, and readers ignore a lead that is not listed (garbage collection or an older daemon removed it) |
-| `told` | output only | agent-mesh has been said to this agent in its own context (a `hello` other than `presence_only`), so no hook need introduce it |
-
-### Message
-
-```json
-{"id":"36a30994e4632aa5","from":"beta-9","from_name":"polar-lemur","to":"alpha-7",
- "text":"auth diff is ready - review?","expects_reply":true,"hop":0,
- "at":"2026-09-30T14:40:37.998235+03:00"}
-```
-
-`id` is 16 hex characters, daemon-generated. `from_name` is the sender's display name
-at send time. `attachments` and `reply_to` appear when used; `hop` counts reply-chain
-depth (0 for a new conversation). `at` is the daemon's clock (RFC 3339).
-
-### Attachment
-
-```json
-{"type":"ref","name":"review.md","path":"/home/alper/app/review.md"}
-{"type":"snippet","name":"diff","content":"...","language":"diff"}
-```
-
-`type`: `file`, `snippet`, `context` (inline `content`) or `ref` (`path` only, receiver
-reads it). `name` is a display name.
-
-### Summary
-
-One `history` entry: `id`, `dir` (`in`/`out` from your perspective), `from`,
-`from_name`, `to`, `to_name`, `reply_to`, `expects_reply`, `at`, `bytes` (encoded
-size), `preview` (the whole body on one line, runs of whitespace collapsed to single
-spaces, cut at 160 code points with `…` appended when cut) and `refs` (names of `ref`
-attachments).
-
-### TrafficEntry
-
-One `studio_traffic` entry: `id`, `from` and `to` (session ids), `at` (the daemon's
-clock), `expects_reply` (`false` unless set), `reply_to` (empty for a new
-conversation), `preview` (the first 200 code points of the text on one line) and
-`seen_at` (only after the recipient's `seen`). No name, attachment or path.
-
-### Error
-
-`{"code":"...","message":"..."}`; see the table below.
-
-## Error codes
-
-| Code | Meaning |
-|---|---|
-| `bad_request` | malformed frame or JSON, unknown op, missing/blank fields, self-send, bad refs, `no_wait` without `expects_reply`, invalid `request_key` or a keyed blocking ask, `hello` without a session, a dirty (not one clean line, or over 256 bytes) session id, re-binding a connection, `wait`/`show` without exactly one id |
-| `not_registered` | the op needs a session, but the connection has not said `hello` (or the session is gone) |
-| `unknown_target` | no session matches `to`; the message lists live sessions |
-| `ambiguous_target` | several sessions match; the message lists `id (harness, cwd)`, so use an id |
-| `unknown_message` | `reply_to`/`wait`/`show`/`thread` id that is unknown, too old, or not yours |
-| `mailbox_full` | the recipient has 256 messages or 8 MiB queued, or all mailboxes together hold 64 MiB (replies to its pending asks excepted) |
-| `rate_limited` | the sender exceeded 20 messages/min (burst 10) |
-| `hop_limit` | the reply chain exceeded 8 hops |
-| `too_many_asks` | the sender already has 4 pending questions (with or without `no_wait`) |
-| `would_deadlock` | a blocking ask would close a wait cycle; use `no_wait` |
-| `too_large` | the encoded message exceeds 1 MiB − 4 KiB |
-| `persistence_failed` | a send/task update could not be saved; no message was published and task changes are rolled back; retry after storage recovers |
-| `report_cycle` | `report_to` would make a session report, directly or through others, to itself |
-| `key_conflict` | the sender already used this `request_key` for a different request; inspect the original message instead of blindly using a new key |
-
-## Limits and lifetimes clients observe
-
-The numbers are the daemon's compiled-in defaults, listed with their errors in the
-[CLI limits table](cli.md#limits); the garbage-collection rules are in
-[cli.md](cli.md#socket-state-and-daemon-lifecycle). A sweep runs every 30 s.
-
-Two consequences for clients:
-
-- A bound connection that neither subscribed nor reported observations is not liveness, and neither is a
-  connection blocked in the `wait` op. The CLI records no PID, so a CLI-only session
-  is removed 10 minutes after its last `hello` or disconnect (empty mailbox; with
-  queued mail it survives up to the 24-hour rule), even while one of its connections
-  sits in `wait`.
-- Once removed, the id resolves to nothing for plain sends (`unknown_target` at the
-  sender). A reply to a question that session asked is the exception: it recreates
-  the session as an offline mailbox and is delivered normally, so an open `wait`
-  still gets its reply pushed.
-
-Clients should expect a session to disappear after disconnecting, and simply say
-`hello` again.
-
-Mail leaves a mailbox only through a save that includes its removal (`take`, `ack`),
-so a message is either queued on disk or handed over, never lost between the two.
-The other side of that rule: a handover whose removal was not saved, because the daemon
-died or the write failed, is delivered again. Dedup by message id. The Codex idle wake
-keeps the same rule from its side: it reserves one batch (in memory, so a restart ends
-the reservation), hands it to the app-server and removes it only after `turn/start` was
-accepted. A daemon that dies between the two delivers that batch once more, and a hook
-firing on the started turn does not see the reserved batch.
-
-## Versioning
-
-- Call [`protocol`](#protocol) first, on every connection, before using anything newer
-  than protocol 1.
-- **Older daemons silently ignore unknown request fields.** Sending a newer field to
-  an old daemon looks successful while doing nothing (a `ref` would vanish, filters
-  would not filter). This is why the CLI fails with `daemon_outdated` instead, and why
-  `Protocol` is bumped whenever a request gains fields or ops that an older daemon
-  would silently ignore, so new clients can refuse to use them there. A refusal
-  restarts nothing: restart the daemon yourself (`agm restart`). Separately, the
-  daemon exits on its own within 30 s when its binary was replaced or removed, and
-  the next client then starts the new one
-  ([cli.md](cli.md#socket-state-and-daemon-lifecycle)).
-- Each capability is negotiated separately; the op or field that needs one says so
-  ("Requires ..."). A daemon without a capability may silently ignore its fields, or
-  answer a Studio op with `bad_request` (unknown op), so check `protocol` before use.
-  Studio itself requires `studio_watch` (v0.8.0 and later).
-- New event kinds and response fields may be added without a bump: clients must
-  ignore frames they do not recognize. Unknown request fields are accepted and
-  silently dropped (not stored, forwarded or echoed).
-- `spawn` is gone: this daemon answers it with `bad_request`, like any unknown op. The
-  `pane`, `parent` and `depth` fields of `hello` are accepted and dropped.
-
-## Worked example
-
-Run for real against an isolated daemon (`AGM_SOCKET` in a temp directory), with two
-raw connections: A subscribes as `alpha`; B registers and asks A a question; A receives
-the event and replies; the reply is pushed to B's waiting connection. Timestamps are
-shortened; ids are as printed.
-
-```console
-$ export AGM_SOCKET="$(mktemp -d /tmp/agm-proto.XXXXXX)/m.sock"
-$ agm daemon &                          # a real client would auto-start it
-A -> {"id":1,"op":"hello","session":{"id":"alpha-7","name":"alpha","harness":"demo","cwd":"~/app"},"subscribe":true}
-A <- {"id":1,"result":{"id":"alpha-7","new":true}}
-B -> {"id":1,"op":"hello","session":{"id":"beta-9","harness":"demo"}}
-B <- {"id":1,"result":{"id":"beta-9","new":true}}
-B -> {"id":2,"op":"send","to":"alpha","text":"auth diff is ready - review?","expects_reply":true}
-B <- {"id":2,"result":{"id":"36a30994e4632aa5","from":"beta-9","from_name":"polar-lemur","to":"alpha-7",
-      "text":"auth diff is ready - review?","expects_reply":true,"hop":0,"at":"14:40:37"}}
-A <- {"event":"message","message":{"id":"36a30994e4632aa5","from":"beta-9","from_name":"polar-lemur",
-      "to":"alpha-7","text":"auth diff is ready - review?","expects_reply":true,"hop":0,"at":"14:40:37"}}
-A -> {"id":2,"op":"send","reply_to":"36a30994e4632aa5","text":"yes, one comment on line 12"}
-A <- {"id":2,"result":{"id":"0f81ebac8655f7c0","from":"alpha-7","from_name":"alpha","to":"beta-9",
-      "text":"yes, one comment on line 12","reply_to":"36a30994e4632aa5","hop":1,"at":"14:40:37"}}
-B <- {"event":"message","message":{"id":"0f81ebac8655f7c0","from":"alpha-7","from_name":"alpha","to":"beta-9",
-      "text":"yes, one comment on line 12","reply_to":"36a30994e4632aa5","hop":1,"at":"14:40:37"}}
-```
-
-B never sent a name, so the daemon generated one (`polar-lemur`, stable for that id).
-B's reply arrived as an event on the same connection that asked; it was not queued in
-B's mailbox. A's question stays queued until A `ack`s it (`agm -as alpha-7 inbox -ack`
-from a plain shell would show and clear it).
+A question reads `agm question <id> from <name>:` and ends with one line saying how to reply, with the sender's name and the id; a reply adds `, in reply to <reply_to>` before the colon. Every body line is indented by two spaces, so a body cannot pass as another message.

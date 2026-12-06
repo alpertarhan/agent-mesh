@@ -1,10 +1,9 @@
-.PHONY: all build test test-short fmt fmt-check vet lint check clean
+.PHONY: all build test test-short fmt fmt-check vet check clean
 
 all: check build
 
 build:
 	go build -o agm ./cmd/agm
-	go build -o agm-studio ./cmd/agm-studio
 
 test:
 	go test -race -timeout 30m ./...
@@ -21,16 +20,8 @@ fmt-check:
 vet:
 	go vet ./...
 
-# What CI runs on every push and pull request, before the Studio build and its browser check (see CONTRIBUTING.md).
-# golangci-lint with the rules in .golangci.yml; a separate binary (pacman -S golangci-lint).
-lint:
-	golangci-lint run ./...
-
+# What CI runs on every push and pull request.
 check: fmt-check vet test
 
 clean:
-	rm -f agm agm-studio
-
-.PHONY: studio
-studio:
-	cd studio && npm ci && npm test && npm run build
+	rm -f agm
