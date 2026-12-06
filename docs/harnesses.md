@@ -18,7 +18,7 @@ An adapter joins one harness to the mesh through the harness's own mechanisms, i
 - A shared config is edited in place. agm recognizes its own entries by content, so a moved binary updates them instead of duplicating them. Other entries are kept. A config that is not plain JSON (comments, for example), or a symlinked one, is refused, not rewritten. After upgrading agm, run `agm install` again: it updates its own entries and leaves the rest.
 - Install writes to the default paths below, not to overridden ones such as `XDG_CONFIG_HOME`.
 
-All paths are under `$HOME`. `<bin>` is `agm` if the running binary is the one on your `PATH`, else its absolute path.
+All paths are under `$HOME`. `<bin>` is the absolute path of the agm that ran `install`.
 
 ## pi and omp
 
