@@ -308,6 +308,15 @@ func (m *mesh) stop() {
 	must(m.t, m.d.Wait())
 }
 
+func (m *mesh) disconnected(session string) {
+	m.t.Helper()
+	eventually(m.t, session+" connection closed", func() bool {
+		m.d.mu.Lock()
+		defer m.d.mu.Unlock()
+		return !m.d.connected(m.d.agents[session])
+	})
+}
+
 type clock struct{ t atomic.Pointer[time.Time] }
 
 func (k *clock) Now() time.Time { return *k.t.Load() }
@@ -683,7 +692,8 @@ func TestStateOverTime(t *testing.T) {
 	t.Run("offline", func(t *testing.T) {
 		watcher, fay := peer(t, m.sock, "watcher"), peer(t, m.sock, "fay")
 		fay.hi("fay", "busy", nil)
-		fay.nc.Close()
+		must(t, fay.nc.Close())
+		m.disconnected("fay")
 		k.Advance(11 * time.Hour)
 		require(t, watcher.list()["fay"].State == "busy", "after 11 hours fay is not busy")
 		k.Advance(time.Hour)
@@ -712,10 +722,13 @@ func TestStateOverTime(t *testing.T) {
 		gail, hugo := peer(t, m.sock, "gail"), peer(t, m.sock, "hugo")
 		hugo.mail("gail", "old mail")
 		iris := peer(t, m.sock, "iris")
-		iris.nc.Close()
+		must(t, iris.nc.Close())
+		m.disconnected("iris")
 		k.Advance(7*24*time.Hour - time.Minute)
 		require(t, hugo.list()["iris"].Name == "iris", "removed a minute early")
-		k.Advance(2 * time.Minute)
+		k.Advance(time.Minute)
+		require(t, hugo.list()["iris"].Name == "iris", "removed at exactly seven days")
+		k.Advance(time.Minute)
 		eventually(t, "iris removed at the next call", func() bool { _, ok := hugo.list()["iris"]; return !ok })
 		require(t, hugo.list()["gail"].Name == "gail" && bodies(gail.inbox(nil)) == "old mail", "an agent with an open connection was removed after seven days or lost its mail")
 		gailAgain, _ := bind(t, m.sock, map[string]any{"session": "gail"}) // a bind refreshes nothing
@@ -1141,11 +1154,7 @@ func TestCompactionKeepsTheChangeThatTriggeredIt(t *testing.T) {
 			gone := ben.mail("ada", "acked")
 			if op == "expire" {
 				must(t, ben.nc.Close())
-				eventually(t, "ben connection closed", func() bool {
-					m.d.mu.Lock()
-					defer m.d.mu.Unlock()
-					return !m.d.connected(m.d.agents["ben"])
-				})
+				m.disconnected("ben")
 				k.Advance(keepFor + time.Second)
 			}
 			m.d.mu.Lock()
