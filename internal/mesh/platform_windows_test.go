@@ -100,6 +100,20 @@ func TestWindowsSocketPath(t *testing.T) {
 	}
 }
 
+func TestWindowsNonASCIIPath(t *testing.T) {
+	dir := filepath.Join(socketDir(t), "ağ-ü")
+	must(t, EnsurePrivateDir(dir))
+	path := filepath.Join(dir, "mesh.sock")
+	d, err := Start(path, dir)
+	must(t, err)
+	t.Cleanup(func() { _ = d.Close() })
+
+	connect(t, path).ok("list", nil)
+	fi, err := os.Lstat(path)
+	must(t, err)
+	require(t, fi.Mode().Type() == os.ModeSocket, "expected %s to be a socket, got %v", path, fi.Mode())
+}
+
 type timeoutOnceConn struct {
 	net.Conn
 	source io.Reader
