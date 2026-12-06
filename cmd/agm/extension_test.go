@@ -77,3 +77,17 @@ func TestPiExtensions(t *testing.T) {
 		}
 	}
 }
+
+func TestOpencodeUninstallKeepsPluginWhenConfigWriteFails(t *testing.T) {
+	home := t.TempDir()
+	dir := filepath.Join(home, ".config", "opencode")
+	requireOK(t, new(installer).opencodeInstall(home, "/opt/agm", true))
+	requireOK(t, os.Chmod(dir, 0o500)) // a read-only directory makes the cli.json write fail
+	t.Cleanup(func() { _ = os.Chmod(dir, 0o755) })
+	if new(installer).opencodeInstall(home, "", false) == nil {
+		t.Fatal("uninstall succeeded without write access to cli.json")
+	}
+	if _, err := os.Stat(filepath.Join(dir, "agent-mesh", "tui.js")); err != nil {
+		t.Fatalf("plugin removed while cli.json still lists it: %v", err)
+	}
+}

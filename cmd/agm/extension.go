@@ -47,7 +47,12 @@ func (i *installer) opencodeInstall(home, bin string, add bool) error {
 	if err != nil {
 		return err
 	}
-	if err := i.installExtension(home, bin, "opencode", add); err != nil {
+	if !add { // cli.json must stop listing the plugin before the file goes
+		if err := write(); err != nil {
+			return err
+		}
+	}
+	if err := i.installExtension(home, bin, "opencode", add); err != nil || !add {
 		return err
 	}
 	return write()
