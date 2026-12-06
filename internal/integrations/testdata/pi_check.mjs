@@ -484,7 +484,7 @@ assert.equal(listeners.size, 1);
 // omp switches sessions inside one process (/new, /fork, /resume) with session_switch and no
 // shutdown: the old session's persisted mail is acked and its leases return, and the tool
 // and new mail follow the new session.
-const omp1 = (await bob.call("list")).agents.find((a) => a.name.startsWith("second-name") && a.state !== "offline").name;
+const omp1 = statuses.at(-1).slice("agm · ".length); // list can still show a closed session online
 ctx.isIdle = () => false;
 const g = await bob.call("send", { to: omp1, body: "persisted, then a switch" });
 await until("g shown", () => shown(g.id).length === 1);
@@ -505,20 +505,19 @@ await until("g2 acked", () => acked().includes(g2.id));
 await invoke({ action: "send", to: "bob", body: "after the switch, by tool" });
 ctx.isIdle = () => false;
 // Mail pi persisted without a turn_end is acked at shutdown.
-const omp = (await bob.call("list")).agents.find((a) => a.name.startsWith("second-name") && a.state !== "offline").name;
-const f = await bob.call("send", { to: omp, body: "quit before turn_end" });
+const f = await bob.call("send", { to: omp2, body: "quit before turn_end" });
 await until("f shown", () => shown(f.id).length === 1);
 h.message_end({ message: sent.at(-1).m }, ctx);
 h.session_shutdown({}, ctx);
 await until("f acked at shutdown", () => acked().includes(f.id));
 assert.equal(listeners.size, 0);
 assert.equal(statuses.at(-1), undefined);
-await bob.call("send", { to: omp, body: "after shutdown" }).catch(() => {});
+await bob.call("send", { to: omp2, body: "after shutdown" }).catch(() => {});
 // The daemon's own view, read once every connection of the extension is gone: the agent is
 // offline, the mail it acked is gone, and the late mail is queued, not leased or delivered.
 // Two seconds at most: a connection still open shows in the next two assertions.
 await Promise.race([Promise.all([...sockets].map((s) => s.destroyed || new Promise((r) => s.once("close", r)))), sleep(2000)]);
-assert.equal((await bob.call("list")).agents.find((a) => a.name === omp).state, "offline", "the agent stayed online after its session shut down");
+assert.equal((await bob.call("list")).agents.find((a) => a.name === omp2).state, "offline", "the agent stayed online after its session shut down");
 assert.deepEqual(await queued(sid), ["after shutdown"]);
 bob.close();
 console.log("pi extension: ok");
