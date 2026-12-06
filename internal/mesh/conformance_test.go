@@ -784,6 +784,19 @@ func TestInbox(t *testing.T) {
 		third.request("inbox", map[string]any{"wait_ms": 2000})
 		require(t, bodies(answered(t, third)) == "third", "a reader that closed kept its mail")
 	})
+	// a request queued behind a blocking inbox must not hide that its connection closed
+	t.Run("a close behind a pipelined request", func(t *testing.T) {
+		nico := peer(t, m.sock, "nico")
+		nico.mail("mia", "held")
+		slow, _ := bind(t, m.sock, map[string]any{"session": "mia"})
+		slow.inbox(nil)
+		slow.request("inbox", map[string]any{"wait_ms": 5000})
+		slow.request("list", nil)
+		slow.nc.Close()
+		other, _ := bind(t, m.sock, map[string]any{"session": "mia"})
+		other.request("inbox", map[string]any{"wait_ms": 5000})
+		require(t, bodies(answered(t, other)) == "held", "the lease came back only at the deadline of the wait")
+	})
 	t.Run("two readers", func(t *testing.T) {
 		vera, wade := peer(t, m.sock, "vera"), peer(t, m.sock, "wade")
 		for _, text := range []string{"one", "two"} {
