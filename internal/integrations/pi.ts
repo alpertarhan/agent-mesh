@@ -120,7 +120,7 @@ export default function agentMesh(pi) {
 		},
 	});
 
-	pi.on("session_start", (_e, c) => {
+	const start = (c) => {
 		ctx = c;
 		const id = c.sessionManager.getSessionId();
 		if (id === sessionId && session?.connected()) return;
@@ -141,7 +141,10 @@ export default function agentMesh(pi) {
 			}),
 		});
 		stopNameWatch = c.sessionManager.onSessionNameChanged?.(changed);
-	});
+	};
+	pi.on("session_start", (_e, c) => start(c));
+	// omp switches sessions inside one process, with no shutdown: /new, /fork and /resume.
+	pi.on("session_switch", (_e, c) => start(c));
 	pi.on("session_info_changed", changed);
 	pi.on("session_shutdown", () => {
 		clearInterval(tick);

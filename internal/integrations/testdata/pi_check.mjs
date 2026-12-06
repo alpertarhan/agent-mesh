@@ -320,6 +320,29 @@ const listeners = new Set();
 ctx.sessionManager.onSessionNameChanged = (fn) => (listeners.add(fn), () => listeners.delete(fn));
 await start("omp-1");
 assert.equal(listeners.size, 1);
+
+// omp switches sessions inside one process (/new, /fork, /resume) with session_switch and no
+// shutdown: the old session's persisted mail is acked and its leases return, and the tool
+// and new mail follow the new session.
+const omp1 = (await bob.call("list")).agents.find((a) => a.name.startsWith("second-name") && a.state !== "offline").name;
+ctx.isIdle = () => false;
+const g = await bob.call("send", { to: omp1, body: "persisted, then a switch" });
+await until("g shown", () => shown(g.id).length === 1);
+h.message_end({ message: sent.at(-1).m }, ctx);
+sid = "omp-2";
+h.session_switch({ reason: "new" }, ctx);
+await until("omp-2 registered", () => hellos().at(-1)?.params.session === "omp-2" && statuses.at(-1)?.startsWith("agm · ") && statuses.at(-1) !== "agm · connecting");
+const omp2 = statuses.at(-1).slice("agm · ".length);
+await until("g acked at the switch", () => acked().includes(g.id));
+assert.equal(listeners.size, 1, "the name subscription leaked across the switch");
+ctx.isIdle = () => true;
+const g2 = await bob.call("send", { to: omp2, body: "after the switch" });
+await until("g2 shown", () => shown(g2.id).length === 1);
+assert.equal(shown(g2.id)[0].o.triggerTurn, true);
+persist(shown(g2.id)[0].m);
+await until("g2 acked", () => acked().includes(g2.id));
+await invoke({ action: "send", to: "bob", body: "after the switch, by tool" });
+ctx.isIdle = () => false;
 // Mail pi persisted without a turn_end is acked at shutdown.
 const omp = (await bob.call("list")).agents.find((a) => a.name.startsWith("second-name") && a.state !== "offline").name;
 const f = await bob.call("send", { to: omp, body: "quit before turn_end" });
