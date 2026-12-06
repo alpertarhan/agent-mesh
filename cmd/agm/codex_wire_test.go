@@ -59,6 +59,9 @@ func codexExchange(t *testing.T, status, raw, thread string) ([]string, error) {
 					return
 				}
 				if strings.Contains(frames[len(frames)-1], `"id"`) {
+					if strings.Contains(frames[len(frames)-1], "thread/loaded/list") { // another request's answer first
+						io.WriteString(conn, "\x81\x21{\"id\":99,\"result\":{\"data\":[\"x\"]}}")
+					}
 					reply := fmt.Sprintf(`{"id":%d,"result":{"data":["t1"]}}`, id)
 					fmt.Fprintf(conn, "\x89\x01p\x01%c%s\x80%c%s", 5, reply[:5], len(reply)-5, reply[5:])
 					id++

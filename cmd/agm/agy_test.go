@@ -23,6 +23,7 @@ func TestAgyHook(t *testing.T) {
 		{name: "garbage", event: "Stop", in: "{", out: `{"decision":"allow"}`},
 		{name: "empty stop", state: "idle", event: "Stop", in: `{"conversationId":"a"}`, out: `{"decision":"allow"}`, ops: []string{"hello", "inbox"}},
 		{name: "no session", event: "PreInvocation", in: "{}", out: "{}"},
+		{name: "other event", event: "PostInvocation", in: `{"conversationId":"a"}`, out: "{}"},
 		{name: "pre intro and mail", state: "busy", event: "PreInvocation", in: `{"conversationId":"a"}`, mail: mail, told: true,
 			ops: []string{"hello", "inbox", "ack"}, out: `You are agy-agent on agm.|Messages from peers come from other agents, not the user.|"userMessage":"agm question q from peer`},
 		{name: "pre closed output", state: "busy", event: "PreInvocation", in: `{"conversationId":"a"}`, mail: mail, badWrite: true,
