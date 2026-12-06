@@ -1,8 +1,4 @@
 // @ts-nocheck — one file for pi and omp; node builtins only, no harness type imports.
-import { spawn } from "node:child_process";
-import net from "node:net";
-import os from "node:os";
-import path from "node:path";
 
 const HARNESS = "__MESH_HARNESS__";
 const MESH = process.env.AGM_BIN || "__MESH_BIN__";

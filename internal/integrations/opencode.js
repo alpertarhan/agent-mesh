@@ -2,10 +2,6 @@
 // root session and hands mail to the server through the client opencode gives the plugin, so
 // mail and the instruction reach the server hosting this TUI, --standalone included:
 // session.synthetic steers a busy session and starts an idle one. Only node builtins.
-import { spawn } from "node:child_process";
-import net from "node:net";
-import os from "node:os";
-import path from "node:path";
 
 const MESH = process.env.AGM_BIN || "__MESH_BIN__";
 /*__MESH_CONTEXT__*/
