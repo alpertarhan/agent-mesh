@@ -2,6 +2,7 @@ package main
 
 import (
 	"bytes"
+	"cmp"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -10,28 +11,19 @@ import (
 )
 
 func login(as string) helloParams {
-	p := helloParams{Protocol: 3, Session: as}
 	// CODEX_THREAD_ID can be a subagent not registered by the shared app-server.
-	for _, env := range []string{"CODEX_SESSION_ID", "CODEX_THREAD_ID", "ANTIGRAVITY_CONVERSATION_ID", "GROK_SESSION_ID", "MUSE_SESSION_ID", "PI_SESSION_ID"} {
-		if p.Session == "" {
-			p.Session = os.Getenv(env)
-		}
-	}
+	p := helloParams{Protocol: 3, Session: cmp.Or(as, os.Getenv("CODEX_SESSION_ID"), os.Getenv("CODEX_THREAD_ID"),
+		os.Getenv("ANTIGRAVITY_CONVERSATION_ID"), os.Getenv("GROK_SESSION_ID"), os.Getenv("MUSE_SESSION_ID"), os.Getenv("PI_SESSION_ID"))}
 	if p.Session == "" {
-		eachAncestor(func(a proc) bool { p.PIDs = append(p.PIDs, a.pid); return false })
+		eachAncestor(func(pid int, _ string) bool { p.PIDs = append(p.PIDs, pid); return false })
 	}
 	return p
 }
 
-type proc struct {
-	pid  int
-	name string
-}
-
-func eachAncestor(visit func(proc) bool) {
+func eachAncestor(visit func(pid int, name string) bool) {
 	for pid, depth := os.Getppid(), 0; pid > 1 && depth < 8; depth++ {
 		name, parent, ok := parentOf(pid)
-		if !ok || visit(proc{pid: pid, name: name}) {
+		if !ok || visit(pid, name) {
 			return
 		}
 		pid = parent
@@ -65,15 +57,14 @@ func parseStat(data []byte) (string, int, bool) {
 	return filepath.Base(string(data[a+1 : b])), n, err == nil
 }
 
-func harnessPID() int {
-	pid := 0
-	eachAncestor(func(a proc) bool {
-		switch strings.TrimPrefix(a.name, "-") {
+func harnessPID() (pid int) {
+	eachAncestor(func(ancestor int, name string) bool {
+		switch strings.TrimPrefix(name, "-") {
 		case "sh", "bash", "zsh", "dash", "fish", "env":
 			return false
 		}
-		pid = a.pid
+		pid = ancestor
 		return true
 	})
-	return pid
+	return
 }
