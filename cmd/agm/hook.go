@@ -22,7 +22,7 @@ func runHook(args []string) int {
 	h := hookClient{out: os.Stdout, bin: bin, pid: harnessPID(), call: func(method string, params, result any) error {
 		if c == nil {
 			var err error
-			c, err = dialMesh(deadline, startMesh)
+			c, err = dialMesh(deadline)
 			if err != nil {
 				return err
 			}

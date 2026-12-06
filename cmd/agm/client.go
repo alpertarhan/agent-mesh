@@ -27,11 +27,13 @@ func socketPath() string {
 	return filepath.Join(home, ".agent-mesh", "agm.sock")
 }
 
-func dialMesh(deadline time.Time, start func() error) (*meshClient, error) {
+var launchDaemon = func() error { return detach("daemon") }
+
+func dialMesh(deadline time.Time) (*meshClient, error) {
 	d := net.Dialer{Deadline: deadline}
 	c, err := d.Dial("unix", socketPath())
-	if start != nil && (errors.Is(err, syscall.ENOENT) || errors.Is(err, syscall.ECONNREFUSED)) {
-		if err := start(); err != nil {
+	if errors.Is(err, syscall.ENOENT) || errors.Is(err, syscall.ECONNREFUSED) {
+		if err := launchDaemon(); err != nil {
 			return nil, err
 		}
 		for c == nil && time.Now().Before(deadline) {

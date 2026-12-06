@@ -87,10 +87,7 @@ func (w *codexWire) upgrade() error {
 // call sends a request and waits for its response, skipping notifications.
 func (w *codexWire) call(method string, params, out any) error {
 	w.nextID++
-	req, err := json.Marshal(map[string]any{"id": w.nextID, "method": method, "params": params})
-	if err != nil {
-		return err
-	}
+	req, _ := json.Marshal(map[string]any{"id": w.nextID, "method": method, "params": params})
 	if err := w.write(0x1, req); err != nil {
 		return err
 	}

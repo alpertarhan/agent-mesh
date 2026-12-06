@@ -21,7 +21,7 @@ func TestCutoverInboxWritesBeforeAck(t *testing.T) {
 	d, err := mesh.Start(sock, dir)
 	requireOK(t, err)
 	defer d.Close()
-	c, err := dialMesh(time.Now().Add(time.Second), nil)
+	c, err := dialMesh(time.Now().Add(time.Second))
 	requireOK(t, err)
 	defer c.Close()
 	for _, name := range []string{"receiver", "peer"} {
@@ -76,17 +76,21 @@ func TestCutoverDeadlinesAndProtocol(t *testing.T) {
 		t.Fatalf("default socket = %q", socketPath())
 	}
 	t.Setenv("AGM_SOCKET", filepath.Join(os.Getenv("HOME"), "absent"))
-	var started bool
+	foreign := socketPath() + " is not an agent-mesh daemon: check AGM_SOCKET"
+	incompatible := "the daemon speaks protocol 2, not 3: run agm install, then restart this session"
+	launches, old := 0, launchDaemon
+	t.Cleanup(func() { launchDaemon = old })
+	launchDaemon = func() error { launches++; return nil }
 	start := time.Now()
-	_, err := dialMesh(start.Add(25*time.Millisecond), func() error { started = true; return nil })
-	if err == nil || !started || time.Since(start) > time.Second {
+	_, err := dialMesh(start.Add(25 * time.Millisecond))
+	if err == nil || launches != 1 || time.Since(start) > time.Second {
 		t.Fatalf("cold start exceeded the budget or did not run: %v", err)
 	}
 	for _, tc := range []struct{ reply, want string }{
 		{"", ""},
-		{`{"id":1,"error":{"code":"bad_request"}}` + "\n", "is not an agent-mesh daemon: check AGM_SOCKET"},
-		{"plain old daemon", "is not an agent-mesh daemon: check AGM_SOCKET"},
-		{`{"jsonrpc":"2.0","id":1,"error":{"code":5,"data":{"protocol":2}}}` + "\n", "the daemon speaks protocol 2, not 3: run agm install, then restart this session"},
+		{`{"id":1,"error":{"code":"bad_request"}}` + "\n", foreign},
+		{"plain old daemon", foreign},
+		{`{"jsonrpc":"2.0","id":1,"error":{"code":5,"data":{"protocol":2}}}` + "\n", incompatible},
 	} {
 		client, server := net.Pipe()
 		go func() {
@@ -103,14 +107,14 @@ func TestCutoverDeadlinesAndProtocol(t *testing.T) {
 		requireOK(t, client.SetDeadline(time.Now().Add(100*time.Millisecond)))
 		c := &meshClient{Conn: client, input: bufio.NewReader(client)}
 		var err error
-		if tc.want == "the daemon speaks protocol 2, not 3: run agm install, then restart this session" {
+		if tc.want == incompatible {
 			err = readCLI(c, inboxParams{ReplyTo: "q", WaitMS: 1}, io.Discard)
 		} else {
 			err = c.call("list", nil, nil)
 		}
 		_ = client.Close()
 		if tc.want == "" && !errors.Is(err, os.ErrDeadlineExceeded) ||
-			tc.want != "" && (err == nil || !strings.Contains(err.Error(), tc.want)) {
+			tc.want != "" && (err == nil || err.Error() != tc.want) {
 			t.Fatalf("unexpected transport result: %v", err)
 		}
 	}

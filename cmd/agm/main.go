@@ -91,8 +91,7 @@ func runCLI(as string, args []string, out io.Writer) error {
 	default:
 		return fmt.Errorf("unknown command %q; run agm -help", cmd)
 	}
-	deadline := time.Now().Add(2 * time.Second)
-	c, err := dialMesh(deadline, startMesh)
+	c, err := dialMesh(time.Now().Add(2 * time.Second))
 	if err != nil {
 		return err
 	}
@@ -115,10 +114,10 @@ func runCLI(as string, args []string, out io.Writer) error {
 	if err := c.call("hello", login(as), &me); err != nil {
 		return err
 	}
-	switch cmd {
-	case "whoami":
+	if cmd == "whoami" {
 		return writeText(out, me.Name+"\n")
-	case "inbox":
+	}
+	if cmd == "inbox" {
 		return readCLI(c, inboxParams{}, out)
 	}
 	var sent struct{ ID string }
@@ -155,8 +154,6 @@ func readCLI(c *meshClient, params inboxParams, out io.Writer) error {
 	}
 	return nil
 }
-
-func startMesh() error { return detach("daemon") }
 
 func writeText(out io.Writer, s string) error {
 	n, err := io.WriteString(out, s)
