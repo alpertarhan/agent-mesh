@@ -395,7 +395,7 @@ func standIn(t *testing.T, results map[string]string) <-chan map[string]any {
 				return
 			}
 			go func() {
-				defer conn.Close()
+				defer func() { _ = conn.Close() }()
 				for r := bufio.NewReader(conn); ; {
 					var req map[string]any
 					if line, err := r.ReadBytes('\n'); err != nil || json.Unmarshal(line, &req) != nil {
@@ -475,7 +475,8 @@ func TestDaemonStopsOnSignal(t *testing.T) {
 		for stop := time.After(5 * time.Second); ; {
 			requireOK(t, syscall.Kill(os.Getpid(), sig))
 			select {
-			case <-done:
+			case err := <-done:
+				requireOK(t, err)
 			case <-stop:
 				t.Fatalf("the daemon kept running after %v", sig)
 			case <-time.After(20 * time.Millisecond):
