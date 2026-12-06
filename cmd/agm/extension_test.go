@@ -15,7 +15,7 @@ func TestOpencodeListEntry(t *testing.T) {
 	cfg := filepath.Join(dir, "cli.json")
 	writeFixture(t, cfg, `{"plugins":["./herdr-opencode"],"theme":"x"}`, 0o640)
 	for range 2 {
-		requireOK(t, new(installer).opencodeInstall(home, "/opt/agm", true))
+		requireOK(t, new(installer).opencodeInstall(home, testBin, true))
 	}
 	if got := readFixture(t, cfg); strings.Count(got, "./agent-mesh") != 1 || !strings.Contains(got, "./herdr-opencode") || !strings.Contains(got, `"theme": "x"`) {
 		t.Fatalf("cli.json after install: %s", got)
@@ -39,7 +39,7 @@ func TestOpencodeRefusals(t *testing.T) {
 	real := filepath.Join(home, "real.json")
 	requireOK(t, os.WriteFile(real, []byte(`{"plugins":[]}`), 0o600))
 	requireOK(t, os.Symlink(real, filepath.Join(dir, "cli.json")))
-	if err := new(installer).opencodeInstall(home, "/opt/agm", true); err == nil || !strings.Contains(err.Error(), "refusing to replace non-regular file") {
+	if err := new(installer).opencodeInstall(home, testBin, true); err == nil || !strings.Contains(err.Error(), "refusing to replace non-regular file") {
 		t.Fatalf("replaced a symlinked cli.json: %v", err)
 	}
 	if b, _ := os.ReadFile(real); string(b) != `{"plugins":[]}` {
@@ -52,7 +52,7 @@ func TestOpencodeRefusals(t *testing.T) {
 	requireOK(t, os.Remove(filepath.Join(dir, "cli.json")))
 	writeFixture(t, foreign, "mine", 0o644)
 	for _, add := range []bool{true, false} {
-		if err := new(installer).opencodeInstall(home, "/opt/agm", add); err == nil || !strings.Contains(err.Error(), "is not managed by agent-mesh") {
+		if err := new(installer).opencodeInstall(home, testBin, add); err == nil || !strings.Contains(err.Error(), "is not managed by agent-mesh") {
 			t.Fatalf("add=%v touched a foreign plugin: %v", add, err)
 		}
 	}
@@ -68,7 +68,7 @@ func TestPiExtensions(t *testing.T) {
 	for _, c := range []struct{ name, dir string }{{"pi", ".pi"}, {"omp", ".omp"}} {
 		home := t.TempDir()
 		path := filepath.Join(home, c.dir, "agent", "extensions", "agent-mesh.ts")
-		requireOK(t, new(installer).installExtension(home, "/opt/agm", c.name, true))
+		requireOK(t, new(installer).installExtension(home, testBin, c.name, true))
 		if b, _ := os.ReadFile(path); !strings.Contains(string(b), "MESH_INTEGRATION_ID="+c.name+"\n") || !strings.Contains(string(b), strconv.Quote(testBin)) {
 			t.Fatalf("%s: unexpected extension", c.name)
 		}
@@ -78,7 +78,7 @@ func TestPiExtensions(t *testing.T) {
 		}
 		requireOK(t, os.WriteFile(path, []byte("// mine"), 0o644))
 		for _, add := range []bool{true, false} {
-			if err := new(installer).installExtension(home, "/opt/agm", c.name, add); err == nil || !strings.Contains(err.Error(), "is not managed by agent-mesh") {
+			if err := new(installer).installExtension(home, testBin, c.name, add); err == nil || !strings.Contains(err.Error(), "is not managed by agent-mesh") {
 				t.Fatalf("%s add=%v: touched a foreign file: %v", c.name, add, err)
 			}
 		}
@@ -91,7 +91,7 @@ func TestOpencodeUninstallKeepsPluginWhenConfigWriteFails(t *testing.T) {
 	}
 	home := t.TempDir()
 	dir := filepath.Join(home, ".config", "opencode")
-	requireOK(t, new(installer).opencodeInstall(home, "/opt/agm", true))
+	requireOK(t, new(installer).opencodeInstall(home, testBin, true))
 	requireOK(t, os.Chmod(dir, 0o500)) // a read-only directory makes the cli.json write fail
 	t.Cleanup(func() { _ = os.Chmod(dir, 0o755) })
 	if new(installer).opencodeInstall(home, "", false) == nil {
