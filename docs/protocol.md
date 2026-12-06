@@ -39,7 +39,7 @@ Not in scope: networks and authentication, broadcast, history, threads beyond `r
 
 **ack** `{ids}` → `{}`. Removes those messages from the agent's mailbox, whichever connection leased them. Unknown ids are ignored; an `ids` member that is not a string gives -32602 and removes nothing.
 
-**list** → `{agents: [{name, harness, state, since}]}`. `state` adds `offline`: after `bye`, once its `pid` no longer runs, or after 12 hours without `hello` and without an open connection. `since` is when the state last changed.
+**list** → `{agents: [{name, harness, state, since}]}`, sorted by `name`. `state` adds `offline`: after `bye`, once its `pid` no longer runs, or after 12 hours without `hello` and without an open connection. `since` is when the state last changed.
 
 **bye** → `{}`. Marks the agent offline; a blocking `inbox` of the agent returns at once with no messages. Its mail stays queued.
 
