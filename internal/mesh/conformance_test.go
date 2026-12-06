@@ -1051,12 +1051,11 @@ func TestDamagedStateNeverStartsEmpty(t *testing.T) {
 				return
 			}
 			defer func() { must(t, d.Close()); must(t, d.Wait()) }()
+			require(t, harm.mustStart, "started on %s", harm.name)
 			reader := connect(t, m.sock)
 			reader.hi("old", "", nil)
-			if !harm.mustStart {
-				got := bodies(reader.inbox(nil))
-				require(t, got == "first" || got == "first,gone", "after the damage the mailbox holds %q", got)
-			}
+			got := bodies(reader.inbox(nil))
+			require(t, got == "first" || got == "first,gone", "after the damage the mailbox holds %q", got)
 		})
 	}
 }
