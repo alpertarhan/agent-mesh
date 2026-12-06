@@ -146,6 +146,7 @@ func TestMuseInstaller(t *testing.T) {
 	if err := new(installer).museInstall(home, "/opt/agm", true); err == nil {
 		t.Fatal("install created settings before Muse did")
 	}
+	requireOK(t, new(installer).museInstall(home, "", false))
 	if _, err := os.Lstat(path); !os.IsNotExist(err) {
 		t.Fatalf("settings should not exist: %v", err)
 	}

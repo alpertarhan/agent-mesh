@@ -108,4 +108,18 @@ func TestGrokInstall(t *testing.T) {
 			}
 		})
 	}
+	home := t.TempDir()
+	note := filepath.Join(home, ".grok", "AGENTS.md")
+	const mark = "<!-- MESH_INTEGRATION_ID=grok; x -->\n"
+	for before, after := range map[string]string{
+		"a\n" + mark + "Run it.\n<!-- end agent-mesh -->\nb\n": "a\nb\n", // user text after the block
+		"a\n" + mark + "b\n":  "a\nb\n",              // no end marker: only the marker line
+		"see " + mark + "b\n": "see " + mark + "b\n", // not at a line start
+	} {
+		writeFixture(t, note, before, 0o600)
+		requireOK(t, new(installer).grokInstall(home, "/opt/agm", false))
+		if got := readFixture(t, note); got != after {
+			t.Fatalf("uninstall of %q left %q, want %q", before, got, after)
+		}
+	}
 }

@@ -19,7 +19,10 @@ func TestCheckBin(t *testing.T) {
 func TestEditEventsKeepsOtherHosts(t *testing.T) {
 	doc := jsonConfig{}
 	foreign := "/opt/agm hook codex"
-	setField(doc, "hooks", map[string]any{"Stop": []any{map[string]any{"hooks": []any{map[string]any{"type": "command", "command": foreign}}}}}, false)
+	setField(doc, "hooks", map[string]any{"Stop": []any{
+		map[string]any{"hooks": []any{map[string]any{"type": "command", "command": foreign}}},
+		map[string]any{"hooks": []any{map[string]any{"type": "http", "command": "/opt/agm hook claude"}}},
+	}}, false)
 	hooks := func() map[string][]struct {
 		Hooks []struct {
 			Command string
@@ -39,7 +42,7 @@ func TestEditEventsKeepsOtherHosts(t *testing.T) {
 		_, err := editEvents(doc, "hooks", "claude", "/opt/agm", add, true, claudeEvents)
 		requireOK(t, err)
 		h := hooks()
-		if add && (len(h["SessionEnd"]) != 1 || h["SessionEnd"][0].Hooks[0].Timeout != 3 || len(h["Stop"]) != 2 || h["Stop"][1].Hooks[0].Timeout != 30) {
+		if add && (len(h["SessionEnd"]) != 1 || h["SessionEnd"][0].Hooks[0].Timeout != 3 || len(h["Stop"]) != 3 || h["Stop"][2].Hooks[0].Timeout != 30) {
 			t.Fatalf("install timeouts: %+v", h)
 		}
 		if !slices.ContainsFunc(h["Stop"], func(g struct {
@@ -52,7 +55,7 @@ func TestEditEventsKeepsOtherHosts(t *testing.T) {
 		}) {
 			t.Fatalf("add=%v removed another host's hook: %+v", add, h)
 		}
-		if !add && len(h) != 1 {
+		if !add && (len(h) != 1 || len(h["Stop"]) != 2) {
 			t.Fatalf("uninstall left claude hooks: %+v", h)
 		}
 	}
