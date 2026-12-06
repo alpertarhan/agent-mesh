@@ -9,7 +9,8 @@ import (
 )
 
 const (
-	detachedProcess = 0x8 // DETACHED_PROCESS: no console of the caller's
+	detachedProcess = 0x8                  // DETACHED_PROCESS: no console of the caller's
+	wsaENETDOWN     = syscall.Errno(10050) // what connect returns for a socket path that does not exist
 	wsaECONNREFUSED = syscall.Errno(10061)
 )
 
@@ -18,7 +19,7 @@ var detachAttr = &syscall.SysProcAttr{CreationFlags: detachedProcess | syscall.C
 // daemonAbsent reports a dial error that means no daemon listens: no socket file, or one a
 // dead daemon left behind.
 func daemonAbsent(err error) bool {
-	return errors.Is(err, os.ErrNotExist) || errors.Is(err, wsaECONNREFUSED)
+	return errors.Is(err, os.ErrNotExist) || errors.Is(err, wsaENETDOWN) || errors.Is(err, wsaECONNREFUSED)
 }
 
 // connDropped reports an error from a connection the daemon closed.
