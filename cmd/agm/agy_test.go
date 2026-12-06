@@ -129,6 +129,16 @@ func TestAgyInstaller(t *testing.T) {
 			t.Errorf("rule matches %q = %v, want %v", cmd, !want, want)
 		}
 	}
+	const v102 = "command(regex:^(/opt/agm)[\t]+(send|ask|reply|inbox|list|whoami)([\t]+([-A-Za-z0-9_./:=,+@%]|'[^']*'|\"[^\"$`\\\\]*\")+)*[ \t]*$)"
+	writeFixture(t, settings, `{"permissions":{"allow":["`+v102+`","`+userRule+`"]}}`, 0o640)
+	requireOK(t, new(installer).agyInstall(home, "/opt/agm", true))
+	if len(allow()) != 2 || allow()[1] != userRule {
+		t.Fatalf("v1.0.2 rule kept: %v", allow())
+	}
+	requireOK(t, new(installer).agyInstall(home, "/opt/agm", false))
+	if !slices.Equal(allow(), []string{userRule}) {
+		t.Fatalf("v1.0.2 rule left by uninstall: %v", allow())
+	}
 	v0 := "command(regex:^(agm|/usr/bin/agm) (list|send|ask|reply|inbox|history|show|whoami|resolve|wait|ack|inspect|watch|task|track|seen|role)( (" + agyAtom + "))*$)"
 	oldRules, _ := json.Marshal([]string{v0, userRule})
 	writeFixture(t, settings, `{"permissions":{"allow":`+string(oldRules)+`}}`, 0o640)

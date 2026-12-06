@@ -107,6 +107,7 @@ func (i *installer) agyInstall(home, bin string, add bool) error {
 
 // Generated rules share both the executable prefix and the argument grammar.
 func agyOurRule(rule string) bool {
+	rule = strings.Replace(rule, meshOldQuoted, meshQuoted, 1)
 	if strings.HasPrefix(rule, "command(regex:^(/") && strings.HasSuffix(rule, meshVerbs+meshArgs+")") {
 		return true
 	}

@@ -37,11 +37,12 @@ func crushHook(h hookClient, in io.Reader) {
 }
 
 const (
-	meshVerbs  = "(send|ask|reply|inbox|list|whoami)"
-	meshGap    = `[ \t]+`
-	meshBare   = `[-A-Za-z0-9_./:=,+@%]`
-	meshQuoted = `|'[^'\\\\]*'|"[^"$` + "`" + `\\]*"`
-	meshArgs   = "(" + meshGap + "(" + meshBare + meshQuoted + `)+)*[ \t]*$`
+	meshOldQuoted = `|'[^']*'|"[^"$` + "`" + `\\]*"`
+	meshVerbs     = "(send|ask|reply|inbox|list|whoami)"
+	meshGap       = `[ \t]+`
+	meshBare      = `[-A-Za-z0-9_./:=,+@%]`
+	meshQuoted    = `|'[^'\\]*'|"[^"$` + "`" + `\\]*"`
+	meshArgs      = "(" + meshGap + "(" + meshBare + meshQuoted + `)+)*[ \t]*$`
 )
 
 func meshCommandPattern(bin, self string) string {
