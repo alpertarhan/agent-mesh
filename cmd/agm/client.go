@@ -113,7 +113,7 @@ func (c *meshClient) call(method string, params, out any) error {
 		}
 		Result json.RawMessage
 	}
-	if err != nil || json.Unmarshal(line, &r) != nil || r.JSONRPC != "2.0" || r.ID != c.id {
+	if err != nil || json.Unmarshal(line, &r) != nil || r.JSONRPC != "2.0" || r.ID != c.id && (r.Error == nil || r.Error.Code != 3) {
 		return fmt.Errorf("%s is not an agent-mesh daemon: check AGM_SOCKET", socketPath())
 	}
 	if r.Error != nil {
