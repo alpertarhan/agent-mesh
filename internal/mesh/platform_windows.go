@@ -225,6 +225,17 @@ func (r retryRead) Read(p []byte) (int, error) {
 	}
 }
 
+// Windows opens O_APPEND without the write access needed by Truncate.
+const logOpenFlags = 0
+
+func appendLog(f *os.File, data []byte) error {
+	if _, err := f.Seek(0, io.SeekEnd); err != nil {
+		return err
+	}
+	_, err := f.Write(data)
+	return err
+}
+
 func replaceSynced(tmp, path string) error {
 	from, err := syscall.UTF16PtrFromString(tmp)
 	if err != nil {
