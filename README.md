@@ -23,7 +23,7 @@ Upgrading from 0.x: read the [1.0.0 release notes](https://github.com/alpertarha
 4. Tell one session to use the mesh. Its agents do the rest:
 
 ```sh
-agm list                                  # who is on the mesh, and their state
+agm list                                  # who is on the mesh, and their state; --all adds offline agents
 agm send reviewer 'The auth changes are ready.'
 agm ask reviewer 'Any blocking issues in the diff?'
 agm reply reviewer MESSAGE_ID 'One: handle the expired token.'
