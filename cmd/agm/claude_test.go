@@ -22,6 +22,7 @@ func TestClaudeDelivery(t *testing.T) {
 		{event: "Notification", notice: "elicitation_url_dialog", state: "waiting"},
 		{event: "Notification", notice: "agent_needs_input", state: "waiting"},
 		{event: "Stop", state: "idle"},
+		{event: "SessionEnd"},
 		{event: "Stop", state: "idle", wait: true},
 		{event: "Stop", state: "idle", wait: true, empty: true},
 		{event: "Stop", wait: true, skip: true, grok: "GROK_HOOK_NAME"},
@@ -42,7 +43,7 @@ func TestClaudeDelivery(t *testing.T) {
 				switch op {
 				case "hello":
 					req := p.(helloParams)
-					if req.State != tc.state || req.Session != "c-1" || req.Harness != "claude" {
+					if req.State != tc.state || req.Session != "c-1" || (req.Harness == "claude") != (tc.event != "SessionEnd") {
 						t.Fatalf("hello = %+v", req)
 					}
 					*result.(*identity) = identity{Name: "claude-agent"}
@@ -79,6 +80,9 @@ func TestClaudeDelivery(t *testing.T) {
 			}
 			deliver := tc.wait || tc.event == "SessionStart" || tc.event == "UserPromptSubmit" || tc.event == "PostToolUse"
 			wantOps := []string{"hello"}
+			if tc.event == "SessionEnd" {
+				wantOps = append(wantOps, "bye")
+			}
 			if deliver {
 				wantOps = append(wantOps, "inbox")
 				if !tc.empty {
@@ -120,7 +124,9 @@ func TestClaudeDelivery(t *testing.T) {
 
 func TestClaudeWriteFailure(t *testing.T) {
 	for _, wait := range []bool{true, false} {
+		var ops []string
 		h := hookClient{out: closedHookOutput{}, call: func(op string, _, result any) error {
+			ops = append(ops, op)
 			if op == "ack" {
 				t.Fatal("acked despite failed stderr")
 			}
@@ -129,8 +135,8 @@ func TestClaudeWriteFailure(t *testing.T) {
 			}
 			return nil
 		}}
-		if status := claudeHook(h, strings.NewReader(`{"session_id":"c","hook_event_name":"`+map[bool]string{true: "Stop", false: "UserPromptSubmit"}[wait]+`"}`), closedHookOutput{}, wait); status != 0 {
-			t.Fatalf("wait %v: failed write returned status %d", wait, status)
+		if status := claudeHook(h, strings.NewReader(`{"session_id":"c","hook_event_name":"`+map[bool]string{true: "Stop", false: "UserPromptSubmit"}[wait]+`"}`), closedHookOutput{}, wait); status != 0 || !slices.Equal(ops, []string{"hello", "inbox"}) {
+			t.Fatalf("wait %v: failed write returned status %d after %v", wait, status, ops)
 		}
 	}
 }
@@ -186,9 +192,14 @@ func TestClaudeInstaller(t *testing.T) {
 func TestClaudePreToolUseApproval(t *testing.T) {
 	t.Setenv("GROK_HOOK_NAME", "")
 	t.Setenv("GROK_HOOK_EVENT", "")
-	for _, tc := range []struct{ command, session, tool string }{
-		{"/opt/agm list", "c", "Bash"}, {"agm list", "c", "Bash"}, {"/opt/agm list && echo no", "c", "Bash"},
-		{"/opt/agm list > file", "c", "Bash"}, {"/opt/agm list", "c", "Read"}, {"/opt/agm list", "", "Bash"},
+	for _, tc := range []struct {
+		command, session, tool string
+		ok                     bool
+	}{
+		{"/opt/agm list", "c", "Bash", true}, {"/opt/agm send bob hi", "c", "Bash", true}, {"/opt/agm ask bob 'why?'", "c", "Bash", true},
+		{"/opt/agm reply bob 0123456789abcdef yes", "c", "Bash", true}, {"/opt/agm inbox", "c", "Bash", true}, {"/opt/agm whoami", "c", "Bash", true},
+		{"agm list", "c", "Bash", false}, {"/opt/agm list && echo no", "c", "Bash", false},
+		{"/opt/agm list > file", "c", "Bash", false}, {"/opt/agm list", "c", "Read", false}, {"/opt/agm list", "", "Bash", false},
 	} {
 		var out strings.Builder
 		h := hookClient{out: &out, bin: "/opt/agm", call: func(op string, _, _ any) error {
@@ -199,7 +210,7 @@ func TestClaudePreToolUseApproval(t *testing.T) {
 			"tool_name": tc.tool, "tool_input": map[string]string{"command": tc.command}})
 		claudeHook(h, strings.NewReader(string(payload)), &out, false)
 		const allow = `{"hookSpecificOutput":{"hookEventName":"PreToolUse","permissionDecision":"allow"}}`
-		if want := map[bool]string{true: allow}[tc.command == "/opt/agm list" && tc.tool == "Bash" && tc.session != ""]; strings.TrimSpace(out.String()) != want {
+		if want := map[bool]string{true: allow}[tc.ok]; strings.TrimSpace(out.String()) != want {
 			t.Fatalf("%+v: approval = %q", tc, out.String())
 		}
 	}
