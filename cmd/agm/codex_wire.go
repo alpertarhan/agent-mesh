@@ -11,10 +11,11 @@ import (
 	"fmt"
 	"io"
 	"net"
-	"net/http"
+	"net/textproto"
 	"os"
 	"path/filepath"
 	"slices"
+	"strings"
 	"time"
 )
 
@@ -74,12 +75,16 @@ func (w *codexWire) upgrade() error {
 	if err != nil {
 		return err
 	}
-	resp, err := http.ReadResponse(w.r, nil)
+	tp := textproto.NewReader(w.r)
+	status, err := tp.ReadLine()
 	if err != nil {
 		return err
 	}
-	if resp.StatusCode != http.StatusSwitchingProtocols {
-		return fmt.Errorf("codex app-server: websocket upgrade: %s", resp.Status)
+	if _, err := tp.ReadMIMEHeader(); err != nil {
+		return err
+	}
+	if f := strings.Fields(status); len(f) < 2 || f[1] != "101" {
+		return fmt.Errorf("codex app-server: websocket upgrade: %s", status)
 	}
 	return nil
 }
