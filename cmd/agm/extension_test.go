@@ -37,8 +37,8 @@ func TestOpencodeRefusals(t *testing.T) {
 	real := filepath.Join(home, "real.json")
 	requireOK(t, os.WriteFile(real, []byte(`{"plugins":[]}`), 0o600))
 	requireOK(t, os.Symlink(real, filepath.Join(dir, "cli.json")))
-	if err := new(installer).opencodeInstall(home, "/opt/agm", true); err == nil {
-		t.Fatal("replaced a symlinked cli.json")
+	if err := new(installer).opencodeInstall(home, "/opt/agm", true); err == nil || !strings.Contains(err.Error(), "refusing to replace non-regular file") {
+		t.Fatalf("replaced a symlinked cli.json: %v", err)
 	}
 	if b, _ := os.ReadFile(real); string(b) != `{"plugins":[]}` {
 		t.Fatalf("symlink target changed: %s", b)
@@ -50,8 +50,8 @@ func TestOpencodeRefusals(t *testing.T) {
 	requireOK(t, os.Remove(filepath.Join(dir, "cli.json")))
 	writeFixture(t, foreign, "mine", 0o644)
 	for _, add := range []bool{true, false} {
-		if err := new(installer).opencodeInstall(home, "/opt/agm", add); err == nil {
-			t.Fatalf("add=%v touched a foreign plugin", add)
+		if err := new(installer).opencodeInstall(home, "/opt/agm", add); err == nil || !strings.Contains(err.Error(), "is not managed by agent-mesh") {
+			t.Fatalf("add=%v touched a foreign plugin: %v", add, err)
 		}
 	}
 	if b, _ := os.ReadFile(foreign); string(b) != "mine" {
@@ -72,8 +72,10 @@ func TestPiExtensions(t *testing.T) {
 			t.Fatalf("%s: left behind: %v", c.name, err)
 		}
 		requireOK(t, os.WriteFile(path, []byte("// mine"), 0o644))
-		if new(installer).installExtension(home, "/opt/agm", c.name, true) == nil || new(installer).installExtension(home, "", c.name, false) == nil {
-			t.Fatalf("%s: touched a foreign file", c.name)
+		for _, add := range []bool{true, false} {
+			if err := new(installer).installExtension(home, "/opt/agm", c.name, add); err == nil || !strings.Contains(err.Error(), "is not managed by agent-mesh") {
+				t.Fatalf("%s add=%v: touched a foreign file: %v", c.name, add, err)
+			}
 		}
 	}
 }
