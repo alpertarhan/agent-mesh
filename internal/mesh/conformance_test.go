@@ -6,9 +6,11 @@ import (
 	"errors"
 	"fmt"
 	"io/fs"
+	"maps"
 	"net"
 	"os"
 	"os/exec"
+	"os/signal"
 	"path/filepath"
 	"regexp"
 	"slices"
@@ -31,6 +33,14 @@ func TestMain(m *testing.M) {
 	dir := os.Getenv("AGM_TEST_DAEMON_DIR")
 	if dir == "" {
 		os.Exit(m.Run())
+	}
+	if value := os.Getenv("AGM_TEST_LOG_LIMIT"); value != "" {
+		limit, _ := strconv.ParseUint(value, 10, 64)
+		signal.Ignore(syscall.SIGXFSZ)
+		if err := syscall.Setrlimit(syscall.RLIMIT_FSIZE, &syscall.Rlimit{Cur: limit, Max: limit}); err != nil {
+			fmt.Fprintln(os.Stderr, err)
+			os.Exit(3)
+		}
 	}
 	d, err := Start(filepath.Join(dir, "mesh.sock"), dir)
 	if err == nil {
@@ -368,11 +378,16 @@ func TestStartSecuresTheSocketAndRefusesUnsafePaths(t *testing.T) {
 		require(t, got.Mode().Perm() == want, "%s has mode %o, want %o", path, got.Mode().Perm(), want)
 	}
 	m.stop()
+	chmod := func(mode fs.FileMode) func(*testing.T, string, string) {
+		return func(t *testing.T, dir, _ string) { must(t, os.Chmod(dir, mode)) }
+	}
 	for _, tc := range []struct {
 		name  string
 		plant func(t *testing.T, dir, sock string)
 	}{
-		{"a directory others can reach", func(t *testing.T, dir, _ string) { must(t, os.Chmod(dir, 0o755)) }},
+		{"a directory others can reach", chmod(0o755)},
+		{"a group can reach the directory", chmod(0o750)},
+		{"others can reach the directory", chmod(0o705)},
 		{"a file at the socket path", func(t *testing.T, _, sock string) { must(t, os.WriteFile(sock, []byte("mine"), 0o600)) }},
 		{"a symlink at the directory", func(t *testing.T, dir, _ string) {
 			must(t, os.Rename(dir, dir+"-real"))
@@ -566,6 +581,7 @@ func TestHello(t *testing.T) {
 			{"ttl 604,801", map[string]any{"protocol": 3, "session": "s", "harness": "pi", "ttl": 604801}, invalidParams},
 			{"ttl -1", map[string]any{"protocol": 3, "session": "s", "harness": "pi", "ttl": -1}, invalidParams},
 			{"no session", map[string]any{"protocol": 3, "harness": "pi"}, invalidParams},
+			{"bind without session or pids", map[string]any{"protocol": 3}, invalidParams},
 			{"empty session", map[string]any{"protocol": 3, "session": "", "harness": "pi"}, invalidParams},
 			{"session over 128 bytes", map[string]any{"protocol": 3, "session": strings.Repeat("s", 129), "harness": "pi"}, invalidParams},
 			{"session with a newline", map[string]any{"protocol": 3, "session": "s\n", "harness": "pi"}, invalidParams},
@@ -594,6 +610,7 @@ func TestHello(t *testing.T) {
 			{"s5", "", "", "pi-2"},
 			{"s6", "", "--Alice Smith--", "alice-smith-3"},
 			{"s7", "", strings.Repeat("w", 40), strings.Repeat("w", 30) + "-2"},
+			{"s8", "", strings.Repeat("x", 31) + "-over", strings.Repeat("x", 31)},
 			{"s1", "", "alicia", "alicia"},
 			{"s2", "", "alice-smith", "alice-smith"},
 		} {
@@ -601,8 +618,9 @@ func TestHello(t *testing.T) {
 				t.Fatalf("%s wishing %q became %q, want %q", tc.session, tc.wish, got.Name, tc.want)
 			}
 		}
+		require(t, connect(t, m.sock).hi("hyphens", "", map[string]any{"harness": "---"}).Name == "agent", "hyphen-only harness did not fall back to agent")
 		agents := alice.list()
-		require(t, len(agents) == 9 && agents["pi"].Harness == "pi" && agents["alicia"].State == "busy", "among %+v", agents)
+		require(t, len(agents) == 11 && agents["pi"].Harness == "pi" && agents["alicia"].State == "busy", "among %+v", agents)
 	})
 	t.Run("binds", func(t *testing.T) {
 		self, parent := os.Getpid(), os.Getppid()
@@ -656,6 +674,7 @@ func TestHello(t *testing.T) {
 		ask := map[string]any{"intro": true}
 		c := connect(t, m.sock)
 		require(t, c.hi("nia", "", ask).Intro, "the first asking hello got no introduction")
+		c.hi("nia", "", nil)
 		require(t, !c.hi("nia", "", ask).Intro, "the second asking hello got the introduction again")
 		m.stop()
 		m.start()
@@ -769,7 +788,7 @@ func TestSend(t *testing.T) {
 		{"empty body", map[string]any{"to": "ivy", "body": ""}, invalidParams},
 		{"body not text", map[string]any{"to": "ivy", "body": 7}, invalidParams},
 		{"a body over 4,000 bytes", map[string]any{"to": "ivy", "body": strings.Repeat("a", 4001)}, tooLarge},
-		{"a body over 4,000 bytes once indented", map[string]any{"to": "ivy", "body": strings.Repeat("a", 3999) + "\n"}, tooLarge},
+		{"a body over 4,000 bytes once indented", map[string]any{"to": "ivy", "body": strings.Repeat("é", 1999) + "\n"}, tooLarge},
 		{"a body with a control character", map[string]any{"to": "ivy", "body": "a\x01b"}, invalidParams},
 		{"a body with a carriage return", map[string]any{"to": "ivy", "body": "a\rb"}, invalidParams},
 		{"an unknown agent", map[string]any{"to": "nobody", "body": "x"}, unknownAgent},
@@ -788,7 +807,7 @@ func TestSend(t *testing.T) {
 	require(t, string(r.ID) == "900" && r.Error != nil && r.Error.Code == invalidParams, "invalid UTF-8: %+v", r)
 	require(t, bodies(ivy.inbox(nil)) == "", "a refused message was queued")
 	ivy.mail("jack", strings.Repeat("a", 4000))
-	ivy.mail("jack", strings.Repeat("a", 3990)+"\n")
+	ivy.mail("jack", strings.Repeat("é", 1998)+"a\n") // 3,998 bytes plus two indents
 	asked := jack.mail("ivy", "first")
 	jack.ok("bye", nil)
 	ivy.ok("send", map[string]any{"to": "jack", "body": "a question", "ask": true, "reply_to": asked})
@@ -907,6 +926,17 @@ func TestStateGrowsWithQueuedMailNotWithSends(t *testing.T) {
 	})
 }
 
+func (m *mesh) waiting(session, replyTo string) {
+	m.t.Helper()
+	eventually(m.t, session+" waiting for mail", func() bool {
+		m.d.mu.Lock()
+		defer m.d.mu.Unlock()
+		return slices.ContainsFunc(m.d.waiters, func(w *waiter) bool {
+			return w.client.agent.Session == session && w.replyTo == replyTo
+		})
+	})
+}
+
 func TestInbox(t *testing.T) {
 	m := boot(t)
 	t.Run("oldest first", func(t *testing.T) {
@@ -945,8 +975,11 @@ func TestInbox(t *testing.T) {
 		require(t, bodies(paul.inbox(nil)) == "for paul", "an ack reached another agent's mail")
 		paul.ack(forPaul)
 		require(t, len(paul.inbox(nil).Messages) == 0, "the acked message came back")
-		olga.nc.Close() // a killed reader: its lease returns and wakes a waiting inbox
-		twin.request("inbox", map[string]any{"wait_ms": 2000})
+		twin.request("inbox", map[string]any{"wait_ms": 5000})
+		m.waiting("olga", "")
+		poll, _ := bind(t, m.sock, map[string]any{"session": "olga"})
+		require(t, len(poll.inbox(nil).Messages) == 0, "a poll took leased mail")
+		must(t, olga.nc.Close()) // the lease returns to the already blocking inbox
 		got := answered(t, twin)
 		require(t, bodies(got) == "second" && got.Messages[0].ID == second, "closing a connection did not return its lease: %+v", got)
 		twin.ack(second)
@@ -1097,6 +1130,8 @@ func TestInbox(t *testing.T) {
 		}
 		got = quinn.inbox(nil)
 		require(t, got.More && len(got.Messages) == 3, "the default budget gave %d messages, more %v; want 3 and more", len(got.Messages), got.More)
+		got = quinn.inbox(map[string]any{"max_bytes": 4000})
+		require(t, got.More && len(got.Messages) == 1 && len(got.Messages[0].Body) == 4000, "the oldest message did not fit but must be returned")
 	})
 	t.Run("waits", func(t *testing.T) {
 		sam, tina := peer(t, m.sock, "sam"), peer(t, m.sock, "tina")
@@ -1138,6 +1173,11 @@ func TestInbox(t *testing.T) {
 		plain.nc.SetReadDeadline(time.Time{})
 		tina.mail("sam", "for the latest")
 		require(t, bodies(answered(t, plain)) == "for the latest", "the latest waiter did not get the plain message")
+		sam.inbox(map[string]any{"reply_to": asked, "wait_ms": 20})
+		plain.request("inbox", map[string]any{"wait_ms": 5000})
+		m.waiting("sam", "")
+		tina.ok("send", map[string]any{"to": "sam", "body": "late reply", "reply_to": asked})
+		require(t, bodies(answered(t, plain)) == "late reply", "the expired exact waiter swallowed the wake")
 		// a blocking inbox for a reply replaces an earlier one for the same reply
 		same, _ := pair(map[string]any{"reply_to": asked, "wait_ms": 5000}, map[string]any{"reply_to": asked, "wait_ms": 5000})
 		require(t, len(answered(t, same).Messages) == 0, "the earlier waiter for the reply was not replaced")
@@ -1242,6 +1282,9 @@ func TestJournalFailuresLeaveDurableMail(t *testing.T) {
 		m := boot(t)
 		ada, ben := peer(t, m.sock, "ada"), peer(t, m.sock, "ben")
 		kept := ben.mail("ada", "kept")
+		pid := os.Getpid()
+		ben.hi("ben", "busy", map[string]any{"pid": pid})
+		before := ada.list()
 		ro, err := os.Open(filepath.Join(m.dir, "state.log"))
 		must(t, err)
 		m.d.mu.Lock()
@@ -1258,10 +1301,37 @@ func TestJournalFailuresLeaveDurableMail(t *testing.T) {
 		for _, e := range []*rpcError{
 			ben.fail("send", map[string]any{"to": "ada", "body": "rejected"}, -32603),
 			ada.fail("ack", map[string]any{"ids": []string{kept}}, -32603),
+			ada.fail("hello", map[string]any{"protocol": 3, "session": "ada", "harness": "pi", "name": "renamed"}, -32603),
+			ada.fail("hello", map[string]any{"protocol": 3, "session": "ada", "harness": "pi", "pid": pid}, -32603),
+			ben.fail("bye", nil, -32603),
 		} {
 			require(t, strings.HasPrefix(e.Message, "internal error: write ") && strings.Contains(e.Message, "state.log:"), "journal write cause missing: %q", e.Message)
 		}
 		require(t, bodies(ada.inbox(nil)) == "kept", "failed writes changed the mailbox")
+		require(t, maps.Equal(ada.list(), before), "failed writes changed the roster")
+		_, owner := bind(t, m.sock, map[string]any{"pids": []int{pid}})
+		require(t, owner.Name == "ben", "failed registration changed pid owner to %q", owner.Name)
+	})
+	t.Run("partial append", func(t *testing.T) {
+		m := boot(t)
+		peer(t, m.sock, "ada")
+		m.stop()
+		path := filepath.Join(m.dir, "state.log")
+		before, err := os.Stat(path)
+		must(t, err)
+		exe, err := os.Executable()
+		must(t, err)
+		cmd := exec.Command(exe) // #nosec G204 -- The child is this test binary, not caller input.
+		cmd.Env = append(os.Environ(), "AGM_TEST_DAEMON_DIR="+m.dir, fmt.Sprintf("AGM_TEST_LOG_LIMIT=%d", before.Size()+17))
+		must(t, cmd.Start())
+		t.Cleanup(func() { _ = cmd.Process.Kill(); _ = cmd.Wait() })
+		eventually(t, "limited daemon listening", func() bool { _, err := os.Stat(m.sock); return err == nil })
+		ada, _ := bind(t, m.sock, map[string]any{"session": "ada"})
+		e := ada.fail("send", map[string]any{"to": "ada", "body": "must not persist"}, -32603)
+		require(t, strings.Contains(e.Message, syscall.EFBIG.Error()), "did not hit file size limit: %q", e.Message)
+		after, err := os.Stat(path)
+		must(t, err)
+		require(t, after.Size() == before.Size(), "failed append left %d journal bytes", after.Size()-before.Size())
 	})
 	t.Run("snapshot", func(t *testing.T) {
 		old := compactAt
@@ -1272,6 +1342,7 @@ func TestJournalFailuresLeaveDurableMail(t *testing.T) {
 		ada, ben := peer(t, m.sock, "ada"), peer(t, m.sock, "ben")
 		ada.ack(ben.mail("ada", "acked"))
 		ben.mail("ada", "kept")
+		ada.hi("ada", "busy", nil) // replay an agent update after its mail
 		m.stop()
 		m.start()
 		ada, _ = bind(t, m.sock, map[string]any{"session": "ada"})
@@ -1297,9 +1368,14 @@ func TestRestartSkipsRecordsAlreadyInTheSnapshot(t *testing.T) {
 	// The snapshot rename may have reached disk before the log truncation.
 	last, err := json.Marshal(record{Seq: snap.Seq, Session: "ada", Msg: snap.Agents["ada"].Mail[0]})
 	must(t, err)
-	must(t, os.WriteFile(filepath.Join(m.dir, "state.log"), append(last, '\n'), 0o600))
+	oldAgent := *snap.Agents["ada"]
+	oldAgent.Name, oldAgent.Mail = "obsolete", nil
+	earlier, err := json.Marshal(record{Seq: snap.Seq - 1, Agent: &oldAgent})
+	must(t, err)
+	must(t, os.WriteFile(filepath.Join(m.dir, "state.log"), append(append(append(earlier, '\n'), last...), '\n'), 0o600))
 	m.start()
-	ada, _ := bind(t, m.sock, map[string]any{"session": "ada"})
+	ada, got := bind(t, m.sock, map[string]any{"session": "ada"})
+	require(t, got.Name == "ada", "restart replayed the superseded agent record: %+v", got)
 	require(t, bodies(ada.inbox(nil)) == "already in the snapshot", "restart replayed the last snapshotted send")
 }
 
@@ -1307,6 +1383,14 @@ func TestIdleExit(t *testing.T) {
 	old := idleAfter
 	idleAfter = 80 * time.Millisecond
 	t.Cleanup(func() { idleAfter = old })
+	t.Run("never connected", func(t *testing.T) {
+		m := boot(t)
+		select {
+		case <-m.d.done:
+		case <-time.After(2 * time.Second):
+			t.Fatal("a daemon without any connections did not exit")
+		}
+	})
 	m := boot(t)
 	d := m.d
 	done := make(chan error, 1)
@@ -1326,6 +1410,23 @@ func TestIdleExit(t *testing.T) {
 	}
 	_, err := os.Stat(m.sock)
 	require(t, errors.Is(err, fs.ErrNotExist), "the socket outlived the daemon: %v", err)
+	t.Run("reconnect starts a new idle interval", func(t *testing.T) {
+		idleAfter = 300 * time.Millisecond
+		m := boot(t)
+		must(t, peer(t, m.sock, "bob").nc.Close())
+		m.disconnected("bob")
+		bob, _ := bind(t, m.sock, map[string]any{"session": "bob"})
+		m.d.mu.Lock()
+		idleAfter = 2 * time.Second
+		m.d.mu.Unlock()
+		must(t, bob.nc.Close())
+		m.disconnected("bob")
+		select {
+		case <-m.d.done:
+			t.Fatal("a timer from before the reconnect ended the new idle period")
+		case <-time.After(600 * time.Millisecond):
+		}
+	})
 }
 
 func TestCrashKeepsWhatWasAcknowledged(t *testing.T) {
@@ -1391,6 +1492,12 @@ func TestDamagedStateNeverStartsEmpty(t *testing.T) {
 			}
 			return os.WriteFile(path, data, 0o600)
 		}, false, false},
+		{"a sequence jump", func(path string) error {
+			if filepath.Base(path) != "state.log" {
+				return nil
+			}
+			return os.WriteFile(path, []byte("{\"seq\":1}\n{\"seq\":3}\n"), 0o600)
+		}, false, false},
 		{"an empty file", func(path string) error { return os.Truncate(path, 0) }, false, false},
 		{"only an incomplete first record", func(path string) error {
 			return os.WriteFile(path, []byte(`{"seq":`), 0o600)
@@ -1439,6 +1546,11 @@ func TestDamagedStateNeverStartsEmpty(t *testing.T) {
 			reader.hi("old", "", nil)
 			got := bodies(reader.inbox(nil))
 			require(t, got == "first" || got == "first,gone", "after the damage the mailbox holds %q", got)
+			reader.mail("old", "after repair")
+			must(t, d.Close())
+			m.start()
+			reader, _ = bind(t, m.sock, map[string]any{"session": "old"})
+			require(t, bodies(reader.inbox(nil)) == got+",after repair", "append after torn tail did not survive another restart")
 		})
 	}
 }
