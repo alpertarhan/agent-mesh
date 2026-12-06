@@ -2,6 +2,7 @@ package mesh
 
 import (
 	"encoding/json"
+	"maps"
 	"regexp"
 	"slices"
 	"strconv"
@@ -370,7 +371,7 @@ func (c *client) list(params json.RawMessage) (any, error) {
 		return nil, errInvalid
 	}
 	out := []map[string]any{}
-	for _, a := range c.d.agents {
+	for _, a := range slices.SortedFunc(maps.Values(c.d.agents), func(a, b *agent) int { return strings.Compare(a.Name, b.Name) }) {
 		out = append(out, map[string]any{"name": a.Name, "harness": a.Harness, "state": c.d.state(a), "since": a.Since})
 	}
 	return map[string]any{"agents": out}, nil

@@ -11,6 +11,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"strconv"
 	"strings"
 	"sync/atomic"
@@ -261,6 +262,7 @@ func (c *conn) list() map[string]agentState {
 	c.t.Helper()
 	var r struct{ Agents []agentState }
 	must(c.t, json.Unmarshal(c.ok("list", nil), &r))
+	require(c.t, slices.IsSortedFunc(r.Agents, func(a, b agentState) int { return strings.Compare(a.Name, b.Name) }), "list is not sorted by name")
 	got := map[string]agentState{}
 	for _, a := range r.Agents {
 		got[a.Name] = a
