@@ -367,8 +367,7 @@ func TestStartSecuresTheSocketAndRefusesUnsafePaths(t *testing.T) {
 			must(t, os.Symlink(dir+"-real", dir))
 		}},
 		{"a symlink at the socket path", func(t *testing.T, dir, sock string) {
-			must(t, os.WriteFile(filepath.Join(dir, "target"), []byte("mine"), 0o600))
-			must(t, os.Symlink(filepath.Join(dir, "target"), sock))
+			must(t, os.Symlink(filepath.Join(dir, "absent"), sock))
 		}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
