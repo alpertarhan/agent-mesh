@@ -71,7 +71,7 @@ func (c *client) method(id json.RawMessage, method string, params json.RawMessag
 		}
 		return nil, c.write(id, nil, errInternal)
 	}
-	if err := c.writeResult(id, result); err != nil {
+	if err := c.write(id, result, nil); err != nil {
 		return nil, err
 	}
 	return result, nil

@@ -102,12 +102,6 @@ type record struct {
 }
 
 func Start(socket, dir string) (*Daemon, error) {
-	if err := ensurePrivateDir(dir, false); err != nil {
-		return nil, err
-	}
-	if err := ensurePrivateDir(filepath.Dir(socket), true); err != nil {
-		return nil, err
-	}
 	if err := checkPrivateDir(dir, false); err != nil {
 		return nil, err
 	}
