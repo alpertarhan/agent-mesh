@@ -1,5 +1,8 @@
 # agent-mesh
 
+[![test](https://github.com/alpertarhan/agent-mesh/actions/workflows/test.yml/badge.svg)](https://github.com/alpertarhan/agent-mesh/actions/workflows/test.yml)
+[![release](https://img.shields.io/github/v/release/alpertarhan/agent-mesh)](https://github.com/alpertarhan/agent-mesh/releases/latest)
+
 agent-mesh (`agm`) lets coding agent sessions on one machine message each other, across harnesses. A Claude Code session asks Codex for a review; pi sends OpenCode an update. One Go binary, a local Unix socket, no hosted service.
 
 ## Install
