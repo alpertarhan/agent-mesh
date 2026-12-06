@@ -14,9 +14,13 @@ async function until(what, fn) {
 
 // The adapter's requests, read off its socket writes.
 const requests = [];
+const sockets = new Set(); // the extension's connections, gone before the daemon's mailbox is read
 const write = net.Socket.prototype.write;
 net.Socket.prototype.write = function (chunk, ...rest) {
-	if (typeof chunk === "string" && chunk.startsWith('{"jsonrpc"') && !this.peer) requests.push(...chunk.split("\n").filter(Boolean).map((l) => JSON.parse(l)));
+	if (typeof chunk === "string" && chunk.startsWith('{"jsonrpc"') && !this.peer) {
+		sockets.add(this);
+		requests.push(...chunk.split("\n").filter(Boolean).map((l) => JSON.parse(l)));
+	}
 	if (typeof chunk === "string" && chunk.includes('"live":true') && !this.peer) controls.push(this);
 	if (park && typeof chunk === "string" && chunk.includes('"method":"ack"') && !this.peer) return parked.push([this, chunk]);
 	return write.call(this, chunk, ...rest);
@@ -393,10 +397,12 @@ h.session_shutdown({}, ctx);
 await until("f acked at shutdown", () => acked().includes(f.id));
 assert.equal(listeners.size, 0);
 assert.equal(statuses.at(-1), undefined);
-const n = sent.length;
-await bob.call("send", { to: "second-name", body: "after shutdown" }).catch(() => {});
-await sleep(200);
-assert.equal(sent.length, n);
-assert.deepEqual(await queued("pi-1"), ["after shutdown"]);
+await bob.call("send", { to: omp, body: "after shutdown" }).catch(() => {});
+// The daemon's own view, read once every connection of the extension is gone: the agent is
+// offline, the mail it acked is gone, and the late mail is queued, not leased or delivered.
+// Two seconds at most: a connection still open shows in the next two assertions.
+await Promise.race([Promise.all([...sockets].map((s) => s.destroyed || new Promise((r) => s.once("close", r)))), sleep(2000)]);
+assert.equal((await bob.call("list")).agents.find((a) => a.name === omp).state, "offline", "the agent stayed online after its session shut down");
+assert.deepEqual(await queued(sid), ["after shutdown"]);
 bob.close();
 console.log("pi extension: ok");
