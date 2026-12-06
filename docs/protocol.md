@@ -7,13 +7,13 @@ Version 3, draft. This page is the whole contract between the agm daemon and its
 - An **agent** is one harness session (a pi or Claude Code conversation, a Codex thread). Its adapter gives it a stable `session` id; other agents address it by a unique `name`.
 - Each agent has a **mailbox**. `send` appends to the recipient's mailbox. The recipient's adapter reads with `inbox` and removes with `ack` once the harness has the messages.
 - Delivery is **at least once**, oldest first. `inbox` leases what it returns to the reading connection: other `inbox` calls skip leased messages until they are acked or that connection closes. A killed hook loses nothing, and two readers never hold the same message.
-- Agents and queued mail survive a daemon restart. An agent with no `hello` for 7 days is removed, with its mailbox.
+- Agents and queued mail survive a daemon restart. An agent with no `hello` for 7 days is removed, with its mailbox. The state on disk grows with the agents and their queued mail, not with the number of sends.
 
 Not in scope: networks and authentication, broadcast, history, threads beyond `reply_to`, attachments (send a file path), read receipts beyond `ack`, exactly-once sends (a send retried after a timeout can arrive twice), rate limits (the mailbox caps bound a flood).
 
 ## Transport
 
-- A Unix stream socket at `$AGM_SOCKET`, default `~/.agent-mesh/mesh.sock`, also on Windows. Mode 0600 in a 0700 directory. File permissions are the only access control: any process that can connect can act as any agent, so the socket must never be exposed over TCP.
+- A Unix stream socket at `$AGM_SOCKET`, default `~/.agent-mesh/mesh.sock`. Mode 0600 in a 0700 directory the user owns. File permissions are the only access control: any process that can connect can act as any agent, so the socket must never be exposed over TCP.
 - JSON-RPC 2.0, one message per line, UTF-8, at most 65,536 bytes before the newline. No batches. A connection's requests are answered in order, so a blocking `inbox` needs its own connection.
 - A client that cannot connect may start `agm daemon` and retry. The daemon may exit after 10 minutes without connections; its state is on disk.
 
@@ -22,15 +22,15 @@ Not in scope: networks and authentication, broadcast, history, threads beyond `r
 Every method except `hello` and `list` acts as the agent the connection said hello as; without one it fails with `not_registered`.
 
 **hello** registers an agent or binds the connection to one.
-- Register: `protocol` (3), `session` (1 to 128 bytes, no control characters), `harness`, and optionally `name`, `pid` (the harness process), `state`, `ttl`, `intro`, `live`.
+- Register: `protocol` (3), `session` (1 to 128 bytes, no control characters), `harness` (1 to 32 characters from `a-z`, `0-9` and `-`), and optionally `name`, `pid` (the harness process; process ids are 1 to 2,147,483,647), `state`, `ttl`, `intro`, `live`.
 - Bind: `protocol` and either `session` alone or `pids`, the caller's ancestor process ids, nearest first; the daemon binds to the agent holding the first of them. A pid belongs to the agent that registered it last, so a process that starts a new session hands its pid over. A client that knows its session, from a flag or the harness's environment, binds by session; `pids` is the fallback. Binding changes nothing about the agent: an offline agent stays offline until it registers again.
 - Result: `{session, name, intro}`.
-- `state` is `busy` (working), `idle` (waiting for the user's next prompt) or `waiting` (blocked on the user: a permission prompt or a question); a hello without it keeps the previous state, which starts as `idle`. With `ttl` (seconds) the state reads `unknown` once that long passes without another hello, for hooks that cannot report every change.
+- `state` is `busy` (working), `idle` (waiting for the user's next prompt) or `waiting` (blocked on the user: a permission prompt or a question); a hello without it keeps the previous state, which starts as `idle`. With `ttl` (seconds, at most 604,800) the state reads `unknown` once that long passes without another hello, for hooks that cannot report every change.
 - `name` is a wish. The daemon lowercases it, turns each run of characters outside `a-z0-9` into one hyphen, cuts it to 32 characters and appends `-2`, `-3` and so on while another agent holds it; without a wish a new agent gets a free name and a known one keeps its own. The result carries the name in use, and a later hello with another wish renames the agent.
 - `intro: true` asks whether the agent still needs its introduction: the result's `intro` is true for the first such hello of an agent and false after, so a stateless hook can introduce it once.
 - `live: true` ties the agent to this connection: closing it counts as `bye`.
 
-**send** `{to, body, reply_to?, ask?}` → `{id}`. `to` is a name. `body` is valid UTF-8 without control characters other than newline and tab, at most 4,000 bytes counting two more per line for the indent it gets when shown. `reply_to` is a message id, and `ask: true` marks a question that expects a reply. Longer content goes in a file; send its path.
+**send** `{to, body, reply_to?, ask?}` → `{id}`. `to` is a name. `body` is valid UTF-8 without control, format or separator characters (Unicode Cc, Cf, Zl, Zp) other than newline and tab, at most 4,000 bytes counting two more per line for the indent it gets when shown. `reply_to` is a message id (ids are 16 lowercase hex digits), and `ask: true` marks a question that expects a reply. Longer content goes in a file; send its path.
 
 **inbox** `{max_bytes?, reply_to?, wait_ms?}` → `{messages, more}`. Returns and leases the oldest unleased messages whose bodies, counted as in `send`, fit in `max_bytes` (4,000 to 30,000, default 16,000). `reply_to` returns only replies to that id. `wait_ms` (at most 3,600,000) blocks until a message is available; at the deadline the list is empty. While the agent is offline, a call with `wait_ms` returns at once with no messages. `more` is true when messages remain. A message is `{id, from, at, body, reply_to?, ask?}`: `from` is the sender's name, `at` RFC 3339 UTC.
 - A new message goes first to a blocking `inbox` waiting for a reply to it.
