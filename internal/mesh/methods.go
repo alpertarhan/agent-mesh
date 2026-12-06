@@ -76,13 +76,7 @@ func (c *client) hello(params json.RawMessage) (any, error) {
 	if *p.Protocol != protocolVersion {
 		return nil, errProtocol
 	}
-	pid := 0
-	if p.PID != nil {
-		pid = *p.PID
-	}
-	if p.State != "" && p.State != "busy" && p.State != "idle" && p.State != "waiting" || p.TTL < 0 || p.TTL > 604800 ||
-		p.PID != nil && !validPID(pid) || slices.ContainsFunc(p.PIDs, func(n int) bool { return !validPID(n) }) ||
-		p.Harness != nil && !harnessName.MatchString(*p.Harness) {
+	if slices.ContainsFunc(p.PIDs, func(n int) bool { return !validPID(n) }) {
 		return nil, errInvalid
 	}
 	d, t := c.d, now()
@@ -99,7 +93,13 @@ func (c *client) hello(params json.RawMessage) (any, error) {
 			return nil, errUnknownAgent
 		}
 	} else {
-		if !validSession(p.Session) {
+		pid := 0
+		if p.PID != nil {
+			pid = *p.PID
+		}
+		if !validSession(p.Session) || !harnessName.MatchString(*p.Harness) ||
+			p.PID != nil && !validPID(pid) || p.TTL < 0 || p.TTL > 604800 ||
+			p.State != "" && p.State != "busy" && p.State != "idle" && p.State != "waiting" {
 			return nil, errInvalid
 		}
 		// Change a copy and keep it only once it is on disk; other connections hold a.
