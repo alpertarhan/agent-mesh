@@ -19,7 +19,7 @@ labels: bug
 - Install method (brew, npm/bun, install.sh, go install, source):
 - OS and architecture:
 - Harness(es) and version(s):
-- `agm status` output:
+- `agm list` output:
 
 **Logs or command output**
 
