@@ -527,10 +527,11 @@ func TestHello(t *testing.T) {
 	})
 	t.Run("binds", func(t *testing.T) {
 		self, parent := os.Getpid(), os.Getppid()
+		nobody := 1<<31 - 1 // too large for a pid, so no agent holds it
 		connect(t, m.sock).hi("g", "", map[string]any{"name": "gina", "pid": self})
 		hal := connect(t, m.sock)
 		hal.hi("h", "", map[string]any{"name": "hal", "pid": parent})
-		_, got := bind(t, m.sock, map[string]any{"pids": []int{parent + 1, parent, self}})
+		_, got := bind(t, m.sock, map[string]any{"pids": []int{nobody, parent, self}})
 		require(t, got.Name == "hal" && got.Session == "h", "bound to %+v, want hal: the nearest ancestor comes first", got)
 		bySession, got := bind(t, m.sock, map[string]any{"session": "g"})
 		require(t, got.Name == "gina", "bound by session to %+v", got)
@@ -544,7 +545,7 @@ func TestHello(t *testing.T) {
 		hal.ok("bye", nil)
 		again, got := bind(t, m.sock, map[string]any{"session": "h"})
 		require(t, got.Name == "hal" && again.list()["hal"].State == "offline", "a bind after bye brought the agent back: %+v", got)
-		connect(t, m.sock).fail("hello", map[string]any{"protocol": 3, "pids": []int{parent + 1, parent + 2}}, unknownAgent)
+		connect(t, m.sock).fail("hello", map[string]any{"protocol": 3, "pids": []int{nobody, nobody - 1}}, unknownAgent)
 		connect(t, m.sock).fail("hello", map[string]any{"protocol": 3, "session": "nobody"}, unknownAgent)
 	})
 	t.Run("live", func(t *testing.T) {
