@@ -2,14 +2,17 @@ package main
 
 import (
 	"bufio"
+	"cmp"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
 	"net"
 	"os"
+	"os/signal"
 	"path/filepath"
 	"strings"
+	"syscall"
 	"testing"
 	"time"
 
@@ -18,6 +21,12 @@ import (
 
 // No test may reach the real home or socket, or start a process, unless it sets up its own.
 func TestMain(m *testing.M) {
+	if report := os.Getenv("AGM_TEST_DETACHED"); report != "" { // detach() started this binary as the daemon
+		wd, _ := os.Getwd()
+		sid, _ := syscall.Getpgid(0) // setsid also makes it a group leader
+		_ = os.WriteFile(report, fmt.Appendf(nil, "%d %d %s %s", sid, os.Getpid(), wd, os.Getenv("AGM_SOCKET")), 0o600)
+		os.Exit(0)
+	}
 	dir, err := os.MkdirTemp("/tmp", "agm")
 	if err != nil {
 		panic(err)
@@ -120,6 +129,10 @@ func TestCutoverDeadlinesAndProtocol(t *testing.T) {
 	if socketPath() != filepath.Join(os.Getenv("HOME"), ".agent-mesh", "agm.sock") {
 		t.Fatalf("default socket = %q", socketPath())
 	}
+	t.Setenv("AGM_SOCKET", "agm.sock")
+	if !filepath.IsAbs(socketPath()) {
+		t.Fatalf("relative AGM_SOCKET kept: %q", socketPath())
+	}
 	t.Setenv("AGM_SOCKET", filepath.Join(os.Getenv("HOME"), "absent", "agm.sock"))
 	foreign := socketPath() + " is not an agent-mesh daemon: check AGM_SOCKET"
 	incompatible := "the daemon speaks protocol 2, not 3: run agm install, then restart this session"
@@ -175,6 +188,14 @@ func TestCutoverDeadlinesAndProtocol(t *testing.T) {
 	t.Setenv("AGM_SOCKET", filepath.Join(shared, "agm.sock"))
 	if _, err := dialMesh(time.Now().Add(time.Second)); err == nil || !strings.HasSuffix(err.Error(), shared+" must be a directory of this user that no one else can reach") || launches != 1 {
 		t.Fatalf("dialed or launched in a socket directory others can reach: %v", err)
+	}
+	stale, err := net.Listen("unix", filepath.Join(socketDir(t), "stale.sock")) // a socket left by a killed daemon
+	requireOK(t, err)
+	stale.(*net.UnixListener).SetUnlinkOnClose(false)
+	requireOK(t, stale.Close())
+	t.Setenv("AGM_SOCKET", stale.Addr().String())
+	if _, err := dialMesh(time.Now().Add(25 * time.Millisecond)); err == nil || launches != 2 {
+		t.Fatalf("a stale socket did not start the daemon: %v, %d launches", err, launches)
 	}
 }
 
@@ -264,6 +285,12 @@ func TestCutoverIdentityAndInput(t *testing.T) {
 	if p := login(""); p.Session != "pi-child" || len(p.PIDs) != 0 {
 		t.Fatalf("pi subagent fell back to shared ancestry: %+v", p)
 	}
+	for _, v := range []string{"PI_SESSION_ID", "ANTIGRAVITY_CONVERSATION_ID", "GROK_SESSION_ID", "MUSE_SESSION_ID"} {
+		t.Setenv(v, "")
+	}
+	if p := login(""); len(p.PIDs) == 0 {
+		t.Fatal("a plain shell sent no ancestry, so it can never bind")
+	}
 	for _, tc := range []struct {
 		args []string
 		want string
@@ -284,6 +311,20 @@ func TestCutoverIdentityAndInput(t *testing.T) {
 func TestInstallSettingsParsing(t *testing.T) {
 	home := t.TempDir()
 	path := filepath.Join(home, ".claude", "settings.json")
+	requireOK(t, new(installer).claudeInstall(home, "/opt/agm", true))
+	for p, want := range map[string]os.FileMode{path: 0o600, filepath.Dir(path): 0o700} {
+		if st, err := os.Stat(p); err != nil || st.Mode().Perm() != want {
+			t.Fatalf("%s: %v, want mode %o", p, err, want)
+		}
+	}
+	busy := filepath.Join(home, "busy")
+	requireOK(t, os.MkdirAll(filepath.Join(busy, "x"), 0o700))
+	if new(installer).writeFile(busy, 0o600, []byte("{}")) == nil {
+		t.Fatal("replaced a directory")
+	}
+	if left, _ := filepath.Glob(filepath.Join(home, ".agm-*")); len(left) != 0 {
+		t.Fatalf("a failed rename left %v", left)
+	}
 	for _, blank := range []string{"", " \t\n"} {
 		writeFixture(t, path, blank, 0o600)
 		requireOK(t, new(installer).claudeInstall(home, "/opt/agm", true))
@@ -335,5 +376,113 @@ func TestCallRedialsWhenTheDaemonClosedTheFirstConnection(t *testing.T) {
 	requireOK(t, c.call("list", nil, nil))
 	if err := c.call("list", nil, nil); err == nil || errors.Is(err, os.ErrDeadlineExceeded) {
 		t.Fatalf("a request after the first was sent again on a new connection: %v", err)
+	}
+}
+
+// standIn answers every request on a fresh AGM_SOCKET with results[method], or {}, and passes the requests on.
+func standIn(t *testing.T, results map[string]string) <-chan map[string]any {
+	t.Helper()
+	sock := filepath.Join(socketDir(t), "agm.sock")
+	t.Setenv("AGM_SOCKET", sock)
+	ln, err := net.Listen("unix", sock)
+	requireOK(t, err)
+	t.Cleanup(func() { _ = ln.Close() })
+	reqs := make(chan map[string]any, 16)
+	go func() {
+		for {
+			conn, err := ln.Accept()
+			if err != nil {
+				return
+			}
+			go func() {
+				defer func() { _ = conn.Close() }()
+				for r := bufio.NewReader(conn); ; {
+					var req map[string]any
+					if line, err := r.ReadBytes('\n'); err != nil || json.Unmarshal(line, &req) != nil {
+						return
+					}
+					reqs <- req
+					_, _ = fmt.Fprintf(conn, `{"jsonrpc":"2.0","id":%v,"result":%s}`+"\n", req["id"], cmp.Or(results[req["method"].(string)], "{}"))
+				}
+			}()
+		}
+	}()
+	return reqs
+}
+
+func TestHookAndAskRequests(t *testing.T) {
+	t.Setenv("GROK_HOOK_NAME", "")
+	t.Setenv("GROK_HOOK_EVENT", "")
+	reqs := standIn(t, map[string]string{"inbox": `{"messages":[{"id":"0123456789abcdef","from":"peer","body":"hi"}]}`})
+	stdin := os.Stdin
+	t.Cleanup(func() { os.Stdin = stdin })
+	r, w, err := os.Pipe()
+	requireOK(t, err)
+	os.Stdin = r
+	_, _ = io.WriteString(w, `{"session_id":"s","hook_event_name":"Stop"}`)
+	_ = w.Close()
+	if status := runHook([]string{"claude", "--wait"}); status != 2 {
+		t.Fatalf("the Claude Stop waiter did not wait for mail: status %d", status)
+	}
+	hello, inbox := (<-reqs)["params"].(map[string]any), (<-reqs)["params"].(map[string]any)
+	if hello["pid"] != float64(harnessPID()) || hello["pid"] == nil || inbox["wait_ms"] != float64(hookWait.Milliseconds()) {
+		t.Fatalf("hello %v, inbox %v: want the harness pid and a 55 min wait", hello, inbox)
+	}
+
+	reqs = standIn(t, map[string]string{"send": `{"id":"0123456789abcdef"}`, "inbox": `{"messages":[]}`})
+	_ = runCLI("me", []string{"ask", "peer", "q"}, io.Discard)
+	for req := range reqs {
+		if req["method"] == "inbox" {
+			if ms := req["params"].(map[string]any)["wait_ms"].(float64); ms > 100_000 {
+				t.Fatalf("ask waits %v ms; Claude kills a command at 120 s and the README promises 100", ms)
+			}
+			break
+		}
+	}
+}
+
+func TestDaemonStartsDetached(t *testing.T) {
+	home, report := socketDir(t), filepath.Join(socketDir(t), "report")
+	t.Setenv("HOME", home)
+	t.Setenv("AGM_TEST_DETACHED", report)
+	t.Setenv("AGM_SOCKET", "agm.sock") // relative to this process, not to the daemon's home
+	requireOK(t, detach("daemon"))
+	var sid, pid int
+	var wd, sock string
+	for deadline := time.Now().Add(5 * time.Second); ; time.Sleep(10 * time.Millisecond) {
+		if b, err := os.ReadFile(report); err == nil {
+			if n, _ := fmt.Sscan(string(b), &sid, &pid, &wd, &sock); n == 4 {
+				break
+			}
+		}
+		if time.Now().After(deadline) {
+			t.Fatal("the detached process never reported")
+		}
+	}
+	if sid != pid || wd != home || sock != socketPath() {
+		t.Fatalf("detached daemon: process group %d of pid %d, dir %q, AGM_SOCKET %q", sid, pid, wd, sock)
+	}
+}
+
+func TestDaemonStopsOnSignal(t *testing.T) {
+	caught := make(chan os.Signal, 64) // a signal sent before the daemon listens must not kill the test
+	signal.Notify(caught, syscall.SIGTERM, syscall.SIGINT)
+	defer signal.Stop(caught)
+	for _, sig := range []syscall.Signal{syscall.SIGTERM, syscall.SIGINT} {
+		t.Setenv("AGM_SOCKET", filepath.Join(socketDir(t), "agm.sock"))
+		done := make(chan error, 1)
+		go func() { done <- runCLI("", []string{"daemon"}, io.Discard) }()
+		for stop := time.After(5 * time.Second); ; {
+			requireOK(t, syscall.Kill(os.Getpid(), sig))
+			select {
+			case err := <-done:
+				requireOK(t, err)
+			case <-stop:
+				t.Fatalf("the daemon kept running after %v", sig)
+			case <-time.After(20 * time.Millisecond):
+				continue
+			}
+			break
+		}
 	}
 }

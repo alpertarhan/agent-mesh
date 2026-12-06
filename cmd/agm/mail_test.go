@@ -1,6 +1,7 @@
 package main
 
 import (
+	"io"
 	"strings"
 	"testing"
 )
@@ -13,6 +14,43 @@ func TestBatchTextBudget(t *testing.T) {
 		text, ids := batchText(inboxResult{Messages: []message{m, m}, More: more}, "", limit, "/opt/agm")
 		if len(text) > limit || len(ids) != 1 || !strings.HasSuffix(text, mailHint) {
 			t.Fatalf("more=%v: %d bytes for a %d limit, ids %v:\n%s", more, len(text), limit, ids, text)
+		}
+	}
+}
+
+// Each hook takes a message that fills its limit exactly, and leaves one a byte larger queued.
+func TestHookBudgets(t *testing.T) {
+	t.Setenv("GROK_HOOK_NAME", "")
+	t.Setenv("GROK_HOOK_EVENT", "")
+	prompt := `{"session_id":"s","hook_event_name":"UserPromptSubmit"}`
+	for _, tc := range []struct {
+		name, intro string
+		limit       int
+		run         func(hookClient)
+	}{
+		{"claude", "", 8000, func(h hookClient) { claudeHook(h, strings.NewReader(prompt), io.Discard, false) }},
+		{"claude waiter", "", 8000, func(h hookClient) {
+			claudeHook(h, strings.NewReader(`{"session_id":"s","hook_event_name":"Stop"}`), io.Discard, true)
+		}},
+		{"muse", "", 16_000, func(h hookClient) { museHook(h, strings.NewReader(prompt)) }},
+		{"codex waiter", peerMailNote, 16_000, func(h hookClient) { codexWait(h, "s", func(string, string) error { return nil }) }},
+	} {
+		for _, over := range []int{0, 1} {
+			m := message{ID: "0123456789abcdef", From: "peer"}
+			m.Body = strings.Repeat("x", tc.limit+over-len(tc.intro)-len(mailHint)-len(messageText(m, "agm")))
+			acked := false
+			tc.run(hookClient{out: io.Discard, bin: "agm", call: func(op string, _, result any) error {
+				switch op {
+				case "inbox":
+					result.(*inboxResult).Messages = []message{m}
+				case "ack":
+					acked = true
+				}
+				return nil
+			}})
+			if acked != (over == 0) {
+				t.Errorf("%s: a message %d byte over the %d limit acked = %v", tc.name, over, tc.limit, acked)
+			}
 		}
 	}
 }

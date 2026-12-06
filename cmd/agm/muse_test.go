@@ -12,7 +12,7 @@ import (
 
 func TestMuseHook(t *testing.T) {
 	const introName = "muse-agent"
-	t.Setenv("AGM_NAME", introName)
+	t.Setenv("AGM_NAME", "") // Muse runs hooks with a cleared environment
 	messages := []message{
 		{ID: "q", From: "peer", Body: "question\nsecond line", Ask: true},
 		{ID: "r", From: "peer", Body: "answer", ReplyTo: "q"},
@@ -46,7 +46,7 @@ func TestMuseHook(t *testing.T) {
 						if p.Harness != "" || p.Intro || p.PID != 0 {
 							t.Fatalf("end must bind without updating the session: %+v", p)
 						}
-					} else if p.Harness != "muse" || p.Name != introName || p.PID != 41 || (tc.state == "busy") != (p.TTL == 30) ||
+					} else if p.Harness != "muse" || p.Name != "" || p.PID != 41 || (tc.state == "busy") != (p.TTL == 30) ||
 						p.Intro != slices.Contains(tc.ops, "inbox") {
 						t.Fatalf("register: %+v", p)
 					}
@@ -96,6 +96,7 @@ func TestMuseBudgetAndFailedOutput(t *testing.T) {
 			writer = closedHookOutput{}
 		}
 		var acked []string
+		fetched := false
 		h := hookClient{
 			out: writer, bin: "/" + strings.Repeat("long/", 900) + "agm",
 			call: func(method string, params, result any) error {
@@ -103,6 +104,7 @@ func TestMuseBudgetAndFailedOutput(t *testing.T) {
 				case "hello":
 					*result.(*identity) = identity{Name: "muse-agent", Intro: true}
 				case "inbox":
+					fetched = true
 					body := strings.Repeat("x", params.(inboxParams).Max/4-2)
 					in := result.(*inboxResult)
 					in.More = true
@@ -117,8 +119,8 @@ func TestMuseBudgetAndFailedOutput(t *testing.T) {
 		}
 		museHook(h, strings.NewReader(`{"hook_event_name":"UserPromptSubmit","session_id":"m-1"}`))
 		if bad {
-			if len(acked) != 0 {
-				t.Fatalf("failed write acked %v", acked)
+			if len(acked) != 0 || !fetched {
+				t.Fatalf("failed write acked %v, or the hook never fetched mail", acked)
 			}
 			continue
 		}
@@ -133,10 +135,8 @@ func TestMuseBudgetAndFailedOutput(t *testing.T) {
 }
 
 func TestReplyHintFallsBackToAgm(t *testing.T) {
-	for _, bin := range []string{"agm", "/opt/a;gm"} {
-		if s := messageText(message{ID: "q", From: "peer", Ask: true}, bin); !strings.Contains(s, "To reply: agm reply peer q '<answer>'\n") {
-			t.Fatalf("%q: %q", bin, s)
-		}
+	if s := messageText(message{ID: "q", From: "peer", Ask: true}, "/opt/a;gm"); !strings.Contains(s, "To reply: agm reply peer q '<answer>'\n") {
+		t.Fatalf("unsafe path kept in the reply hint: %q", s)
 	}
 }
 
@@ -146,6 +146,7 @@ func TestMuseInstaller(t *testing.T) {
 	if err := new(installer).museInstall(home, "/opt/agm", true); err == nil {
 		t.Fatal("install created settings before Muse did")
 	}
+	requireOK(t, new(installer).museInstall(home, "", false))
 	if _, err := os.Lstat(path); !os.IsNotExist(err) {
 		t.Fatalf("settings should not exist: %v", err)
 	}

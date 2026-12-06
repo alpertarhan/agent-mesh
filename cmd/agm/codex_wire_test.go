@@ -50,8 +50,8 @@ func codexExchange(t *testing.T, status, raw, thread string) ([]string, error) {
 				for i := range buf[4:] {
 					buf[4+i] ^= buf[i%4]
 				}
-				if head[1]&0x80 == 0 {
-					t.Error("client frame not masked")
+				if head[0]&0x80 == 0 || head[1]&0x80 == 0 {
+					t.Error("client frame not final or not masked")
 				}
 				frames = append(frames, string(buf[4:]))
 				if raw != "" {
@@ -59,6 +59,9 @@ func codexExchange(t *testing.T, status, raw, thread string) ([]string, error) {
 					return
 				}
 				if strings.Contains(frames[len(frames)-1], `"id"`) {
+					if strings.Contains(frames[len(frames)-1], "thread/loaded/list") { // another request's answer first
+						_, _ = io.WriteString(conn, "\x81\x21{\"id\":99,\"result\":{\"data\":[\"x\"]}}")
+					}
 					reply := fmt.Sprintf(`{"id":%d,"result":{"data":["t1"]}}`, id)
 					fmt.Fprintf(conn, "\x89\x01p\x01%c%s\x80%c%s", 5, reply[:5], len(reply)-5, reply[5:])
 					id++
@@ -77,7 +80,7 @@ func TestCodexDeliverTurn(t *testing.T) {
 		t.Fatal(err)
 	}
 	turn := slices.IndexFunc(frames, func(f string) bool { return strings.Contains(f, `"threadId":"t1"`) })
-	if !slices.Contains(frames, "p") || turn < 0 {
+	if !slices.Contains(frames, "p") || turn < 0 || !slices.Contains(frames, `{"method":"initialized"}`) {
 		t.Fatalf("frames = %q, want a pong then turn/start for t1", frames)
 	}
 }
@@ -97,5 +100,18 @@ func TestCodexDeliverTurnErrors(t *testing.T) {
 				t.Fatalf("error = %v, want %q", err, tc.want)
 			}
 		})
+	}
+}
+
+func TestCodexFrameLengths(t *testing.T) {
+	for n, head := range map[int]string{125: "\x81\xfd", 126: "\x81\xfe\x00\x7e", 1 << 16: "\x81\xff\x00\x00\x00\x00\x00\x01\x00\x00"} {
+		a, b := net.Pipe()
+		go func() { _ = (&codexWire{conn: a}).write(0x1, make([]byte, n)); _ = a.Close() }()
+		got := make([]byte, len(head))
+		_, err := io.ReadFull(b, got)
+		_, _ = io.Copy(io.Discard, b)
+		if err != nil || string(got) != head {
+			t.Errorf("a %d-byte payload: header %q, want %q (%v)", n, got, head, err)
+		}
 	}
 }

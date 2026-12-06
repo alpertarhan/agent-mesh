@@ -10,26 +10,29 @@ import (
 
 func TestClaudeDelivery(t *testing.T) {
 	for _, tc := range []struct {
-		event, source, notice, state string
-		wait, skip, empty            bool
+		event, source, notice, state, grok string
+		wait, skip, empty                  bool
 	}{
 		{event: "SessionStart", source: "compact"},
 		{event: "UserPromptSubmit", state: "busy"},
+		{event: "UserPromptSubmit", state: "busy", empty: true},
 		{event: "PostToolUse", state: "busy"},
 		{event: "PermissionRequest", state: "waiting"},
 		{event: "Notification", notice: "elicitation_dialog", state: "waiting"},
 		{event: "Notification", notice: "elicitation_url_dialog", state: "waiting"},
 		{event: "Notification", notice: "agent_needs_input", state: "waiting"},
 		{event: "Stop", state: "idle"},
+		{event: "SessionEnd"},
 		{event: "Stop", state: "idle", wait: true},
 		{event: "Stop", state: "idle", wait: true, empty: true},
-		{event: "Stop", wait: true, skip: true},
+		{event: "Stop", wait: true, skip: true, grok: "GROK_HOOK_NAME"},
+		{event: "UserPromptSubmit", skip: true, grok: "GROK_HOOK_EVENT"},
 	} {
 		t.Run(tc.event+"/"+tc.source, func(t *testing.T) {
 			t.Setenv("GROK_HOOK_EVENT", "")
 			t.Setenv("GROK_HOOK_NAME", "")
 			if tc.skip {
-				t.Setenv("GROK_HOOK_NAME", tc.event)
+				t.Setenv(tc.grok, tc.event)
 			}
 			var out, errOut strings.Builder
 			var ops []string
@@ -40,7 +43,7 @@ func TestClaudeDelivery(t *testing.T) {
 				switch op {
 				case "hello":
 					req := p.(helloParams)
-					if req.State != tc.state || req.Session != "c-1" || req.Harness != "claude" {
+					if req.State != tc.state || req.Session != "c-1" || (req.Harness == "claude") != (tc.event != "SessionEnd") {
 						t.Fatalf("hello = %+v", req)
 					}
 					*result.(*identity) = identity{Name: "claude-agent"}
@@ -77,6 +80,9 @@ func TestClaudeDelivery(t *testing.T) {
 			}
 			deliver := tc.wait || tc.event == "SessionStart" || tc.event == "UserPromptSubmit" || tc.event == "PostToolUse"
 			wantOps := []string{"hello"}
+			if tc.event == "SessionEnd" {
+				wantOps = append(wantOps, "bye")
+			}
 			if deliver {
 				wantOps = append(wantOps, "inbox")
 				if !tc.empty {
@@ -118,7 +124,9 @@ func TestClaudeDelivery(t *testing.T) {
 
 func TestClaudeWriteFailure(t *testing.T) {
 	for _, wait := range []bool{true, false} {
+		var ops []string
 		h := hookClient{out: closedHookOutput{}, call: func(op string, _, result any) error {
+			ops = append(ops, op)
 			if op == "ack" {
 				t.Fatal("acked despite failed stderr")
 			}
@@ -127,8 +135,8 @@ func TestClaudeWriteFailure(t *testing.T) {
 			}
 			return nil
 		}}
-		if status := claudeHook(h, strings.NewReader(`{"session_id":"c","hook_event_name":"`+map[bool]string{true: "Stop", false: "UserPromptSubmit"}[wait]+`"}`), closedHookOutput{}, wait); status != 0 {
-			t.Fatalf("wait %v: failed write returned status %d", wait, status)
+		if status := claudeHook(h, strings.NewReader(`{"session_id":"c","hook_event_name":"`+map[bool]string{true: "Stop", false: "UserPromptSubmit"}[wait]+`"}`), closedHookOutput{}, wait); status != 0 || !slices.Equal(ops, []string{"hello", "inbox"}) {
+			t.Fatalf("wait %v: failed write returned status %d after %v", wait, status, ops)
 		}
 	}
 }
@@ -136,7 +144,7 @@ func TestClaudeWriteFailure(t *testing.T) {
 func TestClaudeInstaller(t *testing.T) {
 	home := t.TempDir()
 	path := filepath.Join(home, ".claude", "settings.json")
-	const original = `{"hooks":{"SessionStart":[{"matcher":"x","hooks":[{"type":"command","command":"/old/agm hook claude"},{"type":"command","command":"foreign-hook && check"},{"type":"command","command":"/usr/bin/other hook claude"}]}]},"permissions":{"allow":["Bash(ls:*)","Bash(agm *)","Bash(/old/agm:*)","Bash(agm restart *)","Bash(agm watch)","fish(agm list)","Bash(other list)","Bash(agm unknown)","Bash(agm list x)","Bash(agm listx"]},"theme":"auto"}`
+	const original = `{"hooks":{"SessionStart":[{"matcher":"x","hooks":[{"type":"command","command":"/old/agm hook claude"},{"type":"command","command":"foreign-hook && check"},{"type":"command","command":"/usr/bin/other hook claude"}]}]},"permissions":{"allow":["Bash(ls:*)","Bash(agm *)","Bash(/old/agm:*)","Bash(agm restart *)","Bash(agm watch)","Bash(agm send *)","Bash(agm whoami)","Bash(agm resolve)","fish(agm list)","Bash(other list)","Bash(agm unknown)","Bash(agm list x)","Bash(agm listx"]},"theme":"auto"}`
 	writeFixture(t, path, original, 0o600)
 
 	for _, bin := range []string{"/old/agm", "/old/agm", "/new/agm"} {
@@ -161,7 +169,7 @@ func TestClaudeInstaller(t *testing.T) {
 			t.Errorf("uninstall removed %q", want)
 		}
 	}
-	for _, removed := range []string{"PermissionRequest", "asyncRewake", "agm send", "agm hook claude"} {
+	for _, removed := range []string{"PermissionRequest", "asyncRewake", "agm send", "agm whoami", "agm resolve", "agm hook claude"} {
 		if strings.Contains(got, removed) {
 			t.Errorf("uninstall left %q", removed)
 		}
@@ -172,6 +180,10 @@ func TestClaudeInstaller(t *testing.T) {
 			t.Fatalf("settings %q accepted or changed", bad)
 		}
 	}
+	writeFixture(t, path, `{"permissions":{"allow":["Bash(agm list)"]}}`, 0o600)
+	if err := new(installer).claudeInstall(home, "", false); err != nil || strings.Contains(readFixture(t, path), "agm list") {
+		t.Fatalf("uninstall kept a legacy rule: %v", err)
+	}
 	if err := new(installer).claudeInstall(t.TempDir(), "/opt/agm", true); err != nil {
 		t.Fatalf("install without settings: %v", err)
 	}
@@ -180,9 +192,14 @@ func TestClaudeInstaller(t *testing.T) {
 func TestClaudePreToolUseApproval(t *testing.T) {
 	t.Setenv("GROK_HOOK_NAME", "")
 	t.Setenv("GROK_HOOK_EVENT", "")
-	for _, tc := range []struct{ command, session, tool string }{
-		{"/opt/agm list", "c", "Bash"}, {"agm list", "c", "Bash"}, {"/opt/agm list && echo no", "c", "Bash"},
-		{"/opt/agm list > file", "c", "Bash"}, {"/opt/agm list", "c", "Read"}, {"/opt/agm list", "", "Bash"},
+	for _, tc := range []struct {
+		command, session, tool string
+		ok                     bool
+	}{
+		{"/opt/agm list", "c", "Bash", true}, {"/opt/agm send bob hi", "c", "Bash", true}, {"/opt/agm ask bob 'why?'", "c", "Bash", true},
+		{"/opt/agm reply bob 0123456789abcdef yes", "c", "Bash", true}, {"/opt/agm inbox", "c", "Bash", true}, {"/opt/agm whoami", "c", "Bash", true},
+		{"agm list", "c", "Bash", false}, {"/opt/agm list && echo no", "c", "Bash", false},
+		{"/opt/agm list > file", "c", "Bash", false}, {"/opt/agm list", "c", "Read", false}, {"/opt/agm list", "", "Bash", false},
 	} {
 		var out strings.Builder
 		h := hookClient{out: &out, bin: "/opt/agm", call: func(op string, _, _ any) error {
@@ -193,7 +210,7 @@ func TestClaudePreToolUseApproval(t *testing.T) {
 			"tool_name": tc.tool, "tool_input": map[string]string{"command": tc.command}})
 		claudeHook(h, strings.NewReader(string(payload)), &out, false)
 		const allow = `{"hookSpecificOutput":{"hookEventName":"PreToolUse","permissionDecision":"allow"}}`
-		if want := map[bool]string{true: allow}[tc.command == "/opt/agm list" && tc.tool == "Bash" && tc.session != ""]; strings.TrimSpace(out.String()) != want {
+		if want := map[bool]string{true: allow}[tc.ok]; strings.TrimSpace(out.String()) != want {
 			t.Fatalf("%+v: approval = %q", tc, out.String())
 		}
 	}

@@ -54,6 +54,9 @@ func TestOpencodeRefusals(t *testing.T) {
 			t.Fatalf("add=%v touched a foreign plugin: %v", add, err)
 		}
 	}
+	if _, err := os.Stat(filepath.Join(dir, "cli.json")); !os.IsNotExist(err) {
+		t.Fatalf("cli.json lists a plugin that was refused: %v", err)
+	}
 	if b, _ := os.ReadFile(foreign); string(b) != "mine" {
 		t.Fatalf("foreign plugin changed: %s", b)
 	}

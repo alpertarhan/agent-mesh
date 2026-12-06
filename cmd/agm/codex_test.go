@@ -19,6 +19,7 @@ func TestCodexHook(t *testing.T) {
 		{event: "SessionStart", state: "idle", ops: []string{"hello", "inbox", "ack"}},
 		{event: "UserPromptSubmit", state: "busy", ops: []string{"hello", "inbox", "ack"}},
 		{event: "PostToolUse", state: "busy", ops: []string{"hello", "inbox", "ack"}},
+		{event: "PostToolUse", state: "busy", ops: []string{"hello", "inbox"}}, // no mail
 		{event: "PermissionRequest", state: "waiting", ops: []string{"hello"}},
 		{event: "Stop", state: "idle", ops: []string{"hello", "start"}},
 		{event: "SessionEnd", ops: []string{"hello", "bye"}},
@@ -41,6 +42,9 @@ func TestCodexHook(t *testing.T) {
 					}
 					*result.(*identity) = identity{Name: "coder"}
 				case "inbox":
+					if !slices.Contains(tc.ops, "ack") {
+						break
+					}
 					*result.(*inboxResult) = inboxResult{More: true, Messages: []message{
 						{ID: "one", From: "peer", Body: body},
 						{ID: "two", From: "peer", Body: body},
@@ -155,6 +159,7 @@ func TestCodexInstall(t *testing.T) {
 	raw, err := os.ReadFile(rule)
 	if err != nil || !strings.HasPrefix(string(raw), "# installed by agent-mesh") ||
 		!strings.Contains(string(raw), `pattern = ["/opt/agm", [`) ||
+		!strings.Contains(string(raw), `["send", "ask", "reply", "inbox", "list", "whoami"]`) ||
 		!strings.Contains(string(raw), `decision = "allow"`) ||
 		strings.Contains(string(raw), "\n//") || !strings.Contains(string(raw), `match = ["/opt/agm send peer hi"]`) ||
 		!strings.Contains(string(raw), `not_match = ["/opt/agm install", "/opt/agm daemon"]`) {
@@ -166,7 +171,15 @@ func TestCodexInstall(t *testing.T) {
 		t.Fatalf("stale or duplicate hooks: %v, %s", err, b)
 	}
 	requireOK(t, new(installer).codexInstall(home, "/new/agm", false))
-	if _, err := os.Stat(rule); !os.IsNotExist(err) {
-		t.Fatalf("rule left behind: %v", err)
+	if _, err := os.Stat(rule); !os.IsNotExist(err) || strings.Contains(readFixture(t, hooks), "hook codex") {
+		t.Fatalf("rule or hooks left behind: %v", err)
+	}
+	home = t.TempDir()
+	writeFixture(t, filepath.Join(home, ".codex", "rules", "agent-mesh.rules"), "# mine\n", 0o600)
+	if err := new(installer).codexInstall(home, "/opt/agm", true); err == nil {
+		t.Fatal("installed over a foreign rules file")
+	}
+	if _, err := os.Stat(filepath.Join(home, ".codex", "hooks.json")); !os.IsNotExist(err) {
+		t.Fatalf("hooks.json written although the rules file was refused: %v", err)
 	}
 }

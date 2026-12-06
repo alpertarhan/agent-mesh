@@ -1,13 +1,10 @@
-.PHONY: build test test-short fmt fmt-check vet check
+.PHONY: build test fmt fmt-check vet check
 
 build:
 	go build -o agm ./cmd/agm
 
 test:
 	go test -race -timeout 30m ./...
-
-test-short:
-	go test -short -timeout 10m ./...
 
 fmt:
 	gofmt -w .

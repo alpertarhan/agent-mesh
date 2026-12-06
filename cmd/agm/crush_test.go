@@ -1,6 +1,7 @@
 package main
 
 import (
+	"cmp"
 	"encoding/json"
 	"path/filepath"
 	"slices"
@@ -9,15 +10,16 @@ import (
 )
 
 func TestCrushHook(t *testing.T) {
-	introduced := map[string]bool{}
 	for _, c := range []struct {
-		id, event, input, decision, state string
-		wantIntro, wantMail               bool
+		id, event, tool, input, decision, state string
+		wantIntro, wantMail, bad                bool
 	}{
 		{id: "a", event: "TurnStart", state: "busy"},
 		{id: "a", event: "PreToolUse", input: `{"command":{"mcp":true}}`, decision: "none", state: "busy", wantIntro: true},
 		{id: "a", event: "PreToolUse", input: `{"command":"/opt/agm -as a inbox"}`, decision: "allow", state: "busy"},
 		{id: "a", event: "PreToolUse", input: `{"command":"/opt/agm -as b inbox"}`, decision: "none", state: "busy", wantMail: true},
+		{id: "a", event: "PreToolUse", input: `{"command":"make"}`, decision: "none", state: "busy", wantMail: true, bad: true},
+		{id: "a", event: "PreToolUse", tool: "edit", input: `{"command":"/opt/agm -as a inbox"}`, decision: "none", state: "busy", wantMail: true},
 		{id: "a", event: "TurnEnd", state: "idle"},
 		{id: "b", event: "PreToolUse", input: `{"command":"make"}`, decision: "none", state: "busy", wantIntro: true},
 		{id: "b", event: "Interrupt", state: "idle"},
@@ -32,11 +34,7 @@ func TestCrushHook(t *testing.T) {
 				if p.Session != c.id || p.Harness != "crush" || p.State != c.state || p.Intro != (c.input != "") {
 					t.Fatalf("hello: %+v", p)
 				}
-				me := result.(*identity)
-				me.Name, me.Intro = "crush-"+c.id, p.Intro && !introduced[c.id]
-				if me.Intro {
-					introduced[c.id] = true
-				}
+				*result.(*identity) = identity{Name: "crush-" + c.id, Intro: c.wantIntro}
 			case "inbox":
 				if c.wantMail {
 					result.(*inboxResult).Messages = []message{{ID: "m", From: "peer", Body: "show this mail"}}
@@ -48,7 +46,10 @@ func TestCrushHook(t *testing.T) {
 			}
 			return nil
 		}}
-		in := `{"session_id":"` + c.id + `","hook_event_name":"` + c.event + `","tool_name":"bash"`
+		if c.bad {
+			h.out = closedHookOutput{}
+		}
+		in := `{"session_id":"` + c.id + `","hook_event_name":"` + c.event + `","tool_name":"` + cmp.Or(c.tool, "bash") + `"`
 		if c.input != "" {
 			in += `,"tool_input":` + c.input
 		}
@@ -57,13 +58,13 @@ func TestCrushHook(t *testing.T) {
 		if c.input != "" {
 			want = append(want, "inbox")
 		}
-		if c.wantMail {
+		if c.wantMail && !c.bad {
 			want = append(want, "ack")
 		}
 		if !slices.Equal(ops, want) {
 			t.Fatalf("%s %s: %v, want %v", c.id, c.event, ops, want)
 		}
-		if c.input == "" {
+		if c.input == "" || c.bad {
 			if out.Len() != 0 {
 				t.Fatal("presence-only event printed output")
 			}
@@ -100,12 +101,16 @@ func TestCrushAllowsOnlyMessaging(t *testing.T) {
 			t.Errorf("command unexpectedly approved: %q", cmd)
 		}
 	}
+	if meshCommandAllowed("/opt/a;gm inbox", "me", "/opt/a;gm") {
+		t.Error("approved a command for an unsafe executable")
+	}
 }
 
 func TestCrushRC(t *testing.T) {
 	home := t.TempDir()
 	rc := filepath.Join(home, ".config", "crush", "crushrc")
-	const orig = "# leave the two spaces\n  hook add PreToolUse --command \"x.py hook\" --name intercom\n"
+	const orig = "# leave the two spaces\n  hook add PreToolUse --command \"x.py hook\" --name intercom\n" +
+		"hook add TurnEnd --command \"/opt/agm hook crush\" --name agm --quiet\n" + "hook add TurnEnd --command \"/opt/agm hook crush\" --name mine\n"
 	writeFixture(t, rc, orig, 0o600)
 	for _, bin := range []string{"/opt/agm", "/new/agm", "/new/agm"} {
 		requireOK(t, new(installer).crushInstall(home, bin, true))
@@ -117,6 +122,9 @@ func TestCrushRC(t *testing.T) {
 	}
 	if raw != want {
 		t.Fatalf("install: %q", raw)
+	}
+	if new(installer).crushInstall(home, "/opt/a;gm", true) == nil || readFixture(t, rc) != want {
+		t.Fatal("installed an unsafe executable")
 	}
 	requireOK(t, new(installer).crushInstall(home, "/new/agm", false))
 	if raw := readFixture(t, rc); raw != orig {
