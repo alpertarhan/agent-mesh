@@ -70,6 +70,7 @@ const tap = {
 				s.hellos = (s.hellos ?? 0) + 1;
 				s.session = /"session":"([^"]+)"/.exec(chunk)[1];
 			}
+			if (chunk.includes('"method":"inbox"')) s.inboxes = (s.inboxes ?? 0) + 1;
 			if (chunk.includes('"method":"ack"')) (s.acks ??= []).push(...JSON.parse(chunk).params.ids);
 			return write(chunk, ...rest);
 		};
@@ -84,6 +85,13 @@ const context = vm.createContext({
 vm.runInContext(fs.readFileSync(process.argv[2], "utf8").replace(/^import .*;$/gm, "").replace(/^export default .*$/m, ""), context);
 const connect = (id, info = { time: { idle: 1 } }) => vm.runInContext("connectSession", context)(client, id, (t) => toasts.push(t), info);
 const synthetic = () => calls.filter((c) => c.op === "session.synthetic");
+const load = (over, bin = "/nonexistent/agm") => {
+	const c = vm.createContext({ ...context, ...over });
+	const src = fs.readFileSync(process.argv[2], "utf8").replace(/^import .*;$/gm, "").replace(/^export default .*$/m, "");
+	assert.ok(src.includes('const MESH = "/nonexistent/agm";'));
+	vm.runInContext(src.replace('const MESH = "/nonexistent/agm";', "const MESH = " + JSON.stringify(bin) + ";"), c);
+	return c;
+};
 
 const s = connect("oc-1");
 await until("registered", async () => (await agent("coder"))?.harness === "opencode");
@@ -170,30 +178,33 @@ assert.deepEqual(await mailbox("oc-2"), [], "an acked message is still queued");
 // A run ends once, on a new idle time with a succeeded or failed outcome; each batch is
 // handed whole, and failed client calls reject nowhere.
 const putFor = (id) => calls.find((c) => c.op === "experimental.session.instructions.entry.put" && c.body.sessionID === id);
-let s3 = connect("oc-3", { time: { idle: 10 } });
+// Its reconnects and retries wait 50 ms instead of 1 s.
+const fast = load({ setTimeout: (f, ms) => setTimeout(f, ms === 1000 ? 50 : ms) });
+const connectFast = (id, info) => vm.runInContext("connectSession", fast)(client, id, (t) => toasts.push(t), info);
+let s3 = connectFast("oc-3", { time: { idle: 10 } });
 await until("oc-3 instruction", () => putFor("oc-3"));
 putFor("oc-3").answer(false); // an unhandled rejection would end this check
 const name3 = /^You are (\S+) on agm/.exec(putFor("oc-3").body.value)[1];
 const for3 = (m) => synthetic().filter((c) => c.body.id === "msg_agentmesh" + m.id);
 s3.close();
-await sleep(100);
+await until("oc-3 offline", async () => (await agent(name3)).state === "offline");
 const m1 = await bob.call("send", { to: name3, body: "one" });
 const m2 = await bob.call("send", { to: name3, body: "two" });
-s3 = connect("oc-3", { time: { idle: 10 } });
+s3 = connectFast("oc-3", { time: { idle: 10 } });
 await until("one handed", () => for3(m1).length === 1);
 for3(m1)[0].answer(true);
 await until("two handed in the same batch", () => for3(m2).length === 1);
 for3(m2)[0].answer(true);
 const m3 = await bob.call("send", { to: name3, body: "three" });
 s3.observe({ id: "oc-3", outcome: "succeeded" });
-await sleep(300);
+await sleep(50);
 assert.equal(for3(m3).length, 0, "a run with no idle time ended the batch");
 s3.observe({ id: "oc-3", time: { idle: 11 }, outcome: "failed" });
 await until("three after a failed run", () => for3(m3).length === 1);
 s3.observe({ id: "oc-3", time: { idle: 11 }, outcome: "failed" });
 for3(m3)[0].answer(true);
 const m4 = await bob.call("send", { to: name3, body: "four" });
-await sleep(300);
+await sleep(50);
 assert.equal(for3(m4).length, 0, "the same idle time ended a second run");
 s3.observe({ id: "oc-3", time: { idle: 12 }, outcome: "succeeded" });
 await until("four", () => for3(m4).length === 1);
@@ -202,16 +213,18 @@ for3(m4)[0].answer(true);
 const m5 = await bob.call("send", { to: name3, body: "five" });
 await until("five without another run end", () => for3(m5).length === 1);
 controls.at(-1).destroy();
-await sleep(50);
+await controls.at(-1).done;
 for3(m5)[0].answer(true); // its ack fails: no connection
 await until("five again after the reconnect", () => for3(m5).length === 2);
 for3(m5)[1].answer(true);
 await until("five acked", () => acked().includes(m5.id));
 // An inbox that dies while control lives reconnects both.
-s3.observe({ id: "oc-3", time: { idle: 14 }, outcome: "succeeded" }); // the pull goes back to a blocking inbox
-await sleep(100);
+const inbox3 = sockets.filter((x) => !controls.includes(x) && !x.destroyed).at(-1);
+const pulls = inbox3.inboxes;
+s3.observe({ id: "oc-3", time: { idle: 14 }, outcome: "succeeded" });
+await until("the pull back on a blocking inbox", () => inbox3.inboxes > pulls);
 const ctl3 = controls.at(-1);
-sockets.filter((x) => !controls.includes(x) && !x.destroyed).at(-1).destroy();
+inbox3.destroy();
 await until("a new control after the inbox died", () => controls.at(-1) !== ctl3);
 const m6 = await bob.call("send", { to: name3, body: "six" });
 await until("six over the new inbox", () => for3(m6).length === 1);
@@ -243,14 +256,14 @@ assert.deepEqual(JSON.stringify(toasts.at(-1)), JSON.stringify({ variant: "warni
 forRq()[1].answer(true);
 const rq2 = await bob.call("send", { to: rootName, body: "after the run" });
 const forRq2 = () => synthetic().filter((c) => c.body.id === "msg_agentmesh" + rq2.id);
-await sleep(300);
+await sleep(50);
 assert.equal(forRq2().length, 0, "a second batch before the run ended");
-sessions["oc-root"] = { id: "oc-root", time: { idle: 7 }, outcome: "succeeded" }; // the poll sees the run end
+sessions["oc-root"] = { id: "oc-root", time: { idle: 7 }, outcome: "succeeded" };
+listener({}); // any event syncs, as the poll would
 await until("the next batch after the run", () => forRq2().length === 1);
 forRq2()[0].answer(true);
 route = { type: "home" };
-await chosen.done;
-await sleep(100);
+await chosen.done; // a new connection would have written its hello by now
 assert.equal(controls.at(-1), chosen, "routing home registered a session");
 route = { type: "session", sessionID: "fork" };
 await until("selected again", () => controls.at(-1) !== chosen && controls.at(-1)?.session === "oc-root");
@@ -272,13 +285,6 @@ const odd = path.join(path.dirname(process.env.AGM_SOCKET), "odd.sock");
 let dials = 0;
 const server = net.createServer((sock) => (dials++, sock.on("data", () => sock.write("OK 0.x\n")))).listen(odd);
 await new Promise((r) => server.once("listening", r));
-const load = (over, bin = "/nonexistent/agm") => {
-	const c = vm.createContext({ ...context, ...over });
-	const src = fs.readFileSync(process.argv[2], "utf8").replace(/^import .*;$/gm, "").replace(/^export default .*$/m, "");
-	assert.ok(src.includes('const MESH = "/nonexistent/agm";'));
-	vm.runInContext(src.replace('const MESH = "/nonexistent/agm";', "const MESH = " + JSON.stringify(bin) + ";"), c);
-	return c;
-};
 const oddCtx = load({ process: { ...context.process, env: { AGM_SOCKET: odd } } });
 const stopped = vm.runInContext("connectSession", oddCtx)(client, "oc-odd", (t) => toasts.push(t));
 await until("incompatible toast", () => toasts.at(-1) === `agm · ${odd} is not an agent-mesh daemon: check AGM_SOCKET`);
@@ -378,7 +384,7 @@ const splitSrv = await serve(splitFile, (sock, q) => {
 	const line = Buffer.from(JSON.stringify({ jsonrpc: "2.0", id: q.id, result: { name: "caf\u00e9\u20ac" } }) + "\n");
 	const cut = line.indexOf(0xe2) + 1; // inside the euro sign
 	sock.write(line.subarray(0, cut));
-	setTimeout(() => sock.write(line.subarray(cut)), 50);
+	setTimeout(() => sock.write(line.subarray(cut)), 10);
 });
 const splitConn = vm.runInContext("meshConnect", load(env(splitFile)))();
 assert.equal((await splitConn.call("hello", {})).name, "caf\u00e9\u20ac");
@@ -398,20 +404,19 @@ oldSrv.close();
 const hushFile = path.join(dir, "hush.sock");
 const hush = await serve(hushFile, (sock, q) => q.method === "hello" && reply(sock, q, { result: {} }));
 const settled = (p, ms) => Promise.race([p.then(() => "resolved", (e) => e.message), sleep(ms).then(() => "pending")]);
-const hushConnect = vm.runInContext("meshConnect", load({ ...env(hushFile), setTimeout: (f, ms) => setTimeout(f, ms === 10_000 ? 300 : ms) }));
+const hushConnect = vm.runInContext("meshConnect", load({ ...env(hushFile), setTimeout: (f, ms) => setTimeout(f, ms === 10_000 ? 50 : ms) }));
 let linkClosed = false;
 const ctl = hushConnect();
 await ctl.call("hello", {});
 ctl.linked = hushConnect(() => (linkClosed = true));
 const pendingSend = ctl.call("send", {});
-await sleep(50);
 hush.peers[0].destroy();
-assert.equal(await settled(pendingSend, 200), "agm connection closed");
+assert.equal(await settled(pendingSend, 1000), "agm connection closed");
 await until("the linked inbox closed", () => linkClosed);
 const kept = hushConnect();
 await kept.call("hello", {});
-await sleep(500); // past the shortened call timeout
-assert.equal(await settled(kept.call("hello", {}), 200), "resolved", "an answered call still ended the connection");
+await sleep(100); // past the shortened call timeout
+assert.equal(await settled(kept.call("hello", {}), 1000), "resolved", "an answered call still ended the connection");
 assert.equal(await settled(kept.call("inbox", {}), 1000), "agm connection closed", "an unanswered call hung");
 hush.close();
 
@@ -419,7 +424,7 @@ hush.close();
 // home directory, with an absolute AGM_SOCKET, unref'd so it never keeps the host alive. A
 // missing agm binary does not crash the host.
 const nobin = vm.runInContext("connectSession", load({ ...env(path.join(dir, "nobin.sock")), spawn }))(client, "oc-nobin", () => {});
-await sleep(300);
+await sleep(50); // the spawn error comes on the next tick
 nobin.close();
 const report = path.join(dir, "started");
 const fakeAgm = path.join(dir, "fake-agm");
