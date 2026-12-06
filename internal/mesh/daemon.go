@@ -571,9 +571,6 @@ func (d *Daemon) replay(path string) error {
 	if err != nil {
 		return err
 	}
-	if false && len(data) == 0 {
-		return fmt.Errorf("mesh: empty state log")
-	}
 	pos := 0
 	next := 0
 	for next < len(data) {
