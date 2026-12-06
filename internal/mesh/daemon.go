@@ -448,7 +448,7 @@ func (d *Daemon) load() error {
 		d.total += a.queued
 	}
 	d.logSize = int64(good)
-	if d.log, err = os.OpenFile(logPath, os.O_RDWR|os.O_APPEND, 0o600); err == nil && good < len(data) {
+	if d.log, err = os.OpenFile(logPath, os.O_RDWR|logOpenFlags, 0o600); err == nil && good < len(data) {
 		err = d.log.Truncate(int64(good))
 	}
 	return err
@@ -485,7 +485,7 @@ func (d *Daemon) saveLocked(r record) error {
 		return err
 	}
 	data = append(data, '\n')
-	if _, err = d.log.Write(data); err == nil {
+	if err = appendLog(d.log, data); err == nil {
 		err = d.log.Sync()
 	}
 	if err != nil { // cut a partial record so the next one does not land behind it

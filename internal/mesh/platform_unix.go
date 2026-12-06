@@ -63,6 +63,13 @@ func acceptResourceError(err error) bool {
 
 func socketReader(c net.Conn) io.Reader { return c }
 
+const logOpenFlags = os.O_APPEND
+
+func appendLog(f *os.File, data []byte) error {
+	_, err := f.Write(data)
+	return err
+}
+
 func replaceSynced(tmp, path string) error {
 	if err := os.Rename(tmp, path); err != nil {
 		return err
