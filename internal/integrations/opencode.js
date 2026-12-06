@@ -3,7 +3,7 @@
 // mail and the instruction reach the server hosting this TUI, --standalone included:
 // session.synthetic steers a busy session and starts an idle one. Only node builtins.
 
-const MESH = process.env.AGM_BIN || "__MESH_BIN__";
+const MESH = "__MESH_BIN__";
 /*__MESH_CONTEXT__*/
 
 // Events (V2Event in @opencode/client 2.4.2) and the agm state each one proves.
@@ -23,7 +23,7 @@ function connectSession(client, sessionID, toast, info) {
 	let warned = false;
 	let lastIdle = info?.time?.idle;
 	let state = info?.time?.busy > (lastIdle ?? -Infinity) ? "busy" : "idle";
-	const sleep = (ms) => new Promise((r) => setTimeout(r, ms).unref?.());
+	const sleep = (ms) => new Promise((r) => setTimeout(r, ms).unref());
 
 	// Retries while its connection lives: after a reconnect the new pull hands the message
 	// itself. The same synthetic id makes a retry after an ambiguous failure, or a second TUI
