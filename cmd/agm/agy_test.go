@@ -77,35 +77,19 @@ func TestAgyInstaller(t *testing.T) {
 	hooks := filepath.Join(home, ".gemini", "config", "hooks.json")
 	settings := filepath.Join(home, ".gemini", "antigravity-cli", "settings.json")
 	const userRule = "command(regex:^(agm|/opt/agm) inbox$)"
-	write := func(path, s string) {
-		t.Helper()
-		if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
-			t.Fatal(err)
-		}
-		if err := os.WriteFile(path, []byte(s), 0o640); err != nil {
-			t.Fatal(err)
-		}
-	}
-	read := func(path string) string {
-		t.Helper()
-		b, err := os.ReadFile(path)
-		if err != nil {
-			t.Fatal(err)
-		}
-		return string(b)
-	}
+
 	allow := func() []string {
 		t.Helper()
 		var cfg struct{ Permissions struct{ Allow []string } }
-		if err := json.Unmarshal([]byte(read(settings)), &cfg); err != nil {
+		if err := json.Unmarshal([]byte(readFixture(t, settings)), &cfg); err != nil {
 			t.Fatal(err)
 		}
 		return cfg.Permissions.Allow
 	}
-	write(hooks, `{"lint":{"PostToolUse":[]}}`)
+	writeFixture(t, hooks, `{"lint":{"PostToolUse":[]}}`, 0o640)
 	const user = `{"trustedWorkspaces":["/w"],"permissions":{"allow":["command(git)","` + userRule + `"]}}`
-	write(settings, user)
-	if err := agyInstall(home, "/opt/a;gm", true); err == nil || read(settings) != user {
+	writeFixture(t, settings, user, 0o640)
+	if err := agyInstall(home, "/opt/a;gm", true); err == nil || readFixture(t, settings) != user {
 		t.Fatalf("unsafe executable installed: %v", err)
 	}
 	for _, bin := range []string{"/opt/agm", "/opt/agm"} {
@@ -113,11 +97,11 @@ func TestAgyInstaller(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	if h := read(hooks); !strings.Contains(h, `"lint"`) || strings.Count(h, "/opt/agm hook agy PreInvocation") != 1 || !strings.Contains(h, "/opt/agm hook agy Stop") {
+	if h := readFixture(t, hooks); !strings.Contains(h, `"lint"`) || strings.Count(h, "/opt/agm hook agy PreInvocation") != 1 || !strings.Contains(h, "/opt/agm hook agy Stop") {
 		t.Fatalf("hooks.json: %s", h)
 	}
-	if st, _ := os.Stat(settings); st.Mode().Perm() != 0o640 || !strings.Contains(read(settings), "/w") {
-		t.Fatalf("settings changed: %v %s", st.Mode(), read(settings))
+	if st, _ := os.Stat(settings); st.Mode().Perm() != 0o640 || !strings.Contains(readFixture(t, settings), "/w") {
+		t.Fatalf("settings changed: %v %s", st.Mode(), readFixture(t, settings))
 	}
 	// A moved binary replaces our rule where it stands: the user's rule after it keeps its place.
 	rules := allow()
@@ -125,7 +109,7 @@ func TestAgyInstaller(t *testing.T) {
 		t.Fatalf("install removed a user-owned rule: %v", rules)
 	}
 	ours, _ := json.Marshal(rules[2])
-	write(settings, `{"permissions":{"allow":[`+string(ours)+`,"command(git)"]}}`)
+	writeFixture(t, settings, `{"permissions":{"allow":[`+string(ours)+`,"command(git)"]}}`, 0o640)
 	if err := agyInstall(home, "/other/agm", true); err != nil {
 		t.Fatal(err)
 	}
@@ -148,22 +132,22 @@ func TestAgyInstaller(t *testing.T) {
 	}
 	v0 := "command(regex:^(agm|/usr/bin/agm) (list|send|ask|reply|inbox|history|show|whoami|resolve|wait|ack|inspect|watch|task|track|seen|role)( (" + agyAtom + "))*$)"
 	oldRules, _ := json.Marshal([]string{v0, userRule})
-	write(settings, `{"permissions":{"allow":`+string(oldRules)+`}}`)
+	writeFixture(t, settings, `{"permissions":{"allow":`+string(oldRules)+`}}`, 0o640)
 	if err := agyInstall(home, "/opt/agm", true); err != nil || len(allow()) != 2 || allow()[1] != userRule || strings.Contains(allow()[0], "watch") || !strings.Contains(allow()[0], "|inbox|") {
 		t.Fatalf("v0 rules kept: %v %v", err, allow())
 	}
-	write(settings, `{"permissions":{"allow":["`+userRule+`"]}}`)
+	writeFixture(t, settings, `{"permissions":{"allow":["`+userRule+`"]}}`, 0o640)
 	if err := agyInstall(home, "/opt/agm", true); err != nil || len(allow()) != 2 || allow()[0] != userRule {
 		t.Fatalf("user rule replaced: %v %v", err, allow())
 	}
-	if err := agyInstall(home, "/opt/agm", false); err != nil || !slices.Equal(allow(), []string{userRule}) || strings.Contains(read(hooks), "agent-mesh") || !strings.Contains(read(hooks), "lint") {
-		t.Fatalf("uninstall: %v %v %s", err, allow(), read(hooks))
+	if err := agyInstall(home, "/opt/agm", false); err != nil || !slices.Equal(allow(), []string{userRule}) || strings.Contains(readFixture(t, hooks), "agent-mesh") || !strings.Contains(readFixture(t, hooks), "lint") {
+		t.Fatalf("uninstall: %v %v %s", err, allow(), readFixture(t, hooks))
 	}
 	link := settings + ".user"
 	if err := os.Rename(settings, link); err != nil || os.Symlink(link, settings) != nil {
 		t.Fatal(err)
 	}
-	if err := agyInstall(home, "/opt/agm", true); err == nil || len(allow()) != 1 || strings.Contains(read(hooks), "agent-mesh") {
+	if err := agyInstall(home, "/opt/agm", true); err == nil || len(allow()) != 1 || strings.Contains(readFixture(t, hooks), "agent-mesh") {
 		t.Fatalf("install edited a linked config: %v", err)
 	}
 }

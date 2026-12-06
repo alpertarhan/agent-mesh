@@ -17,9 +17,9 @@ import (
 // and a reply split in two fragments, or with raw and a hang-up. It returns the
 // client frames it read.
 func codexExchange(t *testing.T, status, raw, thread string) ([]string, error) {
-	home := t.TempDir()
+	home := socketDir(t)
 	t.Setenv("CODEX_HOME", home)
-	os.MkdirAll(home+"/app-server-control", 0o700)
+	requireOK(t, os.MkdirAll(home+"/app-server-control", 0o700))
 	var frames []string
 	done := make(chan struct{})
 	close(done)

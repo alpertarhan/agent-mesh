@@ -1,8 +1,10 @@
 package main
 
 import (
+	"bufio"
 	"errors"
 	"io"
+	"net"
 	"os"
 	"path/filepath"
 	"strings"
@@ -13,11 +15,7 @@ import (
 )
 
 func TestCutoverInboxWritesBeforeAck(t *testing.T) {
-	dir, err := os.MkdirTemp("", "agm")
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer func() { _ = os.RemoveAll(dir) }()
+	dir := socketDir(t)
 	sock := filepath.Join(dir, "s")
 	t.Setenv("AGM_SOCKET", sock)
 	d, err := mesh.Start(sock, dir)
@@ -48,5 +46,81 @@ func TestCutoverInboxWritesBeforeAck(t *testing.T) {
 	out.Reset()
 	if err := runCLI("receiver", []string{"inbox"}, &out); err != nil || out.Len() != 0 {
 		t.Fatalf("already-written mail: %q, %v", out.String(), err)
+	}
+}
+
+func socketDir(t *testing.T) string {
+	t.Helper()
+	dir, err := os.MkdirTemp("/tmp", "agm")
+	requireOK(t, err)
+	t.Cleanup(func() { _ = os.RemoveAll(dir) })
+	return dir
+}
+
+func requireOK(t *testing.T, err error) {
+	t.Helper()
+	if err != nil {
+		t.Fatal(err)
+	}
+}
+
+func readFixture(t *testing.T, path string) string {
+	t.Helper()
+	b, err := os.ReadFile(path)
+	requireOK(t, err)
+	return string(b)
+}
+
+func writeFixture(t *testing.T, path, body string, mode os.FileMode) {
+	t.Helper()
+	requireOK(t, os.MkdirAll(filepath.Dir(path), 0o700))
+	requireOK(t, os.WriteFile(path, []byte(body), mode))
+}
+
+func TestCutoverDeadlinesAndProtocol(t *testing.T) {
+	t.Setenv("AGM_SOCKET", filepath.Join(socketDir(t), "absent"))
+	var started bool
+	start := time.Now()
+	_, err := dialMesh(start.Add(25*time.Millisecond), func() error { started = true; return nil })
+	if err == nil || !started || time.Since(start) > time.Second {
+		t.Fatalf("cold start exceeded the budget or did not run: %v", err)
+	}
+	for _, reply := range []string{"", `{"id":1,"error":{"code":"bad_request"}}` + "\n"} {
+		client, server := net.Pipe()
+		go func() {
+			defer server.Close()
+			if _, err := bufio.NewReader(server).ReadBytes('\n'); err != nil {
+				return
+			}
+			if reply == "" {
+				_, _ = server.Read(make([]byte, 1))
+			} else {
+				_, _ = io.WriteString(server, reply)
+			}
+		}()
+		requireOK(t, client.SetDeadline(time.Now().Add(100*time.Millisecond)))
+		err := (&meshClient{Conn: client, input: bufio.NewReader(client)}).call("list", nil, nil)
+		_ = client.Close()
+		if reply == "" && !errors.Is(err, os.ErrDeadlineExceeded) ||
+			reply != "" && (err == nil || !strings.Contains(err.Error(), "older agm daemon")) {
+			t.Fatalf("unexpected transport result: %v", err)
+		}
+	}
+}
+
+func TestCutoverIdentityAndInput(t *testing.T) {
+	t.Setenv("CODEX_SESSION_ID", "root")
+	t.Setenv("CODEX_THREAD_ID", "subagent")
+	if login("").Session != "root" || login("explicit").Session != "explicit" {
+		t.Fatal("Codex tool shell did not use the root session")
+	}
+	t.Setenv("CODEX_SESSION_ID", "")
+	t.Setenv("CODEX_THREAD_ID", "")
+	t.Setenv("PI_SESSION_ID", "pi-child")
+	if p := login(""); p.Session != "pi-child" || len(p.PIDs) != 0 {
+		t.Fatalf("pi subagent fell back to shared ancestry: %+v", p)
+	}
+	if err := runCLI("", []string{"send", "peer", "\xff"}, io.Discard); err == nil || !strings.Contains(err.Error(), "UTF-8") {
+		t.Fatalf("invalid UTF-8 was not refused: %v", err)
 	}
 }

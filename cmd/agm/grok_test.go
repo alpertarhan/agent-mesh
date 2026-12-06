@@ -65,33 +65,21 @@ func TestGrokInstall(t *testing.T) {
 			note := filepath.Join(home, ".grok", "AGENTS.md")
 			const mine = "# User rules\n\nBe brief.\n"
 			const hooks = `{"hooks":{"SessionStart":[{"hooks":[{"type":"command","command":"/foreign/my-agm hook grok"}]}]}}`
-			check := func(err error) {
-				t.Helper()
-				if err != nil {
-					t.Fatal(err)
-				}
-			}
-			read := func(path string) string {
-				t.Helper()
-				b, err := os.ReadFile(path)
-				check(err)
-				return string(b)
-			}
-			check(os.MkdirAll(dir, 0o700))
-			check(os.WriteFile(other, []byte(hooks), 0o600))
+			requireOK(t, os.MkdirAll(dir, 0o700))
+			requireOK(t, os.WriteFile(other, []byte(hooks), 0o600))
 			if existing {
-				check(os.WriteFile(cfg, []byte(hooks), 0o600))
-				check(os.WriteFile(note, []byte(mine), 0o600))
-				check(os.WriteFile(note+".bak", []byte("user backup"), 0o600))
+				requireOK(t, os.WriteFile(cfg, []byte(hooks), 0o600))
+				requireOK(t, os.WriteFile(note, []byte(mine), 0o600))
+				requireOK(t, os.WriteFile(note+".bak", []byte("user backup"), 0o600))
 			}
-			check(grokInstall(home, "/old/agm", true))
-			before := read(cfg) + read(note)
-			check(grokInstall(home, "/old/agm", true))
-			if read(cfg)+read(note) != before {
+			requireOK(t, grokInstall(home, "/old/agm", true))
+			before := readFixture(t, cfg) + readFixture(t, note)
+			requireOK(t, grokInstall(home, "/old/agm", true))
+			if readFixture(t, cfg)+readFixture(t, note) != before {
 				t.Fatal("install is not idempotent")
 			}
-			check(grokInstall(home, "/new/agm", true))
-			got, text := read(cfg), read(note)
+			requireOK(t, grokInstall(home, "/new/agm", true))
+			got, text := readFixture(t, cfg), readFixture(t, note)
 			if strings.Count(got, "/new/agm hook grok") != 4 || strings.Contains(got, "/old/agm") ||
 				strings.Contains(got, "--wait") || strings.Contains(got, "permissions") ||
 				strings.Contains(got, "/foreign/my-agm hook grok") != existing {
@@ -101,15 +89,15 @@ func TestGrokInstall(t *testing.T) {
 				strings.Count(text, "MESH_INTEGRATION_ID=grok") != 1 || strings.HasPrefix(text, mine) != existing {
 				t.Fatalf("unexpected instructions: %q", text)
 			}
-			check(grokInstall(home, "/new/agm", false))
-			if read(other) != hooks {
+			requireOK(t, grokInstall(home, "/new/agm", false))
+			if readFixture(t, other) != hooks {
 				t.Fatal("edited another hook file")
 			}
 			if existing {
-				if got := read(cfg); !strings.Contains(got, "/foreign/my-agm hook grok") || strings.Contains(got, "/new/agm") {
+				if got := readFixture(t, cfg); !strings.Contains(got, "/foreign/my-agm hook grok") || strings.Contains(got, "/new/agm") {
 					t.Fatalf("after uninstall: %s", got)
 				}
-				if read(note) != mine || read(note+".bak") != "user backup" {
+				if readFixture(t, note) != mine || readFixture(t, note+".bak") != "user backup" {
 					t.Fatal("uninstall touched user instructions or backup")
 				}
 			} else {

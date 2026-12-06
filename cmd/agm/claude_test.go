@@ -2,7 +2,6 @@ package main
 
 import (
 	"encoding/json"
-	"os"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -131,27 +130,15 @@ func TestClaudeWaitWriteFailure(t *testing.T) {
 func TestClaudeInstaller(t *testing.T) {
 	home := t.TempDir()
 	path := filepath.Join(home, ".claude", "settings.json")
-	if err := os.Mkdir(filepath.Dir(path), 0o700); err != nil {
-		t.Fatal(err)
-	}
 	const original = `{"hooks":{"SessionStart":[{"matcher":"x","hooks":[{"type":"command","command":"foreign-hook"}]}]},"permissions":{"allow":["Bash(ls:*)","Bash(agm *)","Bash(/old/agm:*)","Bash(agm restart *)","Bash(agm watch)"]},"theme":"auto"}`
-	if err := os.WriteFile(path, []byte(original), 0o600); err != nil {
-		t.Fatal(err)
-	}
-	read := func() string {
-		t.Helper()
-		b, err := os.ReadFile(path)
-		if err != nil {
-			t.Fatal(err)
-		}
-		return string(b)
-	}
+	writeFixture(t, path, original, 0o600)
+
 	for _, bin := range []string{"/old/agm", "/old/agm", "/new/agm"} {
 		if err := claudeInstall(home, bin, true); err != nil {
 			t.Fatal(err)
 		}
 	}
-	installed := read()
+	installed := readFixture(t, path)
 	for _, want := range []string{`"PermissionRequest"`, `"asyncRewake": true`, "/new/agm hook claude --wait",
 		"Bash(/new/agm send *)", "Bash(agm list)", "Bash(agm inbox)", "Bash(agm whoami)", "Bash(agm restart *)", "foreign-hook"} {
 		if !strings.Contains(installed, want) {
@@ -165,7 +152,7 @@ func TestClaudeInstaller(t *testing.T) {
 	if err := claudeInstall(home, "/new/agm", false); err != nil {
 		t.Fatal(err)
 	}
-	got := read()
+	got := readFixture(t, path)
 	for _, want := range []string{"Bash(ls:*)", "Bash(agm restart *)", "foreign-hook", `"theme": "auto"`} {
 		if !strings.Contains(got, want) {
 			t.Errorf("uninstall removed %q", want)

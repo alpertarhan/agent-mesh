@@ -126,26 +126,31 @@ func (h hookClient) hookContext(event, text string, ids []string) {
 	}
 }
 
+const mailHint = "agm: more mail is queued.\n"
+
 func (h hookClient) mail(intro string, limit, waitMS int) (string, []string) {
-	const hint = "agm: more mail is queued.\n"
 	var batch inboxResult
-	params := inboxParams{Max: max(4000, limit-len(intro)-len(hint)), WaitMS: waitMS}
+	params := inboxParams{Max: max(4000, limit-len(intro)-len(mailHint)), WaitMS: waitMS}
 	if h.call("inbox", params, &batch) != nil {
 		return intro, nil
 	}
+	return batchText(batch, intro, limit)
+}
+
+func batchText(batch inboxResult, intro string, limit int) (string, []string) {
 	var out strings.Builder
 	out.WriteString(intro)
 	var ids []string
 	for _, m := range batch.Messages {
 		text := messageText(m)
-		if out.Len()+len(text)+len(hint) > limit {
+		if limit > 0 && out.Len()+len(text)+len(mailHint) > limit {
 			break
 		}
 		out.WriteString(text)
 		ids = append(ids, m.ID)
 	}
 	if batch.More || len(ids) < len(batch.Messages) {
-		out.WriteString(hint)
+		out.WriteString(mailHint)
 	}
 	return out.String(), ids
 }

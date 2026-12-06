@@ -11,34 +11,22 @@ func TestOpencodeListEntry(t *testing.T) {
 	home := t.TempDir()
 	dir := filepath.Join(home, ".config", "opencode")
 	cfg := filepath.Join(dir, "cli.json")
-	if err := os.MkdirAll(dir, 0o755); err != nil {
-		t.Fatal(err)
-	}
-	if err := os.WriteFile(cfg, []byte(`{"plugins":["./herdr-opencode"],"theme":"x"}`), 0o640); err != nil {
-		t.Fatal(err)
-	}
-	read := func(p string) string {
-		b, err := os.ReadFile(p)
-		if err != nil {
-			t.Fatal(err)
-		}
-		return string(b)
-	}
+	writeFixture(t, cfg, `{"plugins":["./herdr-opencode"],"theme":"x"}`, 0o640)
 	for range 2 {
 		if err := opencodeInstall(home, "/opt/agm", true); err != nil {
 			t.Fatal(err)
 		}
 	}
-	if got := read(cfg); strings.Count(got, "./agent-mesh") != 1 || !strings.Contains(got, "./herdr-opencode") || !strings.Contains(got, `"theme": "x"`) {
+	if got := readFixture(t, cfg); strings.Count(got, "./agent-mesh") != 1 || !strings.Contains(got, "./herdr-opencode") || !strings.Contains(got, `"theme": "x"`) {
 		t.Fatalf("cli.json after install: %s", got)
 	}
-	if !strings.Contains(read(filepath.Join(dir, "agent-mesh", "tui.js")), "/opt/agm") {
+	if !strings.Contains(readFixture(t, filepath.Join(dir, "agent-mesh", "tui.js")), "/opt/agm") {
 		t.Fatal("plugin not rendered with the binary path")
 	}
 	if err := opencodeInstall(home, "", false); err != nil {
 		t.Fatal(err)
 	}
-	if got := read(cfg); strings.Contains(got, "agent-mesh") || !strings.Contains(got, "./herdr-opencode") {
+	if got := readFixture(t, cfg); strings.Contains(got, "agent-mesh") || !strings.Contains(got, "./herdr-opencode") {
 		t.Fatalf("cli.json after uninstall: %s", got)
 	}
 	if _, err := os.Stat(filepath.Join(dir, "agent-mesh")); !os.IsNotExist(err) {
@@ -72,12 +60,7 @@ func TestOpencodeRefusals(t *testing.T) {
 	if err := os.Remove(filepath.Join(dir, "cli.json")); err != nil {
 		t.Fatal(err)
 	}
-	if err := os.MkdirAll(filepath.Dir(foreign), 0o755); err != nil {
-		t.Fatal(err)
-	}
-	if err := os.WriteFile(foreign, []byte("mine"), 0o644); err != nil {
-		t.Fatal(err)
-	}
+	writeFixture(t, foreign, "mine", 0o644)
 	for _, add := range []bool{true, false} {
 		if err := opencodeInstall(home, "/opt/agm", add); err == nil {
 			t.Fatalf("add=%v touched a foreign plugin", add)

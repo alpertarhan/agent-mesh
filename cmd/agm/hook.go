@@ -26,10 +26,10 @@ func runHook(args []string) int {
 			if err != nil {
 				return err
 			}
-			if wait {
-				if err := c.SetDeadline(time.Now().Add(hookWait + 30*time.Second)); err != nil {
-					return err
-				}
+		}
+		if wait && method == "inbox" {
+			if err := c.SetDeadline(time.Now().Add(hookWait + 30*time.Second)); err != nil {
+				return err
 			}
 		}
 		return c.call(method, params, result)

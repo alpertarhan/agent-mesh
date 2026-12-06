@@ -20,16 +20,10 @@ import (
 var version = "dev"
 
 const usage = `agm [-as session] command
-  install [harness...]     set up detected or named harnesses
-  uninstall [harness...]   remove detected or named integrations
-  send name text           send a message
-  ask name text            send a question and wait for a reply
-  reply name id text       answer a question
-  inbox                    read queued mail
-  list                     list agents, harnesses and states
-  whoami                   show your agent name
-  daemon                   serve the local socket
-  version                  show the installed version
+  install [harness...] | uninstall [harness...]
+  send name text | ask name text | reply name id text
+  inbox | list | whoami
+  daemon | version
 `
 
 func main() {
@@ -72,29 +66,30 @@ func runCLI(as string, args []string, out io.Writer) error {
 		defer context.AfterFunc(ctx, func() { _ = d.Close() })()
 		return d.Wait()
 	}
-	var send struct {
-		To      string `json:"to"`
-		Body    string `json:"body"`
-		ReplyTo string `json:"reply_to,omitempty"`
-		Ask     bool   `json:"ask,omitempty"`
-	}
-	if cmd == "reply" || cmd == "send" || cmd == "ask" {
+	var send map[string]any
+	switch cmd {
+	case "inbox", "whoami", "list":
+		if len(args) != 0 {
+			return fmt.Errorf("usage: agm %s", cmd)
+		}
+	case "send", "ask", "reply":
 		n := 1
 		if cmd == "reply" {
-			n++
+			n = 2
 		}
 		if len(args) <= n {
 			return errors.New("missing recipient, reply id or message; run agm -help")
 		}
-		send.To, send.Body, send.Ask = args[0], strings.Join(args[n:], " "), cmd == "ask"
-		if !utf8.ValidString(send.Body) {
+		body := strings.Join(args[n:], " ")
+		if !utf8.ValidString(body) {
 			return errors.New("message must be valid UTF-8")
 		}
+		send = map[string]any{"to": args[0], "body": body, "ask": cmd == "ask"}
 		if n == 2 {
-			send.ReplyTo = args[1]
+			send["reply_to"] = args[1]
 		}
-	} else if len(args) != 0 || (cmd != "inbox" && cmd != "whoami" && cmd != "list") {
-		return fmt.Errorf("invalid %s command; run agm -help", cmd)
+	default:
+		return fmt.Errorf("unknown command %q; run agm -help", cmd)
 	}
 	deadline := time.Now().Add(2 * time.Second)
 	c, err := dialMesh(deadline, startMesh)
@@ -130,11 +125,11 @@ func runCLI(as string, args []string, out io.Writer) error {
 	if err := c.call("send", send, &sent); err != nil {
 		return err
 	}
-	if !send.Ask {
+	if cmd != "ask" {
 		return writeText(out, sent.ID+"\n")
 	}
 	// Claude Bash can kill the command at 120 s; leave time to print the result.
-	return readCLI(c, inboxParams{ReplyTo: sent.ID, WaitMS: 98_000}, out)
+	return readCLI(c, inboxParams{ReplyTo: sent.ID, WaitMS: 97_500}, out)
 }
 
 func readCLI(c *meshClient, params inboxParams, out io.Writer) error {
@@ -151,12 +146,9 @@ func readCLI(c *meshClient, params inboxParams, out io.Writer) error {
 	if err != nil {
 		return err
 	}
-	var ids []string
-	for _, m := range r.Messages {
-		if err := writeText(out, messageText(m)); err != nil {
-			return err
-		}
-		ids = append(ids, m.ID)
+	text, ids := batchText(r, "", 0)
+	if err := writeText(out, text); err != nil {
+		return err
 	}
 	if len(ids) > 0 {
 		return c.call("ack", ackParams{IDs: ids}, nil)

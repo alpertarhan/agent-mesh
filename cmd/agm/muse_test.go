@@ -139,31 +139,15 @@ func TestMuseInstaller(t *testing.T) {
 	if _, err := os.Lstat(path); !os.IsNotExist(err) {
 		t.Fatalf("settings should not exist: %v", err)
 	}
-	if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
-		t.Fatal(err)
-	}
-	write := func(s string) {
-		t.Helper()
-		if err := os.WriteFile(path, []byte(s), 0o600); err != nil {
-			t.Fatal(err)
-		}
-	}
-	read := func() string {
-		t.Helper()
-		b, err := os.ReadFile(path)
-		if err != nil {
-			t.Fatal(err)
-		}
-		return string(b)
-	}
+
 	const missing = `{"model":"user-model"}`
-	write(missing)
-	if err := museInstall(home, "/opt/agm", true); err == nil || read() != missing {
+	writeFixture(t, path, missing, 0o600)
+	if err := museInstall(home, "/opt/agm", true); err == nil || readFixture(t, path) != missing {
 		t.Fatalf("invalid settings changed: %v", err)
 	}
 	const original = `{"schema_version":1,"model":"user-model","hooks":null}`
-	write(original)
-	if err := museInstall(home, "/opt/a;gm", true); err == nil || read() != original {
+	writeFixture(t, path, original, 0o600)
+	if err := museInstall(home, "/opt/a;gm", true); err == nil || readFixture(t, path) != original {
 		t.Fatalf("unsafe executable installed: %v", err)
 	}
 	for _, bin := range []string{"/opt/agm", "/opt/agm", "/other/agm"} {
@@ -176,8 +160,8 @@ func TestMuseInstaller(t *testing.T) {
 		Model  string                                   `json:"model"`
 		Hooks  map[string][]map[string][]map[string]any `json:"hooks"`
 	}
-	if err := json.Unmarshal([]byte(read()), &config); err != nil || config.Schema != 1 || config.Model != "user-model" || len(config.Hooks) != 4 {
-		t.Fatalf("settings: %v, %s", err, read())
+	if err := json.Unmarshal([]byte(readFixture(t, path)), &config); err != nil || config.Schema != 1 || config.Model != "user-model" || len(config.Hooks) != 4 {
+		t.Fatalf("settings: %v, %s", err, readFixture(t, path))
 	}
 	for _, event := range []string{"SessionStart", "UserPromptSubmit", "Stop", "SessionEnd"} {
 		g := config.Hooks[event]
@@ -192,8 +176,8 @@ func TestMuseInstaller(t *testing.T) {
 	if st, err := os.Stat(path); err != nil || st.Mode().Perm() != 0o600 {
 		t.Fatalf("settings mode changed: %v, %v", st, err)
 	}
-	if err := museInstall(home, "/other/agm", false); err != nil || strings.Contains(read(), "hook muse") || !strings.Contains(read(), "user-model") {
-		t.Fatalf("uninstall did not preserve settings: %v, %s", err, read())
+	if err := museInstall(home, "/other/agm", false); err != nil || strings.Contains(readFixture(t, path), "hook muse") || !strings.Contains(readFixture(t, path), "user-model") {
+		t.Fatalf("uninstall did not preserve settings: %v, %s", err, readFixture(t, path))
 	}
 	linkTarget := path + ".user"
 	if err := os.Rename(path, linkTarget); err != nil {
@@ -202,7 +186,7 @@ func TestMuseInstaller(t *testing.T) {
 	if err := os.Symlink(linkTarget, path); err != nil {
 		t.Fatal(err)
 	}
-	if err := museInstall(home, "/opt/agm", true); err == nil || strings.Contains(read(), "hook muse") {
+	if err := museInstall(home, "/opt/agm", true); err == nil || strings.Contains(readFixture(t, path), "hook muse") {
 		t.Fatalf("install edited a linked config: %v", err)
 	}
 	if got, err := os.Readlink(path); err != nil || got != linkTarget {
