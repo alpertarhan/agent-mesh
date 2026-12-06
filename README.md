@@ -13,6 +13,8 @@ brew install alpertarhan/tap/agent-mesh
 
 Binaries exist for macOS and Linux, on ARM64 and x86-64. `install.sh` verifies the release checksum, installs to `~/.local/bin` and honors `AGM_INSTALL_DIR`.
 
+Upgrading from 0.x: read [docs/releases/v1.0.0.md](docs/releases/v1.0.0.md). Run `agm install` again after every agm upgrade.
+
 ## Quick start
 
 1. Run `agm install`. It sets up every harness it finds on your machine and the skill their agents read.
@@ -28,7 +30,7 @@ agm reply reviewer MESSAGE_ID 'One: handle the expired token.'
 agm inbox                                 # queued mail
 ```
 
-`ask` waits for the reply. A message arrives in the receiving agent as `agm message <id> from <name>:` followed by the indented text.
+`ask` waits up to 100 s for the reply; a later reply arrives as a message. A message arrives in the receiving agent as `agm message <id> from <name>:` followed by the indented text.
 
 ## Harnesses
 
