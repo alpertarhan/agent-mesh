@@ -102,7 +102,7 @@ function setup(api) {
 		connection?.close();
 		connection = undefined;
 		selected = id;
-		if (id) connection = connectSession(api.client, id, (message) => api.ui?.toast?.({ variant: "warning", message }), session);
+		if (id) connection = connectSession(api.client, id, (message) => api.ui?.toast?.show?.({ variant: "warning", message }), session);
 	};
 
 	const unsubscribe = api.data.listen((e) => {

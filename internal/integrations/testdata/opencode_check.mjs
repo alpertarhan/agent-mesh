@@ -159,11 +159,23 @@ s2.close();
 // setup registers the root of the selected session, follows the route, and stops cleanly.
 const sessions = { "oc-root": {}, fork: { parentID: "oc-root" } };
 let route;
-const api = { client, ui: { router: { current: () => route }, toast() {} }, data: { session: { get: (id) => sessions[id] }, listen: () => () => {} } };
+const api = { client, ui: { router: { current: () => route }, toast: { show: (t) => toasts.push(t) } }, data: { session: { get: (id) => sessions[id] }, listen: () => () => {} } };
 route = { type: "session", sessionID: "fork" };
 const dispose = vm.runInContext("setup", context)(api);
 await until("the fork's root registers", () => controls.at(-1)?.session === "oc-root");
 const chosen = controls.at(-1);
+
+// Through setup, a failed synthetic call retries in place and warns once with the TUI's toast.
+const puts = () => calls.filter((c) => c.op === "experimental.session.instructions.entry.put" && c.body.sessionID === "oc-root");
+await until("the root's instruction", () => puts().length === 1);
+const rootName = /^You are (\S+) on agm/.exec(puts()[0].body.value)[1];
+const rq = await bob.call("send", { to: rootName, body: "retry through setup", ask: true });
+const forRq = () => synthetic().filter((c) => c.body.id === "msg_agentmesh" + rq.id);
+await until("synthetic via setup", () => forRq().length === 1);
+forRq()[0].answer(false);
+await until("retry via setup", () => forRq().length === 2);
+assert.deepEqual(JSON.stringify(toasts.at(-1)), JSON.stringify({ variant: "warning", message: "agm: could not deliver a peer message yet; retrying" }));
+forRq()[1].answer(true);
 route = { type: "home" };
 await chosen.done;
 route = { type: "session", sessionID: "fork" };
