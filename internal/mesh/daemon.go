@@ -102,10 +102,10 @@ type record struct {
 }
 
 func Start(socket, dir string) (*Daemon, error) {
-	if err := os.MkdirAll(dir, 0o700); err != nil {
+	if err := ensurePrivateDir(dir, false); err != nil {
 		return nil, err
 	}
-	if err := os.MkdirAll(filepath.Dir(socket), 0o700); err != nil {
+	if err := ensurePrivateDir(filepath.Dir(socket), true); err != nil {
 		return nil, err
 	}
 	if err := checkPrivateDir(dir, false); err != nil {
