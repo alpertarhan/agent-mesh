@@ -138,6 +138,7 @@ if (process.argv[3] === "compaction") {
 	held[2].deliver();
 	assert.equal(shown(b.id).length, 1);
 	persist(sent.at(-1).m);
+	await until("b acked", () => acked().includes(b.id));
 
 	// A failing event bus leaves the mail with the daemon, which hands it out again.
 	gate = () => {
@@ -284,6 +285,7 @@ const cliQuestion = await send("cli?", { ask: true });
 await until("cli question", () => shown(cliQuestion.id).length === 1);
 assert.ok(shown(cliQuestion.id)[0].m.content.endsWith(`To reply: /override/agm reply bob ${cliQuestion.id} '<answer>'\n`));
 persist(shown(cliQuestion.id)[0].m);
+await until("cli question acked", () => acked().includes(cliQuestion.id));
 toolActive = true;
 
 assert.match(tool.parameters.properties.body.description, /two more for each line after the first/, "the body rule is not the daemon's");
