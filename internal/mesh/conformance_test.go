@@ -383,6 +383,18 @@ func TestStartSecuresTheSocketAndRefusesUnsafePaths(t *testing.T) {
 			require(t, tree(dir) == before, "the refused start changed the directory:\n%sto\n%s", before, tree(dir))
 		})
 	}
+	t.Run("a socket directory others can reach", func(t *testing.T) {
+		root := socketDir(t)
+		dir, open := filepath.Join(root, "mesh"), filepath.Join(root, "open")
+		for p, mode := range map[string]fs.FileMode{dir: 0o700, open: 0o755} {
+			must(t, os.Mkdir(p, mode))
+			must(t, os.Chmod(p, mode))
+		}
+		if d, err := Start(filepath.Join(open, "mesh.sock"), dir); err == nil {
+			_ = d.Close()
+			t.Fatal("started")
+		}
+	})
 }
 
 func TestOneDaemonPerDirectory(t *testing.T) {
