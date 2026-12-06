@@ -128,7 +128,7 @@ func TestCutoverDeadlinesAndProtocol(t *testing.T) {
 	launchDaemon = func() error { launches++; return nil }
 	start := time.Now()
 	_, err := dialMesh(start.Add(25 * time.Millisecond))
-	if err == nil || !strings.Contains(err.Error(), "run agm daemon to see why") || launches != 1 || time.Since(start) > time.Second {
+	if err == nil || !strings.Contains(err.Error(), "run agm daemon to see why") || launches != 1 || time.Since(start) > 250*time.Millisecond {
 		t.Fatalf("cold start exceeded the budget or did not run: %v", err)
 	}
 	for _, tc := range []struct{ reply, want string }{
@@ -179,7 +179,7 @@ func TestCutoverDeadlinesAndProtocol(t *testing.T) {
 }
 
 func TestAskDoesNotHideWaitFailure(t *testing.T) {
-	const empty = `{"jsonrpc":"2.0","id":1,"result":{"messages":[]}}` + "\n"
+	const empty = `{"jsonrpc":"2.0","id":2,"result":{"messages":[]}}` + "\n"
 	for _, tc := range []struct {
 		reply   string
 		timeout bool
@@ -200,7 +200,7 @@ func TestAskDoesNotHideWaitFailure(t *testing.T) {
 			}
 		}()
 		var out strings.Builder
-		c := &meshClient{Conn: client, input: bufio.NewReader(client)}
+		c := &meshClient{Conn: client, input: bufio.NewReader(client), id: 1} // hello came first
 		err := readCLI(c, inboxParams{ReplyTo: "question-id", WaitMS: wait}, &out)
 		_ = client.Close()
 		if tc.timeout && err == nil && out.String() == "The reply to question-id will arrive as a message.\n" {
@@ -287,8 +287,9 @@ func TestInstallSettingsParsing(t *testing.T) {
 	for _, blank := range []string{"", " \t\n"} {
 		writeFixture(t, path, blank, 0o600)
 		requireOK(t, new(installer).claudeInstall(home, "/opt/agm", true))
-		if !strings.Contains(readFixture(t, path), "SessionStart") {
-			t.Fatal("blank settings file was not updated")
+		var s struct{ Hooks map[string]json.RawMessage }
+		if json.Unmarshal([]byte(readFixture(t, path)), &s) != nil || len(s.Hooks) != len(claudeEvents) {
+			t.Fatalf("blank settings file was not updated: %s", readFixture(t, path))
 		}
 	}
 	plain := `{"model":"x"}`
