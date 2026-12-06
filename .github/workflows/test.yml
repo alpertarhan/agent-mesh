@@ -4,7 +4,6 @@ name: test
 on:
   push:
     branches: [main]
-    tags: ['v*']
   pull_request:
 concurrency:
   group: test-${{ github.event.pull_request.number || github.ref }}
@@ -15,7 +14,7 @@ jobs:
   test:
     strategy:
       matrix:
-        # Pull requests are gated on Linux; main and tags are checked on macOS before a release.
+        # Pull requests are gated on Linux; main is also checked on macOS.
         os: ${{ fromJSON(github.event_name == 'pull_request' && '["ubuntu-latest"]' || '["ubuntu-latest", "macos-latest"]') }}
     runs-on: ${{ matrix.os }}
     steps:
