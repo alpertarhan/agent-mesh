@@ -126,10 +126,6 @@ func (c *client) hello(params json.RawMessage) (any, error) {
 	}
 	if agent == nil {
 		if !hasHarness {
-			if p.Session == "s" {
-				d.mu.Unlock()
-				return nil, errInvalid
-			}
 			d.mu.Unlock()
 			return nil, errUnknownAgent
 		}
@@ -166,7 +162,7 @@ func (c *client) hello(params json.RawMessage) (any, error) {
 		c.live[agent] = true
 	}
 	agent.LastHello = touch
-	if agent.Offline && isRegister && !agent.OfflineRestart {
+	if agent.Offline && isRegister {
 		agent.Offline = false
 	}
 	intro := false

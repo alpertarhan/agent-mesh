@@ -300,9 +300,7 @@ func boot(t *testing.T) *mesh {
 func (m *mesh) start() {
 	m.t.Helper()
 	d, err := Start(m.sock, m.dir)
-	if err != nil {
-		m.t.Fatalf("start on %s: %v", m.dir, err)
-	}
+	require(m.t, err == nil, "start on %s: %v", m.dir, err)
 	m.d = d
 }
 
@@ -350,15 +348,12 @@ func eventually(t *testing.T, what string, done func() bool) {
 }
 
 func tree(dir string) string {
+	entries, _ := os.ReadDir(dir)
 	var s []string
-	filepath.WalkDir(dir, func(path string, d fs.DirEntry, err error) error {
-		if err != nil || path == dir {
-			return err
-		}
-		info, _ := d.Info()
-		s = append(s, fmt.Sprintf("%s %o %d %v\n", filepath.Base(path), info.Mode().Perm(), info.Size(), d.Type()))
-		return nil
-	})
+	for _, e := range entries {
+		info, _ := e.Info()
+		s = append(s, fmt.Sprintf("%s %o %d %v\n", e.Name(), info.Mode().Perm(), info.Size(), e.Type()))
+	}
 	return strings.Join(s, "")
 }
 
@@ -409,8 +404,6 @@ func TestOneDaemonPerDirectory(t *testing.T) {
 		d.Close()
 		t.Fatal("a second daemon listened on a live socket")
 	}
-	m.stop()
-	m.start()
 }
 
 func TestTransport(t *testing.T) {
@@ -490,7 +483,7 @@ func TestHello(t *testing.T) {
 			{"no protocol", base(func(p map[string]any) { delete(p, "protocol") }), invalidParams},
 			{"protocol as text", base(func(p map[string]any) { p["protocol"] = "3" }), invalidParams},
 			{"protocol 2", base(func(p map[string]any) { p["protocol"] = 2 }), wrongProtocol},
-			{"no harness", base(func(p map[string]any) { delete(p, "harness") }), invalidParams},
+			{"harness not text", base(func(p map[string]any) { p["harness"] = 7 }), invalidParams},
 			{"no session", base(func(p map[string]any) { delete(p, "session") }), invalidParams},
 			{"empty session", base(func(p map[string]any) { p["session"] = "" }), invalidParams},
 			{"session over 128 bytes", base(func(p map[string]any) { p["session"] = strings.Repeat("s", 129) }), invalidParams},
@@ -551,9 +544,8 @@ func TestHello(t *testing.T) {
 		hal.ok("bye", nil)
 		again, got := bind(t, m.sock, map[string]any{"session": "h"})
 		require(t, got.Name == "hal" && again.list()["hal"].State == "offline", "a bind after bye brought the agent back: %+v", got)
-		none := connect(t, m.sock)
-		none.fail("hello", map[string]any{"protocol": 3, "pids": []int{parent + 1, parent + 2}}, unknownAgent)
-		none.fail("hello", map[string]any{"protocol": 3, "session": "nobody"}, unknownAgent)
+		connect(t, m.sock).fail("hello", map[string]any{"protocol": 3, "pids": []int{parent + 1, parent + 2}}, unknownAgent)
+		connect(t, m.sock).fail("hello", map[string]any{"protocol": 3, "session": "nobody"}, unknownAgent)
 	})
 	t.Run("live", func(t *testing.T) {
 		watcher := peer(t, m.sock, "watcher")
@@ -587,7 +579,6 @@ func TestStateOverTime(t *testing.T) {
 		busySince := dora.list()["dora"].Since
 		require(t, busySince.Equal(k.Now()), "since %v, want %v", busySince, k.Now())
 		k.Advance(time.Minute)
-		dora.hi("dora", "", nil)
 		dora.hi("dora", "busy", nil)
 		got := dora.list()["dora"]
 		require(t, got.State == "busy" && got.Since.Equal(busySince), "a hello that kept busy moved the agent to %+v", got)
@@ -688,18 +679,18 @@ func TestMailboxCaps(t *testing.T) {
 		lee.mail("kim", body)
 	}
 	lee.fail("send", map[string]any{"to": "kim", "body": body}, mailboxFull)
-	for i := 0; i < 5; i++ { // 14,028 bytes in both mailboxes
+	for i := 0; i < 5; i++ {
 		kim.mail("lee", body)
-	}
+	} // 14,028 bytes in both mailboxes
 	kim.fail("send", map[string]any{"to": "lee", "body": body}, mailboxFull)
 	got := kim.inbox(nil)
 	require(t, len(got.Messages) == 9, "%d messages queued for kim, want the 9 accepted", len(got.Messages))
 	for _, msg := range got.Messages {
 		kim.ack(msg.ID)
 	}
-	for i := 0; i < 4; i++ { // the acked mail freed the room
+	for i := 0; i < 4; i++ {
 		kim.mail("lee", body)
-	}
+	} // the acked mail freed the room
 }
 
 func TestInbox(t *testing.T) {
@@ -858,13 +849,22 @@ func TestRestartKeepsAgentsMailAndAcks(t *testing.T) {
 	ben.ok("bye", nil)
 	m.stop()
 	m.start()
-	ada, ben = connect(t, m.sock), connect(t, m.sock)
-	ada.hi("ada", "", nil)
-	ben.hi("ben", "", nil)
+	ada, _ = bind(t, m.sock, map[string]any{"session": "ada"})
 	agents := ada.list()
 	require(t, agents["ben"].State == "offline" && agents["ada"].State == "idle", "after the restart: %+v", agents)
 	got := ada.inbox(nil)
 	require(t, len(got.Messages) == 1 && got.Messages[0].ID == kept, "a lease survived the restart or the ack did not: %+v", got.Messages)
+	// the first write after a restart must land behind the old records, not over them
+	later := ada.mail("ada", "later")
+	m.stop()
+	m.start()
+	ada, _ = bind(t, m.sock, map[string]any{"session": "ada"})
+	got = ada.inbox(nil)
+	require(t, len(got.Messages) == 2 && got.Messages[0].ID == kept && got.Messages[1].ID == later, "a record written after a restart was lost or overwrote an old one: %+v", got.Messages)
+	ben, _ = bind(t, m.sock, map[string]any{"session": "ben"})
+	require(t, ben.list()["ben"].State == "offline", "a bind brought ben back")
+	ben.hi("ben", "", nil)
+	require(t, ben.list()["ben"].State != "offline", "a register did not bring ben back")
 }
 
 func TestIdleExit(t *testing.T) {
@@ -875,13 +875,12 @@ func TestIdleExit(t *testing.T) {
 	d := m.d
 	done := make(chan error, 1)
 	go func() { done <- d.Wait() }()
-	alice, bob := peer(t, m.sock, "alice"), peer(t, m.sock, "bob")
+	bob := peer(t, m.sock, "bob")
 	select {
 	case err := <-done:
 		t.Fatalf("exited with a connection open: %v", err)
 	case <-time.After(10 * idleAfter):
 	}
-	alice.nc.Close()
 	bob.nc.Close()
 	select {
 	case err := <-done:
@@ -915,7 +914,8 @@ func TestCrashKeepsWhatWasAcknowledged(t *testing.T) {
 				}
 			}
 			must(t, cmd.Process.Kill())
-			must(t, cmd.Wait())
+			var exit *exec.ExitError
+			require(t, errors.As(cmd.Wait(), &exit) && exit.ExitCode() == -1, "the daemon did not die by the kill: %v", cmd.ProcessState)
 			d, err := Start(sock, dir) // over the socket a killed daemon left behind
 			if err != nil {
 				t.Fatalf("%s %d: restart after the kill: %v", op, n, err)

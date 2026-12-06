@@ -61,7 +61,6 @@ type agent struct {
 	StateTTL       int64     `json:"state_ttl,omitempty"`
 	Offline        bool      `json:"offline,omitempty"`
 	Intro          bool      `json:"intro,omitempty"`
-	OfflineRestart bool      `json:"-"`
 	Mail           []*msg    `json:"mail,omitempty"`
 }
 
@@ -257,9 +256,9 @@ func (c *client) handle(raw []byte) error {
 }
 
 type wireError struct {
-	Code int
-	Msg  string
-	Data any
+	Code int    `json:"code"`
+	Msg  string `json:"message"`
+	Data any    `json:"data,omitempty"`
 }
 
 func (e *wireError) Error() string { return e.Msg }
@@ -275,29 +274,22 @@ var (
 	errInternal      = &wireError{Code: -32603, Msg: "internal error"}
 )
 
+type response struct {
+	JSONRPC string          `json:"jsonrpc"`
+	ID      json.RawMessage `json:"id"`
+	Result  any             `json:"result,omitempty"`
+	Error   *wireError      `json:"error,omitempty"`
+}
+
 func (c *client) writeError(id json.RawMessage, code int, msg string) error {
 	return c.write(id, nil, &wireError{Code: code, Msg: msg})
 }
-
-func (c *client) writeResult(id json.RawMessage, result any) error {
-	return c.write(id, result, nil)
-}
-
+func (c *client) writeResult(id json.RawMessage, result any) error { return c.write(id, result, nil) }
 func (c *client) write(id json.RawMessage, result any, err *wireError) error {
 	if id == nil {
 		id = json.RawMessage("null")
 	}
-	body := map[string]any{"jsonrpc": "2.0", "id": json.RawMessage(id)}
-	if err != nil {
-		e := map[string]any{"code": err.Code, "message": err.Msg}
-		if err.Data != nil {
-			e["data"] = err.Data
-		}
-		body["error"] = e
-	} else {
-		body["result"] = result
-	}
-	data, _ := json.Marshal(body)
+	data, _ := json.Marshal(response{JSONRPC: "2.0", ID: id, Result: result, Error: err})
 	_, werr := c.conn.Write(append(data, '\n'))
 	return werr
 }
