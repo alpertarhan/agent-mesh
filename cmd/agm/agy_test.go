@@ -52,6 +52,10 @@ func TestAgyHook(t *testing.T) {
 					*result.(*identity) = identity{Name: "agy-agent", Intro: tc.told}
 				case "inbox":
 					result.(*inboxResult).Messages = tc.mail
+				case "ack":
+					if !slices.Equal(params.(ackParams).IDs, []string{"q"}) || !strings.Contains(out.String(), "agm question q from peer") {
+						t.Fatalf("ack %+v without the written mail: %q", params, out.String())
+					}
 				}
 				return nil
 			}}

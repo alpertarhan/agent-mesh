@@ -87,7 +87,7 @@ func TestCodexDeliverTurnErrors(t *testing.T) {
 	for _, tc := range []struct{ name, status, raw, thread, want string }{
 		{"not loaded", "101 x", "", "other", "not loaded"},
 		{"bad status", "400 Bad Request", "", "t1", "400"},
-		{"close frame", "101 x", "\x88\x00", "t1", "connection lost"},
+		{"close frame", "101 x", "\x88\x00" + huge, "t1", "connection lost: EOF"},
 		{"truncated frame", "101 x", "\x81", "t1", "connection lost"},
 		{"oversized frame", "101 x", huge, "t1", "too large"},
 		{"refused", "", "", "t1", "unavailable"},
