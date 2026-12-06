@@ -7,10 +7,7 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
-	"time"
 )
-
-const claudeWait = 55 * time.Minute
 
 func claudeHook(h v1Hook, in io.Reader, errOut io.Writer, wait bool) int {
 	if os.Getenv("GROK_HOOK_NAME") != "" || os.Getenv("GROK_HOOK_EVENT") != "" {
@@ -58,7 +55,7 @@ func claudeHook(h v1Hook, in io.Reader, errOut io.Writer, wait bool) int {
 		return 0
 	}
 	if wait && ev.Event == "Stop" {
-		text, ids := h.mail("", 8000, int(claudeWait.Milliseconds()))
+		text, ids := h.mail("", 8000, int(v1Wait.Milliseconds()))
 		if len(ids) == 0 {
 			return 0
 		}
@@ -76,16 +73,7 @@ func claudeHook(h v1Hook, in io.Reader, errOut io.Writer, wait bool) int {
 		intro = v1Intro(me.Name, h.bin)
 	}
 	text, ids := h.mail(intro, 8000, 0)
-	if text != "" {
-		payload := map[string]any{"hookSpecificOutput": map[string]string{
-			"hookEventName": ev.Event, "additionalContext": text,
-		}}
-		enc := json.NewEncoder(h.out)
-		enc.SetEscapeHTML(false)
-		if err := enc.Encode(payload); err == nil && len(ids) > 0 {
-			_ = h.call("ack", v1Ack{IDs: ids}, nil)
-		}
-	}
+	h.hookContext(ev.Event, text, ids)
 	return 0
 }
 

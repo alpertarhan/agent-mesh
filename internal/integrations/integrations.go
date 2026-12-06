@@ -131,6 +131,9 @@ var Targets = []Target{
 	{Name: "claude-skill", Detect: ".claude", Path: ".claude/skills/agent-mesh/SKILL.md", render: skill("claude-skill")},
 }
 
+// Render returns the file mesh owns for the target, for a binary at bin.
+func (t *Target) Render(bin string) string { return t.render(bin) }
+
 func skill(id string) func(string) string {
 	return func(bin string) string {
 		return strings.NewReplacer("__MESH_BIN__", bin, "MESH_INTEGRATION_ID=skill", "MESH_INTEGRATION_ID="+id).Replace(skillDoc)
