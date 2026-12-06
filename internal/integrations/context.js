@@ -1,4 +1,9 @@
 // Shared by the pi/omp extension and the opencode plugin; embedded into both at install.
+import { spawn } from "node:child_process";
+import net from "node:net";
+import os from "node:os";
+import path from "node:path";
+
 const SOCKET = path.resolve(process.env.AGM_SOCKET || path.join(os.homedir(), ".agent-mesh", "agm.sock"));
 let meshStarted = false; // one daemon start per outage
 
