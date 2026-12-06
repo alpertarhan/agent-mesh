@@ -25,7 +25,9 @@ func TestAdapterScripts(t *testing.T) {
 	}
 	t.Cleanup(func() { os.RemoveAll(dir) })
 	probe := filepath.Join(dir, "probe.mts")
-	os.WriteFile(probe, []byte("const x: number = 1;\n"), 0o600)
+	if err := os.WriteFile(probe, []byte("const x: number = 1;\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
 	if out, err := exec.Command(node, probe).CombinedOutput(); err != nil {
 		t.Skipf("node cannot run TypeScript: %s", out)
 	}
