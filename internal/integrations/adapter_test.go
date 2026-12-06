@@ -6,6 +6,8 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"runtime"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -16,6 +18,9 @@ import (
 // TestAdapterScripts runs the JS adapter checks in testdata with node (>= 22.18 or 23.6,
 // which run TypeScript natively), each against its own daemon.
 func TestAdapterScripts(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("node cannot connect to a Unix socket on Windows; omp and OpenCode run the adapters on Bun there")
+	}
 	// CI must not stop running these checks unnoticed.
 	unavailable := t.Skipf
 	if os.Getenv("CI") != "" {
@@ -93,5 +98,26 @@ func TestAdapterScripts(t *testing.T) {
 			}
 			t.Logf("%s", out)
 		})
+	}
+}
+
+// The binary's path goes into the adapters as a quoted string; a shell runs agm by name on Windows.
+func TestRenderForTheShell(t *testing.T) {
+	if !strings.Contains(skillDoc, windowsQuoteFrom) {
+		t.Fatal("the Windows quoting rule no longer matches skill.md")
+	}
+	bin := `C:\Users\Ali Ağ\bin\agm.exe`
+	for _, name := range []string{"omp", "opencode"} {
+		if got := Find(name).Render(bin); !strings.Contains(got, strconv.Quote(bin)) {
+			t.Fatalf("%s: the binary is not a quoted string", name)
+		}
+	}
+	skill := Find("skill").Render(bin)
+	if runtime.GOOS == "windows" {
+		if strings.Contains(skill, bin) || !strings.Contains(skill, "\nagm list ") || !strings.Contains(skill, windowsQuoteTo) {
+			t.Fatalf("skill on Windows:\n%s", skill)
+		}
+	} else if !strings.Contains(skill, "\n"+bin+" list ") {
+		t.Fatalf("skill:\n%s", skill)
 	}
 }

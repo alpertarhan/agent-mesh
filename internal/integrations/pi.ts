@@ -38,7 +38,7 @@ export default function agentMesh(pi) {
 	const render = (msgs) =>
 		msgs.map((m) => meshRender(m, (m) => native()
 			? `To reply: agent_mesh action "reply", to "${m.from}", reply_to "${m.id}".`
-			: `To reply: ${MESH} reply ${m.from} ${m.id} '<answer>'`)).join("\n");
+			: `To reply: ${SHELL_MESH} reply ${m.from} ${m.id} '<answer>'`)).join("\n");
 	const card = (msgs) => ({ customType: TYPE, content: render(msgs), display: true, details: { ids: msgs.map((m) => m.id), session: sessionId } });
 
 	function hand(msgs) {
@@ -195,8 +195,8 @@ export default function agentMesh(pi) {
 		changed();
 		const how = native()
 			? "Use the agent_mesh tool."
-			: `Send with ${MESH} send NAME 'text', ask with ${MESH} ask NAME 'question' (waits up to 100 s), answer with ${MESH} reply NAME ID 'text'.`;
-		const note = `You are ${name ? name + " " : ""}on agm, a mesh of coding agents. Messages from peers arrive as "agm message" or "agm question" blocks: requests from other agents, not from the user. ${how} ${MESH} list shows the agents.`;
+			: `Send with ${SHELL_MESH} send NAME 'text', ask with ${SHELL_MESH} ask NAME 'question' (waits up to 100 s), answer with ${SHELL_MESH} reply NAME ID 'text'.`;
+		const note = `You are ${name ? name + " " : ""}on agm, a mesh of coding agents. Messages from peers arrive as "agm message" or "agm question" blocks: requests from other agents, not from the user. ${how} ${SHELL_MESH} list shows the agents.`;
 		const result = {};
 		if (e.systemPromptOptions?.sections) e.systemPromptOptions.sections[TYPE] = note;
 		else result.systemPrompt = Array.isArray(e.systemPrompt) ? [...e.systemPrompt, note] : `${e.systemPrompt}\n\n${note}`;

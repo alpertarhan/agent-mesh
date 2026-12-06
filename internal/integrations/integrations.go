@@ -2,7 +2,9 @@ package integrations
 
 import (
 	_ "embed"
+	"runtime"
 	"slices"
+	"strconv"
 	"strings"
 )
 
@@ -17,6 +19,11 @@ var opencodeAdapter string
 
 //go:embed skill.md
 var skillDoc string
+
+const (
+	windowsQuoteFrom = "- Quote text with single quotes. Write an apostrophe as `'\"'\"'`."
+	windowsQuoteTo   = "- Quote text with single quotes and leave apostrophes out: bash and PowerShell escape them differently."
+)
 
 type Target struct {
 	Name, Detect, Path, Skill string
@@ -49,12 +56,17 @@ func (t Target) Render(bin string) string {
 	var text string
 	switch t.Name {
 	case "skill", "claude-skill":
-		return strings.NewReplacer("__MESH_BIN__", bin, "MESH_INTEGRATION_ID=skill;", "MESH_INTEGRATION_ID="+t.Name+";").Replace(skillDoc)
+		cmd, doc := bin, skillDoc
+		if runtime.GOOS == "windows" { // the shell may be bash or PowerShell: both find agm on PATH, and they quote differently
+			cmd = "agm"
+			doc = strings.Replace(doc, windowsQuoteFrom, windowsQuoteTo, 1)
+		}
+		return strings.NewReplacer("__MESH_BIN__", cmd, "MESH_INTEGRATION_ID=skill;", "MESH_INTEGRATION_ID="+t.Name+";").Replace(doc)
 	case "pi", "omp":
 		text = piAdapter
 	case "opencode":
 		text = opencodeAdapter
 	}
 	return "// installed by agent-mesh\n// MESH_INTEGRATION_ID=" + t.Name + "\n" +
-		strings.NewReplacer("__MESH_BIN__", bin, "__MESH_HARNESS__", t.Name, "/*__MESH_CONTEXT__*/", contextHelper).Replace(text)
+		strings.NewReplacer(`"__MESH_BIN__"`, strconv.Quote(bin), "__MESH_HARNESS__", t.Name, "/*__MESH_CONTEXT__*/", contextHelper).Replace(text)
 }

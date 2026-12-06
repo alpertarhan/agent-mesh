@@ -366,6 +366,17 @@ assert.equal(sockets.length, dialed, "dialed a socket in a shared directory");
 assert.equal(started.length, 0, "started a daemon for a shared directory");
 refused.close();
 
+// Windows has no owner or mode to read: only the default directory is trusted, in any letter case,
+// and a shell runs agm by name.
+const winHome = path.join(dir, "Ali Ağ");
+const win = (sock) => load({ process: { ...context.process, platform: "win32", env: { AGM_SOCKET: sock } }, os: { ...os, homedir: () => winHome } });
+assert.equal(vm.runInContext("untrustedDir()", win(path.join(winHome.toUpperCase(), ".Agent-Mesh", "agm.sock"))), "");
+const elsewhere = path.join(dir, "elsewhere");
+assert.equal(vm.runInContext("untrustedDir()", win(path.join(elsewhere, "agm.sock"))),
+	elsewhere + " is not the default socket directory, the only one agm can trust on Windows: unset AGM_SOCKET");
+assert.equal(vm.runInContext("SHELL_MESH", win(path.join(winHome, ".agent-mesh", "agm.sock"))), "agm");
+assert.equal(vm.runInContext("SHELL_MESH", loose), "/nonexistent/agm");
+
 const env = (file) => ({ process: { ...context.process, env: { AGM_SOCKET: file } } });
 const serve = async (file, answer) => {
 	const peers = [];
