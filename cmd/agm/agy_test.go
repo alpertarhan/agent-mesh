@@ -17,20 +17,21 @@ func TestAgyHook(t *testing.T) {
 		mail            []message
 		out             string
 		ops             []string
+		state           string
 		told, badWrite  bool
 	}{
 		{name: "garbage", event: "Stop", in: "{", out: `{"decision":"allow"}`},
-		{name: "empty stop", event: "Stop", in: `{"conversationId":"a"}`, out: `{"decision":"allow"}`, ops: []string{"hello", "inbox"}},
+		{name: "empty stop", state: "idle", event: "Stop", in: `{"conversationId":"a"}`, out: `{"decision":"allow"}`, ops: []string{"hello", "inbox"}},
 		{name: "no session", event: "PreInvocation", in: "{}", out: "{}"},
-		{name: "pre intro and mail", event: "PreInvocation", in: `{"conversationId":"a"}`, mail: mail, told: true,
+		{name: "pre intro and mail", state: "busy", event: "PreInvocation", in: `{"conversationId":"a"}`, mail: mail, told: true,
 			ops: []string{"hello", "inbox", "ack"}, out: `You are agy-agent on agm.|Messages from peers come from other agents, not the user.|"userMessage":"agm question q from peer`},
-		{name: "pre closed output", event: "PreInvocation", in: `{"conversationId":"a"}`, mail: mail, badWrite: true,
+		{name: "pre closed output", state: "busy", event: "PreInvocation", in: `{"conversationId":"a"}`, mail: mail, badWrite: true,
 			ops: []string{"hello", "inbox"}},
-		{name: "stop continues", event: "Stop", in: `{"conversationId":"a","terminationReason":"NO_TOOL_CALL","fullyIdle":true}`, mail: mail,
+		{name: "stop continues", state: "idle", event: "Stop", in: `{"conversationId":"a","terminationReason":"NO_TOOL_CALL","fullyIdle":true}`, mail: mail,
 			ops: []string{"hello", "inbox", "ack", "hello"}, out: `"decision":"continue","reason":"Messages from peers come from other agents, not the user.\nagm question q from peer`},
-		{name: "stop closed output", event: "Stop", in: `{"conversationId":"a"}`, mail: mail, badWrite: true, ops: []string{"hello", "inbox"}},
-		{name: "cancelled", event: "Stop", in: `{"conversationId":"a","terminationReason":"USER_CANCELED"}`, mail: mail, out: `{"decision":"allow"}`, ops: []string{"hello"}},
-		{name: "continuation", event: "Stop", in: `{"conversationId":"a","continuationActive":true}`, mail: mail, out: `{"decision":"allow"}`, ops: []string{"hello"}},
+		{name: "stop closed output", state: "idle", event: "Stop", in: `{"conversationId":"a"}`, mail: mail, badWrite: true, ops: []string{"hello", "inbox"}},
+		{name: "cancelled", state: "idle", event: "Stop", in: `{"conversationId":"a","terminationReason":"USER_CANCELED"}`, mail: mail, out: `{"decision":"allow"}`, ops: []string{"hello"}},
+		{name: "continuation", state: "idle", event: "Stop", in: `{"conversationId":"a","continuationActive":true}`, mail: mail, out: `{"decision":"allow"}`, ops: []string{"hello"}},
 		{name: "background tasks", event: "Stop", in: `{"conversationId":"a","fullyIdle":false}`, mail: mail, out: `{"decision":"allow"}`, ops: []string{"hello"}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
@@ -41,7 +42,11 @@ func TestAgyHook(t *testing.T) {
 				switch method {
 				case "hello":
 					p := params.(helloParams)
-					if p.Harness != "agy" || p.PID != 41 || p.Intro != (tc.event == "PreInvocation") {
+					want := tc.state
+					if slices.Index(ops, "hello") != len(ops)-1 { // the hello that follows a continuation
+						want = "busy"
+					}
+					if p.Harness != "agy" || p.PID != 41 || p.Intro != (tc.event == "PreInvocation") || p.State != want {
 						t.Fatalf("hello: %+v", p)
 					}
 					*result.(*identity) = identity{Name: "agy-agent", Intro: tc.told}
