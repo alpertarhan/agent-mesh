@@ -120,7 +120,7 @@ func TestCutoverDeadlinesAndProtocol(t *testing.T) {
 	if socketPath() != filepath.Join(os.Getenv("HOME"), ".agent-mesh", "agm.sock") {
 		t.Fatalf("default socket = %q", socketPath())
 	}
-	t.Setenv("AGM_SOCKET", filepath.Join(os.Getenv("HOME"), "absent"))
+	t.Setenv("AGM_SOCKET", filepath.Join(os.Getenv("HOME"), "absent", "agm.sock"))
 	foreign := socketPath() + " is not an agent-mesh daemon: check AGM_SOCKET"
 	incompatible := "the daemon speaks protocol 2, not 3: run agm install, then restart this session"
 	launches, old := 0, launchDaemon
@@ -139,6 +139,7 @@ func TestCutoverDeadlinesAndProtocol(t *testing.T) {
 		{`{"jsonrpc":"2.0","id":1,"error":{"code":5,"data":{"protocol":2}}}` + "\n", incompatible},
 		{`{"jsonrpc":"2.0","id":1,"error":{"code":2}}` + "\n", `no agent named "bob"; agm list shows who is on the mesh`},
 		{`{"jsonrpc":"2.0","id":1,"error":{"code":3}}` + "\n", "the text is over 4,000 bytes, counting two more for each line after the first; put it in a file and send the path"},
+		{`{"jsonrpc":"2.0","id":null,"error":{"code":3}}` + "\n", "the text is over 4,000 bytes, counting two more for each line after the first; put it in a file and send the path"},
 		{`{"jsonrpc":"2.0","id":1,"error":{"code":4}}` + "\n", "bob's mailbox is full"},
 		{`{"jsonrpc":"2.0","id":1,"error":{"code":-32602}}` + "\n", "reply IDs must be 16 lowercase hex digits"},
 	} {
@@ -167,6 +168,13 @@ func TestCutoverDeadlinesAndProtocol(t *testing.T) {
 			tc.want != "" && (err == nil || !strings.HasSuffix(err.Error(), tc.want)) {
 			t.Fatalf("unexpected transport result: %v", err)
 		}
+	}
+	shared := filepath.Join(socketDir(t), "shared")
+	requireOK(t, os.Mkdir(shared, 0o700))
+	requireOK(t, os.Chmod(shared, 0o755))
+	t.Setenv("AGM_SOCKET", filepath.Join(shared, "agm.sock"))
+	if _, err := dialMesh(time.Now().Add(time.Second)); err == nil || !strings.HasSuffix(err.Error(), shared+" must be a directory of this user that no one else can reach") || launches != 1 {
+		t.Fatalf("dialed or launched in a socket directory others can reach: %v", err)
 	}
 }
 
