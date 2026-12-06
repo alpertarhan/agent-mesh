@@ -17,6 +17,8 @@ func TestClaudeDelivery(t *testing.T) {
 		{event: "UserPromptSubmit", state: "busy"},
 		{event: "PermissionRequest", state: "waiting"},
 		{event: "Notification", notice: "elicitation_dialog", state: "waiting"},
+		{event: "Notification", notice: "elicitation_url_dialog", state: "waiting"},
+		{event: "Notification", notice: "agent_needs_input", state: "waiting"},
 		{event: "Stop", state: "idle"},
 		{event: "Stop", state: "idle", wait: true},
 		{event: "Stop", state: "idle", wait: true, empty: true},
