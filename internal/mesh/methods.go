@@ -29,7 +29,7 @@ func (c *client) call(method string, params json.RawMessage) (any, error) {
 	}
 	t := now()
 	for s, a := range d.agents {
-		if t.Sub(a.LastHello) > keepFor && d.saveLocked(record{Gone: s}) == nil {
+		if t.Sub(a.LastHello) > keepFor && !d.connected(a) && d.saveLocked(record{Gone: s}) == nil {
 			delete(d.agents, s)
 			d.total -= a.queued
 			for _, m := range a.Mail {
