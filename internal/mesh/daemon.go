@@ -3,13 +3,11 @@ package mesh
 import (
 	"bufio"
 	"bytes"
-	"context"
 	"crypto/rand"
 	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
-	"io"
 	"net"
 	"os"
 	"path/filepath"
@@ -35,21 +33,22 @@ const (
 )
 
 type Daemon struct {
-	mu       sync.Mutex
-	agents   map[string]*agent
-	clients  map[*client]bool
-	waiters  []*waiter
-	dir      string
-	sock     string
-	ln       net.Listener
-	log      *os.File
-	lock     *os.File
-	seq      int64
-	logCount int
-	closing  bool
-	done     chan struct{}
-	drain    bool
-	idle     *time.Timer
+	mu             sync.Mutex
+	agents         map[string]*agent
+	clients        map[*client]bool
+	waiters        []*waiter
+	dir            string
+	sock           string
+	ln             net.Listener
+	log            *os.File
+	lock           *os.File
+	seq            int64
+	logCount       int
+	stateLogExists bool
+	closing        bool
+	done           chan struct{}
+	drain          bool
+	idle           *time.Timer
 }
 
 type agent struct {
@@ -103,6 +102,12 @@ type record struct {
 }
 
 func Start(socket, dir string) (*Daemon, error) {
+	if err := os.MkdirAll(dir, 0o700); err != nil {
+		return nil, err
+	}
+	if err := os.MkdirAll(filepath.Dir(socket), 0o700); err != nil {
+		return nil, err
+	}
 	if err := checkPrivateDir(dir, false); err != nil {
 		return nil, err
 	}
@@ -160,23 +165,18 @@ func (d *Daemon) Wait() error {
 }
 
 func (d *Daemon) Close() error {
-	d.mu.Lock()
-	if !d.closing {
-		d.closeLocked()
+	if err := d.close(); err != nil {
+		return err
 	}
-	d.mu.Unlock()
 	return nil
 }
 
-func (d *Daemon) close() {
+func (d *Daemon) close() error {
 	d.mu.Lock()
-	if !d.closing {
-		d.closeLocked()
+	if d.closing {
+		d.mu.Unlock()
+		return nil
 	}
-	d.mu.Unlock()
-}
-
-func (d *Daemon) closeLocked() {
 	d.closing = true
 	d.ln.Close()
 	_ = os.Remove(d.sock)
@@ -184,9 +184,11 @@ func (d *Daemon) closeLocked() {
 	for c := range d.clients {
 		clients = append(clients, c)
 	}
+	d.mu.Unlock()
 	for _, c := range clients {
 		c.conn.Close()
 	}
+	d.mu.Lock()
 	d.log.Close()
 	if d.idle != nil {
 		d.idle.Stop()
@@ -199,6 +201,8 @@ func (d *Daemon) closeLocked() {
 	if err := os.Chmod(d.dir, 0o700); err == nil {
 		_ = err
 	}
+	d.mu.Unlock()
+	return nil
 }
 
 func (d *Daemon) acceptLoop() {
@@ -334,7 +338,6 @@ func (c *client) write(id json.RawMessage, result any, err *wireError) error {
 
 func (c *client) done() {
 	c.d.mu.Lock()
-	defer c.d.mu.Unlock()
 	delete(c.d.clients, c)
 	for a := range c.live {
 		stillLive := false
@@ -357,6 +360,7 @@ func (c *client) done() {
 		}
 	}
 	c.d.scheduleMaybeIdleLocked()
+	c.d.mu.Unlock()
 	c.conn.Close()
 }
 
@@ -527,6 +531,10 @@ func (d *Daemon) openState() error {
 	if err := d.loadSnapshot(snapPath); err != nil {
 		return err
 	}
+	d.stateLogExists = false
+	if _, err := os.Stat(logPath); err == nil {
+		d.stateLogExists = true
+	}
 	f, err := os.OpenFile(logPath, os.O_CREATE|os.O_RDWR, 0o600)
 	if err != nil {
 		return err
@@ -544,7 +552,7 @@ func (d *Daemon) loadSnapshot(path string) error {
 		return err
 	}
 	if len(data) == 0 {
-		return nil
+		return fmt.Errorf("mesh: empty state snapshot")
 	}
 	var snap snapshot
 	if err := json.Unmarshal(data, &snap); err != nil {
@@ -563,8 +571,8 @@ func (d *Daemon) replay(path string) error {
 	if err != nil {
 		return err
 	}
-	if len(data) == 0 {
-		return nil
+	if d.stateLogExists && len(data) == 0 {
+		return fmt.Errorf("mesh: empty state log")
 	}
 	pos := 0
 	next := 0
@@ -585,6 +593,9 @@ func (d *Daemon) replay(path string) error {
 		line := data[:lineEnd]
 		var rec record
 		if len(line) == 0 || json.Unmarshal(line, &rec) != nil {
+			if len(data) != lineEnd+1 {
+				return fmt.Errorf("mesh: damaged state log before the last line")
+			}
 			break
 		}
 		if rec.Seq > d.seq {
@@ -635,20 +646,17 @@ func bodyWeight(body string) int {
 		return 0
 	}
 	lines := strings.Count(body, "\n") + 1
-	return len(body) + 2*(lines-1)
+	return len(body) + 2*lines
 }
 
 func cleanLine(s string) bool {
+	if !utf8.ValidString(s) {
+		return false
+	}
 	for _, r := range s {
-		switch {
-		case r == '\n' || r == '\t':
-		case r < 0x20 || r == 0x7f || r >= 0x80 && r <= 0x9f || r >= 0x202a && r <= 0x202e || r >= 0x2066 && r <= 0x2069 || unicode.Is(unicode.Cf, r) && r != 0x200c && r != 0x200d:
+		if (r != '\n' && r != '\t' && unicode.IsControl(r)) || (unicode.Is(unicode.Cf, r) && r != 0x200c && r != 0x200d) {
 			return false
 		}
 	}
 	return true
 }
-
-var _ = context.Background
-var _ = fmt.Sprint
-var _ = io.EOF
