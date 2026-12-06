@@ -15,7 +15,9 @@ esac
 
 file=agm_${os}_${arch}.tar.gz
 url=https://github.com/alpertarhan/agent-mesh/releases/latest/download
-tmp=$(mktemp -d)
+mkdir -p "$dir"
+# A temp dir beside the target keeps the final mv a rename, so a hook never runs a half-copied agm.
+tmp=$(mktemp -d "$dir/.agm.XXXXXX")
 trap 'rm -rf "$tmp"' EXIT
 
 curl -fsSL "$url/$file" -o "$tmp/$file"
@@ -24,9 +26,8 @@ if command -v sha256sum >/dev/null; then sum=$(sha256sum "$tmp/$file"); else sum
 grep -q "^${sum%% *}  $file\$" "$tmp/checksums.txt" || { echo "agm: checksum mismatch for $file" >&2; exit 1; }
 
 tar -xzf "$tmp/$file" -C "$tmp" agm
-mkdir -p "$dir"
+chmod 755 "$tmp/agm"
 mv -f "$tmp/agm" "$dir/agm"
-chmod 755 "$dir/agm"
 
 echo "installed agm $("$dir/agm" version) to $dir/agm"
 case ":$PATH:" in *":$dir:"*) ;; *) echo "note: $dir is not on your PATH" ;; esac
