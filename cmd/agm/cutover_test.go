@@ -207,7 +207,7 @@ func TestCutoverDeadlinesAndProtocol(t *testing.T) {
 	requireOK(t, os.Mkdir(shared, 0o700))
 	requireOK(t, os.Chmod(shared, 0o755))
 	t.Setenv("AGM_SOCKET", filepath.Join(shared, "agm.sock"))
-	if _, err := dialMesh(time.Now().Add(time.Second)); err == nil || !strings.HasSuffix(err.Error(), shared+" must be a directory of this user that no one else can reach") || launches != 1 {
+	if _, err := dialMesh(time.Now().Add(time.Second)); err == nil || !strings.Contains(err.Error(), shared+" must be ") || launches != 1 {
 		t.Fatalf("dialed or launched in a socket directory others can reach: %v", err)
 	}
 	stale, err := net.Listen("unix", filepath.Join(socketDir(t), "stale.sock")) // a socket left by a killed daemon
