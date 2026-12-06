@@ -284,7 +284,8 @@ func (c *client) inbox(params json.RawMessage) (any, error) {
 		ReplyTo  string `json:"reply_to"`
 		WaitMs   int64  `json:"wait_ms"`
 	}
-	if parse(params, &p) != nil || p.MaxBytes != 0 && (p.MaxBytes < 4000 || p.MaxBytes > 30000) || p.WaitMs < 0 || p.WaitMs > 3600000 {
+	if parse(params, &p) != nil || p.MaxBytes != 0 && (p.MaxBytes < 4000 || p.MaxBytes > 30000) || p.WaitMs < 0 || p.WaitMs > 3600000 ||
+		p.ReplyTo != "" && !messageID.MatchString(p.ReplyTo) {
 		return nil, errInvalid
 	}
 	if p.MaxBytes == 0 {

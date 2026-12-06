@@ -968,6 +968,9 @@ func TestInbox(t *testing.T) {
 		for _, n := range []int{3999, 30001} {
 			quinn.fail("inbox", map[string]any{"max_bytes": n}, invalidParams)
 		}
+		for _, id := range []string{"zz", "0123456789ABCDEF", "0123456789abcde\n"} {
+			quinn.fail("inbox", map[string]any{"reply_to": id}, invalidParams)
+		}
 		quinn.inbox(map[string]any{"max_bytes": 30000})
 		for i := 0; i < 4; i++ {
 			ruth.mail("quinn", strings.Repeat("a", 998)) // counts 1,000
