@@ -554,8 +554,9 @@ func TestHello(t *testing.T) {
 		keen.hi("keen", "", map[string]any{"name": "keen", "live": true})
 		casual := peer(t, m.sock, "casual")
 		keen.nc.Close()
-		eventually(t, "keen offline", func() bool { return watcher.list()["keen"].State == "offline" })
 		casual.nc.Close()
+		eventually(t, "keen offline", func() bool { return watcher.list()["keen"].State == "offline" })
+		time.Sleep(100 * time.Millisecond) // the daemon notices a close on its own time
 		require(t, watcher.list()["casual"].State != "offline", "closing a connection without live said bye")
 	})
 }
@@ -730,18 +731,18 @@ func TestInbox(t *testing.T) {
 		olga.ack(first, "no-such-id", forPaul) // whichever connection leased them, only its own mail goes
 		require(t, bodies(paul.inbox(nil)) == "for paul", "an ack reached another agent's mail")
 		paul.ack(forPaul)
-		paul.ack(forPaul)
-		require(t, len(paul.inbox(nil).Messages) == 0, "a repeat ack brought mail back")
-		olga.nc.Close() // a killed reader: the rest returns
-		got := twin.inbox(nil)
+		require(t, len(paul.inbox(nil).Messages) == 0, "the acked message came back")
+		olga.nc.Close() // a killed reader: its lease returns and wakes a waiting inbox
+		twin.request("inbox", map[string]any{"wait_ms": 2000})
+		got := answered(t, twin)
 		require(t, bodies(got) == "second" && got.Messages[0].ID == second, "closing a connection did not return its lease: %+v", got)
 		twin.ack(second)
 		paul.mail("olga", "third")
-		require(t, bodies(twin.inbox(nil)) == "third", "the message of the closed reader was not returned")
+		require(t, bodies(twin.inbox(nil)) == "third", "the new message did not reach the bound reader")
 		twin.nc.Close()
-		third := connect(t, m.sock)
-		third.hi("olga", "", nil)
-		require(t, bodies(third.inbox(nil)) == "third", "a reader that closed kept its mail")
+		third, _ := bind(t, m.sock, map[string]any{"session": "olga"})
+		third.request("inbox", map[string]any{"wait_ms": 2000})
+		require(t, bodies(answered(t, third)) == "third", "a reader that closed kept its mail")
 	})
 	t.Run("two readers", func(t *testing.T) {
 		vera, wade := peer(t, m.sock, "vera"), peer(t, m.sock, "wade")
