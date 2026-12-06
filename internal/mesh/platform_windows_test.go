@@ -23,19 +23,24 @@ const (
 
 func limitTestLog(uint64) error { return errors.New("RLIMIT_FSIZE is Unix-only") }
 
-func createTestACL(t *testing.T, path, value string) {
+func testSecurityDescriptor(t *testing.T, value string) uintptr {
 	t.Helper()
 	sddl, err := syscall.UTF16PtrFromString(value)
-	must(t, err)
-	name, err := syscall.UTF16PtrFromString(path)
 	must(t, err)
 	var sd uintptr
 	r, _, err := fromSDDL.Call(uintptr(unsafe.Pointer(sddl)), sddlRevision, uintptr(unsafe.Pointer(&sd)), 0)
 	if r == 0 {
 		t.Fatal(err)
 	}
-	defer syscall.LocalFree(syscall.Handle(sd))
-	sa := syscall.SecurityAttributes{Length: uint32(unsafe.Sizeof(syscall.SecurityAttributes{})), SecurityDescriptor: sd}
+	t.Cleanup(func() { syscall.LocalFree(syscall.Handle(sd)) })
+	return sd
+}
+
+func createTestACL(t *testing.T, path, value string) {
+	t.Helper()
+	name, err := syscall.UTF16PtrFromString(path)
+	must(t, err)
+	sa := syscall.SecurityAttributes{Length: uint32(unsafe.Sizeof(syscall.SecurityAttributes{})), SecurityDescriptor: testSecurityDescriptor(t, value)}
 	must(t, syscall.CreateDirectory(name, &sa))
 }
 
@@ -72,6 +77,21 @@ func TestWindowsPrivateDir(t *testing.T) {
 	for _, value := range []string{"O:" + user, "O:" + user + "D:NO_ACCESS_CONTROL", "O:SY" + protected[strings.Index(protected, "D:"):]} {
 		require(t, !privateDescriptor(value, user), "accepted absent/null DACL or different owner")
 	}
+
+	t.Run("conditional string with ace delimiters", func(t *testing.T) {
+		literal := "y)(A;OICI;FA;;;" + user
+		sd := testSecurityDescriptor(t, protected+`(XA;OICI;FA;;;WD;(@User.x == "`+literal+`"))`)
+		var text *uint16
+		var n uint32
+		r, _, err := toSDDL.Call(sd, sddlRevision, ownerAndDACL, uintptr(unsafe.Pointer(&text)), uintptr(unsafe.Pointer(&n)))
+		if r == 0 {
+			t.Fatal(err)
+		}
+		defer syscall.LocalFree(syscall.Handle(uintptr(unsafe.Pointer(text))))
+		value := syscall.UTF16ToString(unsafe.Slice(text, n))
+		require(t, strings.Contains(value, literal), "Windows did not preserve the fixture's ACE delimiters")
+		require(t, !privateDescriptor(value, user), "accepted a conditional ACE containing ACE delimiters")
+	})
 
 	link := filepath.Join(root, "junction")
 	out, err := exec.Command("cmd.exe", "/d", "/c", "mklink", "/J", link, good).CombinedOutput()

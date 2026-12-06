@@ -20,6 +20,7 @@ const (
 	systemSID    = "S-1-5-18"
 )
 
+// advapi32 and kernel32 are KnownDLLs, mapped from System32 regardless of the search path.
 var (
 	advapi          = syscall.NewLazyDLL("advapi32.dll")
 	fromSDDL        = advapi.NewProc("ConvertStringSecurityDescriptorToSecurityDescriptorW")
