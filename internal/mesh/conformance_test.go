@@ -450,21 +450,21 @@ func TestTransport(t *testing.T) {
 	})
 	t.Run("queue limit", func(t *testing.T) {
 		watcher := peer(t, m.sock, "watcher")
-		queued := func(n, wait int) (*conn, string) {
+		queued := func(session string, n, wait int) (*conn, string) {
 			c := connect(t, m.sock)
-			c.hi("quinn", "", map[string]any{"name": "quinn", "live": true})
-			c.request("inbox", map[string]any{"wait_ms": wait}) // the one being answered
+			c.hi(session, "", map[string]any{"name": session, "live": true}) // no other connection holds it live
+			c.request("inbox", map[string]any{"wait_ms": wait})              // the one being answered
 			for ; n > 0; n-- {
 				c.request("list", nil)
 			}
 			return c, strconv.FormatInt(c.id, 10)
 		}
-		kept, last := queued(128, 300)
+		kept, last := queued("quinn", 128, 300)
 		for string(kept.recv().ID) != last {
 		}
 		kept.nc.Close()
-		queued(129, 5000)
-		eventually(t, "quinn offline once the daemon closed its connection", func() bool { a, ok := watcher.list()["quinn"]; return ok && a.State == "offline" })
+		queued("quinn2", 129, 5000)
+		eventually(t, "quinn2 offline once the daemon closed its connection", func() bool { a, ok := watcher.list()["quinn2"]; return ok && a.State == "offline" })
 	})
 	t.Run("needs hello", func(t *testing.T) {
 		c := connect(t, m.sock)
