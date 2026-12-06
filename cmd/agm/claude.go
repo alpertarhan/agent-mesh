@@ -35,7 +35,7 @@ func claudeHook(h hookClient, in io.Reader, errOut io.Writer, wait bool) int {
 		if len(ids) == 0 {
 			return 0
 		}
-		if n, err := io.WriteString(errOut, text); err == nil && n == len(text) {
+		if writeText(errOut, text) == nil {
 			_ = h.call("ack", ackParams{IDs: ids}, nil)
 			return 2 // asyncRewake gives Claude stderr only for exit 2.
 		}

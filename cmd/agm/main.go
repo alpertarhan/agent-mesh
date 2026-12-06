@@ -176,9 +176,6 @@ func readCLI(c *meshClient, params inboxParams, out io.Writer) (err error) {
 }
 
 func writeText(out io.Writer, s string) error {
-	n, err := io.WriteString(out, s)
-	if err == nil && n != len(s) {
-		return io.ErrShortWrite
-	}
+	_, err := io.WriteString(out, s)
 	return err
 }
