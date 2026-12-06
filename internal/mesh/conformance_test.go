@@ -915,7 +915,8 @@ func TestCrashKeepsWhatWasAcknowledged(t *testing.T) {
 				}
 			}
 			must(t, cmd.Process.Kill())
-			must(t, cmd.Wait())
+			var exit *exec.ExitError
+			require(t, errors.As(cmd.Wait(), &exit) && exit.ExitCode() == -1, "the daemon did not die by the kill: %v", cmd.ProcessState)
 			d, err := Start(sock, dir) // over the socket a killed daemon left behind
 			if err != nil {
 				t.Fatalf("%s %d: restart after the kill: %v", op, n, err)
