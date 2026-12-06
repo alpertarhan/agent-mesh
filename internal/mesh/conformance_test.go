@@ -13,7 +13,7 @@ import (
 	"regexp"
 	"strconv"
 	"strings"
-	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 )
@@ -305,27 +305,22 @@ func (m *mesh) stop() {
 	must(m.t, m.d.Wait())
 }
 
-type clock struct {
-	mu sync.Mutex
-	t  time.Time
-}
+type clock struct{ t atomic.Pointer[time.Time] }
 
-func (k *clock) Now() time.Time {
-	k.mu.Lock()
-	defer k.mu.Unlock()
-	return k.t
-}
+func (k *clock) Now() time.Time { return *k.t.Load() }
 
+// Advance is called from one goroutine at a time: the tests step the clock between requests.
 func (k *clock) Advance(d time.Duration) {
-	k.mu.Lock()
-	defer k.mu.Unlock()
-	k.t = k.t.Add(d)
+	next := k.t.Load().Add(d)
+	k.t.Store(&next)
 }
 
 func freeze(t *testing.T) *clock {
 	t.Helper()
 	old := now
-	k := &clock{t: time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC)}
+	start := time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC)
+	k := &clock{}
+	k.t.Store(&start)
 	now = k.Now
 	t.Cleanup(func() { now = old })
 	return k
