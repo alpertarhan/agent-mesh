@@ -197,7 +197,7 @@ func (d *Daemon) stopLocked() {
 	if d.log != nil {
 		d.log.Close()
 	}
-	_ = d.lockf.Close()
+	d.lockf.Close()
 	close(d.done)
 }
 
