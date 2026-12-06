@@ -121,37 +121,27 @@ func (c *conn) recv() reply {
 	return r
 }
 
-func (c *conn) call(method string, params any) (json.RawMessage, *rpcError) {
-	c.t.Helper()
-	id := c.request(method, params)
-	r := c.recv()
-	if string(r.ID) != id {
-		c.t.Fatalf("%s: answered id %s, want %s", method, r.ID, id)
-	}
-	return r.Result, r.Error
-}
-
-// ask is call for goroutines, where no helper may stop the goroutine.
-func (c *conn) ask(method string, params any) (json.RawMessage, error) {
+// ask sends one request and reads its answer. Goroutines use it: no helper may stop them.
+func (c *conn) ask(method string, params any) (reply, error) {
 	id, err := c.send(method, params)
+	var r reply
 	var line []byte
 	if err == nil {
-		line, err = c.r.ReadBytes('\n')
+		if line, err = c.r.ReadBytes('\n'); err == nil {
+			err = json.Unmarshal(line, &r)
+		}
 	}
-	var r reply
-	if err == nil {
-		err = json.Unmarshal(line, &r)
+	if err == nil && (string(r.ID) != id || r.JSONRPC != "2.0") {
+		err = fmt.Errorf("%s: %s, want the answer to id %s", method, line, id)
 	}
-	if err != nil {
-		return nil, err
-	}
-	if r.Error != nil {
-		return nil, fmt.Errorf("%s: %d %s", method, r.Error.Code, r.Error.Message)
-	}
-	if string(r.ID) != id {
-		return nil, fmt.Errorf("answered id %s, want %s", r.ID, id)
-	}
-	return r.Result, nil
+	return r, err
+}
+
+func (c *conn) call(method string, params any) (json.RawMessage, *rpcError) {
+	c.t.Helper()
+	r, err := c.ask(method, params)
+	must(c.t, err)
+	return r.Result, r.Error
 }
 
 func (c *conn) ok(method string, params any) json.RawMessage {
@@ -852,10 +842,10 @@ func TestInbox(t *testing.T) {
 		errs := make(chan error, 2)
 		for _, c := range []*conn{vera, twin} {
 			go func(c *conn) {
-				raw, err := c.ask("inbox", nil)
+				r, err := c.ask("inbox", nil)
 				var b batch
 				if err == nil {
-					err = json.Unmarshal(raw, &b)
+					err = json.Unmarshal(r.Result, &b) // an RPC error leaves no result
 				}
 				errs <- err
 				results <- bodies(b)
@@ -1108,8 +1098,8 @@ func TestConcurrentSendsArriveExactlyOnce(t *testing.T) {
 				c := &conn{nc: nc, r: bufio.NewReader(nc)}
 				c.ask("hello", map[string]any{"protocol": 3, "session": fmt.Sprintf("s%d", i), "harness": "pi"}) // an error shows on the first send
 				for j := 0; j < 20; j++ {
-					if _, err := c.ask("send", map[string]any{"to": "reader", "body": fmt.Sprintf("%d-%d", i, j)}); err != nil {
-						return err
+					if r, err := c.ask("send", map[string]any{"to": "reader", "body": fmt.Sprintf("%d-%d", i, j)}); err != nil || r.Error != nil {
+						return fmt.Errorf("send: %v %v", err, r.Error)
 					}
 				}
 				return nil
