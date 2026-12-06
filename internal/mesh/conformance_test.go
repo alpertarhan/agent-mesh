@@ -789,11 +789,9 @@ func TestInbox(t *testing.T) {
 		start := time.Now()
 		got := sam.inbox(map[string]any{"wait_ms": 150})
 		require(t, !got.More && len(got.Messages) == 0 && time.Since(start) >= 120*time.Millisecond, "an empty wait answered %d messages after %v", len(got.Messages), time.Since(start))
-		go func() {
-			time.Sleep(80 * time.Millisecond)
-			tina.request("send", map[string]any{"to": "sam", "body": "woke you"})
-		}()
 		sam.request("inbox", map[string]any{"wait_ms": 2000})
+		time.Sleep(80 * time.Millisecond)
+		tina.ok("send", map[string]any{"to": "sam", "body": "woke you"})
 		woke := answered(t, sam)
 		require(t, bodies(woke) == "woke you", "a waiting inbox got %q", bodies(woke))
 		require(t, len(sam.inbox(map[string]any{"wait_ms": 150}).Messages) == 0, "mail leased to this connection ended a wait")

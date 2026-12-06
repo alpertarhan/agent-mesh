@@ -51,17 +51,17 @@ type Daemon struct {
 }
 
 type agent struct {
-	Session        string    `json:"session"`
-	Name           string    `json:"name"`
-	Harness        string    `json:"harness,omitempty"`
-	PID            int       `json:"pid,omitempty"`
-	State          string    `json:"state,omitempty"`
-	StateSince     time.Time `json:"state_since,omitempty"`
-	LastHello      time.Time `json:"last_hello"`
-	StateTTL       int64     `json:"state_ttl,omitempty"`
-	Offline        bool      `json:"offline,omitempty"`
-	Intro          bool      `json:"intro,omitempty"`
-	Mail           []*msg    `json:"mail,omitempty"`
+	Session    string    `json:"session"`
+	Name       string    `json:"name"`
+	Harness    string    `json:"harness,omitempty"`
+	PID        int       `json:"pid,omitempty"`
+	State      string    `json:"state,omitempty"`
+	StateSince time.Time `json:"state_since,omitempty"`
+	LastHello  time.Time `json:"last_hello"`
+	StateTTL   int64     `json:"state_ttl,omitempty"`
+	Offline    bool      `json:"offline,omitempty"`
+	Intro      bool      `json:"intro,omitempty"`
+	Mail       []*msg    `json:"mail,omitempty"`
 }
 
 type msg struct {
@@ -587,7 +587,7 @@ func bodyWeight(body string) int {
 	if body == "" {
 		return 0
 	}
-	return len(body) + 2*(strings.Count(body, "\n") + 1)
+	return len(body) + 2*strings.Count(body, "\n")
 }
 
 func cleanLine(s string) bool {

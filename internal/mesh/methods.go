@@ -48,34 +48,22 @@ type agentOut struct {
 }
 
 func (c *client) method(id json.RawMessage, method string, params json.RawMessage) (any, error) {
-	var result any
-	var err error
-	switch method {
-	case "hello":
-		result, err = c.hello(params)
-	case "send":
-		result, err = c.send(params)
-	case "inbox":
-		result, err = c.inbox(params)
-	case "ack":
-		result, err = c.ack(params)
-	case "list":
-		result, err = c.list(params)
-	case "bye":
-		result, err = c.bye()
-	default:
-		err = errUnknownMethod
+	ops := map[string]func(json.RawMessage) (any, error){"hello": c.hello, "send": c.send, "inbox": c.inbox, "ack": c.ack, "list": c.list, "bye": func(json.RawMessage) (any, error) { return c.bye() }}
+	fn, ok := ops[method]
+	if !ok {
+		return nil, c.write(id, nil, errUnknownMethod)
 	}
+	if method != "hello" && method != "list" && c.agent == nil {
+		return nil, c.write(id, nil, errNotRegistered)
+	}
+	result, err := fn(params)
 	if err != nil {
 		if rerr, ok := err.(*wireError); ok {
 			return nil, c.write(id, nil, rerr)
 		}
 		return nil, c.write(id, nil, errInternal)
 	}
-	if err := c.write(id, result, nil); err != nil {
-		return nil, err
-	}
-	return result, nil
+	return nil, c.write(id, result, nil)
 }
 
 func parseParams(params json.RawMessage, out any) error {
@@ -290,15 +278,12 @@ func (c *client) send(params json.RawMessage) (any, error) {
 		d.mu.Unlock()
 		return nil, errInvalid
 	}
-	if p.To == "" || p.Body == "" || !utf8.ValidString(p.Body) {
+	if p.To == "" || p.Body == "" || !cleanLine(p.Body) {
 		d.mu.Unlock()
 		return nil, errInvalid
 	}
-	if !cleanLine(p.Body) {
-		d.mu.Unlock()
-		return nil, errInvalid
-	}
-	if bodyWeight(p.Body) > bodyLimit {
+	weight := bodyWeight(p.Body)
+	if weight > bodyLimit {
 		d.mu.Unlock()
 		return nil, errTooLarge
 	}
@@ -307,7 +292,7 @@ func (c *client) send(params json.RawMessage) (any, error) {
 		d.mu.Unlock()
 		return nil, errUnknownAgent
 	}
-	if mailboxBytes(recipient)+bodyWeight(p.Body) > maxQueued {
+	if mailboxBytes(recipient)+weight > maxQueued {
 		d.mu.Unlock()
 		return nil, errMailboxFull
 	}
@@ -315,7 +300,7 @@ func (c *client) send(params json.RawMessage) (any, error) {
 	for _, a := range d.agents {
 		nowTotal += mailboxBytes(a)
 	}
-	if nowTotal+bodyWeight(p.Body) > maxTotal {
+	if nowTotal+weight > maxTotal {
 		d.mu.Unlock()
 		return nil, errMailboxFull
 	}
@@ -524,7 +509,6 @@ func (c *client) list(params json.RawMessage) (any, error) {
 		out = append(out, agentOut{Name: a.Name, Harness: a.Harness, State: d.displayState(a, now()), Since: displaySince(a, now()).Format(time.RFC3339)})
 	}
 	d.mu.Unlock()
-
 	return map[string]any{"agents": out}, nil
 }
 
