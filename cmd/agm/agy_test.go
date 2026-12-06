@@ -52,6 +52,10 @@ func TestAgyHook(t *testing.T) {
 					*result.(*identity) = identity{Name: "agy-agent", Intro: tc.told}
 				case "inbox":
 					result.(*inboxResult).Messages = tc.mail
+				case "ack":
+					if !slices.Equal(params.(ackParams).IDs, []string{"q"}) || !strings.Contains(out.String(), "agm question q from peer") {
+						t.Fatalf("ack %+v without the written mail: %q", params, out.String())
+					}
 				}
 				return nil
 			}}
@@ -129,11 +133,17 @@ func TestAgyInstaller(t *testing.T) {
 			t.Errorf("rule matches %q = %v, want %v", cmd, !want, want)
 		}
 	}
-	v0 := "command(regex:^(agm|/usr/bin/agm) (list|send|ask|reply|inbox|history|show|whoami|resolve|wait|ack|inspect|watch|task|track|seen|role)( (" + agyAtom + "))*$)"
-	oldRules, _ := json.Marshal([]string{v0, userRule})
-	writeFixture(t, settings, `{"permissions":{"allow":`+string(oldRules)+`}}`, 0o640)
-	if err := new(installer).agyInstall(home, "/opt/agm", true); err != nil || len(allow()) != 2 || allow()[1] != userRule || strings.Contains(allow()[0], "watch") || !strings.Contains(allow()[0], "|inbox|") {
-		t.Fatalf("v0 rules kept: %v %v", err, allow())
+	// The rules v0.8.0, v0.10.0 and v1.0.2 wrote; fish can run a second command through each.
+	for _, old := range []string{
+		"command(regex:^(agm|/opt/agm) (list|send|ask|reply|inbox|history|show|whoami|resolve|wait|ack|inspect|watch|task)( [^;&|<>$`\\\\\\n\\r]*)?$)",
+		"command(regex:^(agm|/opt/agm) (list|send|ask|reply|inbox|history|show|whoami|wait|ack|inspect|task|track|seen|role)( ([-A-Za-z0-9_./:=,+@%^!~]+|'[^']*'|\"[^\"$`\\\\]*\"))*$)",
+		"command(regex:^(/opt/agm)[ \\t]+(send|ask|reply|inbox|list|whoami)([ \\t]+([-A-Za-z0-9_./:=,+@%]|'[^']*'|\"[^\"$`\\\\]*\")+)*[ \\t]*$)",
+	} {
+		oldRules, _ := json.Marshal([]string{old, userRule})
+		writeFixture(t, settings, `{"permissions":{"allow":`+string(oldRules)+`}}`, 0o640)
+		if err := new(installer).agyInstall(home, "/opt/agm", true); err != nil || !slices.Equal(allow(), []string{"command(regex:" + meshCommandPattern("/opt/agm", "") + ")", userRule}) {
+			t.Fatalf("old rule kept: %v %v", err, allow())
+		}
 	}
 	writeFixture(t, settings, `{"permissions":{"allow":["`+userRule+`"]}}`, 0o640)
 	if err := new(installer).agyInstall(home, "/opt/agm", true); err != nil || len(allow()) != 2 || allow()[0] != userRule {
@@ -143,9 +153,8 @@ func TestAgyInstaller(t *testing.T) {
 		t.Fatalf("uninstall: %v %v %s", err, allow(), readFixture(t, hooks))
 	}
 	link := settings + ".user"
-	if err := os.Rename(settings, link); err != nil || os.Symlink(link, settings) != nil {
-		t.Fatal(err)
-	}
+	requireOK(t, os.Rename(settings, link))
+	requireOK(t, os.Symlink(link, settings))
 	if err := new(installer).agyInstall(home, "/opt/agm", true); err == nil || len(allow()) != 1 || strings.Contains(readFixture(t, hooks), "agent-mesh") {
 		t.Fatalf("install edited a linked config: %v", err)
 	}

@@ -120,7 +120,7 @@ func TestCutoverDeadlinesAndProtocol(t *testing.T) {
 	if socketPath() != filepath.Join(os.Getenv("HOME"), ".agent-mesh", "agm.sock") {
 		t.Fatalf("default socket = %q", socketPath())
 	}
-	t.Setenv("AGM_SOCKET", filepath.Join(os.Getenv("HOME"), "absent"))
+	t.Setenv("AGM_SOCKET", filepath.Join(os.Getenv("HOME"), "absent", "agm.sock"))
 	foreign := socketPath() + " is not an agent-mesh daemon: check AGM_SOCKET"
 	incompatible := "the daemon speaks protocol 2, not 3: run agm install, then restart this session"
 	launches, old := 0, launchDaemon
@@ -128,7 +128,7 @@ func TestCutoverDeadlinesAndProtocol(t *testing.T) {
 	launchDaemon = func() error { launches++; return nil }
 	start := time.Now()
 	_, err := dialMesh(start.Add(25 * time.Millisecond))
-	if err == nil || !strings.Contains(err.Error(), "run agm daemon to see why") || launches != 1 || time.Since(start) > time.Second {
+	if err == nil || !strings.Contains(err.Error(), "run agm daemon to see why") || launches != 1 || time.Since(start) > 250*time.Millisecond {
 		t.Fatalf("cold start exceeded the budget or did not run: %v", err)
 	}
 	for _, tc := range []struct{ reply, want string }{
@@ -138,7 +138,8 @@ func TestCutoverDeadlinesAndProtocol(t *testing.T) {
 		{`{"jsonrpc":"2.0","id":2,"result":{}}` + "\n", foreign},
 		{`{"jsonrpc":"2.0","id":1,"error":{"code":5,"data":{"protocol":2}}}` + "\n", incompatible},
 		{`{"jsonrpc":"2.0","id":1,"error":{"code":2}}` + "\n", `no agent named "bob"; agm list shows who is on the mesh`},
-		{`{"jsonrpc":"2.0","id":1,"error":{"code":3}}` + "\n", "the text is over 4,000 bytes; put it in a file and send the path"},
+		{`{"jsonrpc":"2.0","id":1,"error":{"code":3}}` + "\n", "the text is over 4,000 bytes, counting two more for each line after the first; put it in a file and send the path"},
+		{`{"jsonrpc":"2.0","id":null,"error":{"code":3}}` + "\n", "the text is over 4,000 bytes, counting two more for each line after the first; put it in a file and send the path"},
 		{`{"jsonrpc":"2.0","id":1,"error":{"code":4}}` + "\n", "bob's mailbox is full"},
 		{`{"jsonrpc":"2.0","id":1,"error":{"code":-32602}}` + "\n", "reply IDs must be 16 lowercase hex digits"},
 	} {
@@ -168,10 +169,17 @@ func TestCutoverDeadlinesAndProtocol(t *testing.T) {
 			t.Fatalf("unexpected transport result: %v", err)
 		}
 	}
+	shared := filepath.Join(socketDir(t), "shared")
+	requireOK(t, os.Mkdir(shared, 0o700))
+	requireOK(t, os.Chmod(shared, 0o755))
+	t.Setenv("AGM_SOCKET", filepath.Join(shared, "agm.sock"))
+	if _, err := dialMesh(time.Now().Add(time.Second)); err == nil || !strings.HasSuffix(err.Error(), shared+" must be a directory of this user that no one else can reach") || launches != 1 {
+		t.Fatalf("dialed or launched in a socket directory others can reach: %v", err)
+	}
 }
 
 func TestAskDoesNotHideWaitFailure(t *testing.T) {
-	const empty = `{"jsonrpc":"2.0","id":1,"result":{"messages":[]}}` + "\n"
+	const empty = `{"jsonrpc":"2.0","id":2,"result":{"messages":[]}}` + "\n"
 	for _, tc := range []struct {
 		reply   string
 		timeout bool
@@ -192,7 +200,7 @@ func TestAskDoesNotHideWaitFailure(t *testing.T) {
 			}
 		}()
 		var out strings.Builder
-		c := &meshClient{Conn: client, input: bufio.NewReader(client)}
+		c := &meshClient{Conn: client, input: bufio.NewReader(client), id: 1} // hello came first
 		err := readCLI(c, inboxParams{ReplyTo: "question-id", WaitMS: wait}, &out)
 		_ = client.Close()
 		if tc.timeout && err == nil && out.String() == "The reply to question-id will arrive as a message.\n" {
@@ -235,6 +243,12 @@ func TestInstallDetectsHarnesses(t *testing.T) {
 			t.Fatal("shared skill was not installed")
 		}
 	}
+	for _, cmd := range []string{"install", "uninstall"} {
+		requireOK(t, runCLI("", []string{cmd, "pi"}, io.Discard))
+	}
+	if _, err := os.Stat(filepath.Join(home, ".agents", "skills", "agent-mesh", "SKILL.md")); err != nil {
+		t.Fatalf("uninstall pi removed the shared skill: %v", err)
+	}
 }
 
 func TestCutoverIdentityAndInput(t *testing.T) {
@@ -267,14 +281,28 @@ func TestCutoverIdentityAndInput(t *testing.T) {
 	}
 }
 
-func TestInstallOverBlankSettings(t *testing.T) {
+func TestInstallSettingsParsing(t *testing.T) {
 	home := t.TempDir()
 	path := filepath.Join(home, ".claude", "settings.json")
 	for _, blank := range []string{"", " \t\n"} {
 		writeFixture(t, path, blank, 0o600)
 		requireOK(t, new(installer).claudeInstall(home, "/opt/agm", true))
-		if !strings.Contains(readFixture(t, path), "SessionStart") {
-			t.Fatal("blank settings file was not updated")
+		var s struct{ Hooks map[string]json.RawMessage }
+		if json.Unmarshal([]byte(readFixture(t, path)), &s) != nil || len(s.Hooks) != len(claudeEvents) {
+			t.Fatalf("blank settings file was not updated: %s", readFixture(t, path))
+		}
+	}
+	plain := `{"model":"x"}`
+	writeFixture(t, path, plain, 0o600)
+	requireOK(t, new(installer).claudeInstall(home, "", false))
+	if got := readFixture(t, path); got != plain {
+		t.Fatalf("uninstall with nothing to remove rewrote settings: %q", got)
+	}
+	for _, bad := range []string{"// mine\n{}", `{"a":1,}`, "null", "[]"} {
+		writeFixture(t, path, bad, 0o600)
+		err := new(installer).claudeInstall(home, "/opt/agm", true)
+		if want := path + " is not a plain JSON object (no comments or trailing commas); agm left it unchanged"; err == nil || !strings.Contains(err.Error(), want) || readFixture(t, path) != bad {
+			t.Fatalf("%q: %v", bad, err)
 		}
 	}
 }
@@ -305,4 +333,7 @@ func TestCallRedialsWhenTheDaemonClosedTheFirstConnection(t *testing.T) {
 	requireOK(t, err)
 	defer func() { _ = c.Close() }()
 	requireOK(t, c.call("list", nil, nil))
+	if err := c.call("list", nil, nil); err == nil || errors.Is(err, os.ErrDeadlineExceeded) {
+		t.Fatalf("a request after the first was sent again on a new connection: %v", err)
+	}
 }

@@ -10,6 +10,9 @@ import (
 
 const agyAtom = "[-A-Za-z0-9_./:=,+@%^!~]+" + meshQuoted
 
+// agyOldQuoted is meshQuoted as rules up to 1.0.2 wrote it; fish could escape its single quotes.
+const agyOldQuoted = `|'[^']*'|"[^"$` + "`" + `\\]*"`
+
 func agyHook(h hookClient, event string, in io.Reader) {
 	var ev struct {
 		Session    string `json:"conversationId"`
@@ -107,10 +110,11 @@ func (i *installer) agyInstall(home, bin string, add bool) error {
 
 // Generated rules share both the executable prefix and the argument grammar.
 func agyOurRule(rule string) bool {
+	rule = strings.ReplaceAll(rule, agyOldQuoted, meshQuoted)
 	if strings.HasPrefix(rule, "command(regex:^(/") && strings.HasSuffix(rule, meshVerbs+meshArgs+")") {
 		return true
 	}
 	return strings.HasPrefix(rule, "command(regex:^(agm|") &&
 		(strings.HasSuffix(rule, meshArgs+")") || strings.HasSuffix(rule, ")( ("+agyAtom+"))*$)") ||
-			strings.HasSuffix(rule, meshQuoted+")*)?)?$)"))
+			strings.HasSuffix(rule, meshQuoted+")*)?)?$)") || strings.HasSuffix(rule, `)( [^;&|<>$`+"`"+`\\\n\r]*)?$)`))
 }

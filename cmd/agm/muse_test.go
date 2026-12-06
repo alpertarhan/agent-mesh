@@ -46,7 +46,7 @@ func TestMuseHook(t *testing.T) {
 						if p.Harness != "" || p.Intro || p.PID != 0 {
 							t.Fatalf("end must bind without updating the session: %+v", p)
 						}
-					} else if p.Harness != "muse" || p.Name != introName || p.PID != 41 || (tc.state == "busy" && p.TTL == 0) ||
+					} else if p.Harness != "muse" || p.Name != introName || p.PID != 41 || (tc.state == "busy") != (p.TTL == 30) ||
 						p.Intro != slices.Contains(tc.ops, "inbox") {
 						t.Fatalf("register: %+v", p)
 					}

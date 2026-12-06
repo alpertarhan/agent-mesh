@@ -2,11 +2,11 @@ package mesh
 
 import (
 	"encoding/json"
-	"maps"
 	"regexp"
 	"slices"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 	"unicode"
 )
@@ -28,6 +28,8 @@ func (c *client) call(method string, params json.RawMessage) (any, error) {
 	if c.agent == nil && method != "hello" && method != "list" {
 		return nil, errNotRegistered
 	}
+	seq := d.seq
+	defer d.compactLocked(seq)
 	t := now()
 	for s, a := range d.agents {
 		if t.Sub(a.LastHello) > keepFor && !d.connected(a) && d.saveLocked(record{Gone: s}) == nil {
@@ -75,13 +77,7 @@ func (c *client) hello(params json.RawMessage) (any, error) {
 	if *p.Protocol != protocolVersion {
 		return nil, errProtocol
 	}
-	pid := 0
-	if p.PID != nil {
-		pid = *p.PID
-	}
-	if p.State != "" && p.State != "busy" && p.State != "idle" && p.State != "waiting" || p.TTL < 0 || p.TTL > 604800 ||
-		p.PID != nil && !validPID(pid) || slices.ContainsFunc(p.PIDs, func(n int) bool { return !validPID(n) }) ||
-		p.Harness != nil && !harnessName.MatchString(*p.Harness) {
+	if slices.ContainsFunc(p.PIDs, func(n int) bool { return !validPID(n) }) {
 		return nil, errInvalid
 	}
 	d, t := c.d, now()
@@ -98,7 +94,13 @@ func (c *client) hello(params json.RawMessage) (any, error) {
 			return nil, errUnknownAgent
 		}
 	} else {
-		if !validSession(p.Session) {
+		pid := 0
+		if p.PID != nil {
+			pid = *p.PID
+		}
+		if !validSession(p.Session) || !harnessName().MatchString(*p.Harness) ||
+			p.PID != nil && !validPID(pid) || p.TTL < 0 || p.TTL > 604800 ||
+			p.State != "" && p.State != "busy" && p.State != "idle" && p.State != "waiting" {
 			return nil, errInvalid
 		}
 		// Change a copy and keep it only once it is on disk; other connections hold a.
@@ -150,9 +152,11 @@ func (c *client) hello(params json.RawMessage) (any, error) {
 // validPID keeps a pid in what kill takes; a larger one would wrap to 1 or -1.
 func validPID(n int) bool { return n >= 1 && n <= 1<<31-1 }
 
+// Hook and CLI processes import mesh without serving.
 var (
-	harnessName = regexp.MustCompile("^[a-z0-9-]{1,32}$")
-	messageID   = regexp.MustCompile("^[0-9a-f]{16}$")
+	harnessName = sync.OnceValue(func() *regexp.Regexp { return regexp.MustCompile("^[a-z0-9-]{1,32}$") })
+	messageID   = sync.OnceValue(func() *regexp.Regexp { return regexp.MustCompile("^[0-9a-f]{16}$") })
+	nonName     = sync.OnceValue(func() *regexp.Regexp { return regexp.MustCompile("[^a-z0-9]+") })
 )
 
 func validSession(s string) bool {
@@ -177,10 +181,8 @@ func (d *Daemon) byName(name string) *agent {
 	return nil
 }
 
-var nonName = regexp.MustCompile("[^a-z0-9]+")
-
 func normalizeName(s string) string {
-	s = strings.Trim(nonName.ReplaceAllString(strings.ToLower(s), "-"), "-")
+	s = strings.Trim(nonName().ReplaceAllString(strings.ToLower(s), "-"), "-")
 	return strings.TrimRight(s[:min(len(s), 32)], "-")
 }
 
@@ -222,7 +224,7 @@ func (c *client) send(params json.RawMessage) (any, error) {
 		Ask      bool
 	}
 	// reply_to is shown in the header unindented: only a real id may go there
-	if parse(params, &p) != nil || p.To == "" || p.Body == "" || !cleanBody(p.Body) || p.ReplyTo != "" && !messageID.MatchString(p.ReplyTo) {
+	if parse(params, &p) != nil || p.To == "" || p.Body == "" || !cleanBody(p.Body) || p.ReplyTo != "" && !messageID().MatchString(p.ReplyTo) {
 		return nil, errInvalid
 	}
 	w := weight(p.Body)
@@ -245,24 +247,30 @@ func (c *client) send(params json.RawMessage) (any, error) {
 	}
 	to.queued += w
 	d.total += w
-	d.wake(to, m.ReplyTo)
+	d.wake(to, m.ReplyTo, m)
 	return map[string]string{"id": m.ID}, nil
 }
 
-// wake hands new mail to the waiter asking for its reply_to, else to the plain waiter.
-func (d *Daemon) wake(a *agent, replyTo string) {
+// Lease a new reply before its waiter drops out of the queue and a plain inbox can take it.
+func (d *Daemon) wake(a *agent, replyTo string, sent *msg) {
 	pick := -1
 	for i, w := range d.waiters {
-		if w.agent == a && w.replyTo == replyTo {
+		if w.client.agent == a && w.replyTo == replyTo {
 			pick = i
 			break
 		}
-		if w.agent == a && w.replyTo == "" && pick < 0 {
+		if w.client.agent == a && w.replyTo == "" && pick < 0 {
 			pick = i
 		}
 	}
 	if pick >= 0 {
-		close(d.waiters[pick].ready)
+		w := d.waiters[pick]
+		var handoff *msg
+		if sent != nil && w.replyTo != "" {
+			d.lease[sent], w.client.held[sent] = w.client, a
+			handoff = sent
+		}
+		w.ready <- handoff
 		d.waiters = slices.Delete(d.waiters, pick, pick+1)
 	}
 }
@@ -270,11 +278,11 @@ func (d *Daemon) wake(a *agent, replyTo string) {
 // endWaiters answers the matching waiters with no mail.
 func (d *Daemon) endWaiters(match func(*waiter) bool) {
 	d.waiters = slices.DeleteFunc(d.waiters, func(w *waiter) bool {
-		if match(w) {
-			w.ended = true
-			close(w.ready)
+		if !match(w) {
+			return false
 		}
-		return w.ended
+		close(w.ready)
+		return true
 	})
 }
 
@@ -285,51 +293,71 @@ func (c *client) inbox(params json.RawMessage) (any, error) {
 		WaitMs   int64  `json:"wait_ms"`
 	}
 	if parse(params, &p) != nil || p.MaxBytes != 0 && (p.MaxBytes < 4000 || p.MaxBytes > 30000) || p.WaitMs < 0 || p.WaitMs > 3600000 ||
-		p.ReplyTo != "" && !messageID.MatchString(p.ReplyTo) {
+		p.ReplyTo != "" && !messageID().MatchString(p.ReplyTo) {
 		return nil, errInvalid
 	}
 	if p.MaxBytes == 0 {
 		p.MaxBytes = 16000
 	}
 	d, a := c.d, c.agent
-	empty := map[string]any{"messages": []*msg{}, "more": false}
+	type batch struct {
+		Messages []*msg `json:"messages"`
+		More     bool   `json:"more"`
+	}
+	empty := batch{Messages: []*msg{}}
 	if p.WaitMs > 0 && d.state(a) == "offline" {
 		return empty, nil
 	}
-	timeout := time.NewTimer(time.Duration(p.WaitMs) * time.Millisecond)
-	defer timeout.Stop()
+	deadline := time.Now().Add(time.Duration(p.WaitMs) * time.Millisecond)
+	var timeout *time.Timer
+	var first *msg
 	for {
-		var free []*msg
+		got := empty
+		total := 0
+		if first != nil {
+			got.Messages = append(got.Messages, first)
+			total = weight(first.Body)
+		}
 		for _, m := range a.Mail {
-			if d.lease[m] == nil && (p.ReplyTo == "" || m.ReplyTo == p.ReplyTo) {
-				free = append(free, m)
+			if d.lease[m] != nil || p.ReplyTo != "" && m.ReplyTo != p.ReplyTo {
+				continue
 			}
-		}
-		n, total := 0, 0
-		for ; n < len(free) && (n == 0 || total+weight(free[n].Body) <= p.MaxBytes); n++ {
-			total += weight(free[n].Body)
-		}
-		if n > 0 || p.WaitMs == 0 {
-			for _, m := range free[:n] {
-				d.lease[m], c.held[m] = c, a
+			w := weight(m.Body)
+			if len(got.Messages) > 0 && total+w > p.MaxBytes {
+				got.More = true
+				break
 			}
-			return map[string]any{"messages": append([]*msg{}, free[:n]...), "more": n < len(free)}, nil
+			total += w
+			got.Messages = append(got.Messages, m)
+			d.lease[m], c.held[m] = c, a
 		}
-		d.endWaiters(func(o *waiter) bool { return o.agent == a && o.replyTo == p.ReplyTo })
-		w := &waiter{agent: a, replyTo: p.ReplyTo, ready: make(chan struct{})}
+		if len(got.Messages) > 0 || p.WaitMs == 0 {
+			return got, nil
+		}
+		if timeout == nil {
+			timeout = time.NewTimer(time.Until(deadline))
+			defer timeout.Stop()
+		}
+		d.endWaiters(func(o *waiter) bool { return o.client.agent == a && o.replyTo == p.ReplyTo })
+		w := &waiter{client: c, replyTo: p.ReplyTo, ready: make(chan *msg, 1)}
 		d.waiters = append(d.waiters, w)
 		woke := false
 		d.mu.Unlock()
 		select {
-		case <-w.ready:
-			woke = true
+		case first, woke = <-w.ready:
 		case <-timeout.C:
 		case <-c.gone:
 		}
 		d.mu.Lock()
 		d.waiters = slices.DeleteFunc(d.waiters, func(o *waiter) bool { return o == w })
-		if !woke || w.ended {
-			return empty, nil
+		if !woke {
+			select {
+			case first = <-w.ready:
+			default:
+			}
+			if first == nil {
+				return empty, nil
+			}
 		}
 	}
 }
@@ -371,10 +399,17 @@ func (c *client) list(params json.RawMessage) (any, error) {
 	if parse(params, &struct{}{}) != nil {
 		return nil, errInvalid
 	}
-	out := []map[string]any{}
-	for _, a := range slices.SortedFunc(maps.Values(c.d.agents), func(a, b *agent) int { return strings.Compare(a.Name, b.Name) }) {
-		out = append(out, map[string]any{"name": a.Name, "harness": a.Harness, "state": c.d.state(a), "since": a.Since.UTC()})
+	type status struct {
+		Name    string    `json:"name"`
+		Harness string    `json:"harness"`
+		State   string    `json:"state"`
+		Since   time.Time `json:"since"`
 	}
+	out := make([]status, 0, len(c.d.agents))
+	for _, a := range c.d.agents {
+		out = append(out, status{a.Name, a.Harness, c.d.state(a), a.Since.UTC()})
+	}
+	slices.SortFunc(out, func(a, b status) int { return strings.Compare(a.Name, b.Name) })
 	return map[string]any{"agents": out}, nil
 }
 
@@ -411,7 +446,7 @@ func (d *Daemon) offlineLocked(a *agent) error {
 		a.Offline, a.Since = was, since
 		return err
 	}
-	d.endWaiters(func(w *waiter) bool { return w.agent == a })
+	d.endWaiters(func(w *waiter) bool { return w.client.agent == a })
 	return nil
 }
 

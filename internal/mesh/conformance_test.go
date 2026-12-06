@@ -15,6 +15,7 @@ import (
 	"strconv"
 	"strings"
 	"sync/atomic"
+	"syscall"
 	"testing"
 	"time"
 )
@@ -307,6 +308,15 @@ func (m *mesh) stop() {
 	must(m.t, m.d.Wait())
 }
 
+func (m *mesh) disconnected(session string) {
+	m.t.Helper()
+	eventually(m.t, session+" connection closed", func() bool {
+		m.d.mu.Lock()
+		defer m.d.mu.Unlock()
+		return !m.d.connected(m.d.agents[session])
+	})
+}
+
 type clock struct{ t atomic.Pointer[time.Time] }
 
 func (k *clock) Now() time.Time { return *k.t.Load() }
@@ -432,6 +442,13 @@ func TestTransport(t *testing.T) {
 			{`{"jsonrpc":"2.0","id":4,"method":"hello","params":{"protocol":3,"session":42,"harness":"pi"}}`, "4", invalidParams},
 			{`{"id":8,"method":"list"}`, "null", invalidRequest},
 			{`{"jsonrpc":"1.0","id":9,"method":"list"}`, "null", invalidRequest},
+			{`{"jsonrpc":"2.0","id":null,"method":"list"}`, "null", invalidRequest},
+			{`{"jsonrpc":"2.0","id":true,"method":"list"}`, "null", invalidRequest},
+			{`{"jsonrpc":"2.0","id":false,"method":"list"}`, "null", invalidRequest},
+			{`{"jsonrpc":"2.0","id":{},"method":"list"}`, "null", invalidRequest},
+			{`{"jsonrpc":"2.0","id":[],"method":"list"}`, "null", invalidRequest},
+			{`{"jsonrpc":"2.0","id":-2.5,"method":"list"}`, "-2.5", 0},
+			{`{"jsonrpc":"2.0","id":"roster","method":"list"}`, `"roster"`, 0},
 			{padded(65536), "7", 0},
 			{padded(65537), "null", tooLarge},
 		} {
@@ -494,6 +511,37 @@ func TestTransport(t *testing.T) {
 		}
 		c.ok("list", nil)
 	})
+}
+
+type acceptErrorOnce struct {
+	net.Listener
+	err error
+}
+
+func (l *acceptErrorOnce) Accept() (net.Conn, error) {
+	if err := l.err; err != nil {
+		l.err = nil
+		return nil, err
+	}
+	return l.Listener.Accept()
+}
+
+func TestAcceptRecoversWhenDescriptorsReturn(t *testing.T) {
+	dir := socketDir(t)
+	sock := filepath.Join(dir, "mesh.sock")
+	ln, err := net.Listen("unix", sock)
+	must(t, err)
+	lock, err := os.CreateTemp(dir, "lock-")
+	must(t, err)
+	d := &Daemon{
+		ln:   &acceptErrorOnce{Listener: ln, err: os.NewSyscallError("accept", syscall.EMFILE)},
+		sock: sock, lockf: lock, done: make(chan struct{}), clients: map[*client]bool{},
+	}
+	t.Cleanup(func() { _ = d.Close() })
+	go d.accept()
+	c := connect(t, sock)
+	must(t, c.nc.SetDeadline(time.Now().Add(time.Second)))
+	c.ok("list", nil)
 }
 
 func TestHello(t *testing.T) {
@@ -576,7 +624,9 @@ func TestHello(t *testing.T) {
 			require(t, got.Name == "late", "a pid still belonged to the agent that registered it first: %+v", got)
 		}
 		hal.ok("bye", nil)
-		again, got := bind(t, m.sock, map[string]any{"session": "h"})
+		again, got := bind(t, m.sock, map[string]any{
+			"session": "h", "name": "ignored", "state": "ignored", "pid": 0, "ttl": -1,
+		})
 		require(t, got.Name == "hal" && again.list()["hal"].State == "offline", "a bind after bye brought the agent back: %+v", got)
 		connect(t, m.sock).fail("hello", map[string]any{"protocol": 3, "pids": []int{nobody, nobody - 1}}, unknownAgent)
 		connect(t, m.sock).fail("hello", map[string]any{"protocol": 3, "session": "nobody"}, unknownAgent)
@@ -642,7 +692,8 @@ func TestStateOverTime(t *testing.T) {
 	t.Run("offline", func(t *testing.T) {
 		watcher, fay := peer(t, m.sock, "watcher"), peer(t, m.sock, "fay")
 		fay.hi("fay", "busy", nil)
-		fay.nc.Close()
+		must(t, fay.nc.Close())
+		m.disconnected("fay")
 		k.Advance(11 * time.Hour)
 		require(t, watcher.list()["fay"].State == "busy", "after 11 hours fay is not busy")
 		k.Advance(time.Hour)
@@ -671,10 +722,13 @@ func TestStateOverTime(t *testing.T) {
 		gail, hugo := peer(t, m.sock, "gail"), peer(t, m.sock, "hugo")
 		hugo.mail("gail", "old mail")
 		iris := peer(t, m.sock, "iris")
-		iris.nc.Close()
+		must(t, iris.nc.Close())
+		m.disconnected("iris")
 		k.Advance(7*24*time.Hour - time.Minute)
 		require(t, hugo.list()["iris"].Name == "iris", "removed a minute early")
-		k.Advance(2 * time.Minute)
+		k.Advance(time.Minute)
+		require(t, hugo.list()["iris"].Name == "iris", "removed at exactly seven days")
+		k.Advance(time.Minute)
 		eventually(t, "iris removed at the next call", func() bool { _, ok := hugo.list()["iris"]; return !ok })
 		require(t, hugo.list()["gail"].Name == "gail" && bodies(gail.inbox(nil)) == "old mail", "an agent with an open connection was removed after seven days or lost its mail")
 		gailAgain, _ := bind(t, m.sock, map[string]any{"session": "gail"}) // a bind refreshes nothing
@@ -917,6 +971,54 @@ func TestInbox(t *testing.T) {
 		eventually(t, "ipse offline once its live connection closed", func() bool { return juno.list()["ipse"].State == "offline" })
 		require(t, bodies(other.inbox(nil)) == "held", "the lease came back only at the deadline of the blocking inbox")
 	})
+	t.Run("a ready reply cannot be taken by a plain inbox", func(t *testing.T) {
+		target := peer(t, m.sock, "target")
+		peer(t, m.sock, "sender")
+		asked := target.mail("sender", "question")
+		second := strings.Repeat("x", 3998) // exactly 4,000 with its indent
+		waiting, _ := bind(t, m.sock, map[string]any{"session": "target"})
+		waiting.request("inbox", map[string]any{"reply_to": asked, "wait_ms": 5000, "max_bytes": 4000})
+		var waiterClient *client
+		eventually(t, "the exact reply waiter", func() bool {
+			m.d.mu.Lock()
+			defer m.d.mu.Unlock()
+			for _, w := range m.d.waiters {
+				if w.replyTo == asked {
+					waiterClient = w.client
+					return true
+				}
+			}
+			return false
+		})
+		func() {
+			// Let a normal inbox run before the woken goroutine can reacquire mu.
+			d := m.d
+			d.mu.Lock()
+			defer d.mu.Unlock()
+			from := &client{d: d, agent: d.agents["sender"]}
+			plain := &client{d: d, agent: d.agents["target"], held: map[*msg]*agent{}}
+			_, err := from.send(json.RawMessage(fmt.Sprintf(`{"to":"target","body":"answer","reply_to":%q}`, asked)))
+			must(t, err)
+			v, err := plain.inbox(nil)
+			must(t, err)
+			data, err := json.Marshal(v)
+			must(t, err)
+			var got batch
+			must(t, json.Unmarshal(data, &got))
+			require(t, len(got.Messages) == 0, "plain inbox stole the ready reply: %q", bodies(got))
+			_, err = from.send(json.RawMessage(fmt.Sprintf(`{"to":"target","body":%q,"reply_to":%q}`, second, asked)))
+			must(t, err)
+		}()
+		got := answered(t, waiting)
+		require(t, bodies(got) == "answer" && got.More, "exact waiter got %d messages, more=%t", len(got.Messages), got.More)
+		must(t, waiting.nc.Close())
+		eventually(t, "exact waiter's connection closed", func() bool {
+			m.d.mu.Lock()
+			defer m.d.mu.Unlock()
+			return !m.d.clients[waiterClient]
+		})
+		require(t, bodies(target.inbox(nil)) == "answer,"+second, "close did not return the reply lease in order")
+	})
 	t.Run("waiters apart", func(t *testing.T) {
 		rex, sue := peer(t, m.sock, "rex"), peer(t, m.sock, "sue")
 		asked := sue.mail("rex", "question")
@@ -1089,6 +1191,118 @@ func TestRestartKeepsAgentsMailAndAcks(t *testing.T) {
 	require(t, ben.list()["ben"].State != "offline", "a register did not bring ben back")
 }
 
+func TestCompactionKeepsTheChangeThatTriggeredIt(t *testing.T) {
+	for _, op := range []string{"rename", "ack", "expire"} {
+		t.Run(op, func(t *testing.T) {
+			k := freeze(t)
+			old := compactAt
+			t.Cleanup(func() { compactAt = old })
+			m := boot(t)
+			ada, ben := peer(t, m.sock, "ada"), peer(t, m.sock, "ben")
+			gone := ben.mail("ada", "acked")
+			if op == "expire" {
+				must(t, ben.nc.Close())
+				m.disconnected("ben")
+				k.Advance(keepFor + time.Second)
+			}
+			m.d.mu.Lock()
+			compactAt = m.d.logSize + 1
+			m.d.mu.Unlock()
+			switch op {
+			case "rename":
+				ada.hi("ada", "", map[string]any{"name": "renamed"})
+			case "ack":
+				ada.ack(gone)
+			case "expire":
+				ada.list()
+			}
+			m.stop()
+			_, err := os.Stat(filepath.Join(m.dir, "state.json"))
+			require(t, err == nil, "did not compact at the %s: %v", op, err)
+			m.start()
+			if op == "expire" {
+				k.Advance(-keepFor - time.Second)
+			}
+			ada, got := bind(t, m.sock, map[string]any{"session": "ada"})
+			switch op {
+			case "rename":
+				require(t, got.Name == "renamed", "restart lost the new name: %+v", got)
+			case "ack":
+				require(t, len(ada.inbox(nil).Messages) == 0, "restart replayed an acknowledged message")
+			case "expire":
+				_, present := ada.list()["ben"]
+				require(t, !present, "restart restored an expired session")
+			}
+		})
+	}
+}
+
+func TestJournalFailuresLeaveDurableMail(t *testing.T) {
+	t.Run("append", func(t *testing.T) {
+		m := boot(t)
+		ada, ben := peer(t, m.sock, "ada"), peer(t, m.sock, "ben")
+		kept := ben.mail("ada", "kept")
+		ro, err := os.Open(filepath.Join(m.dir, "state.log"))
+		must(t, err)
+		m.d.mu.Lock()
+		log := m.d.log
+		m.d.log = ro
+		m.d.mu.Unlock()
+		restore := func() {
+			m.d.mu.Lock()
+			m.d.log = log
+			m.d.mu.Unlock()
+			_ = ro.Close()
+		}
+		defer restore()
+		for _, e := range []*rpcError{
+			ben.fail("send", map[string]any{"to": "ada", "body": "rejected"}, -32603),
+			ada.fail("ack", map[string]any{"ids": []string{kept}}, -32603),
+		} {
+			require(t, strings.HasPrefix(e.Message, "internal error: write ") && strings.Contains(e.Message, "state.log:"), "journal write cause missing: %q", e.Message)
+		}
+		require(t, bodies(ada.inbox(nil)) == "kept", "failed writes changed the mailbox")
+	})
+	t.Run("snapshot", func(t *testing.T) {
+		old := compactAt
+		compactAt = 1
+		t.Cleanup(func() { compactAt = old })
+		m := boot(t)
+		must(t, os.Mkdir(filepath.Join(m.dir, "state.json.new"), 0o700))
+		ada, ben := peer(t, m.sock, "ada"), peer(t, m.sock, "ben")
+		ada.ack(ben.mail("ada", "acked"))
+		ben.mail("ada", "kept")
+		m.stop()
+		m.start()
+		ada, _ = bind(t, m.sock, map[string]any{"session": "ada"})
+		require(t, bodies(ada.inbox(nil)) == "kept", "failed snapshots lost the log or replayed acked mail")
+	})
+}
+
+func TestRestartSkipsRecordsAlreadyInTheSnapshot(t *testing.T) {
+	old := compactAt
+	t.Cleanup(func() { compactAt = old })
+	m := boot(t)
+	peer(t, m.sock, "ada")
+	ben := peer(t, m.sock, "ben")
+	m.d.mu.Lock()
+	compactAt = m.d.logSize + 1
+	m.d.mu.Unlock()
+	ben.mail("ada", "already in the snapshot")
+	m.stop()
+	saved, err := os.ReadFile(filepath.Join(m.dir, "state.json"))
+	must(t, err)
+	var snap snapshot
+	must(t, json.Unmarshal(saved, &snap))
+	// The snapshot rename may have reached disk before the log truncation.
+	last, err := json.Marshal(record{Seq: snap.Seq, Session: "ada", Msg: snap.Agents["ada"].Mail[0]})
+	must(t, err)
+	must(t, os.WriteFile(filepath.Join(m.dir, "state.log"), append(last, '\n'), 0o600))
+	m.start()
+	ada, _ := bind(t, m.sock, map[string]any{"session": "ada"})
+	require(t, bodies(ada.inbox(nil)) == "already in the snapshot", "restart replayed the last snapshotted send")
+}
+
 func TestIdleExit(t *testing.T) {
 	old := idleAfter
 	idleAfter = 80 * time.Millisecond
@@ -1178,6 +1392,12 @@ func TestDamagedStateNeverStartsEmpty(t *testing.T) {
 			return os.WriteFile(path, data, 0o600)
 		}, false, false},
 		{"an empty file", func(path string) error { return os.Truncate(path, 0) }, false, false},
+		{"only an incomplete first record", func(path string) error {
+			return os.WriteFile(path, []byte(`{"seq":`), 0o600)
+		}, false, false},
+		{"only a record without a sequence", func(path string) error {
+			return os.WriteFile(path, []byte("{}\n"), 0o600)
+		}, false, false},
 		{"a damaged snapshot beside an intact log", func(path string) error {
 			if filepath.Base(path) != "state.json" {
 				return nil

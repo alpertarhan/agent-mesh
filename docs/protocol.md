@@ -14,7 +14,7 @@ Not in scope: networks and authentication, broadcast, history, threads beyond `r
 ## Transport
 
 - A Unix stream socket at `$AGM_SOCKET`, default `~/.agent-mesh/agm.sock`. Mode 0600 in a 0700 directory the user owns; the daemon creates that directory (one level) and refuses one that is not the user's or that others can reach. Its state files (`state.log`, `state.json`, `state.lock`) sit in the same directory, so `AGM_SOCKET` moves the state too. A second daemon on a served socket exits with status 1. File permissions are the only access control: any process that can connect can act as any agent, so the socket must never be exposed over TCP.
-- JSON-RPC 2.0, one message per line, UTF-8. A request is at most 65,536 bytes before the newline; a longer line gets error 3 with `id` null and the connection stays open. An answer can be longer. No batches, and a request without an id is ignored. A connection's requests are answered in order, so a blocking `inbox` needs its own connection. A connection that has more than 128 requests waiting behind the one being answered is closed.
+- JSON-RPC 2.0, one message per line, UTF-8. A request is at most 65,536 bytes before the newline; a longer line gets error 3 with `id` null and the connection stays open. An answer can be longer. No batches: a request without an id is ignored; an id that is not a string or number gets -32600 with `id` null and leaves the connection open. A connection's requests are answered in order, so a blocking `inbox` needs its own connection. A connection that has more than 128 requests waiting behind the one being answered is closed.
 - A client that cannot connect may start `agm daemon` and retry. The daemon may exit after 10 minutes without connections; its state is on disk.
 
 ## Methods

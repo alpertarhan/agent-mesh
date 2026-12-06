@@ -91,10 +91,9 @@ type client struct {
 }
 
 type waiter struct {
-	agent   *agent
+	client  *client
 	replyTo string
-	ready   chan struct{}
-	ended   bool // ended without mail: replaced, bye or the connection closed
+	ready   chan *msg
 }
 
 // record is one line of state.log, one change: an agent without its mail, a message
@@ -213,6 +212,14 @@ func (d *Daemon) idleLocked() {
 func (d *Daemon) accept() {
 	for {
 		conn, err := d.ln.Accept()
+		if errors.Is(err, syscall.EMFILE) || errors.Is(err, syscall.ENFILE) {
+			select {
+			case <-d.done:
+				return
+			case <-time.After(50 * time.Millisecond):
+				continue
+			}
+		}
 		if err != nil {
 			return
 		}
@@ -283,15 +290,17 @@ func (c *client) done() {
 	defer d.mu.Unlock()
 	c.conn.Close()
 	delete(d.clients, c)
+	seq := d.seq
 	for m, a := range c.held { // returned mail is available again: wake its waiters as send does
 		delete(d.lease, m)
-		d.wake(a, m.ReplyTo)
+		d.wake(a, m.ReplyTo, nil)
 	}
 	for a := range c.live {
 		if d.agents[a.Session] == a && !d.liveElsewhere(a) { // a swept agent must not come back
 			_ = d.offlineLocked(a)
 		}
 	}
+	d.compactLocked(seq)
 	d.idleLocked()
 }
 
@@ -317,7 +326,6 @@ var (
 	errRequest       = &wireError{Code: -32600, Message: "invalid request"}
 	errMethod        = &wireError{Code: -32601, Message: "method not found"}
 	errInvalid       = &wireError{Code: -32602, Message: "invalid params"}
-	errInternal      = &wireError{Code: -32603, Message: "internal error"}
 	errNotRegistered = &wireError{Code: 1, Message: "not_registered"}
 	errUnknownAgent  = &wireError{Code: 2, Message: "unknown_agent"}
 	errTooLarge      = &wireError{Code: 3, Message: "too_large"}
@@ -349,7 +357,7 @@ func (c *client) handle(line []byte) error {
 		if !ok {
 			return nil // a notification gets no answer
 		}
-		if raw[0] == 'n' || raw[0] == '{' || raw[0] == '[' {
+		if ch := raw[0]; ch != '"' && ch != '-' && (ch < '0' || ch > '9') {
 			err = errRequest
 			break
 		}
@@ -368,7 +376,7 @@ func (c *client) handle(line []byte) error {
 	}
 	var we *wireError
 	if !errors.As(err, &we) {
-		we = errInternal
+		we = &wireError{Code: -32603, Message: "internal error: " + err.Error()}
 	}
 	return c.write(response{JSONRPC: "2.0", ID: id, Error: we})
 }
@@ -385,6 +393,11 @@ func privateDir(path string) error {
 	if err := os.Mkdir(path, 0o700); err != nil && !errors.Is(err, os.ErrExist) {
 		return err
 	}
+	return CheckPrivateDir(path)
+}
+
+// CheckPrivateDir refuses anything but a directory of this user that no one else can reach.
+func CheckPrivateDir(path string) error {
 	fi, err := os.Lstat(path)
 	if err != nil {
 		return err
@@ -420,9 +433,6 @@ func (d *Daemon) load() error {
 	if err != nil {
 		return err
 	}
-	if len(data) == 0 && d.seq == 0 {
-		return errors.New("mesh: state.log is empty")
-	}
 	good := bytes.LastIndexByte(data, '\n') + 1 // drops a torn tail
 	for rest := data[:good]; len(rest) > 0; {
 		var line []byte
@@ -437,6 +447,9 @@ func (d *Daemon) load() error {
 		if r.Seq > d.seq {
 			d.apply(r)
 		}
+	}
+	if d.seq == 0 {
+		return errors.New("mesh: state.log has no complete records")
 	}
 	if d.agents == nil {
 		d.agents = map[string]*agent{}
@@ -494,14 +507,14 @@ func (d *Daemon) saveLocked(r record) error {
 		return err
 	}
 	d.seq, d.logSize = r.Seq, d.logSize+int64(len(data))
-	if d.logSize > max(compactAt, d.snapSize) {
-		d.compactLocked()
-	}
 	return nil
 }
 
-// compactLocked replaces the log with a snapshot. A failure leaves the log as it was.
-func (d *Daemon) compactLocked() {
+// Compact only after the caller has put all changes through d.seq into memory.
+func (d *Daemon) compactLocked(since int64) {
+	if d.closing || d.seq == since || d.logSize <= max(compactAt, d.snapSize) {
+		return
+	}
 	data, err := json.Marshal(snapshot{Seq: d.seq, Agents: d.agents})
 	if err == nil {
 		err = replaceFile(filepath.Join(d.dir, "state.json"), data)

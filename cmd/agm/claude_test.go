@@ -136,7 +136,7 @@ func TestClaudeWriteFailure(t *testing.T) {
 func TestClaudeInstaller(t *testing.T) {
 	home := t.TempDir()
 	path := filepath.Join(home, ".claude", "settings.json")
-	const original = `{"hooks":{"SessionStart":[{"matcher":"x","hooks":[{"type":"command","command":"/old/agm hook claude"},{"type":"command","command":"foreign-hook && check"},{"type":"command","command":"/usr/bin/other hook claude"}]}]},"permissions":{"allow":["Bash(ls:*)","Bash(agm *)","Bash(/old/agm:*)","Bash(agm restart *)","Bash(agm watch)"]},"theme":"auto"}`
+	const original = `{"hooks":{"SessionStart":[{"matcher":"x","hooks":[{"type":"command","command":"/old/agm hook claude"},{"type":"command","command":"foreign-hook && check"},{"type":"command","command":"/usr/bin/other hook claude"}]}]},"permissions":{"allow":["Bash(ls:*)","Bash(agm *)","Bash(/old/agm:*)","Bash(agm restart *)","Bash(agm watch)","fish(agm list)","Bash(other list)","Bash(agm unknown)","Bash(agm list x)","Bash(agm listx"]},"theme":"auto"}`
 	writeFixture(t, path, original, 0o600)
 
 	for _, bin := range []string{"/old/agm", "/old/agm", "/new/agm"} {
@@ -155,7 +155,8 @@ func TestClaudeInstaller(t *testing.T) {
 	}
 	requireOK(t, new(installer).claudeInstall(home, "/new/agm", false))
 	got := readFixture(t, path)
-	for _, want := range []string{"Bash(ls:*)", "Bash(agm restart *)", "foreign-hook", "/usr/bin/other hook claude", `"theme": "auto"`} {
+	for _, want := range []string{"Bash(ls:*)", "Bash(agm restart *)", "foreign-hook", "/usr/bin/other hook claude", `"theme": "auto"`,
+		"fish(agm list)", "Bash(other list)", "Bash(agm unknown)", "Bash(agm list x)", "Bash(agm listx"} {
 		if !strings.Contains(got, want) {
 			t.Errorf("uninstall removed %q", want)
 		}
