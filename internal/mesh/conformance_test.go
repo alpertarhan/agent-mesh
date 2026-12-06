@@ -1255,8 +1255,12 @@ func TestJournalFailuresLeaveDurableMail(t *testing.T) {
 			_ = ro.Close()
 		}
 		defer restore()
-		ben.fail("send", map[string]any{"to": "ada", "body": "rejected"}, -32603)
-		ada.fail("ack", map[string]any{"ids": []string{kept}}, -32603)
+		for _, e := range []*rpcError{
+			ben.fail("send", map[string]any{"to": "ada", "body": "rejected"}, -32603),
+			ada.fail("ack", map[string]any{"ids": []string{kept}}, -32603),
+		} {
+			require(t, strings.HasPrefix(e.Message, "internal error: write ") && strings.Contains(e.Message, "state.log:"), "journal write cause missing: %q", e.Message)
+		}
 		require(t, bodies(ada.inbox(nil)) == "kept", "failed writes changed the mailbox")
 	})
 	t.Run("snapshot", func(t *testing.T) {
