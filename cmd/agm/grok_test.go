@@ -1,0 +1,124 @@
+package main
+
+import (
+	"os"
+	"path/filepath"
+	"slices"
+	"strings"
+	"testing"
+)
+
+func TestGrokHook(t *testing.T) {
+	for _, c := range []struct {
+		event, env, id, state string
+		end                   bool
+	}{
+		{event: "SessionStart", env: "session_start", id: "a", state: "idle"},
+		{env: "session_start", id: "b", state: "idle"},
+		{event: "UserPromptSubmit", id: "a", state: "busy"},
+		{event: "user_prompt_submit", id: "a", state: "busy"},
+		{event: "Stop", id: "a", state: "idle"},
+		{event: "SessionEnd", id: "a", end: true},
+		{event: "session_end", id: "b", end: true},
+		{env: "session_end", id: "c", end: true},
+	} {
+		t.Run(c.event+"/"+c.env, func(t *testing.T) {
+			t.Setenv("GROK_SESSION_ID", c.id)
+			t.Setenv("GROK_HOOK_EVENT", c.env)
+			var ops []string
+			var out strings.Builder
+			h := hookClient{pid: 41, out: &out, call: func(op string, arg, _ any) error {
+				ops = append(ops, op)
+				if op == "hello" {
+					p := arg.(helloParams)
+					if p.Protocol != 3 || p.Session != c.id || p.Intro || p.State != c.state ||
+						(c.end && p.Harness != "") || (!c.end && (p.Harness != "grok" || p.PID != 41)) {
+						t.Fatalf("hello: %+v", p)
+					}
+				}
+				return nil
+			}}
+			in := ""
+			if c.event != "" {
+				in = `{"hookEventName":"` + c.event + `","sessionId":"` + c.id + `","cwd":"/same"}
+`
+				t.Setenv("GROK_SESSION_ID", "wrong-env")
+			}
+			grokHook(h, strings.NewReader(in))
+			want := []string{"hello"}
+			if c.end {
+				want = append(want, "bye")
+			}
+			if out.Len() != 0 || !slices.Equal(ops, want) {
+				t.Fatalf("%v, want %v; Grok must never read or ack mail from a hook", ops, want)
+			}
+		})
+	}
+}
+
+func TestGrokInstall(t *testing.T) {
+	for _, existing := range []bool{false, true} {
+		t.Run(map[bool]string{false: "empty", true: "shared"}[existing], func(t *testing.T) {
+			home := t.TempDir()
+			dir := filepath.Join(home, ".grok", "hooks")
+			cfg, other := filepath.Join(dir, "agent-mesh.json"), filepath.Join(dir, "other.json")
+			note := filepath.Join(home, ".grok", "AGENTS.md")
+			const mine = "# User rules\n\nBe brief.\n"
+			const hooks = `{"hooks":{"SessionStart":[{"hooks":[{"type":"command","command":"/foreign/my-agm hook grok"}]}]}}`
+			check := func(err error) {
+				t.Helper()
+				if err != nil {
+					t.Fatal(err)
+				}
+			}
+			read := func(path string) string {
+				t.Helper()
+				b, err := os.ReadFile(path)
+				check(err)
+				return string(b)
+			}
+			check(os.MkdirAll(dir, 0o700))
+			check(os.WriteFile(other, []byte(hooks), 0o600))
+			if existing {
+				check(os.WriteFile(cfg, []byte(hooks), 0o600))
+				check(os.WriteFile(note, []byte(mine), 0o600))
+				check(os.WriteFile(note+".bak", []byte("user backup"), 0o600))
+			}
+			check(grokInstall(home, "/old/agm", true))
+			before := read(cfg) + read(note)
+			check(grokInstall(home, "/old/agm", true))
+			if read(cfg)+read(note) != before {
+				t.Fatal("install is not idempotent")
+			}
+			check(grokInstall(home, "/new/agm", true))
+			got, text := read(cfg), read(note)
+			if strings.Count(got, "/new/agm hook grok") != 4 || strings.Contains(got, "/old/agm") ||
+				strings.Contains(got, "--wait") || strings.Contains(got, "permissions") ||
+				strings.Contains(got, "/foreign/my-agm hook grok") != existing {
+				t.Fatalf("unexpected hooks: %s", got)
+			}
+			if !strings.Contains(text, "/new/agm inbox") || strings.Contains(text, "/old/agm") ||
+				strings.Count(text, "MESH_INTEGRATION_ID=grok") != 1 || strings.HasPrefix(text, mine) != existing {
+				t.Fatalf("unexpected instructions: %q", text)
+			}
+			check(grokInstall(home, "/new/agm", false))
+			if read(other) != hooks {
+				t.Fatal("edited another hook file")
+			}
+			if existing {
+				if got := read(cfg); !strings.Contains(got, "/foreign/my-agm hook grok") || strings.Contains(got, "/new/agm") {
+					t.Fatalf("after uninstall: %s", got)
+				}
+				if read(note) != mine || read(note+".bak") != "user backup" {
+					t.Fatal("uninstall touched user instructions or backup")
+				}
+			} else {
+				for _, p := range []string{cfg, note, note + ".bak"} {
+					if _, err := os.Lstat(p); !os.IsNotExist(err) {
+						t.Errorf("left %s behind: %v", p, err)
+					}
+				}
+			}
+		})
+	}
+}

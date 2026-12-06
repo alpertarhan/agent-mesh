@@ -1,0 +1,151 @@
+package main
+
+import (
+	"encoding/json"
+	"fmt"
+	"io"
+	"strings"
+	"time"
+)
+
+const hookWait = 55 * time.Minute
+
+type hookEvent struct {
+	Session string          `json:"session_id"`
+	Event   string          `json:"hook_event_name"`
+	Source  string          `json:"source"`
+	Notice  string          `json:"notification_type"`
+	Tool    string          `json:"tool_name"`
+	Input   json.RawMessage `json:"tool_input"`
+}
+
+func readHook(in io.Reader) hookEvent {
+	var ev hookEvent
+	if json.NewDecoder(in).Decode(&ev) != nil {
+		ev.Session = ""
+	}
+	return ev
+}
+
+type helloParams struct {
+	Protocol int    `json:"protocol"`
+	Session  string `json:"session"`
+	Harness  string `json:"harness,omitempty"`
+	Name     string `json:"name,omitempty"`
+	State    string `json:"state,omitempty"`
+	PID      int    `json:"pid,omitempty"`
+	PIDs     []int  `json:"pids,omitempty"`
+	TTL      int    `json:"ttl,omitempty"`
+	Intro    bool   `json:"intro,omitempty"`
+}
+
+type identity struct {
+	Name  string `json:"name"`
+	Intro bool   `json:"intro"`
+}
+
+type message struct {
+	ID      string `json:"id"`
+	From    string `json:"from"`
+	Body    string `json:"body"`
+	ReplyTo string `json:"reply_to"`
+	Ask     bool   `json:"ask"`
+}
+
+type inboxParams struct {
+	Max     int    `json:"max_bytes,omitempty"`
+	WaitMS  int    `json:"wait_ms,omitempty"`
+	ReplyTo string `json:"reply_to,omitempty"`
+}
+
+type inboxResult struct {
+	Messages []message `json:"messages"`
+	More     bool      `json:"more"`
+}
+
+type ackParams struct {
+	IDs []string `json:"ids"`
+}
+
+type hookClient struct {
+	call func(method string, params, result any) error
+	out  io.Writer
+	bin  string
+	pid  int
+}
+
+func (h hookClient) bye(p helloParams) {
+	if h.call("hello", p, new(identity)) == nil {
+		_ = h.call("bye", nil, nil)
+	}
+}
+
+func (h hookClient) intro(me identity, event string) string {
+	if me.Intro || event == "SessionStart" {
+		return introText(me.Name, h.bin)
+	}
+	return ""
+}
+
+func introText(name, bin string) string {
+	tail := ". Run agm list to find agents, agm send NAME 'message' to send, and agm inbox to read mail.\n"
+	text := "You are " + name + " on agm. Its CLI is " + bin + tail
+	if len(text) > 600 {
+		return "You are " + name + " on agm. Put the installed agm on PATH" + tail
+	}
+	return text
+}
+
+func messageText(m message) string {
+	kind := "message"
+	if m.Ask {
+		kind = "question"
+	}
+	head := "agm " + kind + " " + m.ID + " from " + m.From
+	if m.ReplyTo != "" {
+		head += ", in reply to " + m.ReplyTo
+	}
+	text := head + ":\n  " + strings.ReplaceAll(m.Body, "\n", "\n  ") + "\n"
+	if m.Ask {
+		text += fmt.Sprintf("To reply: agm reply %s %s '<answer>'\n", m.From, m.ID)
+	}
+	return text
+}
+
+func (h hookClient) hookContext(event, text string, ids []string) {
+	if text == "" {
+		return
+	}
+	payload := map[string]any{"hookSpecificOutput": map[string]string{
+		"hookEventName": event, "additionalContext": text,
+	}}
+	enc := json.NewEncoder(h.out)
+	enc.SetEscapeHTML(false)
+	if err := enc.Encode(payload); err == nil && len(ids) > 0 {
+		_ = h.call("ack", ackParams{IDs: ids}, nil)
+	}
+}
+
+func (h hookClient) mail(intro string, limit, waitMS int) (string, []string) {
+	const hint = "agm: more mail is queued.\n"
+	var batch inboxResult
+	params := inboxParams{Max: max(4000, limit-len(intro)-len(hint)), WaitMS: waitMS}
+	if h.call("inbox", params, &batch) != nil {
+		return intro, nil
+	}
+	var out strings.Builder
+	out.WriteString(intro)
+	var ids []string
+	for _, m := range batch.Messages {
+		text := messageText(m)
+		if out.Len()+len(text)+len(hint) > limit {
+			break
+		}
+		out.WriteString(text)
+		ids = append(ids, m.ID)
+	}
+	if batch.More || len(ids) < len(batch.Messages) {
+		out.WriteString(hint)
+	}
+	return out.String(), ids
+}

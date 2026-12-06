@@ -1,0 +1,101 @@
+package main
+
+import (
+	"bufio"
+	"fmt"
+	"io"
+	"net"
+	"net/http"
+	"os"
+	"slices"
+	"strings"
+	"testing"
+)
+
+// codexExchange runs codexDeliverTurn against a fake app-server on a Unix socket
+// (no server for an empty status). The fake answers each request with a ping "p"
+// and a reply split in two fragments, or with raw and a hang-up. It returns the
+// client frames it read.
+func codexExchange(t *testing.T, status, raw, thread string) ([]string, error) {
+	home := t.TempDir()
+	t.Setenv("CODEX_HOME", home)
+	os.MkdirAll(home+"/app-server-control", 0o700)
+	var frames []string
+	done := make(chan struct{})
+	close(done)
+	if status != "" {
+		ln, err := net.Listen("unix", home+"/app-server-control/app-server-control.sock")
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer ln.Close()
+		done = make(chan struct{})
+		go func() {
+			defer close(done)
+			conn, err := ln.Accept()
+			if err != nil {
+				return
+			}
+			defer conn.Close()
+			r := bufio.NewReader(conn)
+			http.ReadRequest(r)
+			fmt.Fprintf(conn, "HTTP/1.1 %s\r\nContent-Length: 0\r\n\r\n", status)
+			for id := 1; ; {
+				var head [2]byte
+				if _, err := io.ReadFull(r, head[:]); err != nil {
+					return
+				}
+				buf := make([]byte, 4+head[1]&0x7f)
+				io.ReadFull(r, buf)
+				for i := range buf[4:] {
+					buf[4+i] ^= buf[i%4]
+				}
+				if head[1]&0x80 == 0 {
+					t.Error("client frame not masked")
+				}
+				frames = append(frames, string(buf[4:]))
+				if raw != "" {
+					io.WriteString(conn, raw)
+					return
+				}
+				if strings.Contains(frames[len(frames)-1], `"id"`) {
+					reply := fmt.Sprintf(`{"id":%d,"result":{"data":["t1"]}}`, id)
+					fmt.Fprintf(conn, "\x89\x01p\x01%c%s\x80%c%s", 5, reply[:5], len(reply)-5, reply[5:])
+					id++
+				}
+			}
+		}()
+	}
+	err := codexDeliverTurn(thread, "hi")
+	<-done
+	return frames, err
+}
+
+func TestCodexDeliverTurn(t *testing.T) {
+	frames, err := codexExchange(t, "101 x", "", "t1")
+	if err != nil {
+		t.Fatal(err)
+	}
+	turn := slices.IndexFunc(frames, func(f string) bool { return strings.Contains(f, `"threadId":"t1"`) })
+	if !slices.Contains(frames, "p") || turn < 0 {
+		t.Fatalf("frames = %q, want a pong then turn/start for t1", frames)
+	}
+}
+
+func TestCodexDeliverTurnErrors(t *testing.T) {
+	huge := "\x81\x7f\x7f\xff\xff\xff\xff\xff\xff\xff"
+	for _, tc := range []struct{ name, status, raw, thread, want string }{
+		{"not loaded", "101 x", "", "other", "not loaded"},
+		{"bad status", "400 Bad Request", "", "t1", "400"},
+		{"close frame", "101 x", "\x88\x00", "t1", "connection lost"},
+		{"truncated frame", "101 x", "\x81", "t1", "connection lost"},
+		{"oversized frame", "101 x", huge, "t1", "too large"},
+		{"refused", "", "", "t1", "unavailable"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			if _, err := codexExchange(t, tc.status, tc.raw, tc.thread); err == nil || !strings.Contains(err.Error(), tc.want) {
+				t.Fatalf("error = %v, want %q", err, tc.want)
+			}
+		})
+	}
+}
