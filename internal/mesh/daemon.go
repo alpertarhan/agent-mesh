@@ -351,7 +351,7 @@ func (c *client) handle(line []byte) error {
 		if !ok {
 			return nil // a notification gets no answer
 		}
-		if raw[0] == 'n' || raw[0] == '{' || raw[0] == '[' {
+		if ch := raw[0]; ch != '"' && ch != '-' && (ch < '0' || ch > '9') {
 			err = errRequest
 			break
 		}
