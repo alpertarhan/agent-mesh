@@ -8,7 +8,7 @@ You need the Go version in `go.mod` and make. Node 22.18+ or 23.6+ runs the pi, 
 
 ```sh
 make build       # ./agm
-make check       # gofmt, go vet, go test -race: what CI runs
+make check       # gofmt, go vet, go test -race: what CI runs on Linux and macOS
 make fmt         # gofmt -w .
 ```
 
