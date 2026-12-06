@@ -15,8 +15,13 @@ const requests = [];
 const write = net.Socket.prototype.write;
 net.Socket.prototype.write = function (chunk, ...rest) {
 	if (typeof chunk === "string" && chunk.startsWith('{"jsonrpc"') && !this.peer) requests.push(...chunk.split("\n").filter(Boolean).map((l) => JSON.parse(l)));
+	if (typeof chunk === "string" && chunk.includes('"live":true') && !this.peer) controls.push(this);
+	if (park && typeof chunk === "string" && chunk.includes('"method":"ack"') && !this.peer) return parked.push([this, chunk]);
 	return write.call(this, chunk, ...rest);
 };
+const controls = []; // the extension's control connections
+const parked = []; // acks held back while park is set
+let park = false;
 const acked = () => requests.filter((r) => r.method === "ack").flatMap((r) => r.params.ids);
 const hellos = () => requests.filter((r) => r.method === "hello" && r.params.harness);
 
@@ -278,6 +283,35 @@ await start("pi-1");
 await until("s again", () => shown(s.id).length === 2);
 persist(shown(s.id)[1].m);
 await until("s acked", () => acked().includes(s.id));
+
+// After a drop the daemon hands the unacked mail out again: mail pi still holds is not shown twice,
+// and mail pi persisted before the drop is acked at once, and once.
+const drop = async () => {
+	const n = hellos().length;
+	controls.at(-1).destroy();
+	await until("reconnected", () => hellos().length > n);
+	await sleep(200);
+};
+const r1 = await send("held across a drop");
+await until("r1 shown", () => shown(r1.id).length === 1);
+await drop();
+assert.equal(shown(r1.id).length, 1, "mail pi still held was shown again");
+persist(shown(r1.id)[0].m);
+await until("r1 acked", () => acked().includes(r1.id));
+const r2 = await send("persisted before a drop");
+await until("r2 shown", () => shown(r2.id).length === 1);
+h.message_end({ message: shown(r2.id)[0].m }, ctx);
+park = true; // the daemon hands r2 out again before it hears the ack
+await drop();
+assert.equal(parked.length, 1, "no ack for r2 after the reconnect");
+assert.equal(shown(r2.id).length, 1, "mail pi persisted was shown again");
+park = false;
+write.call(...parked.pop());
+await sleep(100);
+h.turn_end({});
+await sleep(100);
+assert.equal(acked().filter((id) => id === r2.id).length, 1, "an acked id was acked again");
+assert.ok(requests.filter((r) => r.method === "ack").every((r) => r.params.ids.length), "an ack carried no ids");
 
 // omp: the name subscription is removed on shutdown; then nothing is delivered and mail stays queued.
 const listeners = new Set();
