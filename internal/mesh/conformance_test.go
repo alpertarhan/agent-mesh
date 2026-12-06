@@ -284,9 +284,18 @@ type mesh struct {
 	d         *Daemon
 }
 
+// socketDir is short: under t.TempDir a socket path can pass the 104 bytes macOS allows.
+func socketDir(t *testing.T) string {
+	t.Helper()
+	dir, err := os.MkdirTemp("/tmp", "agm")
+	must(t, err)
+	t.Cleanup(func() { _ = os.RemoveAll(dir) })
+	return dir
+}
+
 func boot(t *testing.T) *mesh {
 	t.Helper()
-	m := &mesh{t: t, dir: filepath.Join(t.TempDir(), "mesh")}
+	m := &mesh{t: t, dir: filepath.Join(socketDir(t), "mesh")}
 	m.sock = filepath.Join(m.dir, "mesh.sock")
 	m.start()
 	t.Cleanup(func() {
@@ -383,7 +392,7 @@ func TestStartSecuresTheSocketAndRefusesUnsafePaths(t *testing.T) {
 		}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			dir := filepath.Join(t.TempDir(), "mesh")
+			dir := filepath.Join(socketDir(t), "mesh")
 			must(t, os.Mkdir(dir, 0o700))
 			sock := filepath.Join(dir, "mesh.sock")
 			tc.plant(t, dir, sock)
@@ -399,7 +408,7 @@ func TestStartSecuresTheSocketAndRefusesUnsafePaths(t *testing.T) {
 
 func TestOneDaemonPerDirectory(t *testing.T) {
 	m := boot(t)
-	other := filepath.Join(t.TempDir(), "other.sock")
+	other := filepath.Join(socketDir(t), "other.sock")
 	if d, err := Start(other, m.dir); err == nil {
 		d.Close()
 		t.Fatal("a second daemon started on the same state directory")
@@ -998,7 +1007,7 @@ func TestCrashKeepsWhatWasAcknowledged(t *testing.T) {
 	must(t, err)
 	for _, op := range []string{"send", "ack"} {
 		for n := 1; n <= 8; n++ {
-			dir := filepath.Join(t.TempDir(), "mesh")
+			dir := filepath.Join(socketDir(t), "mesh")
 			cmd := exec.Command(exe)
 			cmd.Env = append(os.Environ(), "AGM_TEST_DAEMON_DIR="+dir)
 			must(t, cmd.Start())
