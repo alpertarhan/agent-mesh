@@ -203,6 +203,7 @@ func TestInstallDetectsHarnesses(t *testing.T) {
 }
 
 func TestCutoverIdentityAndInput(t *testing.T) {
+	t.Setenv("AGM_SOCKET", "/tmp/"+strings.Repeat("x", 110)) // longer than a socket path: a validation regression fails to dial instead of launching a daemon
 	t.Setenv("CODEX_SESSION_ID", "root")
 	t.Setenv("CODEX_THREAD_ID", "subagent")
 	if login("").Session != "root" || login("explicit").Session != "explicit" {
