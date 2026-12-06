@@ -52,7 +52,7 @@ type helloParams struct {
 	Session     string
 	Harness     *string
 	Name        string
-	PID         int
+	PID         *int
 	PIDs        []int
 	State       string
 	TTL         int64
@@ -67,7 +67,13 @@ func (c *client) hello(params json.RawMessage) (any, error) {
 	if *p.Protocol != protocolVersion {
 		return nil, errProtocol
 	}
-	if p.State != "" && p.State != "busy" && p.State != "idle" && p.State != "waiting" || p.TTL < 0 {
+	pid := 0
+	if p.PID != nil {
+		pid = *p.PID
+	}
+	if p.State != "" && p.State != "busy" && p.State != "idle" && p.State != "waiting" || p.TTL < 0 || p.TTL > 604800 ||
+		p.PID != nil && !validPID(pid) || slices.ContainsFunc(p.PIDs, func(n int) bool { return !validPID(n) }) ||
+		p.Harness != nil && !harnessName.MatchString(*p.Harness) {
 		return nil, errInvalid
 	}
 	d, t := c.d, now()
@@ -102,8 +108,8 @@ func (c *client) hello(params json.RawMessage) (any, error) {
 		if p.State != "" {
 			n.State = p.State
 		}
-		if p.PID > 0 {
-			n.PID = p.PID
+		if pid > 0 {
+			n.PID = pid
 		}
 		intro = p.Intro && !n.Intro
 		n.Intro = n.Intro || p.Intro
@@ -117,7 +123,7 @@ func (c *client) hello(params json.RawMessage) (any, error) {
 		}
 		*a = n
 		for _, o := range d.agents { // a pid belongs to the agent that registered it last
-			if o != a && p.PID > 0 && o.PID == p.PID {
+			if o != a && pid > 0 && o.PID == pid {
 				o.PID = 0
 				_ = d.saveLocked(record{Agent: o})
 			}
@@ -129,6 +135,14 @@ func (c *client) hello(params json.RawMessage) (any, error) {
 	}
 	return map[string]any{"session": a.Session, "name": a.Name, "intro": intro}, nil
 }
+
+// validPID keeps a pid in what kill takes; a larger one would wrap to 1 or -1.
+func validPID(n int) bool { return n >= 1 && n <= 1<<31-1 }
+
+var (
+	harnessName = regexp.MustCompile("^[a-z0-9-]{1,32}$")
+	messageID   = regexp.MustCompile("^[0-9a-f]{16}$")
+)
 
 func validSession(s string) bool {
 	return len(s) > 0 && len(s) <= 128 && !strings.ContainsFunc(s, unicode.IsControl)
@@ -192,7 +206,8 @@ func queued(a *agent) (n int) {
 
 func cleanBody(s string) bool {
 	return !strings.ContainsFunc(s, func(r rune) bool {
-		return r != '\n' && r != '\t' && unicode.IsControl(r) || unicode.Is(unicode.Cf, r) && r != 0x200c && r != 0x200d
+		return r != '\n' && r != '\t' && unicode.IsControl(r) || unicode.Is(unicode.Cf, r) && r != 0x200c && r != 0x200d ||
+			unicode.In(r, unicode.Zl, unicode.Zp)
 	})
 }
 
@@ -202,7 +217,8 @@ func (c *client) send(params json.RawMessage) (any, error) {
 		ReplyTo  string `json:"reply_to"`
 		Ask      bool
 	}
-	if parse(params, &p) != nil || p.To == "" || p.Body == "" || !cleanBody(p.Body) {
+	// reply_to is shown in the header unindented: only a real id may go there
+	if parse(params, &p) != nil || p.To == "" || p.Body == "" || !cleanBody(p.Body) || p.ReplyTo != "" && !messageID.MatchString(p.ReplyTo) {
 		return nil, errInvalid
 	}
 	w := weight(p.Body)
@@ -223,7 +239,7 @@ func (c *client) send(params json.RawMessage) (any, error) {
 	}
 	m := &msg{ID: newID(), From: c.agent.Name, At: now().UTC(), Body: p.Body, ReplyTo: p.ReplyTo, Ask: p.Ask}
 	to.Mail = append(to.Mail, m)
-	if err := d.saveLocked(record{Agent: to}); err != nil {
+	if err := d.saveLocked(record{Session: to.Session, Msg: m}); err != nil {
 		to.Mail = to.Mail[:len(to.Mail)-1]
 		return nil, err
 	}
@@ -321,17 +337,19 @@ func (c *client) ack(params json.RawMessage) (any, error) {
 		return nil, errInvalid
 	}
 	a, old := c.agent, c.agent.Mail
-	acked := func(m *msg) bool { return slices.Contains(p.IDs, m.ID) }
-	if kept := slices.DeleteFunc(slices.Clone(old), acked); len(kept) < len(old) {
-		a.Mail = kept
-		if err := c.d.saveLocked(record{Agent: a}); err != nil {
-			a.Mail = old
+	var ids []string
+	for _, m := range old {
+		if slices.Contains(p.IDs, m.ID) {
+			ids = append(ids, m.ID)
+		}
+	}
+	if ids != nil {
+		if err := c.d.saveLocked(record{Session: a.Session, Acked: ids}); err != nil {
 			return nil, err
 		}
-		for _, m := range old {
-			if acked(m) {
-				delete(c.d.lease, m.ID)
-			}
+		a.Mail = slices.DeleteFunc(slices.Clone(old), func(m *msg) bool { return slices.Contains(ids, m.ID) })
+		for _, id := range ids {
+			delete(c.d.lease, id)
 		}
 	}
 	return struct{}{}, nil

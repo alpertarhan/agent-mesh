@@ -11,6 +11,7 @@ import (
 	"net"
 	"os"
 	"path/filepath"
+	"slices"
 	"sync"
 	"syscall"
 	"time"
@@ -91,11 +92,15 @@ type waiter struct {
 	ended   bool // ended without mail: replaced, bye or the connection closed
 }
 
-// record is one line of state.log: an agent as it now is, or the session of one removed.
+// record is one line of state.log, one change: an agent without its mail, a message
+// queued for Session, ids acked by Session, or the session of an agent removed.
 type record struct {
-	Seq   int64  `json:"seq"`
-	Agent *agent `json:"agent,omitempty"`
-	Gone  string `json:"gone,omitempty"`
+	Seq     int64    `json:"seq"`
+	Agent   *agent   `json:"agent,omitempty"`
+	Session string   `json:"session,omitempty"`
+	Msg     *msg     `json:"msg,omitempty"`
+	Acked   []string `json:"acked,omitempty"`
+	Gone    string   `json:"gone,omitempty"`
 }
 
 type snapshot struct {
@@ -373,16 +378,20 @@ func (c *client) write(r response) error {
 	return err
 }
 
-// privateDir makes path 0700 if it is missing, and refuses one that others can reach.
+// privateDir makes path 0700 if it is missing, and refuses anything but a directory of
+// this user that no one else can reach. Mkdir then Lstat leaves no window to swap it.
 func privateDir(path string) error {
-	fi, err := os.Stat(path)
-	if errors.Is(err, os.ErrNotExist) {
-		return os.MkdirAll(path, 0o700)
+	if err := os.Mkdir(path, 0o700); err != nil && !errors.Is(err, os.ErrExist) {
+		return err
 	}
-	if err == nil && (!fi.IsDir() || fi.Mode().Perm()&0o077 != 0) {
-		err = fmt.Errorf("mesh: %s must be a directory only its owner can reach", path)
+	fi, err := os.Lstat(path)
+	if err != nil {
+		return err
 	}
-	return err
+	if st, ok := fi.Sys().(*syscall.Stat_t); !fi.IsDir() || !ok || int(st.Uid) != os.Getuid() || fi.Mode().Perm()&0o077 != 0 {
+		return fmt.Errorf("mesh: %s must be a directory of this user that no one else can reach", path)
+	}
+	return nil
 }
 
 // load reads the snapshot and replays the log after it. A torn last line, a crash mid-write,
@@ -438,7 +447,16 @@ func (d *Daemon) load() error {
 func (d *Daemon) apply(r record) {
 	d.seq = r.Seq
 	if r.Agent != nil {
+		if old := d.agents[r.Agent.Session]; old != nil {
+			r.Agent.Mail = old.Mail
+		}
 		d.agents[r.Agent.Session] = r.Agent
+	}
+	if a := d.agents[r.Session]; a != nil && r.Msg != nil {
+		a.Mail = append(a.Mail, r.Msg)
+	}
+	if a := d.agents[r.Session]; a != nil && r.Acked != nil {
+		a.Mail = slices.DeleteFunc(a.Mail, func(m *msg) bool { return slices.Contains(r.Acked, m.ID) })
 	}
 	delete(d.agents, r.Gone)
 }
@@ -446,6 +464,11 @@ func (d *Daemon) apply(r record) {
 // saveLocked appends one record and syncs it before the caller answers.
 func (d *Daemon) saveLocked(r record) error {
 	r.Seq = d.seq + 1
+	if r.Agent != nil { // the mail is logged message by message
+		a := *r.Agent
+		a.Mail = nil
+		r.Agent = &a
+	}
 	data, err := json.Marshal(r)
 	if err != nil {
 		return err
