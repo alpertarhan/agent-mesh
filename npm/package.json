@@ -12,6 +12,6 @@
     "agm": "bin/agm.js"
   },
   "files": ["bin", "dist"],
-  "os": ["darwin", "linux"],
+  "os": ["darwin", "linux", "win32"],
   "cpu": ["x64", "arm64"]
 }
