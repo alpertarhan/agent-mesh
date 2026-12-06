@@ -11,14 +11,14 @@ An adapter joins one harness to the mesh through the harness's own mechanisms, i
 
 ## What `agm install` does
 
-`agm install` with no arguments sets up every harness whose directory exists. `agm install NAME...` sets up the ones you name and `agm uninstall NAME...` removes them. Names: `pi`, `omp`, `opencode`, `claude`, `codex`, `crush`, `agy`, `droid`, `grok`, `muse`.
+`agm install` with no arguments sets up every harness whose directory exists. `agm install NAME...` sets up the ones you name and `agm uninstall NAME...` removes them; `agm uninstall` with no names removes every harness and the skill. Names: `pi`, `omp`, `opencode`, `claude`, `codex`, `crush`, `agy`, `droid`, `grok`, `muse`.
 
-- The skill ([skill.md](../internal/integrations/skill.md)) is installed with every harness that reads it: as `~/.agents/skills/agent-mesh/SKILL.md` with pi, omp, OpenCode, Codex, crush and Grok Build, and as `~/.claude/skills/agent-mesh/SKILL.md` with Claude Code. `agm uninstall claude` removes Claude's copy; the shared one goes with `agm uninstall`.
+- The skill ([skill.md](../internal/integrations/skill.md)) is installed with every harness that reads it: as `~/.agents/skills/agent-mesh/SKILL.md` with pi, omp, OpenCode, Codex, crush and Grok Build, and as `~/.claude/skills/agent-mesh/SKILL.md` with Claude Code. Uninstalling named harnesses keeps the shared skill, since another harness may still use it; `agm uninstall claude` removes Claude's copy.
 - A file agm owns carries `MESH_INTEGRATION_ID=<target>`. Install overwrites it and uninstall deletes it. A file at that path without the marker is left alone and reported as foreign.
 - A shared config is edited in place. agm recognizes its own entries by content, so a moved binary updates them instead of duplicating them. Other entries are kept. A config that is not plain JSON (comments, for example), or a symlinked one, is refused, not rewritten. After upgrading agm, run `agm install` again: it updates its own entries and leaves the rest.
 - Install writes to the default paths below, not to overridden ones such as `XDG_CONFIG_HOME`.
 
-All paths are under `$HOME`. `<bin>` is the absolute path of the agm that ran `install`.
+All paths are under `$HOME`. `<bin>` is the absolute path of the agm that ran `install`. Hooks and pre-approvals name it: a bare `agm` found on `PATH` still runs, but is not pre-approved.
 
 ## pi and omp
 
@@ -41,7 +41,7 @@ Installs `.config/opencode/agent-mesh/tui.js` and adds `"./agent-mesh"` to `plug
 
 ## Claude Code
 
-Edits `.claude/settings.json`: hooks `SessionStart`, `UserPromptSubmit`, `PreToolUse`, `PostToolUse`, `Stop`, `Notification`, `PermissionRequest` and `SessionEnd` (`<bin> hook claude`), a second `Stop` hook with `--wait` and `asyncRewake` (timeout 3600 s), and `permissions.allow` rules for `list`, `send`, `ask`, `reply`, `inbox` and `whoami` only: `Bash(agm <verb> *)`, plus the bare `Bash(agm list)`, `Bash(agm inbox)` and `Bash(agm whoami)`, each for `agm` and `<bin>`. Other `agm` commands follow Claude's normal permissions.
+Edits `.claude/settings.json`: hooks `SessionStart`, `UserPromptSubmit`, `PreToolUse` (matcher `Bash`), `PostToolUse`, `Stop`, `Notification`, `PermissionRequest` and `SessionEnd` (`<bin> hook claude`), and a second `Stop` hook with `--wait` and `asyncRewake` (timeout 3600 s). The `PreToolUse` hook allows, with no prompt, a Bash call that starts with `<bin>` and one of `list`, `send`, `ask`, `reply`, `inbox` and `whoami`. Install and uninstall remove the `permissions.allow` entries that earlier versions wrote and name each one on stderr. Other `agm` commands follow Claude's normal permissions.
 
 - Before use, accept Claude's [workspace trust](https://code.claude.com/docs/en/hooks#workspace-trust) dialog for the folder; settings-file hooks wait for it in interactive sessions.
 - Register: hooks register with the session id in their payload.
@@ -50,7 +50,7 @@ Edits `.claude/settings.json`: hooks `SessionStart`, `UserPromptSubmit`, `PreToo
 
 ## Codex
 
-Writes `.codex/rules/agent-mesh.rules`, a `prefix_rule` that allows `list`, `send`, `ask`, `reply`, `inbox` and `whoami` outside the Codex sandbox, which blocks the socket. Adds Claude Code's hooks plus `Interrupt` to `.codex/hooks.json` (`<bin> hook codex`).
+Writes `.codex/rules/agent-mesh.rules`, a `prefix_rule` that allows `<bin>` with `list`, `send`, `ask`, `reply`, `inbox` or `whoami` outside the Codex sandbox, which blocks the socket. Adds Claude Code's hooks plus `Interrupt` to `.codex/hooks.json` (`<bin> hook codex`).
 
 - Trust the hooks: after `agm install codex`, and after any upgrade that changes them, approve them in `/hooks`. Until then no hook runs, so sessions are not registered or cleaned up.
 - Register: hooks register with the session id in their payload. The `agm` commands the agent runs bind by `$CODEX_SESSION_ID`, or `$CODEX_THREAD_ID` when only that is set, because Codex runs hooks and shell commands under a shared app-server process.
@@ -59,7 +59,7 @@ Writes `.codex/rules/agent-mesh.rules`, a `prefix_rule` that allows `list`, `sen
 
 ## crush
 
-Adds `PreToolUse`, `TurnStart`, `TurnEnd` and `Interrupt` hooks to `.config/crush/crushrc` (`<bin> hook crush`). `PreToolUse` approves a call that is exactly one `agm list`, `send`, `ask`, `reply`, `inbox` or `whoami` command. Anything more falls back to crush's own prompt.
+Adds `PreToolUse`, `TurnStart`, `TurnEnd` and `Interrupt` hooks to `.config/crush/crushrc` (`<bin> hook crush`). `PreToolUse` approves, with no prompt, a Bash call that starts with `<bin>` and one of `list`, `send`, `ask`, `reply`, `inbox` and `whoami`. Anything more falls back to crush's own prompt.
 
 - Deliver: `PreToolUse` adds mail as `context` on the next tool call, and the first such call also carries the intro.
 - Wake: none. An idle crush takes its mail at its next tool call.
@@ -67,7 +67,7 @@ Adds `PreToolUse`, `TurnStart`, `TurnEnd` and `Interrupt` hooks to `.config/crus
 
 ## Antigravity CLI (agy)
 
-Adds `PreInvocation` and `Stop` to the `agent-mesh` key of `.gemini/config/hooks.json` (`<bin> hook agy <event>`, timeout 10 s), and one anchored `permissions.allow` regex to `.gemini/antigravity-cli/settings.json`. The rule allows a single `list`, `send`, `ask`, `reply`, `inbox` or `whoami` command whose arguments are bare words or quoted strings; chaining, pipes, redirects and substitutions never match.
+Adds `PreInvocation` and `Stop` to the `agent-mesh` key of `.gemini/config/hooks.json` (`<bin> hook agy <event>`, timeout 10 s), and one anchored `permissions.allow` regex to `.gemini/antigravity-cli/settings.json`. The rule allows a single command that starts with `<bin>` and one of `list`, `send`, `ask`, `reply`, `inbox` and `whoami`, with arguments that are bare words or quoted strings; chaining, pipes, redirects and substitutions never match.
 
 - Register: hooks register with the conversation id in their payload; the `agm` commands the agent runs bind by `$ANTIGRAVITY_CONVERSATION_ID`. agy has no end event, so liveness comes from the agy pid.
 - Deliver: `PreInvocation` runs before each model call and adds the intro, once, and mail as user messages. `Stop` returns `decision: continue` with mail after a normal, fully idle completion. After a cancelled or failed turn, or with background work, mail stays queued.
