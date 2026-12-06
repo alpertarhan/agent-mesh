@@ -566,15 +566,7 @@ func applyRecord(d *Daemon, rec record) {
 
 func (d *Daemon) wakeWaiters(recipient *agent, m *msg) {
 	for _, w := range d.waiters {
-		if w.done || w.took || w.c.agent != recipient || w.replyTo != m.ReplyTo || w.replyTo == "" {
-			continue
-		}
-		w.took = true
-		close(w.ready)
-		return
-	}
-	for _, w := range d.waiters {
-		if w.done || w.took || w.c.agent != recipient || w.replyTo != "" {
+		if w.done || w.took || w.c.agent != recipient || w.replyTo != m.ReplyTo {
 			continue
 		}
 		w.took = true
