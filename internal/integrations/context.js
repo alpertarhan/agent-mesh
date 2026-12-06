@@ -74,7 +74,8 @@ function meshConnect(onClose) {
 			pending.set(id, { resolve: done(resolve), reject: done(reject) });
 			s.write(JSON.stringify({ jsonrpc: "2.0", id, method, params }) + "\n");
 		});
-	const conn = { call, close: () => (s.end(), conn.linked?.close()) };
+	// abandon ends every call in flight, so an answer that comes later finds no waiter.
+	const conn = { call, abandon: () => fail(new Error("agm connection closed")), close: () => (s.end(), conn.linked?.close()) };
 	return conn;
 }
 
@@ -136,7 +137,11 @@ function meshSession(params, on) {
 			clearTimeout(retry);
 			const c = control;
 			control = undefined;
-			if (c) Promise.resolve(last?.(c)).catch(() => {}).finally(() => c.close());
+			if (c) {
+				// Answers still in flight belong to the session that ends: they must not reach its callbacks.
+				c.abandon();
+				Promise.resolve(last?.(c)).catch(() => {}).finally(() => c.close());
+			}
 		},
 	};
 }
