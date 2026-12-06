@@ -6,12 +6,17 @@ import os from "node:os";
 import path from "node:path";
 
 const SOCKET = path.resolve(process.env.AGM_SOCKET || path.join(os.homedir(), ".agent-mesh", "agm.sock"));
+// What a shell runs: on Windows agm is called through PATH, as bash and PowerShell quote a path differently.
+const SHELL_MESH = process.platform === "win32" ? "agm" : MESH;
 let meshStarted = false; // one daemon start per outage
 
 // The daemon's rule for its directory: this user's, and closed to everyone else. A missing
 // one is left to the daemon, which makes it 0700.
 function untrustedDir() {
 	const dir = path.dirname(SOCKET);
+	if (process.platform === "win32") // no owner or mode to read there: only the default directory, which the daemon makes private
+		return dir.toLowerCase() === path.resolve(os.homedir(), ".agent-mesh").toLowerCase()
+			? "" : dir + " is not the default socket directory, the only one agm can trust on Windows: unset AGM_SOCKET";
 	const st = fs.lstatSync(dir, { throwIfNoEntry: false });
 	const uid = process.getuid?.();
 	return st && (!st.isDirectory() || (uid !== undefined && st.uid !== uid) || st.mode & 0o077)

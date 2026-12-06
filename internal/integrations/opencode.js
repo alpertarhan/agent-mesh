@@ -16,7 +16,7 @@ const STATES = {
 
 function connectSession(client, sessionID, toast, info) {
 	// Tools run in the shared server process, so the CLI cannot find its session by ancestry.
-	const cli = `${MESH} -as ${sessionID}`;
+	const cli = `${SHELL_MESH} -as ${sessionID}`;
 	let closed = false;
 	let runs = 0; // ended runs
 	let runEnded;
