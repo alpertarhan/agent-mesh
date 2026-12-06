@@ -24,9 +24,9 @@ func museHook(h hookClient, in io.Reader) {
 	}
 }
 
-func museInstall(home, bin string, add bool) error {
+func (i *installer) museInstall(home, bin string, add bool) error {
 	path := filepath.Join(home, ".config", "muse", "settings.json")
-	return editSettings(path, add, false, func(doc jsonConfig) (bool, error) {
+	return i.editSettings(path, add, false, func(doc jsonConfig) (bool, error) {
 		if add && len(doc["schema_version"]) == 0 {
 			return false, errors.New("start Muse before installing: settings.json is missing schema_version")
 		}

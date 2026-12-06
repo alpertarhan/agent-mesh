@@ -50,8 +50,8 @@ func setField(doc jsonConfig, key string, value any, empty bool) {
 
 var errDropConfig = errors.New("remove empty config")
 
-func editSettings(path string, add, create bool, edit func(jsonConfig) (bool, error)) error {
-	write, err := planSettings(path, add, create, edit)
+func (i *installer) editSettings(path string, add, create bool, edit func(jsonConfig) (bool, error)) error {
+	write, err := i.planSettings(path, add, create, edit)
 	if err != nil {
 		return err
 	}
@@ -60,7 +60,7 @@ func editSettings(path string, add, create bool, edit func(jsonConfig) (bool, er
 
 func noConfigWrite() error { return nil }
 
-func planSettings(path string, add, create bool, edit func(jsonConfig) (bool, error)) (func() error, error) {
+func (i *installer) planSettings(path string, add, create bool, edit func(jsonConfig) (bool, error)) (func() error, error) {
 	prev, mode, err := readConfig(path)
 	if err != nil {
 		return nil, err
@@ -78,7 +78,7 @@ func planSettings(path string, add, create bool, edit func(jsonConfig) (bool, er
 	}
 	changed, err := edit(doc)
 	if err == errDropConfig {
-		return func() error { return os.Remove(path) }, nil
+		return func() error { return i.remove(path) }, nil
 	}
 	if !changed || err != nil {
 		return noConfigWrite, err
@@ -87,7 +87,7 @@ func planSettings(path string, add, create bool, edit func(jsonConfig) (bool, er
 	if err := encodeJSON(&data, doc, "  "); err != nil || bytes.Equal(prev, data.Bytes()) {
 		return noConfigWrite, err
 	}
-	return func() error { return writeFile(path, mode, data.Bytes()) }, nil
+	return func() error { return i.writeFile(path, mode, data.Bytes()) }, nil
 }
 
 func readConfig(path string) ([]byte, os.FileMode, error) {
@@ -104,7 +104,7 @@ func readConfig(path string) ([]byte, os.FileMode, error) {
 	return data, st.Mode().Perm(), err
 }
 
-func ownedFile(path, marker string, data []byte) error {
+func (i *installer) ownedFile(path, marker string, data []byte) error {
 	prev, mode, err := readConfig(path)
 	if err != nil {
 		return err
@@ -116,13 +116,13 @@ func ownedFile(path, marker string, data []byte) error {
 	case bytes.Equal(prev, data):
 		return nil
 	case data == nil:
-		return os.Remove(path)
+		return i.remove(path)
 	default:
-		return writeFile(path, mode, data)
+		return i.writeFile(path, mode, data)
 	}
 }
 
-func writeFile(path string, mode os.FileMode, data []byte) error {
+func (i *installer) writeFile(path string, mode os.FileMode, data []byte) error {
 	dir := filepath.Dir(path)
 	if err := os.MkdirAll(dir, 0o700); err != nil {
 		return err
@@ -141,7 +141,7 @@ func writeFile(path string, mode os.FileMode, data []byte) error {
 	if err = errors.Join(err, f.Close()); err != nil {
 		return err
 	}
-	return os.Rename(f.Name(), path)
+	return i.record(os.Rename(f.Name(), path))
 }
 
 func checkBin(bin string) error {

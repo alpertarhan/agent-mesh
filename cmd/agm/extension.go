@@ -1,7 +1,6 @@
 package main
 
 import (
-	"os"
 	"path/filepath"
 	"strings"
 
@@ -9,7 +8,7 @@ import (
 )
 
 // installExtension manages an embedded adapter or skill.
-func installExtension(home, bin, name string, add bool) error {
+func (i *installer) installExtension(home, bin, name string, add bool) error {
 	t, err := integrations.Find(name)
 	if err != nil {
 		return err
@@ -28,24 +27,24 @@ func installExtension(home, bin, name string, add bool) error {
 	if strings.HasSuffix(name, "skill") {
 		suffix = ";"
 	}
-	if err := ownedFile(path, name+suffix, data); err != nil {
+	if err := i.ownedFile(path, name+suffix, data); err != nil {
 		return err
 	}
-	if !add && name == "opencode" {
-		_ = os.Remove(filepath.Dir(path))
+	if !add && (name == "opencode" || suffix == ";") {
+		_ = i.remove(filepath.Dir(path))
 	}
 	return nil
 }
 
-func opencodeInstall(home, bin string, add bool) error {
+func (i *installer) opencodeInstall(home, bin string, add bool) error {
 	path := filepath.Join(home, ".config", "opencode", "cli.json")
-	write, err := planSettings(path, add, true, func(doc jsonConfig) (bool, error) {
+	write, err := i.planSettings(path, add, true, func(doc jsonConfig) (bool, error) {
 		return editList(doc, "", "plugins", add, func(entry string) bool { return entry == "./agent-mesh" }, "./agent-mesh")
 	})
 	if err != nil {
 		return err
 	}
-	if err := installExtension(home, bin, "opencode", add); err != nil {
+	if err := i.installExtension(home, bin, "opencode", add); err != nil {
 		return err
 	}
 	return write()

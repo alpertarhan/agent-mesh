@@ -43,11 +43,11 @@ func codexWait(h hookClient, id string, deliver func(string, string) error) {
 	}
 }
 
-func codexInstall(home, bin string, add bool) error {
+func (i *installer) codexInstall(home, bin string, add bool) error {
 	dir := filepath.Join(home, ".codex")
 	path := filepath.Join(dir, "rules", "agent-mesh.rules")
 
-	write, err := planSettings(filepath.Join(dir, "hooks.json"), add, true, func(doc jsonConfig) (bool, error) {
+	write, err := i.planSettings(filepath.Join(dir, "hooks.json"), add, true, func(doc jsonConfig) (bool, error) {
 		return editEvents(doc, "hooks", "codex", bin, add, false, codexEvents)
 	})
 	if err != nil {
@@ -61,10 +61,12 @@ prefix_rule(
     pattern = [%q, ["send", "ask", "reply", "inbox", "list", "whoami"]],
     decision = "allow",
     justification = "agent-mesh uses a local socket outside the sandbox",
+    match = [%q],
+    not_match = [%q, %q],
 )
-`, bin))
+`, bin, bin+" send peer hi", bin+" install", bin+" daemon"))
 	}
-	if err := ownedFile(path, "codex\n", data); err != nil {
+	if err := i.ownedFile(path, "codex\n", data); err != nil {
 		return err
 	}
 	return write()

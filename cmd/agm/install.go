@@ -3,13 +3,23 @@ package main
 import (
 	"errors"
 	"fmt"
+	"io"
 	"os"
 	"path/filepath"
 
 	"github.com/alpertarhan/agent-mesh/internal/integrations"
 )
 
-func manage(names []string, add bool) error {
+type installer struct{ changed bool }
+
+func (i *installer) record(err error) error {
+	i.changed = i.changed || err == nil
+	return err
+}
+
+func (i *installer) remove(path string) error { return i.record(os.Remove(path)) }
+
+func manage(names []string, add bool, out io.Writer) error {
 	home, err := os.UserHomeDir()
 	if err != nil {
 		return err
@@ -18,41 +28,48 @@ func manage(names []string, add bool) error {
 	if err != nil {
 		return err
 	}
+	i := new(installer)
 	edit := map[string]func(string, string, bool) error{
-		"opencode": opencodeInstall, "claude": claudeInstall, "codex": codexInstall,
-		"crush": crushInstall, "grok": grokInstall, "droid": droidInstall, "agy": agyInstall, "muse": museInstall,
+		"opencode": i.opencodeInstall, "claude": i.claudeInstall, "codex": i.codexInstall,
+		"crush": i.crushInstall, "grok": i.grokInstall, "droid": i.droidInstall, "agy": i.agyInstall, "muse": i.museInstall,
 	}
 	all := len(names) == 0
 	if all {
 		for _, target := range integrations.Targets {
-			if target.Detect != "" {
-				if st, err := os.Stat(filepath.Join(home, target.Detect)); err == nil && st.IsDir() {
-					names = append(names, target.Name)
-				}
+			if st, err := os.Stat(filepath.Join(home, target.Detect)); target.Detect != "" && err == nil && st.IsDir() {
+				names = append(names, target.Name)
 			}
 		}
+		names = append(names, "skill")
 	}
 	var result error
 	for _, name := range names {
 		t, err := integrations.Find(name)
-		if err != nil || t.Detect == "" {
+		if err != nil || t.Detect == "" && (!all || name != "skill") {
 			result = errors.Join(result, fmt.Errorf("unknown harness %q", name))
 			continue
 		}
+		i.changed = false
 		if f := edit[name]; f != nil {
 			err = f(home, bin, add)
 		} else {
-			err = installExtension(home, bin, name, add)
+			err = i.installExtension(home, bin, name, add)
 		}
-		if err == nil && (add && t.Skill != "" || !add && t.Skill == "claude-skill") {
-			err = installExtension(home, bin, t.Skill, add)
+		if err == nil && (t.Skill == "claude-skill" || add && !all && t.Skill == "skill") {
+			err = i.installExtension(home, bin, t.Skill, add)
 		}
 		if err != nil {
 			result = errors.Join(result, fmt.Errorf("%s: %w", name, err))
+			continue
 		}
-	}
-	if all && !add {
-		result = errors.Join(result, installExtension(home, bin, "skill", false))
+		status := "unchanged"
+		if i.changed && add {
+			status = "installed"
+		} else if i.changed {
+			status = "removed"
+		}
+		_, err = fmt.Fprintf(out, "%s: %s\n", name, status)
+		result = errors.Join(result, err)
 	}
 	return result
 }

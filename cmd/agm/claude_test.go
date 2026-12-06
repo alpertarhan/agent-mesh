@@ -134,9 +134,7 @@ func TestClaudeInstaller(t *testing.T) {
 	writeFixture(t, path, original, 0o600)
 
 	for _, bin := range []string{"/old/agm", "/old/agm", "/new/agm"} {
-		if err := claudeInstall(home, bin, true); err != nil {
-			t.Fatal(err)
-		}
+		requireOK(t, new(installer).claudeInstall(home, bin, true))
 	}
 	installed := readFixture(t, path)
 	for _, want := range []string{`"PermissionRequest"`, `"asyncRewake": true`, "/new/agm hook claude --wait",
@@ -149,9 +147,7 @@ func TestClaudeInstaller(t *testing.T) {
 		strings.Contains(installed, "Bash(agm watch)") || strings.Contains(installed, "Bash(/new/agm send *)") || strings.Count(installed, "asyncRewake") != 1 {
 		t.Fatal("stale or duplicate entries")
 	}
-	if err := claudeInstall(home, "/new/agm", false); err != nil {
-		t.Fatal(err)
-	}
+	requireOK(t, new(installer).claudeInstall(home, "/new/agm", false))
 	got := readFixture(t, path)
 	for _, want := range []string{"Bash(ls:*)", "Bash(agm restart *)", "foreign-hook", `"theme": "auto"`} {
 		if !strings.Contains(got, want) {
@@ -163,7 +159,7 @@ func TestClaudeInstaller(t *testing.T) {
 			t.Errorf("uninstall left %q", removed)
 		}
 	}
-	if err := claudeInstall(t.TempDir(), "/opt/agm", true); err != nil {
+	if err := new(installer).claudeInstall(t.TempDir(), "/opt/agm", true); err != nil {
 		t.Fatalf("install without settings: %v", err)
 	}
 }

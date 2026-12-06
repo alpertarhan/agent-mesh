@@ -39,7 +39,7 @@ func crushHook(h hookClient, in io.Reader) {
 const (
 	meshVerbs  = "(send|ask|reply|inbox|list|whoami)"
 	meshGap    = `[ \t]+`
-	meshBare   = `[-A-Za-z0-9_./:=,+@%^~]`
+	meshBare   = `[-A-Za-z0-9_./:=,+@%]`
 	meshQuoted = `|'[^']*'|"[^"$` + "`" + `\\]*"`
 	meshArgs   = "(" + meshGap + "(" + meshBare + meshQuoted + `)+)*[ \t]*$`
 )
@@ -62,7 +62,7 @@ func meshCommandAllowed(cmd, self, bin string) bool {
 	return checkBin(bin) == nil && ok
 }
 
-func crushInstall(home, bin string, add bool) error {
+func (i *installer) crushInstall(home, bin string, add bool) error {
 	if add {
 		if err := checkBin(bin); err != nil {
 			return err
@@ -95,5 +95,5 @@ func crushInstall(home, bin string, add bool) error {
 	if out.String() == string(prev) {
 		return nil
 	}
-	return writeFile(path, mode, []byte(out.String()))
+	return i.writeFile(path, mode, []byte(out.String()))
 }

@@ -30,7 +30,7 @@ func grokHook(h hookClient, in io.Reader) {
 	}
 }
 
-func grokInstall(home, bin string, add bool) error {
+func (i *installer) grokInstall(home, bin string, add bool) error {
 	dir := filepath.Join(home, ".grok")
 	note := filepath.Join(dir, "AGENTS.md")
 	prev, mode, err := readConfig(note)
@@ -38,7 +38,7 @@ func grokInstall(home, bin string, add bool) error {
 		return err
 	}
 	path := filepath.Join(dir, "hooks", "agent-mesh.json")
-	err = editSettings(path, add, true, func(doc jsonConfig) (bool, error) {
+	err = i.editSettings(path, add, true, func(doc jsonConfig) (bool, error) {
 		changed, err := editEvents(doc, "hooks", "grok", bin, add, false, grokEvents)
 		if err == nil && changed && !add && len(doc) == 0 {
 			return false, errDropConfig
@@ -71,7 +71,7 @@ func grokInstall(home, bin string, add bool) error {
 		return nil
 	}
 	if text == "" {
-		return os.Remove(note)
+		return i.remove(note)
 	}
-	return writeFile(note, mode, []byte(text))
+	return i.writeFile(note, mode, []byte(text))
 }

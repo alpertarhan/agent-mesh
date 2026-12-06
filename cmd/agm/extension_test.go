@@ -13,7 +13,7 @@ func TestOpencodeListEntry(t *testing.T) {
 	cfg := filepath.Join(dir, "cli.json")
 	writeFixture(t, cfg, `{"plugins":["./herdr-opencode"],"theme":"x"}`, 0o640)
 	for range 2 {
-		requireOK(t, opencodeInstall(home, "/opt/agm", true))
+		requireOK(t, new(installer).opencodeInstall(home, "/opt/agm", true))
 	}
 	if got := readFixture(t, cfg); strings.Count(got, "./agent-mesh") != 1 || !strings.Contains(got, "./herdr-opencode") || !strings.Contains(got, `"theme": "x"`) {
 		t.Fatalf("cli.json after install: %s", got)
@@ -21,7 +21,7 @@ func TestOpencodeListEntry(t *testing.T) {
 	if !strings.Contains(readFixture(t, filepath.Join(dir, "agent-mesh", "tui.js")), "/opt/agm") {
 		t.Fatal("plugin not rendered with the binary path")
 	}
-	requireOK(t, opencodeInstall(home, "", false))
+	requireOK(t, new(installer).opencodeInstall(home, "", false))
 	if got := readFixture(t, cfg); strings.Contains(got, "agent-mesh") || !strings.Contains(got, "./herdr-opencode") {
 		t.Fatalf("cli.json after uninstall: %s", got)
 	}
@@ -37,7 +37,7 @@ func TestOpencodeRefusals(t *testing.T) {
 	real := filepath.Join(home, "real.json")
 	requireOK(t, os.WriteFile(real, []byte(`{"plugins":[]}`), 0o600))
 	requireOK(t, os.Symlink(real, filepath.Join(dir, "cli.json")))
-	if err := opencodeInstall(home, "/opt/agm", true); err == nil {
+	if err := new(installer).opencodeInstall(home, "/opt/agm", true); err == nil {
 		t.Fatal("replaced a symlinked cli.json")
 	}
 	if b, _ := os.ReadFile(real); string(b) != `{"plugins":[]}` {
@@ -50,7 +50,7 @@ func TestOpencodeRefusals(t *testing.T) {
 	requireOK(t, os.Remove(filepath.Join(dir, "cli.json")))
 	writeFixture(t, foreign, "mine", 0o644)
 	for _, add := range []bool{true, false} {
-		if err := opencodeInstall(home, "/opt/agm", add); err == nil {
+		if err := new(installer).opencodeInstall(home, "/opt/agm", add); err == nil {
 			t.Fatalf("add=%v touched a foreign plugin", add)
 		}
 	}
@@ -63,16 +63,16 @@ func TestPiExtensions(t *testing.T) {
 	for _, c := range []struct{ name, dir string }{{"pi", ".pi"}, {"omp", ".omp"}} {
 		home := t.TempDir()
 		path := filepath.Join(home, c.dir, "agent", "extensions", "agent-mesh.ts")
-		requireOK(t, installExtension(home, "/opt/agm", c.name, true))
+		requireOK(t, new(installer).installExtension(home, "/opt/agm", c.name, true))
 		if b, _ := os.ReadFile(path); !strings.Contains(string(b), "MESH_INTEGRATION_ID="+c.name+"\n") || !strings.Contains(string(b), "/opt/agm") {
 			t.Fatalf("%s: unexpected extension", c.name)
 		}
-		requireOK(t, installExtension(home, "", c.name, false))
+		requireOK(t, new(installer).installExtension(home, "", c.name, false))
 		if _, err := os.Stat(path); !os.IsNotExist(err) {
 			t.Fatalf("%s: left behind: %v", c.name, err)
 		}
 		requireOK(t, os.WriteFile(path, []byte("// mine"), 0o644))
-		if installExtension(home, "/opt/agm", c.name, true) == nil || installExtension(home, "", c.name, false) == nil {
+		if new(installer).installExtension(home, "/opt/agm", c.name, true) == nil || new(installer).installExtension(home, "", c.name, false) == nil {
 			t.Fatalf("%s: touched a foreign file", c.name)
 		}
 	}

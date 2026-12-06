@@ -46,10 +46,10 @@ func claudeHook(h hookClient, in io.Reader, errOut io.Writer, wait bool) int {
 	return 0
 }
 
-func claudeInstall(home, bin string, add bool) error {
+func (i *installer) claudeInstall(home, bin string, add bool) error {
 	path := filepath.Join(home, ".claude", "settings.json")
 	var removed []string
-	err := editSettings(path, add, true, func(doc jsonConfig) (bool, error) {
+	err := i.editSettings(path, add, true, func(doc jsonConfig) (bool, error) {
 		changed, err := editEvents(doc, "hooks", "claude", bin, add, true, claudeEvents)
 		if err != nil {
 			return false, err

@@ -70,14 +70,14 @@ func (h hookClient) agyWrite(resp any) bool {
 	return encodeJSON(h.out, resp, "") == nil
 }
 
-func agyInstall(home, bin string, add bool) error {
+func (i *installer) agyInstall(home, bin string, add bool) error {
 	if add {
 		if err := checkBin(bin); err != nil {
 			return err
 		}
 	}
 	hooks := filepath.Join(home, ".gemini", "config", "hooks.json")
-	writeHooks, err := planSettings(hooks, add, true, func(doc jsonConfig) (bool, error) {
+	writeHooks, err := i.planSettings(hooks, add, true, func(doc jsonConfig) (bool, error) {
 		_, had := doc["agent-mesh"]
 		if !add {
 			delete(doc, "agent-mesh")
@@ -93,7 +93,7 @@ func agyInstall(home, bin string, add bool) error {
 		return err
 	}
 	settings := filepath.Join(home, ".gemini", "antigravity-cli", "settings.json")
-	writeSettings, err := planSettings(settings, add, true, func(doc jsonConfig) (bool, error) {
+	writeSettings, err := i.planSettings(settings, add, true, func(doc jsonConfig) (bool, error) {
 		// Settings are shared across conversations; only a hook can check a literal -as.
 		rule := "command(regex:" + meshCommandPattern(bin, "") + ")"
 		return editList(doc, "permissions", "allow", add, agyOurRule, rule)

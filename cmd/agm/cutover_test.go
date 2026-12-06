@@ -83,7 +83,7 @@ func TestCutoverDeadlinesAndProtocol(t *testing.T) {
 	launchDaemon = func() error { launches++; return nil }
 	start := time.Now()
 	_, err := dialMesh(start.Add(25 * time.Millisecond))
-	if err == nil || launches != 1 || time.Since(start) > time.Second {
+	if err == nil || !strings.Contains(err.Error(), "run agm daemon to see why") || launches != 1 || time.Since(start) > time.Second {
 		t.Fatalf("cold start exceeded the budget or did not run: %v", err)
 	}
 	for _, tc := range []struct{ reply, want string }{
@@ -91,6 +91,10 @@ func TestCutoverDeadlinesAndProtocol(t *testing.T) {
 		{`{"id":1,"error":{"code":"bad_request"}}` + "\n", foreign},
 		{"plain old daemon", foreign},
 		{`{"jsonrpc":"2.0","id":1,"error":{"code":5,"data":{"protocol":2}}}` + "\n", incompatible},
+		{`{"jsonrpc":"2.0","id":1,"error":{"code":2}}` + "\n", `no agent named "bob"; agm list shows who is on the mesh`},
+		{`{"jsonrpc":"2.0","id":1,"error":{"code":3}}` + "\n", "the text is over 4,000 bytes; put it in a file and send the path"},
+		{`{"jsonrpc":"2.0","id":1,"error":{"code":4}}` + "\n", "bob's mailbox is full"},
+		{`{"jsonrpc":"2.0","id":1,"error":{"code":-32602}}` + "\n", "reply IDs must be 16 lowercase hex digits"},
 	} {
 		client, server := net.Pipe()
 		go func() {
@@ -110,12 +114,67 @@ func TestCutoverDeadlinesAndProtocol(t *testing.T) {
 		if tc.want == incompatible {
 			err = readCLI(c, inboxParams{ReplyTo: "q", WaitMS: 1}, io.Discard)
 		} else {
-			err = c.call("list", nil, nil)
+			err = c.call("send", map[string]any{"to": "bob"}, nil)
 		}
 		_ = client.Close()
 		if tc.want == "" && !errors.Is(err, os.ErrDeadlineExceeded) ||
-			tc.want != "" && (err == nil || err.Error() != tc.want) {
+			tc.want != "" && (err == nil || !strings.HasSuffix(err.Error(), tc.want)) {
 			t.Fatalf("unexpected transport result: %v", err)
+		}
+	}
+}
+
+func TestAskDoesNotHideWaitFailure(t *testing.T) {
+	const empty = `{"jsonrpc":"2.0","id":1,"result":{"messages":[]}}` + "\n"
+	for _, tc := range []struct {
+		reply   string
+		timeout bool
+	}{{"", false}, {empty, false}, {empty, true}} {
+		client, server := net.Pipe()
+		wait := 10_000
+		if tc.timeout {
+			wait = 1
+		}
+		go func() {
+			defer server.Close()
+			_, _ = bufio.NewReader(server).ReadBytes('\n')
+			if tc.timeout {
+				time.Sleep(5 * time.Millisecond)
+			}
+			if tc.reply != "" {
+				_, _ = io.WriteString(server, tc.reply)
+			}
+		}()
+		var out strings.Builder
+		c := &meshClient{Conn: client, input: bufio.NewReader(client)}
+		err := readCLI(c, inboxParams{ReplyTo: "question-id", WaitMS: wait}, &out)
+		_ = client.Close()
+		if tc.timeout && err == nil && out.String() == "The reply to question-id will arrive as a message.\n" {
+			continue
+		}
+		if tc.timeout || err == nil || !strings.Contains(err.Error(), "question-id was sent") ||
+			!strings.Contains(err.Error(), "do not send it again") || out.Len() != 0 {
+			t.Fatalf("timeout: %v, output: %q, error: %v", tc.timeout, out.String(), err)
+		}
+	}
+}
+
+func TestInstallWithoutHarnesses(t *testing.T) {
+	home := t.TempDir()
+	t.Setenv("HOME", home)
+	var out strings.Builder
+	for _, want := range []string{"skill: installed\n", "skill: unchanged\n", "skill: removed\n"} {
+		cmd := "install"
+		if strings.Contains(want, "removed") {
+			cmd = "uninstall"
+		}
+		out.Reset()
+		requireOK(t, runCLI("", []string{cmd}, &out))
+		if out.String() != want {
+			t.Fatalf("%s: output = %q, want %q", cmd, out.String(), want)
+		}
+		if cmd == "install" && !strings.Contains(readFixture(t, filepath.Join(home, ".agents", "skills", "agent-mesh", "SKILL.md")), "MESH_INTEGRATION_ID=skill;") {
+			t.Fatal("shared skill was not installed")
 		}
 	}
 }
@@ -132,8 +191,20 @@ func TestCutoverIdentityAndInput(t *testing.T) {
 	if p := login(""); p.Session != "pi-child" || len(p.PIDs) != 0 {
 		t.Fatalf("pi subagent fell back to shared ancestry: %+v", p)
 	}
-	if err := runCLI("", []string{"send", "peer", "\xff"}, io.Discard); err == nil || !strings.Contains(err.Error(), "UTF-8") {
-		t.Fatalf("invalid UTF-8 was not refused: %v", err)
+	for _, tc := range []struct {
+		args []string
+		want string
+	}{
+		{[]string{"send", "peer", "\xff"}, "UTF-8"},
+		{[]string{"send", "peer", " \t"}, "must not be blank"},
+		{[]string{"send", "-h"}, "flags go before the command"},
+		{[]string{"ask", "-no-wait", "bob", "q"}, "flags go before the command"},
+		{[]string{"reply", "bob", "-h", "a"}, "flags go before the command"},
+		{[]string{"reply", "bob", "", "a"}, "missing recipient, reply id or message"},
+	} {
+		if err := runCLI("", tc.args, io.Discard); err == nil || !strings.Contains(err.Error(), tc.want) {
+			t.Fatalf("%q: %v, want %q", tc.args, err, tc.want)
+		}
 	}
 }
 
@@ -142,7 +213,7 @@ func TestInstallOverBlankSettings(t *testing.T) {
 	path := filepath.Join(home, ".claude", "settings.json")
 	for _, blank := range []string{"", " \t\n"} {
 		writeFixture(t, path, blank, 0o600)
-		requireOK(t, claudeInstall(home, "/opt/agm", true))
+		requireOK(t, new(installer).claudeInstall(home, "/opt/agm", true))
 		if !strings.Contains(readFixture(t, path), "SessionStart") {
 			t.Fatal("blank settings file was not updated")
 		}

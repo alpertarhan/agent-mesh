@@ -72,9 +72,7 @@ func TestCodexHook(t *testing.T) {
 			var r struct {
 				HookSpecificOutput struct{ HookEventName, AdditionalContext string }
 			}
-			if err := json.Unmarshal([]byte(out.String()), &r); err != nil {
-				t.Fatal(err)
-			}
+			requireOK(t, json.Unmarshal([]byte(out.String()), &r))
 			p := r.HookSpecificOutput
 			if p.HookEventName != tc.event || len(p.AdditionalContext) > 8000 ||
 				!strings.Contains(p.AdditionalContext, "more mail") ||
@@ -149,28 +147,23 @@ func TestCodexWake(t *testing.T) {
 
 func TestCodexInstall(t *testing.T) {
 	home := t.TempDir()
-	if err := codexInstall(home, "/opt/agm", true); err != nil {
-		t.Fatal(err)
-	}
+	requireOK(t, new(installer).codexInstall(home, "/opt/agm", true))
 	rule := filepath.Join(home, ".codex", "rules", "agent-mesh.rules")
 	hooks := filepath.Join(home, ".codex", "hooks.json")
 	raw, err := os.ReadFile(rule)
 	if err != nil || !strings.HasPrefix(string(raw), "# installed by agent-mesh") ||
 		!strings.Contains(string(raw), `pattern = ["/opt/agm", [`) ||
 		!strings.Contains(string(raw), `decision = "allow"`) ||
-		strings.Contains(string(raw), "\n//") || strings.Contains(string(raw), `"daemon"`) {
+		strings.Contains(string(raw), "\n//") || !strings.Contains(string(raw), `match = ["/opt/agm send peer hi"]`) ||
+		!strings.Contains(string(raw), `not_match = ["/opt/agm install", "/opt/agm daemon"]`) {
 		t.Fatalf("invalid execpolicy: %v, %s", err, raw)
 	}
-	if err := codexInstall(home, "/new/agm", true); err != nil {
-		t.Fatal(err)
-	}
+	requireOK(t, new(installer).codexInstall(home, "/new/agm", true))
 	if b, err := os.ReadFile(hooks); err != nil || strings.Contains(string(b), "/opt/agm") ||
 		strings.Count(string(b), `"command": "/new/agm hook codex"`) != 8 {
 		t.Fatalf("stale or duplicate hooks: %v, %s", err, b)
 	}
-	if err := codexInstall(home, "/new/agm", false); err != nil {
-		t.Fatal(err)
-	}
+	requireOK(t, new(installer).codexInstall(home, "/new/agm", false))
 	if _, err := os.Stat(rule); !os.IsNotExist(err) {
 		t.Fatalf("rule left behind: %v", err)
 	}

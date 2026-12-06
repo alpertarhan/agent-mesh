@@ -22,7 +22,7 @@ type meshClient struct {
 func socketPath() string {
 	if p := os.Getenv("AGM_SOCKET"); p != "" {
 		if path, err := filepath.Abs(p); err == nil {
-			return path
+			p = path
 		}
 		return p
 	}
@@ -42,6 +42,9 @@ func dialMesh(deadline time.Time) (*meshClient, error) {
 		for c == nil && time.Now().Before(deadline) {
 			time.Sleep(min(25*time.Millisecond, time.Until(deadline)))
 			c, err = d.Dial("unix", socketPath())
+		}
+		if err != nil {
+			return nil, fmt.Errorf("%w; run agm daemon to see why", err)
 		}
 	}
 	if err != nil {
@@ -73,10 +76,6 @@ func detach(args ...string) error {
 	return cmd.Process.Release()
 }
 
-type protocolError string
-
-func (e protocolError) Error() string { return string(e) }
-
 func (c *meshClient) call(method string, params, out any) error {
 	c.id++
 	req := map[string]any{"jsonrpc": "2.0", "id": c.id, "method": method, "params": params}
@@ -101,11 +100,25 @@ func (c *meshClient) call(method string, params, out any) error {
 		Result json.RawMessage
 	}
 	if err != nil || json.Unmarshal(line, &r) != nil || r.JSONRPC != "2.0" || r.ID != c.id {
-		return protocolError(socketPath() + " is not an agent-mesh daemon: check AGM_SOCKET")
+		return fmt.Errorf("%s is not an agent-mesh daemon: check AGM_SOCKET", socketPath())
 	}
 	if r.Error != nil {
-		if r.Error.Code == 5 {
-			return protocolError(fmt.Sprintf("the daemon speaks protocol %d, not 3: run agm install, then restart this session", r.Error.Data.Protocol))
+		p, _ := params.(map[string]any)
+		to, _ := p["to"].(string)
+		switch r.Error.Code {
+		case 2:
+			if to != "" {
+				return fmt.Errorf("no agent named %q; agm list shows who is on the mesh", to)
+			}
+			return errors.New("no agent matches this session; agm list shows who is on the mesh")
+		case 3:
+			return errors.New("the text is over 4,000 bytes; put it in a file and send the path")
+		case 4:
+			return fmt.Errorf("%s's mailbox is full", to)
+		case 5:
+			return fmt.Errorf("the daemon speaks protocol %d, not 3: run agm install, then restart this session", r.Error.Data.Protocol)
+		case -32602:
+			return errors.New("text must be non-blank UTF-8 without control, format, or line and paragraph separator characters except tabs and newlines; reply IDs must be 16 lowercase hex digits")
 		}
 		return fmt.Errorf("%s: %s", method, r.Error.Message)
 	}

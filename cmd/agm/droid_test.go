@@ -74,7 +74,7 @@ func TestDroidInstaller(t *testing.T) {
 	// A rejected install or uninstall leaves the file as it was and writes no backup.
 	for _, bad := range []string{`{"SessionStart":{}}`, `{"SessionStart":[null]}`, `{"SessionStart":[42]}`, `{"SessionStart":null}`, `{"SessionStart":[{"hooks":"x"}]}`} {
 		writeFixture(t, path, bad, 0o600)
-		if droidInstall(home, "/opt/agm", true) == nil || droidInstall(home, "/opt/agm", false) == nil || readFixture(t, path) != bad {
+		if new(installer).droidInstall(home, "/opt/agm", true) == nil || new(installer).droidInstall(home, "/opt/agm", false) == nil || readFixture(t, path) != bad {
 			t.Fatalf("bad shape %s accepted or changed: %s", bad, readFixture(t, path))
 		}
 	}
@@ -84,23 +84,23 @@ func TestDroidInstaller(t *testing.T) {
 
 	writeFixture(t, dir+"/settings.json", `{"hooks":{"Stop":[{"hooks":[{"type":"command","command":"user-stop"}]}]}}`, 0o600)
 	writeFixture(t, path, `{"hooksDisabled":true}`, 0o600)
-	if err := droidInstall(home, "/opt/agm", true); err == nil || !strings.Contains(err.Error(), "Stop") || readFixture(t, path) != `{"hooksDisabled":true}` {
+	if err := new(installer).droidInstall(home, "/opt/agm", true); err == nil || !strings.Contains(err.Error(), "Stop") || readFixture(t, path) != `{"hooksDisabled":true}` {
 		t.Fatalf("install shadowed settings.json hooks: %v", err)
 	}
 
 	// A root Stop: [] already clears the settings.json handler, so installing is no new shadow.
 	const original = `{"hooksDisabled":true,"Empty":[],"Other":[{"foo":1},null],"Foreign":[{"matcher":"x"}],"Stop":[],"Notification":[{"hooks":[{"type":"command","command":"mine"}]}]}`
 	writeFixture(t, path, original, 0o600)
-	requireOK(t, droidInstall(home, "/other/agm", true))
+	requireOK(t, new(installer).droidInstall(home, "/other/agm", true))
 	for _, bin := range []string{"/opt/agm", "/opt/agm"} {
-		requireOK(t, droidInstall(home, bin, true))
+		requireOK(t, new(installer).droidInstall(home, bin, true))
 	}
 	body := readFixture(t, path)
 	if n := strings.Count(body, "/opt/agm hook droid"); n != 5 || strings.Contains(body, "/other/agm") || strings.Contains(body, `"hooks": []`) ||
 		!strings.Contains(body, `"hooksDisabled": true`) || !strings.Contains(body, `"Empty": []`) || !strings.Contains(body, `"foo": 1`) || !strings.Contains(body, `"command": "mine"`) {
 		t.Fatalf("installed: %s", body)
 	}
-	requireOK(t, droidInstall(home, "/opt/agm", false))
+	requireOK(t, new(installer).droidInstall(home, "/opt/agm", false))
 	body = readFixture(t, path)
 	if strings.Contains(body, "hook droid") || strings.Contains(body, "SessionStart") || !strings.Contains(body, `"Stop": []`) ||
 		!strings.Contains(body, `"command": "mine"`) || !strings.Contains(body, `"matcher": "x"`) || !strings.Contains(body, `"Empty": []`) {
@@ -112,18 +112,18 @@ func TestDroidInstaller(t *testing.T) {
 
 	requireOK(t, os.Remove(dir+"/settings.json"))
 	writeFixture(t, path, `{"hooksDisabled":false}`, 0o600)
-	if err := droidInstall(home, "/opt/a;gm", true); err == nil || readFixture(t, path) != `{"hooksDisabled":false}` {
+	if err := new(installer).droidInstall(home, "/opt/a;gm", true); err == nil || readFixture(t, path) != `{"hooksDisabled":false}` {
 		t.Fatalf("unsafe executable installed: %v", err)
 	}
-	requireOK(t, droidInstall(home, "/opt/agm", true))
-	if err := droidInstall(home, "/opt/agm", false); err != nil || strings.Contains(readFixture(t, path), "Stop") || !strings.Contains(readFixture(t, path), "hooksDisabled") {
+	requireOK(t, new(installer).droidInstall(home, "/opt/agm", true))
+	if err := new(installer).droidInstall(home, "/opt/agm", false); err != nil || strings.Contains(readFixture(t, path), "Stop") || !strings.Contains(readFixture(t, path), "hooksDisabled") {
 		t.Fatalf("an absent event came back: %v %s", err, readFixture(t, path))
 	}
 	target := path + ".user"
 	if err := os.Rename(path, target); err != nil || os.Symlink(target, path) != nil {
 		t.Fatal(err)
 	}
-	if err := droidInstall(home, "/opt/agm", true); err == nil || strings.Contains(readFixture(t, path), "hook droid") {
+	if err := new(installer).droidInstall(home, "/opt/agm", true); err == nil || strings.Contains(readFixture(t, path), "hook droid") {
 		t.Fatalf("install edited a linked config: %v", err)
 	}
 }

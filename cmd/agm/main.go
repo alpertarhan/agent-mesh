@@ -9,6 +9,7 @@ import (
 	"os"
 	"os/signal"
 	"path/filepath"
+	"slices"
 	"strings"
 	"syscall"
 	"time"
@@ -48,7 +49,7 @@ func runCLI(as string, args []string, out io.Writer) error {
 	cmd, args := args[0], args[1:]
 	switch cmd {
 	case "install", "uninstall":
-		return manage(args, cmd == "install")
+		return manage(args, cmd == "install", out)
 	case "help":
 		return writeText(out, usage)
 	case "version":
@@ -77,10 +78,16 @@ func runCLI(as string, args []string, out io.Writer) error {
 		if cmd == "reply" {
 			n = 2
 		}
-		if len(args) <= n {
+		if slices.ContainsFunc(args[:min(n, len(args))], func(s string) bool { return strings.HasPrefix(s, "-") }) {
+			return errors.New("flags go before the command")
+		}
+		if len(args) <= n || n == 2 && args[1] == "" {
 			return errors.New("missing recipient, reply id or message; run agm -help")
 		}
 		body := strings.Join(args[n:], " ")
+		if strings.TrimSpace(body) == "" {
+			return errors.New("message text must not be blank")
+		}
 		if !utf8.ValidString(body) {
 			return errors.New("message must be valid UTF-8")
 		}
@@ -131,16 +138,28 @@ func runCLI(as string, args []string, out io.Writer) error {
 	return readCLI(c, inboxParams{ReplyTo: sent.ID, WaitMS: 97_500}, out)
 }
 
-func readCLI(c *meshClient, params inboxParams, out io.Writer) error {
-	if params.WaitMS > 0 {
-		if err := c.SetDeadline(time.Now().Add(time.Duration(params.WaitMS+500) * time.Millisecond)); err != nil {
+func readCLI(c *meshClient, params inboxParams, out io.Writer) (err error) {
+	var waitUntil time.Time
+	if params.ReplyTo != "" {
+		defer func() {
+			if err != nil {
+				err = fmt.Errorf("question %s was sent; do not send it again: %w", params.ReplyTo, err)
+			}
+		}()
+		waitUntil = time.Now().Add(time.Duration(params.WaitMS) * time.Millisecond)
+		if err := c.SetDeadline(waitUntil.Add(500 * time.Millisecond)); err != nil {
 			return err
 		}
 	}
 	var r inboxResult
-	err := c.call("inbox", params, &r)
-	if _, incompatible := errors.AsType[protocolError](err); params.ReplyTo != "" && !incompatible && len(r.Messages) == 0 {
-		return writeText(out, "The reply to "+params.ReplyTo+" will arrive as a message.\n")
+	err = c.call("inbox", params, &r)
+	if params.ReplyTo != "" && len(r.Messages) == 0 {
+		if !time.Now().Before(waitUntil) && (err == nil || errors.Is(err, os.ErrDeadlineExceeded)) {
+			return writeText(out, "The reply to "+params.ReplyTo+" will arrive as a message.\n")
+		}
+		if err == nil {
+			return errors.New("reply wait ended before its deadline")
+		}
 	}
 	if err != nil {
 		return err

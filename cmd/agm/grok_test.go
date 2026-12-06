@@ -72,13 +72,13 @@ func TestGrokInstall(t *testing.T) {
 				requireOK(t, os.WriteFile(note, []byte(mine), 0o600))
 				requireOK(t, os.WriteFile(note+".bak", []byte("user backup"), 0o600))
 			}
-			requireOK(t, grokInstall(home, "/old/agm", true))
+			requireOK(t, new(installer).grokInstall(home, "/old/agm", true))
 			before := readFixture(t, cfg) + readFixture(t, note)
-			requireOK(t, grokInstall(home, "/old/agm", true))
+			requireOK(t, new(installer).grokInstall(home, "/old/agm", true))
 			if readFixture(t, cfg)+readFixture(t, note) != before {
 				t.Fatal("install is not idempotent")
 			}
-			requireOK(t, grokInstall(home, "/new/agm", true))
+			requireOK(t, new(installer).grokInstall(home, "/new/agm", true))
 			got, text := readFixture(t, cfg), readFixture(t, note)
 			if strings.Count(got, "/new/agm hook grok") != 4 || strings.Contains(got, "/old/agm") ||
 				strings.Contains(got, "--wait") || strings.Contains(got, "permissions") ||
@@ -89,7 +89,7 @@ func TestGrokInstall(t *testing.T) {
 				strings.Count(text, "MESH_INTEGRATION_ID=grok") != 1 || strings.HasPrefix(text, mine) != existing {
 				t.Fatalf("unexpected instructions: %q", text)
 			}
-			requireOK(t, grokInstall(home, "/new/agm", false))
+			requireOK(t, new(installer).grokInstall(home, "/new/agm", false))
 			if readFixture(t, other) != hooks {
 				t.Fatal("edited another hook file")
 			}

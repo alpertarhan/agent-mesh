@@ -93,7 +93,7 @@ func TestCrushAllowsOnlyMessaging(t *testing.T) {
 		"/opt/agm send bob \"`echo substitution`\"", "/opt/agm send bob hi | sh", "/opt/agm send bob hi > file",
 		"/opt/agm send bob hi\necho chained", "/opt/agm send bob 6*7", `/opt/agm send bob "unterminated`, "echo agm send bob hi",
 		"/other/agm send bob hi", "AGM_SESSION=other /opt/agm inbox", "agm list", "/opt/agm -as other inbox", "/opt/agm -as other send bob hi",
-		"/opt/agm daemon", "/opt/agm install", "/opt/agm show q", "/opt/agm watch", "/opt/agm send-file bob file",
+		"/opt/agm send bob ~", "/opt/agm send bob ^a", "/opt/agm daemon", "/opt/agm install", "/opt/agm show q", "/opt/agm watch", "/opt/agm send-file bob file",
 		`/opt/agm -as "me"other inbox`, `/opt/agm -as 'me'other inbox`, `/opt/agm -as me;echo chained`,
 	} {
 		if meshCommandAllowed(cmd, "me", "/opt/agm") {
@@ -108,7 +108,7 @@ func TestCrushRC(t *testing.T) {
 	const orig = "# leave the two spaces\n  hook add PreToolUse --command \"x.py hook\" --name intercom\n"
 	writeFixture(t, rc, orig, 0o600)
 	for _, bin := range []string{"/opt/agm", "/new/agm", "/new/agm"} {
-		requireOK(t, crushInstall(home, bin, true))
+		requireOK(t, new(installer).crushInstall(home, bin, true))
 	}
 	raw := readFixture(t, rc)
 	want := orig
@@ -118,7 +118,7 @@ func TestCrushRC(t *testing.T) {
 	if raw != want {
 		t.Fatalf("install: %q", raw)
 	}
-	requireOK(t, crushInstall(home, "/new/agm", false))
+	requireOK(t, new(installer).crushInstall(home, "/new/agm", false))
 	if raw := readFixture(t, rc); raw != orig {
 		t.Fatalf("uninstall: %q", raw)
 	}

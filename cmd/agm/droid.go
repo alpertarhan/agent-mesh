@@ -25,9 +25,9 @@ func droidHook(h hookClient, in io.Reader) {
 
 // droidInstall edits ~/.factory/hooks.json, whose events sit at the root. A root event replaces
 // the same event in settings.json, and an empty array clears it.
-func droidInstall(home, bin string, add bool) error {
+func (i *installer) droidInstall(home, bin string, add bool) error {
 	dir := filepath.Join(home, ".factory")
-	return editSettings(filepath.Join(dir, "hooks.json"), add, true, func(doc jsonConfig) (bool, error) {
+	return i.editSettings(filepath.Join(dir, "hooks.json"), add, true, func(doc jsonConfig) (bool, error) {
 		path := filepath.Join(dir, "settings.json")
 		data, err := os.ReadFile(path)
 		var settings struct{ Hooks map[string][]json.RawMessage }
