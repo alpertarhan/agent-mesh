@@ -1,6 +1,7 @@
 package main
 
 import (
+	"encoding/json"
 	"os"
 	"path/filepath"
 	"slices"
@@ -58,7 +59,13 @@ func TestDroidHook(t *testing.T) {
 			if !slices.Equal(ops, tc.ops) {
 				t.Fatalf("ops %v, want %v", ops, tc.ops)
 			}
-			s := out.String()
+			var r struct {
+				HookSpecificOutput struct{ AdditionalContext string }
+			}
+			if out.Len() > 0 {
+				requireOK(t, json.Unmarshal([]byte(out.String()), &r))
+			}
+			s := r.HookSpecificOutput.AdditionalContext
 			if tc.delivers != strings.Contains(s, "how are you?") || strings.Contains(s, "You are droid-agent") != (tc.delivers && (tc.intro || strings.HasPrefix(tc.name, "start") || tc.name == "compact")) {
 				t.Fatalf("output %q", s)
 			}

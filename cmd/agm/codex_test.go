@@ -44,6 +44,7 @@ func TestCodexHook(t *testing.T) {
 					*result.(*inboxResult) = inboxResult{More: true, Messages: []message{
 						{ID: "one", From: "peer", Body: body},
 						{ID: "two", From: "peer", Body: body},
+						{ID: "three", From: "peer", Body: body},
 					}}
 				case "ack":
 					if !slices.Equal(params.(ackParams).IDs, []string{"one", "two"}) || out.Len() == 0 {
