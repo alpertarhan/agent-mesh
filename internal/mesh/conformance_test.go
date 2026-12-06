@@ -500,6 +500,7 @@ func TestHello(t *testing.T) {
 			{"pid 0", map[string]any{"protocol": 3, "session": "s", "harness": "pi", "pid": 0}, invalidParams},
 			{"pid 2 to the 31st", map[string]any{"protocol": 3, "session": "s", "harness": "pi", "pid": 1 << 31}, invalidParams},
 			{"ttl 604,801", map[string]any{"protocol": 3, "session": "s", "harness": "pi", "ttl": 604801}, invalidParams},
+			{"ttl -1", map[string]any{"protocol": 3, "session": "s", "harness": "pi", "ttl": -1}, invalidParams},
 			{"no session", map[string]any{"protocol": 3, "harness": "pi"}, invalidParams},
 			{"empty session", map[string]any{"protocol": 3, "session": "", "harness": "pi"}, invalidParams},
 			{"session over 128 bytes", map[string]any{"protocol": 3, "session": strings.Repeat("s", 129), "harness": "pi"}, invalidParams},
@@ -516,7 +517,7 @@ func TestHello(t *testing.T) {
 				require(t, len(alice.list()) == 1, "a refused hello changed the agents: %+v", alice.list())
 			})
 		}
-		got := connect(t, m.sock).hi(strings.Repeat("s", 128), "", map[string]any{"name": strings.Repeat("a", 32)})
+		got := connect(t, m.sock).hi(strings.Repeat("s", 128), "", map[string]any{"name": strings.Repeat("a", 32), "ttl": 604800})
 		require(t, got.Name == strings.Repeat("a", 32), "a session of 128 bytes with a name of 32 characters: %+v", got)
 	})
 	t.Run("names", func(t *testing.T) {
@@ -554,8 +555,10 @@ func TestHello(t *testing.T) {
 			t.Fatalf("hal got %+v", got)
 		}
 		connect(t, m.sock).hi("late", "", map[string]any{"name": "late", "pid": parent})
-		_, got = bind(t, m.sock, map[string]any{"pids": []int{parent}})
-		require(t, got.Name == "late", "a pid still belonged to the agent that registered it first: %+v", got)
+		for i := 0; i < 16; i++ { // the daemon looks agents up in no fixed order
+			_, got = bind(t, m.sock, map[string]any{"pids": []int{parent}})
+			require(t, got.Name == "late", "a pid still belonged to the agent that registered it first: %+v", got)
+		}
 		hal.ok("bye", nil)
 		again, got := bind(t, m.sock, map[string]any{"session": "h"})
 		require(t, got.Name == "hal" && again.list()["hal"].State == "offline", "a bind after bye brought the agent back: %+v", got)
@@ -603,8 +606,10 @@ func TestStateOverTime(t *testing.T) {
 		require(t, got.State == "waiting" && got.Since.Equal(k.Now()), "after waiting: %+v at %v", got, k.Now())
 		k.Advance(59 * time.Second)
 		require(t, dora.list()["dora"].State == "waiting", "the state expired a second early")
+		k.Advance(time.Second)
+		require(t, dora.list()["dora"].State == "waiting", "the state expired at exactly its ttl")
 		bind(t, m.sock, map[string]any{"session": "dora"}) // a bind refreshes nothing
-		k.Advance(2 * time.Second)
+		k.Advance(time.Second)
 		eventually(t, "state unknown after the ttl", func() bool { return dora.list()["dora"].State == "unknown" })
 	})
 	t.Run("offline", func(t *testing.T) {
@@ -613,9 +618,11 @@ func TestStateOverTime(t *testing.T) {
 		fay.nc.Close()
 		k.Advance(11 * time.Hour)
 		require(t, watcher.list()["fay"].State == "busy", "after 11 hours fay is not busy")
+		k.Advance(time.Hour)
+		require(t, watcher.list()["fay"].State == "busy", "fay went offline at exactly 12 hours")
 		fayAgain, _ := bind(t, m.sock, map[string]any{"session": "fay"}) // a bind refreshes nothing
 		fayAgain.nc.Close()
-		k.Advance(time.Hour + time.Minute)
+		k.Advance(time.Minute)
 		eventually(t, "fay offline after 12 hours", func() bool { return watcher.list()["fay"].State == "offline" })
 		require(t, watcher.list()["watcher"].State != "offline", "an agent with an open connection went offline")
 		sleep := exec.Command("sleep", "30")
