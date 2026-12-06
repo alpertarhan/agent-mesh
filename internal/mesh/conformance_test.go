@@ -16,6 +16,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"syscall"
 	"testing"
@@ -1322,16 +1323,18 @@ func TestJournalFailuresLeaveDurableMail(t *testing.T) {
 		before := ada.list()
 		ro, err := os.Open(filepath.Join(m.dir, "state.log"))
 		must(t, err)
+		beforeLog, err := ro.Stat()
+		must(t, err)
 		m.d.mu.Lock()
 		log := m.d.log
 		m.d.log = ro
 		m.d.mu.Unlock()
-		restore := func() {
+		restore := sync.OnceFunc(func() {
 			m.d.mu.Lock()
 			m.d.log = log
 			m.d.mu.Unlock()
 			_ = ro.Close()
-		}
+		})
 		defer restore()
 		for _, e := range []*rpcError{
 			ben.fail("send", map[string]any{"to": "ada", "body": "rejected"}, -32603),
@@ -1346,6 +1349,16 @@ func TestJournalFailuresLeaveDurableMail(t *testing.T) {
 		require(t, maps.Equal(ada.list(), before), "failed writes changed the roster")
 		_, owner := bind(t, m.sock, map[string]any{"pids": []int{pid}})
 		require(t, owner.Name == "ben", "failed registration changed pid owner to %q", owner.Name)
+		afterLog, err := ro.Stat()
+		must(t, err)
+		require(t, afterLog.Size() == beforeLog.Size(), "failed writes changed journal size from %d to %d", beforeLog.Size(), afterLog.Size())
+
+		restore()
+		ben.mail("ada", "after failure")
+		m.stop()
+		m.start()
+		ada, _ = bind(t, m.sock, map[string]any{"session": "ada"})
+		require(t, bodies(ada.inbox(nil)) == "kept,after failure", "restart lost accepted mail or replayed a rejected write")
 	})
 	t.Run("partial append", func(t *testing.T) {
 		if runtime.GOOS == "windows" {
