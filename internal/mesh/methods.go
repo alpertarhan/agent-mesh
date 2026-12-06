@@ -6,6 +6,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 	"unicode"
 )
@@ -97,7 +98,7 @@ func (c *client) hello(params json.RawMessage) (any, error) {
 		if p.PID != nil {
 			pid = *p.PID
 		}
-		if !validSession(p.Session) || !harnessName.MatchString(*p.Harness) ||
+		if !validSession(p.Session) || !harnessName().MatchString(*p.Harness) ||
 			p.PID != nil && !validPID(pid) || p.TTL < 0 || p.TTL > 604800 ||
 			p.State != "" && p.State != "busy" && p.State != "idle" && p.State != "waiting" {
 			return nil, errInvalid
@@ -151,9 +152,11 @@ func (c *client) hello(params json.RawMessage) (any, error) {
 // validPID keeps a pid in what kill takes; a larger one would wrap to 1 or -1.
 func validPID(n int) bool { return n >= 1 && n <= 1<<31-1 }
 
+// Hook and CLI processes import mesh without serving.
 var (
-	harnessName = regexp.MustCompile("^[a-z0-9-]{1,32}$")
-	messageID   = regexp.MustCompile("^[0-9a-f]{16}$")
+	harnessName = sync.OnceValue(func() *regexp.Regexp { return regexp.MustCompile("^[a-z0-9-]{1,32}$") })
+	messageID   = sync.OnceValue(func() *regexp.Regexp { return regexp.MustCompile("^[0-9a-f]{16}$") })
+	nonName     = sync.OnceValue(func() *regexp.Regexp { return regexp.MustCompile("[^a-z0-9]+") })
 )
 
 func validSession(s string) bool {
@@ -178,10 +181,8 @@ func (d *Daemon) byName(name string) *agent {
 	return nil
 }
 
-var nonName = regexp.MustCompile("[^a-z0-9]+")
-
 func normalizeName(s string) string {
-	s = strings.Trim(nonName.ReplaceAllString(strings.ToLower(s), "-"), "-")
+	s = strings.Trim(nonName().ReplaceAllString(strings.ToLower(s), "-"), "-")
 	return strings.TrimRight(s[:min(len(s), 32)], "-")
 }
 
@@ -223,7 +224,7 @@ func (c *client) send(params json.RawMessage) (any, error) {
 		Ask      bool
 	}
 	// reply_to is shown in the header unindented: only a real id may go there
-	if parse(params, &p) != nil || p.To == "" || p.Body == "" || !cleanBody(p.Body) || p.ReplyTo != "" && !messageID.MatchString(p.ReplyTo) {
+	if parse(params, &p) != nil || p.To == "" || p.Body == "" || !cleanBody(p.Body) || p.ReplyTo != "" && !messageID().MatchString(p.ReplyTo) {
 		return nil, errInvalid
 	}
 	w := weight(p.Body)
@@ -286,7 +287,7 @@ func (c *client) inbox(params json.RawMessage) (any, error) {
 		WaitMs   int64  `json:"wait_ms"`
 	}
 	if parse(params, &p) != nil || p.MaxBytes != 0 && (p.MaxBytes < 4000 || p.MaxBytes > 30000) || p.WaitMs < 0 || p.WaitMs > 3600000 ||
-		p.ReplyTo != "" && !messageID.MatchString(p.ReplyTo) {
+		p.ReplyTo != "" && !messageID().MatchString(p.ReplyTo) {
 		return nil, errInvalid
 	}
 	if p.MaxBytes == 0 {
