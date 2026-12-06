@@ -273,9 +273,12 @@ func (c *client) done() {
 	defer d.mu.Unlock()
 	c.conn.Close()
 	delete(d.clients, c)
-	for id, holder := range d.lease {
-		if holder == c {
-			delete(d.lease, id)
+	for _, a := range d.agents { // returned mail is available again: wake its waiters as send does
+		for _, m := range a.Mail {
+			if d.lease[m.ID] == c {
+				delete(d.lease, m.ID)
+				d.wake(a, m.ReplyTo)
+			}
 		}
 	}
 	for a := range c.live {
