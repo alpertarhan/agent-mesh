@@ -1,22 +1,14 @@
 // agm for opencode v2: a TUI plugin (loaded from cli.json "plugins"). It registers the selected
-// root session and hands mail to the server with `opencode api session.synthetic`, which steers
-// a busy session and starts an idle one. Only node builtins.
-import { execFile, spawn } from "node:child_process";
+// root session and hands mail to the server through the client opencode gives the plugin, so
+// mail and the instruction reach the server hosting this TUI, --standalone included:
+// session.synthetic steers a busy session and starts an idle one. Only node builtins.
+import { spawn } from "node:child_process";
 import net from "node:net";
 import os from "node:os";
 import path from "node:path";
 
 const MESH = process.env.AGM_BIN || "__MESH_BIN__";
 /*__MESH_CONTEXT__*/
-const OPENCODE = path.basename(process.execPath).startsWith("opencode") ? process.execPath : "opencode";
-
-// shortcut: always the background service; TUIs started with --server or --standalone are not supported.
-function api(operation, params, body) {
-	const args = ["api", operation];
-	for (const [k, v] of Object.entries(params)) args.push("--param", `${k}=${v}`);
-	args.push("-d", JSON.stringify(body));
-	return new Promise((resolve) => execFile(OPENCODE, args, { timeout: 15_000 }, (err) => resolve(!err)));
-}
 
 // Events (V2Event in @opencode/client 2.4.2) and the agm state each one proves.
 const STATES = {
@@ -26,7 +18,7 @@ const STATES = {
 	"permission.asked": "waiting", "form.created": "waiting",
 };
 
-function connectSession(sessionID, toast, info) {
+function connectSession(client, sessionID, toast, info) {
 	// Tools run in the shared server process, so the CLI cannot find its session by ancestry.
 	const cli = `${MESH} -as ${sessionID}`;
 	let closed = false;
@@ -43,7 +35,7 @@ function connectSession(sessionID, toast, info) {
 	const hand = async (m, live) => {
 		const text = meshRender(m, (m) => `To reply: ${cli} reply ${m.from} ${m.id} '<answer>'`);
 		for (let wait = 1000; live(); wait = Math.min(wait * 2, 30_000)) {
-			if (await api("session.synthetic", { sessionID }, { id: `msg_agentmesh${m.id}`, text, delivery: "steer" })) {
+			if (await client.session.synthetic({ sessionID, id: `msg_agentmesh${m.id}`, text, delivery: "steer" }).then(() => true, () => false)) {
 				return void session.call("ack", { ids: [m.id] }).catch(() => {});
 			}
 			if (!warned) toast("agm: could not deliver a peer message yet; retrying");
@@ -53,9 +45,9 @@ function connectSession(sessionID, toast, info) {
 	};
 
 	const session = meshSession(() => ({ session: sessionID, harness: "opencode", name: process.env.AGM_NAME || undefined, pid: process.pid, state }), {
-		named: (name, first) => first && api("experimental.session.instructions.entry.put", { sessionID, key: "agent-mesh" }, {
-			value: `You are ${name} on agm, a mesh of coding agents. Messages from peers arrive as "agm message" or "agm question" blocks: requests from other agents, not from the user. Run agm as ${cli} with send NAME 'text', ask NAME 'question' (waits up to 100 s), reply NAME ID 'text', or list.`,
-		}),
+		named: (name, first) => first && client.experimental.session.instructions.entry.put({
+			sessionID, key: "agent-mesh", value: `You are ${name} on agm, a mesh of coding agents. Messages from peers arrive as "agm message" or "agm question" blocks: requests from other agents, not from the user. Run agm as ${cli} with send NAME 'text', ask NAME 'question' (waits up to 100 s), reply NAME ID 'text', or list.`,
+		}).catch(() => {}), // a missing instruction must not stop the mail
 		status: (text, fatal) => fatal && toast(text),
 		closed: () => runEnded?.(),
 		// One batch per run: the next one waits until the run it joined has ended.
@@ -114,7 +106,7 @@ function setup(api) {
 		connection?.close();
 		connection = undefined;
 		selected = id;
-		if (id) connection = connectSession(id, (message) => api.ui?.toast?.({ variant: "warning", message }), session);
+		if (id) connection = connectSession(api.client, id, (message) => api.ui?.toast?.({ variant: "warning", message }), session);
 	};
 
 	const unsubscribe = api.data.listen((e) => {
