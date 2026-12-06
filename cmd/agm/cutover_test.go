@@ -159,11 +159,16 @@ func TestAskDoesNotHideWaitFailure(t *testing.T) {
 	}
 }
 
-func TestInstallWithoutHarnesses(t *testing.T) {
+func TestInstallDetectsHarnesses(t *testing.T) {
 	home := t.TempDir()
 	t.Setenv("HOME", home)
+	requireOK(t, os.MkdirAll(filepath.Join(home, ".claude"), 0o750))
+	requireOK(t, os.MkdirAll(filepath.Join(home, ".factory"), 0o750))
+	lines := func(state string) string {
+		return "claude: " + state + "\ndroid: " + state + "\nskill: " + state + "\n"
+	}
 	var out strings.Builder
-	for _, want := range []string{"skill: installed\n", "skill: unchanged\n", "skill: removed\n"} {
+	for _, want := range []string{lines("installed"), lines("unchanged"), lines("removed")} {
 		cmd := "install"
 		if strings.Contains(want, "removed") {
 			cmd = "uninstall"
@@ -175,6 +180,10 @@ func TestInstallWithoutHarnesses(t *testing.T) {
 		}
 		if _, err := os.Stat(filepath.Join(home, ".agents", "skills")); cmd == "uninstall" && !os.IsNotExist(err) {
 			t.Fatalf("empty shared skill directory left behind: %v", err)
+		}
+		_, err := os.Stat(filepath.Join(home, ".claude", "skills", "agent-mesh", "SKILL.md"))
+		if (cmd == "install") != (err == nil) {
+			t.Fatalf("%s: Claude skill file: %v", cmd, err)
 		}
 		if cmd == "install" && !strings.Contains(readFixture(t, filepath.Join(home, ".agents", "skills", "agent-mesh", "SKILL.md")), "MESH_INTEGRATION_ID=skill;") {
 			t.Fatal("shared skill was not installed")
