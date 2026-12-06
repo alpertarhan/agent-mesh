@@ -912,10 +912,19 @@ func TestInbox(t *testing.T) {
 		for _, n := range []int{3999, 30001} {
 			quinn.fail("inbox", map[string]any{"max_bytes": n}, invalidParams)
 		}
+		quinn.inbox(map[string]any{"max_bytes": 30000})
+		for i := 0; i < 4; i++ {
+			ruth.mail("quinn", strings.Repeat("a", 998)) // counts 1,000
+		}
+		got := quinn.inbox(map[string]any{"max_bytes": 4000}) // the smallest budget, filled exactly
+		require(t, !got.More && len(got.Messages) == 4, "a budget the batch fills exactly gave %d messages, more %v; want 4 and no more", len(got.Messages), got.More)
+		for _, msg := range got.Messages {
+			quinn.ack(msg.ID)
+		}
 		for i := 0; i < 6; i++ {
 			ruth.mail("quinn", strings.Repeat("b", 900)) // counts 902: five fit in 5,000, six do not
 		}
-		got := quinn.inbox(map[string]any{"max_bytes": 5000})
+		got = quinn.inbox(map[string]any{"max_bytes": 5000})
 		require(t, got.More && len(got.Messages) == 5, "got %d messages, more %v; want 5 and more", len(got.Messages), got.More)
 		rest := quinn.inbox(nil)
 		require(t, !rest.More && len(rest.Messages) == 1, "got %d left, more %v; want 1 and no more", len(rest.Messages), rest.More)
