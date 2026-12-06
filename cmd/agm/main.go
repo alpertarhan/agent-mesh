@@ -156,13 +156,7 @@ func readCLI(c *meshClient, params inboxParams, out io.Writer) error {
 	return nil
 }
 
-func startMesh() error {
-	bin, err := os.Executable()
-	if err != nil {
-		return err
-	}
-	return detach(bin, "daemon")
-}
+func startMesh() error { return detach("daemon") }
 
 func writeText(out io.Writer, s string) error {
 	n, err := io.WriteString(out, s)

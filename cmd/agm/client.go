@@ -49,7 +49,11 @@ func dialMesh(deadline time.Time, start func() error) (*meshClient, error) {
 	return &meshClient{Conn: c, input: bufio.NewReader(c)}, nil
 }
 
-func detach(bin string, args ...string) error {
+func detach(args ...string) error {
+	bin, err := os.Executable()
+	if err != nil {
+		return err
+	}
 	cmd := exec.Command(bin, args...)
 	cmd.SysProcAttr = &syscall.SysProcAttr{Setsid: true}
 	if err := cmd.Start(); err != nil {

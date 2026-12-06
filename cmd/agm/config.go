@@ -21,6 +21,15 @@ func readField(doc jsonConfig, key string, value any) error {
 	return nil
 }
 
+func objectField(doc jsonConfig, key string) (jsonConfig, error) {
+	var obj jsonConfig
+	err := readField(doc, key, &obj)
+	if obj == nil {
+		obj = jsonConfig{}
+	}
+	return obj, err
+}
+
 func setField(doc jsonConfig, key string, value any, empty bool) {
 	if empty {
 		delete(doc, key)
@@ -132,12 +141,9 @@ func checkBin(bin string) error {
 }
 
 func editCommandHooks(doc jsonConfig, host, bin string, add, stopWait bool, events []string) (bool, error) {
-	var hooks jsonConfig
-	if err := readField(doc, "hooks", &hooks); err != nil {
+	hooks, err := objectField(doc, "hooks")
+	if err != nil {
 		return false, err
-	}
-	if hooks == nil {
-		hooks = jsonConfig{}
 	}
 	changed, err := editEvents(hooks, host, bin, add, stopWait, events)
 	if changed {

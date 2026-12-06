@@ -41,7 +41,7 @@ func runHook(args []string) int {
 		if wait && len(args) == 2 {
 			codexWait(h, args[1], codexDeliverTurn)
 		} else {
-			codexHook(h, os.Stdin, func(id string) error { return detach(bin, "hook", "codex", "--wait", id) })
+			codexHook(h, os.Stdin, func(id string) error { return detach("hook", "codex", "--wait", id) })
 		}
 	case "crush":
 		crushHook(h, os.Stdin)

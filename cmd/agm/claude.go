@@ -74,12 +74,9 @@ func claudeInstall(home, bin string, add bool) error {
 		if err != nil {
 			return false, err
 		}
-		var perms jsonConfig
-		if err := readField(doc, "permissions", &perms); err != nil {
+		perms, err := objectField(doc, "permissions")
+		if err != nil {
 			return false, err
-		}
-		if perms == nil {
-			perms = jsonConfig{}
 		}
 		var allow []json.RawMessage
 		if err := readField(perms, "allow", &allow); err != nil {
