@@ -27,7 +27,7 @@ var maxTotal = 64 << 20
 const (
 	protocolVersion = 3
 	maxLine         = 64 << 10
-	bodyLimit       = 4000
+	bodyLimit       = 4002
 	stateKeep       = 7 * 24 * time.Hour
 	stateAway       = 12 * time.Hour
 )
@@ -587,7 +587,7 @@ func bodyWeight(body string) int {
 	if body == "" {
 		return 0
 	}
-	return len(body) + 2*strings.Count(body, "\n")
+	return len(body) + 2*strings.Count(body, "\n") + 2
 }
 
 func cleanLine(s string) bool {
