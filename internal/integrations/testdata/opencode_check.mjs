@@ -35,6 +35,16 @@ function rpc() {
 const bob = rpc();
 await bob.call("hello", { protocol: 3, session: "bob-session", harness: "test", name: "bob", live: true });
 const agent = async (name) => (await bob.call("list")).agents.find((a) => a.name === name);
+const acked = () => sockets.flatMap((s) => s.acks ?? []);
+// The daemon's mailbox for a session. Truthful only once the plugin's pull connection, which
+// leases what it holds, is gone.
+async function mailbox(session) {
+	const r = rpc();
+	await r.call("hello", { protocol: 3, session });
+	const { messages } = await r.call("inbox");
+	r.close();
+	return messages;
+}
 
 // The stand-in plugin client: each call waits for the check to answer it.
 const calls = [];
@@ -45,12 +55,12 @@ const client = {
 };
 const toasts = [];
 const controls = []; // the plugin's control connections, and the hellos each wrote
-let made = 0; // sockets the plugin asked for
+const sockets = []; // every connection the plugin asked for, with the ids each acked
 const tap = {
 	...net,
 	createConnection(...a) {
-		made++;
 		const s = net.createConnection(...a);
+		sockets.push(s);
 		s.done = new Promise((r) => s.once("close", r));
 		const write = s.write.bind(s);
 		s.write = (chunk, ...rest) => {
@@ -59,6 +69,7 @@ const tap = {
 				s.hellos = (s.hellos ?? 0) + 1;
 				s.session = /"session":"([^"]+)"/.exec(chunk)[1];
 			}
+			if (chunk.includes('"method":"ack"')) (s.acks ??= []).push(...JSON.parse(chunk).params.ids);
 			return write(chunk, ...rest);
 		};
 		return s;
@@ -151,14 +162,10 @@ await sleep(2500); // past the old hand's backoff
 assert.equal(controls.length, had + 1, "one drop opened more than one control connection");
 assert.equal(forX().length, 2, "the old hand kept retrying after the reconnect");
 forX()[1].answer(true);
-await until("x acked", async () => {
-	const r = rpc();
-	await r.call("hello", { protocol: 3, session: "oc-2" });
-	const { messages } = await r.call("inbox");
-	r.close();
-	return !messages.length;
-});
+await until("x acked on the wire", () => acked().includes(x.id));
 s2.close();
+await Promise.race([Promise.all(sockets.map((s) => s.done)), sleep(2000)]); // an open one shows below
+assert.deepEqual(await mailbox("oc-2"), [], "an acked message is still queued");
 
 // setup registers the root of the selected session, follows the route, and stops cleanly.
 const sessions = { "oc-root": {}, fork: { parentID: "oc-root" } };
@@ -275,11 +282,11 @@ fs.mkdirSync(shared, { recursive: true });
 fs.chmodSync(shared, 0o755);
 const started = [];
 const loose = load({ process: { ...context.process, env: { AGM_SOCKET: path.join(shared, "agm.sock") } }, spawn: () => (started.push(1), { on() { return this; }, unref() {} }) });
-const dialed = made;
+const dialed = sockets.length;
 const refused = vm.runInContext("connectSession", loose)(client, "oc-shared", (t) => toasts.push(t));
 await until("refused", () => toasts.at(-1) === "agm · " + shared + " must be a directory of this user that no one else can reach");
 await sleep(1200); // past a first retry
-assert.equal(made, dialed, "dialed a socket in a shared directory");
+assert.equal(sockets.length, dialed, "dialed a socket in a shared directory");
 assert.equal(started.length, 0, "started a daemon for a shared directory");
 refused.close();
 bob.close();
