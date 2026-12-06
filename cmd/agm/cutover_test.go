@@ -224,6 +224,7 @@ func TestCutoverIdentityAndInput(t *testing.T) {
 		{[]string{"send", "peer", "\xff"}, "UTF-8"},
 		{[]string{"send", "peer", " \t"}, "must not be blank"},
 		{[]string{"send", "-h"}, "flags go before the command"},
+		{[]string{"ask", "-no-wait", "bob", "q"}, "flags go before the command"},
 		{[]string{"reply", "bob", "-h", "a"}, "flags go before the command"},
 		{[]string{"reply", "bob", "", "a"}, "missing recipient, reply id or message"},
 	} {

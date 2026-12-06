@@ -19,6 +19,8 @@ func TestGrokHook(t *testing.T) {
 		{event: "user_prompt_submit", id: "a", state: "busy"},
 		{event: "Stop", id: "a", state: "idle"},
 		{event: "SessionEnd", id: "a", end: true},
+		{event: "session_end", id: "b", end: true},
+		{env: "session_end", id: "c", end: true},
 	} {
 		t.Run(c.event+"/"+c.env, func(t *testing.T) {
 			t.Setenv("GROK_SESSION_ID", c.id)
