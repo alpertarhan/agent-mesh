@@ -574,17 +574,15 @@ func TestHello(t *testing.T) {
 		time.Sleep(100 * time.Millisecond) // the daemon notices a close on its own time
 		require(t, watcher.list()["casual"].State != "offline", "closing a connection without live said bye")
 	})
-}
-
-func TestHelloIntro(t *testing.T) {
-	m := boot(t)
-	ask := map[string]any{"intro": true}
-	c := connect(t, m.sock)
-	require(t, c.hi("nia", "", ask).Intro, "the first asking hello got no introduction")
-	require(t, !c.hi("nia", "", ask).Intro, "the second asking hello got the introduction again")
-	m.stop()
-	m.start()
-	require(t, !connect(t, m.sock).hi("nia", "", ask).Intro, "a restart reintroduced the agent")
+	t.Run("intro", func(t *testing.T) { // last: the restart closes every connection above
+		ask := map[string]any{"intro": true}
+		c := connect(t, m.sock)
+		require(t, c.hi("nia", "", ask).Intro, "the first asking hello got no introduction")
+		require(t, !c.hi("nia", "", ask).Intro, "the second asking hello got the introduction again")
+		m.stop()
+		m.start()
+		require(t, !connect(t, m.sock).hi("nia", "", ask).Intro, "a restart reintroduced the agent")
+	})
 }
 
 func TestStateOverTime(t *testing.T) {
