@@ -77,7 +77,7 @@ func (i *installer) planSettings(path string, add, create bool, edit func(jsonCo
 			return nil, &os.PathError{Op: "open", Path: path, Err: os.ErrNotExist}
 		}
 	} else if len(bytes.TrimSpace(prev)) > 0 && (json.Unmarshal(prev, &doc) != nil || doc == nil) {
-		return nil, fmt.Errorf("%s: expected a JSON object", path)
+		return nil, fmt.Errorf("%s is not plain JSON (comments and trailing commas are not supported); agm left it unchanged", path)
 	}
 	changed, err := edit(doc)
 	if err == errDropConfig {
