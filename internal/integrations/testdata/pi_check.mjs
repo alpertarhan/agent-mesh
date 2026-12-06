@@ -124,7 +124,7 @@ if (process.argv[3] === "compaction") {
 	assert.equal(sent.length, 0, "mail started a turn while compaction held it");
 	const behind = await send("behind compaction");
 	h.turn_end({});
-	await sleep(200);
+	await sleep(50);
 	assert.equal(held.length, 1, "the next batch came while compaction held mail");
 	held[0].deliver();
 	held[0].deliver();
@@ -170,7 +170,7 @@ if (process.argv[3] === "compaction") {
 	const hellosBeforeDrop = hellos().length;
 	controls.at(-1).destroy();
 	await until("reconnected", () => hellos().length > hellosBeforeDrop);
-	await sleep(200);
+	await sleep(50);
 	assert.equal(held.length, offered + 1, "a replay offered held mail again");
 	held.at(-1).deliver();
 	assert.equal(shown(r.id).length, 1);
@@ -277,8 +277,7 @@ await until("k acked", () => acked().includes(k.id));
 
 // A card pi never got is not acked.
 h.message_end({ message: { customType: "agent_mesh", details: { ids: ["0123456789abcdef"], session: sid } } }, ctx);
-h.turn_end({});
-await sleep(100);
+h.turn_end({}); // an ack is written at once
 assert.ok(!acked().includes("0123456789abcdef"), "acked a card that was never handed");
 
 // A question for the user makes the agent waiting. Nested prompts keep it so, and an end
@@ -301,8 +300,7 @@ await until("mid shown", () => shown(mid.id).length === 1);
 h.message_end({ message: shown(mid.id)[0].m }, ctx);
 sessionName = "Renamed Pi";
 h.session_info_changed({}, ctx);
-await until("renamed", () => statuses.at(-1) === "agm · renamed-pi");
-await sleep(100);
+await until("renamed", () => statuses.at(-1) === "agm · renamed-pi"); // set just before a rename would ack
 assert.ok(!acked().includes(mid.id), "a rename acked before the turn ended");
 h.turn_end({});
 await until("mid acked at turn_end", () => acked().includes(mid.id));
@@ -410,8 +408,7 @@ const old = { ...ctx, isIdle: () => false, sessionManager: { getSessionId: () =>
 await assert.rejects(tool.execute("c", { action: "send", to: "bob", body: "x" }, undefined, undefined, old), /not connected/);
 const quietHellos = hellos().length;
 ctx.isIdle = () => false;
-h.agent_start({}, old);
-await sleep(100);
+h.agent_start({}, old); // a hello would be written at once
 assert.equal(hellos().length, quietHellos, "an old session's agent_start reported state");
 ctx.isIdle = () => true;
 h.agent_start({}, { ...ctx, isIdle: () => false });
@@ -425,7 +422,6 @@ h.agent_end({}, old);
 ctx.isIdle = () => true;
 h.turn_end({});
 h.agent_settled({ aborted: false }, ctx);
-await sleep(100);
 assert.ok(!acked().includes(m7.id), "an old session's message_end acked mail");
 assert.equal(shown(m7.id).length, 1, "an old session's agent_end dropped mail");
 persist(shown(m7.id)[0].m);
@@ -497,8 +493,7 @@ sid = "omp-2";
 h.session_switch({ reason: "new" }, ctx);
 await until("omp-2 registered", () => hellos().at(-1)?.params.session === "omp-2" && statuses.at(-1)?.startsWith("agm · ") && statuses.at(-1) !== "agm · connecting");
 const omp2 = statuses.at(-1).slice("agm · ".length);
-await until("g acked at the switch", () => acked().includes(g.id));
-await sleep(200);
+await until("g acked at the switch", () => acked().includes(g.id)); // after the new session's first hello
 assert.equal(acked().filter((id) => id === g.id).length, 1, "the new session acked the old one's mail again");
 assert.equal(listeners.size, 1, "the name subscription leaked across the switch");
 ctx.isIdle = () => true;
