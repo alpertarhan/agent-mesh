@@ -604,6 +604,7 @@ func TestStateOverTime(t *testing.T) {
 		require(t, got.State == "waiting" && got.Since.Equal(k.Now()), "after waiting: %+v at %v", got, k.Now())
 		k.Advance(59 * time.Second)
 		require(t, dora.list()["dora"].State == "waiting", "the state expired a second early")
+		bind(t, m.sock, map[string]any{"session": "dora"}) // a bind refreshes nothing
 		k.Advance(2 * time.Second)
 		eventually(t, "state unknown after the ttl", func() bool { return dora.list()["dora"].State == "unknown" })
 	})
@@ -613,6 +614,8 @@ func TestStateOverTime(t *testing.T) {
 		fay.nc.Close()
 		k.Advance(11 * time.Hour)
 		require(t, watcher.list()["fay"].State == "busy", "after 11 hours fay is not busy")
+		fayAgain, _ := bind(t, m.sock, map[string]any{"session": "fay"}) // a bind refreshes nothing
+		fayAgain.nc.Close()
 		k.Advance(time.Hour + time.Minute)
 		eventually(t, "fay offline after 12 hours", func() bool { return watcher.list()["fay"].State == "offline" })
 		require(t, watcher.list()["watcher"].State != "offline", "an agent with an open connection went offline")
@@ -638,6 +641,8 @@ func TestStateOverTime(t *testing.T) {
 		if _, ok := hugo.list()["gail"]; !ok {
 			t.Fatal("removed a minute early")
 		}
+		gailAgain, _ := bind(t, m.sock, map[string]any{"session": "gail"}) // a bind refreshes nothing
+		gailAgain.nc.Close()
 		k.Advance(2 * time.Minute)
 		eventually(t, "gail removed", func() bool { _, ok := hugo.list()["gail"]; return !ok })
 		hugo.fail("send", map[string]any{"to": "gail", "body": "hi"}, unknownAgent)
