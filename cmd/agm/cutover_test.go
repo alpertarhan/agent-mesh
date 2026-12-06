@@ -65,6 +65,24 @@ func TestCutoverInboxWritesBeforeAck(t *testing.T) {
 	if id, ok := strings.CutPrefix(out.String(), "receiver\n"); !ok || len(id) != 17 {
 		t.Fatalf("whoami and send: %q", out.String())
 	}
+	out.Reset()
+	asked := make(chan error, 1)
+	go func() { asked <- runCLI("receiver", []string{"ask", "peer", "q"}, &out) }()
+	var got []message
+	for len(got) < 2 {
+		var r inboxResult
+		requireOK(t, c.call("inbox", inboxParams{WaitMS: 2000}, &r))
+		if got = append(got, r.Messages...); len(r.Messages) == 0 {
+			t.Fatalf("peer got only %+v", got)
+		}
+	}
+	if got[0].Body != "hi" || got[0].Ask || got[1].Body != "q" || !got[1].Ask {
+		t.Fatalf("send must not set ask and ask must: %+v", got)
+	}
+	requireOK(t, c.call("send", map[string]any{"to": "receiver", "body": "a", "reply_to": got[1].ID}, nil))
+	if err := <-asked; err != nil || !strings.Contains(out.String(), "\n  a\n") {
+		t.Fatalf("ask: %q, %v", out.String(), err)
+	}
 }
 
 func socketDir(t *testing.T) string {
@@ -116,6 +134,7 @@ func TestCutoverDeadlinesAndProtocol(t *testing.T) {
 		{"", ""},
 		{`{"id":1,"error":{"code":"bad_request"}}` + "\n", foreign},
 		{"plain old daemon", foreign},
+		{`{"jsonrpc":"2.0","id":2,"result":{}}` + "\n", foreign},
 		{`{"jsonrpc":"2.0","id":1,"error":{"code":5,"data":{"protocol":2}}}` + "\n", incompatible},
 		{`{"jsonrpc":"2.0","id":1,"error":{"code":2}}` + "\n", `no agent named "bob"; agm list shows who is on the mesh`},
 		{`{"jsonrpc":"2.0","id":1,"error":{"code":3}}` + "\n", "the text is over 4,000 bytes; put it in a file and send the path"},
