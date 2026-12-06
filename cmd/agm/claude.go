@@ -3,8 +3,10 @@ package main
 import (
 	"fmt"
 	"io"
+	"maps"
 	"os"
 	"path/filepath"
+	"runtime"
 	"slices"
 	"strings"
 )
@@ -51,9 +53,14 @@ func claudeHook(h hookClient, in io.Reader, errOut io.Writer, wait bool) int {
 
 func (i *installer) claudeInstall(home, bin string, add bool) error {
 	path := filepath.Join(home, ".claude", "settings.json")
+	events := claudeEvents
+	if runtime.GOOS == "windows" { // PreToolUse only pre-approves agm commands, which Windows does not do
+		events = maps.Clone(claudeEvents)
+		delete(events, "PreToolUse")
+	}
 	var removed []string
 	err := i.editSettings(path, add, true, func(doc jsonConfig) (bool, error) {
-		changed, err := editEvents(doc, "hooks", "claude", bin, add, true, claudeEvents)
+		changed, err := editEvents(doc, "hooks", "claude", bin, add, true, events)
 		if err != nil {
 			return false, err
 		}
