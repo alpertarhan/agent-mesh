@@ -97,18 +97,21 @@ assert.ok(Buffer.byteLength(note) - "/nonexistent/agm -as oc-1".length <= 450, n
 calls.find((c) => c.op === "experimental.session.instructions.entry.put").answer(true);
 
 // Server events set the state; another session's events do not.
-const rows = [["session.execution.started", "busy"], ["permission.asked", "waiting"], ["permission.replied", "busy"], ["form.created", "waiting"],
-	["session.execution.succeeded", "idle"], ["session.execution.started", "busy"], ["session.execution.interrupted", "idle"]];
+const rows = [["session.execution.started", "busy"], ["session.execution.succeeded", "idle"], ["session.tool.input.started", "busy"],
+	["session.execution.failed", "idle"], ["session.tool.success", "busy"], ["permission.asked", "waiting"], ["session.tool.failed", "busy"],
+	["form.created", "waiting"], ["permission.replied", "busy"], ["session.execution.interrupted", "idle"], ["form.replied", "busy"],
+	["permission.asked", "waiting"], ["form.cancelled", "busy"], ["session.execution.started", "busy"], ["session.execution.interrupted", "idle"]];
 for (const [type, state] of rows) {
-	s.event({ type, data: type === "form.created" ? { form: { sessionID: "oc-1" } } : { sessionID: "oc-1" } });
+	s.event({ type, data: type.startsWith("form.") ? { form: { sessionID: "oc-1" } } : { sessionID: "oc-1" } });
 	await until(state, async () => (await agent("coder")).state === state);
 }
 s.event({ type: "session.execution.started", data: { sessionID: "oc-other" } });
 const sentHellos = controls[0].hellos;
 s.event({ type: "session.execution.succeeded", data: { sessionID: "oc-1" } });
+s.event({ type: "session.renamed", data: { sessionID: "oc-1" } });
 await sleep(100);
 assert.equal((await agent("coder")).state, "idle");
-assert.equal(controls[0].hellos, sentHellos, "an unchanged state sent another hello");
+assert.equal(controls[0].hellos, sentHellos, "an unchanged state or an unknown event sent another hello");
 
 // A failed synthetic call is retried with the same id, so a retry adds no second copy; the
 // message is acked only once the server took it.
@@ -164,10 +167,62 @@ s2.close();
 await Promise.race([Promise.all(sockets.map((s) => s.done)), sleep(2000)]); // an open one shows below
 assert.deepEqual(await mailbox("oc-2"), [], "an acked message is still queued");
 
+// A run ends once, on a new idle time with a succeeded or failed outcome; each batch is
+// handed whole, and failed client calls reject nowhere.
+const putFor = (id) => calls.find((c) => c.op === "experimental.session.instructions.entry.put" && c.body.sessionID === id);
+let s3 = connect("oc-3", { time: { idle: 10 } });
+await until("oc-3 instruction", () => putFor("oc-3"));
+putFor("oc-3").answer(false); // an unhandled rejection would end this check
+const name3 = /^You are (\S+) on agm/.exec(putFor("oc-3").body.value)[1];
+const for3 = (m) => synthetic().filter((c) => c.body.id === "msg_agentmesh" + m.id);
+s3.close();
+await sleep(100);
+const m1 = await bob.call("send", { to: name3, body: "one" });
+const m2 = await bob.call("send", { to: name3, body: "two" });
+s3 = connect("oc-3", { time: { idle: 10 } });
+await until("one handed", () => for3(m1).length === 1);
+for3(m1)[0].answer(true);
+await until("two handed in the same batch", () => for3(m2).length === 1);
+for3(m2)[0].answer(true);
+const m3 = await bob.call("send", { to: name3, body: "three" });
+s3.observe({ id: "oc-3", outcome: "succeeded" });
+await sleep(300);
+assert.equal(for3(m3).length, 0, "a run with no idle time ended the batch");
+s3.observe({ id: "oc-3", time: { idle: 11 }, outcome: "failed" });
+await until("three after a failed run", () => for3(m3).length === 1);
+s3.observe({ id: "oc-3", time: { idle: 11 }, outcome: "failed" });
+for3(m3)[0].answer(true);
+const m4 = await bob.call("send", { to: name3, body: "four" });
+await sleep(300);
+assert.equal(for3(m4).length, 0, "the same idle time ended a second run");
+s3.observe({ id: "oc-3", time: { idle: 12 }, outcome: "succeeded" });
+await until("four", () => for3(m4).length === 1);
+s3.observe({ id: "oc-3", time: { idle: 13 }, outcome: "succeeded" }); // the run ends while four is handed
+for3(m4)[0].answer(true);
+const m5 = await bob.call("send", { to: name3, body: "five" });
+await until("five without another run end", () => for3(m5).length === 1);
+controls.at(-1).destroy();
+await sleep(50);
+for3(m5)[0].answer(true); // its ack fails: no connection
+await until("five again after the reconnect", () => for3(m5).length === 2);
+for3(m5)[1].answer(true);
+await until("five acked", () => acked().includes(m5.id));
+// An inbox that dies while control lives reconnects both.
+s3.observe({ id: "oc-3", time: { idle: 14 }, outcome: "succeeded" }); // the pull goes back to a blocking inbox
+await sleep(100);
+const ctl3 = controls.at(-1);
+sockets.filter((x) => !controls.includes(x) && !x.destroyed).at(-1).destroy();
+await until("a new control after the inbox died", () => controls.at(-1) !== ctl3);
+const m6 = await bob.call("send", { to: name3, body: "six" });
+await until("six over the new inbox", () => for3(m6).length === 1);
+for3(m6)[0].answer(true);
+s3.close();
+
 // setup registers the root of the selected session, follows the route, and stops cleanly.
 const sessions = { "oc-root": {}, fork: { parentID: "oc-root" } };
-let route;
-const api = { client, ui: { router: { current: () => route }, toast: { show: (t) => toasts.push(t) } }, data: { session: { get: (id) => sessions[id] }, listen: () => () => {} } };
+let route, listener, unsubscribed = false;
+const api = { client, ui: { router: { current: () => route }, toast: { show: (t) => toasts.push(t) } },
+	data: { session: { get: (id) => sessions[id] }, listen: (f) => ((listener = f), () => (unsubscribed = true)) } };
 route = { type: "session", sessionID: "fork" };
 const dispose = vm.runInContext("setup", context)(api);
 await until("the fork's root registers", () => controls.at(-1)?.session === "oc-root");
@@ -177,6 +232,8 @@ const chosen = controls.at(-1);
 const puts = () => calls.filter((c) => c.op === "experimental.session.instructions.entry.put" && c.body.sessionID === "oc-root");
 await until("the root's instruction", () => puts().length === 1);
 const rootName = /^You are (\S+) on agm/.exec(puts()[0].body.value)[1];
+listener({ details: { type: "session.execution.started", data: { sessionID: "oc-root" } } });
+await until("busy through listen", async () => (await agent(rootName)).state === "busy");
 const rq = await bob.call("send", { to: rootName, body: "retry through setup", ask: true });
 const forRq = () => synthetic().filter((c) => c.body.id === "msg_agentmesh" + rq.id);
 await until("synthetic via setup", () => forRq().length === 1);
@@ -184,19 +241,31 @@ forRq()[0].answer(false);
 await until("retry via setup", () => forRq().length === 2);
 assert.deepEqual(JSON.stringify(toasts.at(-1)), JSON.stringify({ variant: "warning", message: "agm: could not deliver a peer message yet; retrying" }));
 forRq()[1].answer(true);
+const rq2 = await bob.call("send", { to: rootName, body: "after the run" });
+const forRq2 = () => synthetic().filter((c) => c.body.id === "msg_agentmesh" + rq2.id);
+await sleep(300);
+assert.equal(forRq2().length, 0, "a second batch before the run ended");
+sessions["oc-root"] = { id: "oc-root", time: { idle: 7 }, outcome: "succeeded" }; // the poll sees the run end
+await until("the next batch after the run", () => forRq2().length === 1);
+forRq2()[0].answer(true);
 route = { type: "home" };
 await chosen.done;
+await sleep(100);
+assert.equal(controls.at(-1), chosen, "routing home registered a session");
 route = { type: "session", sessionID: "fork" };
 await until("selected again", () => controls.at(-1) !== chosen && controls.at(-1)?.session === "oc-root");
 dispose();
 await controls.at(-1).done;
+assert.ok(unsubscribed, "dispose left the listener subscribed");
 
 // A cycle of parentIDs selects nothing instead of hanging root().
 Object.assign(sessions, { a: { parentID: "b" }, b: { parentID: "a" } });
 route = { type: "session", sessionID: "a" };
 const before = controls.length;
 vm.runInContext("setup", context)(api)();
-assert.equal(controls.length, before, "a cyclic session was registered");
+route = { type: "session", sessionID: "gone" }; // a session the TUI has no data for
+vm.runInContext("setup", context)(api)();
+assert.equal(controls.length, before, "a cyclic or unknown session was registered");
 
 // A socket that does not answer JSON-RPC 2.0 stops the plugin with a toast instead of re-dialing.
 const odd = path.join(path.dirname(process.env.AGM_SOCKET), "odd.sock");
