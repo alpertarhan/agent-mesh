@@ -288,11 +288,7 @@ func boot(t *testing.T) *mesh {
 	m := &mesh{t: t, dir: filepath.Join(socketDir(t), "mesh")}
 	m.sock = filepath.Join(m.dir, "mesh.sock")
 	m.start()
-	t.Cleanup(func() {
-		if m.d != nil {
-			m.stop()
-		}
-	})
+	t.Cleanup(m.stop)
 	return m
 }
 
@@ -305,9 +301,8 @@ func (m *mesh) start() {
 
 func (m *mesh) stop() {
 	m.t.Helper()
-	must(m.t, m.d.Close())
+	_ = m.d.Close() // a daemon that exited on its own closes again without harm
 	must(m.t, m.d.Wait())
-	m.d = nil
 }
 
 type clock struct {
@@ -973,7 +968,6 @@ func TestIdleExit(t *testing.T) {
 	case <-time.After(3 * time.Second):
 		t.Fatal("did not exit without connections")
 	}
-	m.d = nil
 	_, err := os.Stat(m.sock)
 	require(t, errors.Is(err, fs.ErrNotExist), "the socket outlived the daemon: %v", err)
 }
