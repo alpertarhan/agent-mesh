@@ -242,7 +242,7 @@ toolActive = false;
 assert.match(h.before_agent_start({ systemPrompt: "SP" }).systemPrompt, /^SP\n\nYou are second-name on agm.* send NAME 'text'/);
 const cliQuestion = await send("cli?", { ask: true });
 await until("cli question", () => shown(cliQuestion.id).length === 1);
-assert.ok(shown(cliQuestion.id)[0].m.content.endsWith(`To reply: /nonexistent/agm reply bob ${cliQuestion.id} '<answer>'\n`));
+assert.ok(shown(cliQuestion.id)[0].m.content.endsWith(`To reply: /override/agm reply bob ${cliQuestion.id} '<answer>'\n`));
 persist(shown(cliQuestion.id)[0].m);
 toolActive = true;
 

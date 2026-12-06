@@ -14,9 +14,14 @@ import (
 // TestAdapterScripts runs the JS adapter checks in testdata with node (>= 22.18 or 23.6,
 // which run TypeScript natively), each against its own daemon.
 func TestAdapterScripts(t *testing.T) {
+	// CI must not stop running these checks unnoticed.
+	unavailable := t.Skipf
+	if os.Getenv("CI") != "" {
+		unavailable = t.Fatalf
+	}
 	node, err := exec.LookPath("node")
 	if err != nil {
-		t.Skip("node not found")
+		unavailable("node not found")
 	}
 	// Short path: unix socket paths are limited (~104 bytes on macOS).
 	dir, err := os.MkdirTemp("/tmp", "agm")
@@ -29,7 +34,7 @@ func TestAdapterScripts(t *testing.T) {
 		t.Fatal(err)
 	}
 	if out, err := exec.Command(node, probe).CombinedOutput(); err != nil {
-		t.Skipf("node cannot run TypeScript: %s", out)
+		unavailable("node cannot run TypeScript: %s", out)
 	}
 
 	for name, tc := range map[string]struct{ harness, file, script, mode string }{
@@ -54,7 +59,8 @@ func TestAdapterScripts(t *testing.T) {
 			ctx, stop := context.WithTimeout(context.Background(), 60*time.Second)
 			defer stop()
 			cmd := exec.CommandContext(ctx, node, script, adapter, tc.mode, tc.harness)
-			cmd.Env = append(os.Environ(), "AGM_SOCKET="+sock, "AGM_BIN=/nonexistent/agm", "AGM_NAME=")
+			// Only pi and omp read AGM_BIN; it differs from the rendered path so a check can tell them apart.
+			cmd.Env = append(os.Environ(), "AGM_SOCKET="+sock, "AGM_BIN=/override/agm", "AGM_NAME=")
 			out, err := cmd.CombinedOutput()
 			if err != nil {
 				t.Fatalf("%v\n%s", err, out)
