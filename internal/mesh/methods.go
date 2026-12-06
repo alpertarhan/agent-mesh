@@ -107,7 +107,7 @@ func (c *client) hello(params json.RawMessage) (any, error) {
 		}
 		n.Harness = *p.Harness
 		if p.Name != "" || n.Name == "" {
-			n.Name = d.freeName(p.Name, p.Session, a)
+			n.Name = d.freeName(p.Name, *p.Harness, a)
 		}
 		if n.Offline || p.State != "" && p.State != n.State {
 			n.Since = t
@@ -183,13 +183,13 @@ func normalizeName(s string) string {
 	return strings.TrimRight(s[:min(len(s), 32)], "-")
 }
 
-// freeName turns the wish, or else the session, into a name no other agent holds.
-func (d *Daemon) freeName(wish, session string, self *agent) string {
+// freeName turns the wish, or else the harness, into a name no other agent holds.
+func (d *Daemon) freeName(wish, harness string, self *agent) string {
 	base := normalizeName(wish)
 	if base == "" {
-		base = normalizeName(session)
+		base = normalizeName(harness)
 	}
-	if base == "" {
+	if base == "" { // a harness of hyphens only
 		base = "agent"
 	}
 	for i := 1; ; i++ {

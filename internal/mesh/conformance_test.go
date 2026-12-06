@@ -525,7 +525,6 @@ func TestHello(t *testing.T) {
 		require(t, got.Name == strings.Repeat("a", 32), "a session of 128 bytes with a name of 32 characters: %+v", got)
 	})
 	t.Run("names", func(t *testing.T) {
-		nameRE := regexp.MustCompile(`^[a-z0-9-]{1,32}$`)
 		one, two, three := connect(t, m.sock), connect(t, m.sock), connect(t, m.sock)
 		if got := one.hi("s1", "", map[string]any{"name": "Alice Smith"}); got.Name != "alice-smith" {
 			t.Fatalf("the wish became %q", got.Name)
@@ -537,8 +536,9 @@ func TestHello(t *testing.T) {
 			t.Fatalf("a long wish became %q", got.Name)
 		}
 		one.hi("s1", "busy", nil) // no wish: a known agent keeps its name
-		picked, agents := connect(t, m.sock).hi("s4", "", nil).Name, alice.list()
-		require(t, nameRE.MatchString(picked) && len(agents) == 6 && agents["alice-smith"].Harness == "pi" && agents["alice-smith"].State == "busy", "picked %q among %+v", picked, agents)
+		picked, next := connect(t, m.sock).hi("s4", "", nil).Name, connect(t, m.sock).hi("s5", "", nil).Name
+		agents := alice.list()
+		require(t, picked == "pi" && next == "pi-2" && len(agents) == 7 && agents["pi"].Harness == "pi" && agents["alice-smith"].Harness == "pi" && agents["alice-smith"].State == "busy", "picked %q and %q among %+v", picked, next, agents)
 		if got := one.hi("s1", "", map[string]any{"name": "alicia"}); got.Name != "alicia" {
 			t.Fatalf("a new wish gave %q", got.Name)
 		}
@@ -864,13 +864,16 @@ func TestInbox(t *testing.T) {
 		woke := answered(t, sam)
 		require(t, bodies(woke) == "woke you", "a waiting inbox got %q", bodies(woke))
 		require(t, len(sam.inbox(map[string]any{"wait_ms": 150}).Messages) == 0, "mail leased to this connection ended a wait")
-		// a blocking inbox without reply_to replaces the agent's earlier one, which returns empty at once
+		// a blocking inbox without reply_to replaces the agent's earlier one (empty at once); the daemon orders waiters as it handles them, so the first needs a head start
 		pair := func(first, second map[string]any) (*conn, *conn) {
 			var cs []*conn
 			for _, p := range []map[string]any{first, second} {
 				c := connect(t, m.sock)
 				c.hi("sam", "", nil)
 				c.request("inbox", p)
+				if len(cs) == 0 {
+					time.Sleep(80 * time.Millisecond)
+				}
 				cs = append(cs, c)
 			}
 			return cs[0], cs[1]
