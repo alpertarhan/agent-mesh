@@ -1089,6 +1089,56 @@ func TestRestartKeepsAgentsMailAndAcks(t *testing.T) {
 	require(t, ben.list()["ben"].State != "offline", "a register did not bring ben back")
 }
 
+func TestCompactionKeepsTheChangeThatTriggeredIt(t *testing.T) {
+	for _, op := range []string{"rename", "ack", "expire"} {
+		t.Run(op, func(t *testing.T) {
+			k := freeze(t)
+			old := compactAt
+			t.Cleanup(func() { compactAt = old })
+			m := boot(t)
+			ada, ben := peer(t, m.sock, "ada"), peer(t, m.sock, "ben")
+			gone := ben.mail("ada", "acked")
+			if op == "expire" {
+				must(t, ben.nc.Close())
+				eventually(t, "ben connection closed", func() bool {
+					m.d.mu.Lock()
+					defer m.d.mu.Unlock()
+					return !m.d.connected(m.d.agents["ben"])
+				})
+				k.Advance(keepFor + time.Second)
+			}
+			m.d.mu.Lock()
+			compactAt = m.d.logSize + 1
+			m.d.mu.Unlock()
+			switch op {
+			case "rename":
+				ada.hi("ada", "", map[string]any{"name": "renamed"})
+			case "ack":
+				ada.ack(gone)
+			case "expire":
+				ada.list()
+			}
+			m.stop()
+			_, err := os.Stat(filepath.Join(m.dir, "state.json"))
+			require(t, err == nil, "did not compact at the %s: %v", op, err)
+			m.start()
+			if op == "expire" {
+				k.Advance(-keepFor - time.Second)
+			}
+			ada, got := bind(t, m.sock, map[string]any{"session": "ada"})
+			switch op {
+			case "rename":
+				require(t, got.Name == "renamed", "restart lost the new name: %+v", got)
+			case "ack":
+				require(t, len(ada.inbox(nil).Messages) == 0, "restart replayed an acknowledged message")
+			case "expire":
+				_, present := ada.list()["ben"]
+				require(t, !present, "restart restored an expired session")
+			}
+		})
+	}
+}
+
 func TestIdleExit(t *testing.T) {
 	old := idleAfter
 	idleAfter = 80 * time.Millisecond

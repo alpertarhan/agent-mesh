@@ -283,6 +283,7 @@ func (c *client) done() {
 	defer d.mu.Unlock()
 	c.conn.Close()
 	delete(d.clients, c)
+	seq := d.seq
 	for m, a := range c.held { // returned mail is available again: wake its waiters as send does
 		delete(d.lease, m)
 		d.wake(a, m.ReplyTo)
@@ -292,6 +293,7 @@ func (c *client) done() {
 			_ = d.offlineLocked(a)
 		}
 	}
+	d.compactLocked(seq)
 	d.idleLocked()
 }
 
@@ -494,14 +496,14 @@ func (d *Daemon) saveLocked(r record) error {
 		return err
 	}
 	d.seq, d.logSize = r.Seq, d.logSize+int64(len(data))
-	if d.logSize > max(compactAt, d.snapSize) {
-		d.compactLocked()
-	}
 	return nil
 }
 
-// compactLocked replaces the log with a snapshot. A failure leaves the log as it was.
-func (d *Daemon) compactLocked() {
+// Compact only after the caller has put all changes through d.seq into memory.
+func (d *Daemon) compactLocked(since int64) {
+	if d.closing || d.seq == since || d.logSize <= max(compactAt, d.snapSize) {
+		return
+	}
 	data, err := json.Marshal(snapshot{Seq: d.seq, Agents: d.agents})
 	if err == nil {
 		err = replaceFile(filepath.Join(d.dir, "state.json"), data)
