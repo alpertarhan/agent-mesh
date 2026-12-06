@@ -13,31 +13,31 @@ Not in scope: networks and authentication, broadcast, history, threads beyond `r
 
 ## Transport
 
-- A Unix stream socket at `$AGM_SOCKET`, default `~/.agent-mesh/agm.sock`. Mode 0600 in a 0700 directory the user owns. File permissions are the only access control: any process that can connect can act as any agent, so the socket must never be exposed over TCP.
-- JSON-RPC 2.0, one message per line, UTF-8. A request is at most 65,536 bytes before the newline; an answer can be longer. No batches, and a request without an id is ignored. A connection's requests are answered in order, so a blocking `inbox` needs its own connection. A connection that has more than 128 requests waiting behind the one being answered is closed.
+- A Unix stream socket at `$AGM_SOCKET`, default `~/.agent-mesh/agm.sock`. Mode 0600 in a 0700 directory the user owns; the daemon creates that directory (one level) and refuses one that is not the user's or that others can reach. Its state files (`state.log`, `state.json`, `state.lock`) sit in the same directory, so `AGM_SOCKET` moves the state too. A second daemon on a served socket exits with status 1. File permissions are the only access control: any process that can connect can act as any agent, so the socket must never be exposed over TCP.
+- JSON-RPC 2.0, one message per line, UTF-8. A request is at most 65,536 bytes before the newline; a longer line gets error 3 with `id` null and the connection stays open. An answer can be longer. No batches, and a request without an id is ignored. A connection's requests are answered in order, so a blocking `inbox` needs its own connection. A connection that has more than 128 requests waiting behind the one being answered is closed.
 - A client that cannot connect may start `agm daemon` and retry. The daemon may exit after 10 minutes without connections; its state is on disk.
 
 ## Methods
 
-Every method except `hello` and `list` acts as the agent the connection said hello as; without one it fails with `not_registered`.
+`params` is an object; a member of the wrong type, or a `protocol` that is not an integer, gives -32602, and unknown members are ignored. Every method except `hello` and `list` acts as the agent the connection said hello as; without one it fails with `not_registered`.
 
 **hello** registers an agent or binds the connection to one.
-- Register: `protocol` (3), `session` (1 to 128 bytes, no control characters), `harness` (1 to 32 characters from `a-z`, `0-9` and `-`), and optionally `name`, `pid` (the harness process; process ids are 1 to 2,147,483,647), `state`, `ttl`, `intro`, `live`.
-- Bind: `protocol` and either `session` alone or `pids`, the caller's ancestor process ids, nearest first; the daemon binds to the agent holding the first of them. A pid belongs to the agent that registered it last, so a process that starts a new session hands its pid over. A client that knows its session, from a flag or the harness's environment, binds by session; `pids` is the fallback. Binding changes nothing about the agent: an offline agent stays offline until it registers again.
+- Register, when `harness` is present: `protocol` (3), `session` (1 to 128 bytes, no control characters), `harness` (1 to 32 characters from `a-z`, `0-9` and `-`), and optionally `name`, `pid` (the harness process; process ids are 1 to 2,147,483,647), `state`, `ttl`, `intro`, `live`. On a known session it updates that agent, `harness` included.
+- Bind, without `harness`: `protocol` and either `session` alone or `pids`, the caller's ancestor process ids, nearest first; the daemon binds to the agent holding the first of them. A pid belongs to the agent that registered it last, so a process that starts a new session hands its pid over. A client that knows its session, from a flag or the harness's environment, binds by session; `pids` is the fallback. A bind reads only `session`, `pids` and `live`; `name`, `state`, `ttl`, `pid` and `intro` are ignored, so an offline agent stays offline until it registers again. A `session` that matches no agent gives `unknown_agent` (`pids` are then not tried); neither `session` nor `pids` gives -32602.
 - Result: `{session, name, intro}`.
-- `state` is `busy` (working), `idle` (waiting for the user's next prompt) or `waiting` (blocked on the user: a permission prompt or a question); a hello without it keeps the previous state, which starts as `idle`. With `ttl` (seconds, at most 604,800) the state reads `unknown` once that long passes without another hello, for hooks that cannot report every change.
-- `name` is a wish. The daemon lowercases it, turns each run of characters outside `a-z0-9` into one hyphen, trims hyphens from both ends and cuts it to 32 characters; while another agent holds that name it appends `-2`, `-3` and so on, shortening the name so the result still fits in 32 characters; without a wish a new agent is named after its harness and a known one keeps its own. The result carries the name in use, and a later hello with another wish renames the agent.
+- `state` is `busy` (working), `idle` (waiting for the user's next prompt) or `waiting` (blocked on the user: a permission prompt or a question); a hello without it keeps the previous state, which starts as `idle`. With `ttl` (seconds, at most 604,800; 0 or absent means none, and a register without it clears the old one) the state reads `unknown` once that long passes without another hello, for hooks that cannot report every change.
+- `name` is a wish. The daemon lowercases it, turns each run of characters outside `a-z0-9` (after lowercasing; every non-ASCII letter is one) into one hyphen, trims hyphens from both ends, cuts it to 32 characters and trims a trailing hyphen again; a wish that leaves nothing falls back to the harness, normalised the same way, or to `agent` if that leaves nothing too; while another agent holds that name it appends `-2`, `-3` and so on, shortening the name so the result still fits in 32 characters; without a wish a new agent is named after its harness and a known one keeps its own. The result carries the name in use, and a later hello with another wish renames the agent.
 - `intro: true` asks whether the agent still needs its introduction: the result's `intro` is true for the first such hello of an agent and false after, so a stateless hook can introduce it once.
 - `live: true` ties the agent to this connection: closing it counts as `bye`.
 
-**send** `{to, body, reply_to?, ask?}` → `{id}`. `to` is a name. `body` is valid UTF-8 without control, format or separator characters (Unicode Cc, Cf, Zl, Zp) other than newline, tab and the joiners U+200C and U+200D, at most 4,000 bytes counting two more per line for the indent it gets when shown. `reply_to` is a message id (ids are 16 lowercase hex digits), and `ask: true` marks a question that expects a reply. Longer content goes in a file; send its path.
+**send** `{to, body, reply_to?, ask?}` → `{id}`. `to` is a name, matched exactly (not normalised). `body` is not empty and is valid UTF-8 without control, format or separator characters (Unicode Cc, Cf, Zl, Zp) other than newline, tab and the joiners U+200C and U+200D, and weighs at most 4,002. A body weighs its bytes plus two per line, the indent it gets when shown (a final newline starts an empty last line), so one line of 4,000 bytes fits. Every other size below counts this weight. `reply_to` is a message id (ids are 16 lowercase hex digits), and `ask: true` marks a question that expects a reply. Longer content goes in a file; send its path.
 
-**inbox** `{max_bytes?, reply_to?, wait_ms?}` → `{messages, more}`. Returns and leases the oldest unleased messages whose bodies, counted as in `send`, fit in `max_bytes` (4,000 to 30,000, default 16,000). `reply_to` returns only replies to that id. `wait_ms` (at most 3,600,000) blocks until a message is available; at the deadline the list is empty. While the agent is offline, a call with `wait_ms` returns at once with no messages. `more` is true when messages remain. A message is `{id, from, at, body, reply_to?, ask?}`: `from` is the sender's name, `at` RFC 3339 UTC.
+**inbox** `{max_bytes?, reply_to?, wait_ms?}` → `{messages, more}`. Returns and leases the oldest unleased messages whose summed weights fit in `max_bytes` (4,000 to 30,000; 0 or absent means 16,000). The first message is returned even when it alone weighs more. `reply_to` returns only replies to that id. `wait_ms` (at most 3,600,000; 0 or absent returns at once) blocks until a message is available; at the deadline the list is empty. While the agent is offline, a call with `wait_ms` returns at once with no messages. `more` is true when messages remain that are not leased to another connection and match `reply_to`. A message is `{id, from, at, body, reply_to?, ask?}`: `from` is the sender's name, `at` RFC 3339 UTC.
 - A new message goes first to a blocking `inbox` waiting for a reply to it.
-- A blocking `inbox` replaces the agent's earlier one with the same `reply_to`, or with none when it has none; the earlier one returns at once with no messages.
+- A blocking `inbox` replaces the agent's earlier one with the same `reply_to`, or with none when it has none; the earlier one returns at once, before its wait ends, with `{messages: [], more: false}`.
 - A reader may use fewer messages than it got: it acks what it used, and closing the connection returns the rest.
 
-**ack** `{ids}` → `{}`. Removes those messages from the agent's mailbox, whichever connection leased them. Unknown ids are ignored.
+**ack** `{ids}` → `{}`. Removes those messages from the agent's mailbox, whichever connection leased them. Unknown ids are ignored; an `ids` member that is not a string gives -32602 and removes nothing.
 
 **list** → `{agents: [{name, harness, state, since}]}`. `state` adds `offline`: after `bye`, once its `pid` no longer runs, or after 12 hours without `hello` and without an open connection. `since` is when the state last changed.
 
@@ -51,8 +51,8 @@ Malformed requests get the JSON-RPC codes (-32700, -32600, -32601, -32602). agm'
 |---|---|---|
 | 1 | not_registered | no `hello` on this connection |
 | 2 | unknown_agent | `to`, `session` or `pids` matches no agent |
-| 3 | too_large | a body over its limit or a line over 64 KiB |
-| 4 | mailbox_full | the recipient's queued bodies, counted as in `send`, would pass 8 MiB, or all mailboxes together 64 MiB |
+| 3 | too_large | a body over its limit, or a line over 64 KiB (answered with `id` null) |
+| 4 | mailbox_full | the recipient's queued weights would pass 8 MiB, or all mailboxes together 64 MiB |
 | 5 | protocol | the daemon speaks another version; `data.protocol` says which |
 
 ## Adapters
