@@ -12,7 +12,8 @@ func runHook(args []string) int {
 	name, args := args[0], args[1:]
 	wait := len(args) > 0 && args[0] == "--wait"
 	bin, _ := os.Executable()
-	deadline := time.Now().Add(2 * time.Second)
+	// A daemon that cannot start must not stall every tool call for the whole deadline.
+	dialBy, deadline := time.Now().Add(500*time.Millisecond), time.Now().Add(2*time.Second)
 	var c *meshClient
 	defer func() {
 		if c != nil {
@@ -22,15 +23,21 @@ func runHook(args []string) int {
 	h := hookClient{out: os.Stdout, bin: bin, call: func(method string, params, result any) error {
 		if c == nil {
 			var err error
-			c, err = dialMesh(deadline)
-			if err != nil {
+			if c, err = dialMesh(dialBy); err != nil {
 				return err
+			}
+			c.deadline = deadline
+		}
+		if wait {
+			// The waiter outlives any fixed deadline: each call gets its own, so the ack after a
+			// late wake and a slow turn/start still has time.
+			deadline = time.Now().Add(2 * time.Second)
+			if method == "inbox" {
+				deadline = time.Now().Add(hookWait + 30*time.Second)
 			}
 		}
-		if wait && method == "inbox" {
-			if err := c.SetDeadline(time.Now().Add(hookWait + 30*time.Second)); err != nil {
-				return err
-			}
+		if err := c.SetDeadline(deadline); err != nil {
+			return err
 		}
 		if p, ok := params.(helloParams); ok && p.Harness != "" {
 			p.PID = harnessPID()
