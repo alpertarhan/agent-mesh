@@ -1178,6 +1178,44 @@ func TestCompactionKeepsTheChangeThatTriggeredIt(t *testing.T) {
 	}
 }
 
+func TestJournalFailuresLeaveDurableMail(t *testing.T) {
+	t.Run("append", func(t *testing.T) {
+		m := boot(t)
+		ada, ben := peer(t, m.sock, "ada"), peer(t, m.sock, "ben")
+		kept := ben.mail("ada", "kept")
+		ro, err := os.Open(filepath.Join(m.dir, "state.log"))
+		must(t, err)
+		m.d.mu.Lock()
+		log := m.d.log
+		m.d.log = ro
+		m.d.mu.Unlock()
+		restore := func() {
+			m.d.mu.Lock()
+			m.d.log = log
+			m.d.mu.Unlock()
+			_ = ro.Close()
+		}
+		defer restore()
+		ben.fail("send", map[string]any{"to": "ada", "body": "rejected"}, -32603)
+		ada.fail("ack", map[string]any{"ids": []string{kept}}, -32603)
+		require(t, bodies(ada.inbox(nil)) == "kept", "failed writes changed the mailbox")
+	})
+	t.Run("snapshot", func(t *testing.T) {
+		old := compactAt
+		compactAt = 1
+		t.Cleanup(func() { compactAt = old })
+		m := boot(t)
+		must(t, os.Mkdir(filepath.Join(m.dir, "state.json.new"), 0o700))
+		ada, ben := peer(t, m.sock, "ada"), peer(t, m.sock, "ben")
+		ada.ack(ben.mail("ada", "acked"))
+		ben.mail("ada", "kept")
+		m.stop()
+		m.start()
+		ada, _ = bind(t, m.sock, map[string]any{"session": "ada"})
+		require(t, bodies(ada.inbox(nil)) == "kept", "failed snapshots lost the log or replayed acked mail")
+	})
+}
+
 func TestIdleExit(t *testing.T) {
 	old := idleAfter
 	idleAfter = 80 * time.Millisecond
@@ -1267,6 +1305,12 @@ func TestDamagedStateNeverStartsEmpty(t *testing.T) {
 			return os.WriteFile(path, data, 0o600)
 		}, false, false},
 		{"an empty file", func(path string) error { return os.Truncate(path, 0) }, false, false},
+		{"only an incomplete first record", func(path string) error {
+			return os.WriteFile(path, []byte(`{"seq":`), 0o600)
+		}, false, false},
+		{"only a record without a sequence", func(path string) error {
+			return os.WriteFile(path, []byte("{}\n"), 0o600)
+		}, false, false},
 		{"a damaged snapshot beside an intact log", func(path string) error {
 			if filepath.Base(path) != "state.json" {
 				return nil
