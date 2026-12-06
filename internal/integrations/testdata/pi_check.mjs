@@ -19,12 +19,41 @@ const write = net.Socket.prototype.write;
 net.Socket.prototype.write = function (chunk, ...rest) {
 	if (typeof chunk === "string" && chunk.startsWith('{"jsonrpc"') && !this.peer) {
 		sockets.add(this);
-		requests.push(...chunk.split("\n").filter(Boolean).map((l) => JSON.parse(l)));
+		if (holdNext) {
+			holdNext = false;
+			newcomer = this;
+			heldOut.add(this);
+		}
+		const sent = chunk.split("\n").filter(Boolean).map((l) => JSON.parse(l));
+		for (const r of sent) if (r.method === "hello" && r.params.harness) this.agm = r.params.session;
+		requests.push(...sent);
 	}
 	if (typeof chunk === "string" && chunk.includes('"live":true') && !this.peer) controls.push(this);
 	if (park && typeof chunk === "string" && chunk.includes('"method":"ack"') && !this.peer) return parked.push([this, chunk]);
 	return write.call(this, chunk, ...rest);
 };
+// Answers kept back: those of one connection, or of the next connection to write, until released.
+const heldOut = new Set();
+const detained = [];
+let holdNext = false;
+let newcomer; // the connection holdNext captured
+const emit = net.Socket.prototype.emit;
+net.Socket.prototype.emit = function (event, ...rest) {
+	if (event === "data" && heldOut.has(this)) {
+		detained.push([this, rest[0]]);
+		return false;
+	}
+	return emit.call(this, event, ...rest);
+};
+const holdAnswers = (s) => heldOut.add(s);
+const releaseAnswers = (s) => {
+	heldOut.delete(s);
+	for (const [sock, chunk] of detained.splice(0)) {
+		if (sock === s) sock.emit("data", chunk);
+		else detained.push([sock, chunk]);
+	}
+};
+const controlOf = (session) => [...sockets].reverse().find((s) => s.agm === session);
 const controls = []; // the extension's control connections
 const parked = []; // acks held back while park is set
 let park = false;
@@ -474,6 +503,25 @@ assert.equal(acked().filter((id) => id === r2.id).length, 1, "an acked id was ac
 assert.ok(requests.filter((r) => r.method === "ack").every((r) => r.params.ids.length), "an ack carried no ids");
 persist(shown(r3.id)[0].m);
 await until("r3 acked", () => acked().includes(r3.id));
+
+// An answer that reaches a session already switched away from is dropped: it names neither the
+// status line nor the note after the old session.
+await start("pi-stale");
+const staleName = statuses.at(-1).slice("agm · ".length);
+holdAnswers(controlOf("pi-stale"));
+ctx.isIdle = () => false;
+h.agent_end({}, ctx); // a state hello goes out; its answer is kept back
+holdNext = true;
+sid = "pi-next";
+h.session_start({}, ctx);
+releaseAnswers(controlOf("pi-stale")); // the old answer arrives before the new session's own
+const since = statuses.length - 1;
+await sleep(100);
+assert.deepEqual(statuses.slice(since), ["agm · connecting"], "an answer for a session switched away from replaced the status");
+assert.ok(!h.before_agent_start({ systemPrompt: "SP" }).systemPrompt.includes("You are " + staleName + " "), "the old session's name reached the note");
+releaseAnswers(newcomer);
+await until("pi-next connected", () => statuses.at(-1)?.startsWith("agm · ") && statuses.at(-1) !== "agm · connecting" && hellos().at(-1)?.params.session === "pi-next");
+ctx.isIdle = () => true;
 
 // omp: the name subscription is removed on shutdown; then nothing is delivered and mail stays queued.
 const listeners = new Set();

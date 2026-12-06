@@ -10,13 +10,13 @@ import (
 	"net"
 	"os"
 	"os/exec"
-	"os/signal"
 	"path/filepath"
 	"regexp"
 	"runtime"
 	"slices"
 	"strconv"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"syscall"
 	"testing"
@@ -32,13 +32,16 @@ const (
 // The test binary doubles as a daemon process, so a test can kill one.
 func TestMain(m *testing.M) {
 	dir := os.Getenv("AGM_TEST_DAEMON_DIR")
+	if os.Getenv("AGM_TEST_HOLD_PID") != "" {
+		time.Sleep(time.Minute)
+		return
+	}
 	if dir == "" {
 		os.Exit(m.Run())
 	}
 	if value := os.Getenv("AGM_TEST_LOG_LIMIT"); value != "" {
 		limit, _ := strconv.ParseUint(value, 10, 64)
-		signal.Ignore(syscall.SIGXFSZ)
-		if err := syscall.Setrlimit(syscall.RLIMIT_FSIZE, &syscall.Rlimit{Cur: limit, Max: limit}); err != nil {
+		if err := limitTestLog(limit); err != nil {
 			fmt.Fprintln(os.Stderr, err)
 			os.Exit(3)
 		}
@@ -254,7 +257,12 @@ func (c *conn) inbox(params map[string]any) batch {
 // answered reads, within two seconds, the answer to a request already sent.
 func answered(t *testing.T, c *conn) batch {
 	t.Helper()
-	c.nc.SetReadDeadline(time.Now().Add(2 * time.Second))
+	return answeredWithin(t, c, 2*time.Second)
+}
+
+func answeredWithin(t *testing.T, c *conn, limit time.Duration) batch {
+	t.Helper()
+	must(t, c.nc.SetReadDeadline(time.Now().Add(limit)))
 	var b batch
 	must(t, json.Unmarshal(c.recv().Result, &b))
 	return b
@@ -291,9 +299,18 @@ type mesh struct {
 // socketDir is short: under t.TempDir a socket path can pass the 104 bytes macOS allows.
 func socketDir(t *testing.T) string {
 	t.Helper()
-	dir, err := os.MkdirTemp("/tmp", "agm")
+	base := "/tmp"
+	if runtime.GOOS == "windows" {
+		base = ""
+	}
+	dir, err := os.MkdirTemp(base, "agm")
 	must(t, err)
 	t.Cleanup(func() { _ = os.RemoveAll(dir) })
+	if runtime.GOOS == "windows" {
+		private := filepath.Join(dir, "p")
+		must(t, EnsurePrivateDir(private))
+		return private
+	}
 	return dir
 }
 
@@ -351,12 +368,19 @@ func freeze(t *testing.T) *clock {
 
 func eventually(t *testing.T, what string, done func() bool) {
 	t.Helper()
-	for deadline := time.Now().Add(3 * time.Second); !done(); {
+	for deadline := time.Now().Add(closeAllowance()); !done(); {
 		if time.Now().After(deadline) {
 			t.Fatalf("still waiting for %s", what)
 		}
 		time.Sleep(5 * time.Millisecond)
 	}
+}
+
+func closeAllowance() time.Duration {
+	if runtime.GOOS == "windows" {
+		return 7 * time.Second // allow the AF_UNIX re-read to observe a missed close
+	}
+	return 3 * time.Second
 }
 
 var idRE = regexp.MustCompile(`^[0-9a-f]{16}$`)
@@ -372,6 +396,9 @@ func tree(dir string) string {
 }
 
 func TestStartSecuresTheSocketAndRefusesUnsafePaths(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("POSIX modes and symlinks; Windows tests use native access lists and reparse points")
+	}
 	m := boot(t)
 	for path, want := range map[string]fs.FileMode{m.dir: 0o700, m.sock: 0o600} {
 		got, err := os.Stat(path)
@@ -550,7 +577,7 @@ func TestAcceptRecoversWhenDescriptorsReturn(t *testing.T) {
 	lock, err := os.CreateTemp(dir, "lock-")
 	must(t, err)
 	d := &Daemon{
-		ln:   &acceptErrorOnce{Listener: ln, err: os.NewSyscallError("accept", syscall.EMFILE)},
+		ln:   &acceptErrorOnce{Listener: ln, err: os.NewSyscallError("accept", testAcceptLimit)},
 		sock: sock, lockf: lock, done: make(chan struct{}), clients: map[*client]bool{},
 	}
 	t.Cleanup(func() { _ = d.Close() })
@@ -723,9 +750,17 @@ func TestStateOverTime(t *testing.T) {
 		k.Advance(time.Minute)
 		eventually(t, "fay offline after 12 hours", func() bool { return watcher.list()["fay"].State == "offline" })
 		require(t, watcher.list()["watcher"].State != "offline", "an agent with an open connection went offline")
-		sleep := exec.Command("sleep", "30")
+		exe, err := os.Executable()
+		must(t, err)
+		sleep := exec.Command(exe) // #nosec G204 -- Run this test binary in its process fixture role.
+		sleep.Env = append(os.Environ(), "AGM_TEST_HOLD_PID=1")
 		must(t, sleep.Start())
-		t.Cleanup(func() { sleep.Process.Release() })
+		t.Cleanup(func() {
+			if sleep.ProcessState == nil {
+				_ = sleep.Process.Kill()
+				_ = sleep.Wait()
+			}
+		})
 		vic := peer(t, m.sock, "vic")
 		vic.hi("vic", "idle", map[string]any{"pid": sleep.Process.Pid})
 		alen := peer(t, m.sock, "alen")
@@ -976,20 +1011,20 @@ func TestInbox(t *testing.T) {
 		require(t, bodies(paul.inbox(nil)) == "for paul", "an ack reached another agent's mail")
 		paul.ack(forPaul)
 		require(t, len(paul.inbox(nil).Messages) == 0, "the acked message came back")
-		twin.request("inbox", map[string]any{"wait_ms": 5000})
+		twin.request("inbox", map[string]any{"wait_ms": 2 * closeAllowance().Milliseconds()})
 		m.waiting("olga", "")
 		poll, _ := bind(t, m.sock, map[string]any{"session": "olga"})
 		require(t, len(poll.inbox(nil).Messages) == 0, "a poll took leased mail")
 		must(t, olga.nc.Close()) // the lease returns to the already blocking inbox
-		got := answered(t, twin)
+		got := answeredWithin(t, twin, closeAllowance())
 		require(t, bodies(got) == "second" && got.Messages[0].ID == second, "closing a connection did not return its lease: %+v", got)
 		twin.ack(second)
 		paul.mail("olga", "third")
 		require(t, bodies(twin.inbox(nil)) == "third", "the new message did not reach the bound reader")
 		twin.nc.Close()
 		third, _ := bind(t, m.sock, map[string]any{"session": "olga"})
-		third.request("inbox", map[string]any{"wait_ms": 2000})
-		require(t, bodies(answered(t, third)) == "third", "a reader that closed kept its mail")
+		third.request("inbox", map[string]any{"wait_ms": 2 * closeAllowance().Milliseconds()})
+		require(t, bodies(answeredWithin(t, third, closeAllowance())) == "third", "a reader that closed kept its mail")
 	})
 	// a request queued behind a blocking inbox must not hide that its connection closed
 	t.Run("a close behind a pipelined request", func(t *testing.T) {
@@ -998,7 +1033,7 @@ func TestInbox(t *testing.T) {
 		slow.hi("ipse", "", map[string]any{"name": "ipse", "live": true})
 		juno.mail("ipse", "held")
 		held := slow.inbox(nil).Messages[0].ID
-		slow.request("inbox", map[string]any{"reply_to": held, "wait_ms": 5000})
+		slow.request("inbox", map[string]any{"reply_to": held, "wait_ms": 2 * closeAllowance().Milliseconds()})
 		slow.request("list", nil)
 		slow.nc.Close()
 		other, _ := bind(t, m.sock, map[string]any{"session": "ipse"})
@@ -1288,16 +1323,18 @@ func TestJournalFailuresLeaveDurableMail(t *testing.T) {
 		before := ada.list()
 		ro, err := os.Open(filepath.Join(m.dir, "state.log"))
 		must(t, err)
+		beforeLog, err := ro.Stat()
+		must(t, err)
 		m.d.mu.Lock()
 		log := m.d.log
 		m.d.log = ro
 		m.d.mu.Unlock()
-		restore := func() {
+		restore := sync.OnceFunc(func() {
 			m.d.mu.Lock()
 			m.d.log = log
 			m.d.mu.Unlock()
 			_ = ro.Close()
-		}
+		})
 		defer restore()
 		for _, e := range []*rpcError{
 			ben.fail("send", map[string]any{"to": "ada", "body": "rejected"}, -32603),
@@ -1312,8 +1349,21 @@ func TestJournalFailuresLeaveDurableMail(t *testing.T) {
 		require(t, maps.Equal(ada.list(), before), "failed writes changed the roster")
 		_, owner := bind(t, m.sock, map[string]any{"pids": []int{pid}})
 		require(t, owner.Name == "ben", "failed registration changed pid owner to %q", owner.Name)
+		afterLog, err := ro.Stat()
+		must(t, err)
+		require(t, afterLog.Size() == beforeLog.Size(), "failed writes changed journal size from %d to %d", beforeLog.Size(), afterLog.Size())
+
+		restore()
+		ben.mail("ada", "after failure")
+		m.stop()
+		m.start()
+		ada, _ = bind(t, m.sock, map[string]any{"session": "ada"})
+		require(t, bodies(ada.inbox(nil)) == "kept,after failure", "restart lost accepted mail or replayed a rejected write")
 	})
 	t.Run("partial append", func(t *testing.T) {
+		if runtime.GOOS == "windows" {
+			t.Skip("RLIMIT_FSIZE is Unix-only")
+		}
 		if runtime.GOOS == "darwin" {
 			t.Skip("macOS let the append pass RLIMIT_FSIZE in CI; the cut is the same code on every OS")
 		}
@@ -1409,7 +1459,7 @@ func TestIdleExit(t *testing.T) {
 	select {
 	case err := <-done:
 		must(t, err)
-	case <-time.After(3 * time.Second):
+	case <-time.After(closeAllowance()):
 		t.Fatal("did not exit without connections")
 	}
 	_, err := os.Stat(m.sock)
@@ -1455,7 +1505,7 @@ func TestCrashKeepsWhatWasAcknowledged(t *testing.T) {
 			}
 			must(t, cmd.Process.Kill())
 			var exit *exec.ExitError
-			require(t, errors.As(cmd.Wait(), &exit) && exit.ExitCode() == -1, "the daemon did not die by the kill: %v", cmd.ProcessState)
+			require(t, errors.As(cmd.Wait(), &exit) && exit.ExitCode() == testKilledExitCode, "the daemon did not die by the kill: %v", cmd.ProcessState)
 			d, err := Start(sock, dir) // over the socket a killed daemon left behind
 			if err != nil {
 				t.Fatalf("%s %d: restart after the kill: %v", op, n, err)

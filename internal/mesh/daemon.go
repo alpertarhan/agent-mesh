@@ -13,7 +13,6 @@ import (
 	"path/filepath"
 	"slices"
 	"sync"
-	"syscall"
 	"time"
 	"unicode/utf8"
 )
@@ -112,38 +111,27 @@ type snapshot struct {
 	Agents map[string]*agent `json:"agents"`
 }
 
-// Start makes dir (0700) if needed, loads the state kept there, listens on socket (0600) and serves.
-// A refused start changes nothing on disk.
+// Start makes a private state directory if needed, loads its state and serves a local socket.
 func Start(socket, dir string) (*Daemon, error) {
+	if err := checkSocketPath(socket); err != nil {
+		return nil, err
+	}
 	for _, p := range []string{dir, filepath.Dir(socket)} {
-		if err := privateDir(p); err != nil {
+		if err := EnsurePrivateDir(p); err != nil {
 			return nil, err
 		}
 	}
-	if fi, err := os.Lstat(socket); err == nil {
-		if fi.Mode().Type() != os.ModeSocket {
-			return nil, fmt.Errorf("mesh: %s exists and is not a socket", socket)
-		}
-		if c, err := net.Dial("unix", socket); err == nil {
-			c.Close()
-			return nil, fmt.Errorf("mesh: %s is already served", socket)
-		}
-	} else if !errors.Is(err, os.ErrNotExist) {
+	if _, err := checkSocket(socket); err != nil {
 		return nil, err
 	}
-	lockf, err := os.OpenFile(filepath.Join(dir, "state.lock"), os.O_CREATE|os.O_RDWR, 0o600)
+	lockf, err := lockState(filepath.Join(dir, "state.lock"))
 	if err != nil {
 		return nil, err
 	}
 	d := &Daemon{dir: dir, sock: socket, lockf: lockf, agents: map[string]*agent{}, clients: map[*client]bool{},
 		lease: map[*msg]*client{}, done: make(chan struct{})}
-	if err = syscall.Flock(int(lockf.Fd()), syscall.LOCK_EX|syscall.LOCK_NB); err == nil {
-		if err = d.load(); err == nil {
-			_ = os.Remove(socket) // left by a daemon that was killed
-			if d.ln, err = net.Listen("unix", socket); err == nil {
-				err = os.Chmod(socket, 0o600)
-			}
-		}
+	if err = d.load(); err == nil {
+		d.ln, err = listenSocket(socket)
 	}
 	if err != nil {
 		d.mu.Lock()
@@ -156,6 +144,26 @@ func Start(socket, dir string) (*Daemon, error) {
 	d.mu.Unlock()
 	go d.accept()
 	return d, nil
+}
+
+func checkSocket(socket string) (stale bool, err error) {
+	fi, err := os.Lstat(socket)
+	if errors.Is(err, os.ErrNotExist) {
+		return false, nil
+	}
+	if err != nil {
+		return false, err
+	}
+	if fi.Mode().Type() != os.ModeSocket {
+		return false, fmt.Errorf("mesh: %s exists and is not a socket", socket)
+	}
+	c, err := net.Dial("unix", socket)
+	if err == nil {
+		_ = c.Close()
+		return false, fmt.Errorf("mesh: %s is already served", socket)
+	}
+	err = staleDialError(err)
+	return err == nil, err
 }
 
 // Wait returns when the daemon stops: after Close, or after idleAfter without connections.
@@ -189,7 +197,7 @@ func (d *Daemon) stopLocked() {
 	if d.log != nil {
 		d.log.Close()
 	}
-	d.lockf.Close() // releases the flock
+	d.lockf.Close()
 	close(d.done)
 }
 
@@ -212,7 +220,7 @@ func (d *Daemon) idleLocked() {
 func (d *Daemon) accept() {
 	for {
 		conn, err := d.ln.Accept()
-		if errors.Is(err, syscall.EMFILE) || errors.Is(err, syscall.ENFILE) {
+		if acceptResourceError(err) {
 			select {
 			case <-d.done:
 				return
@@ -244,7 +252,7 @@ func (c *client) serve() {
 	defer c.done()
 	go func() {
 		defer close(c.gone)
-		r := bufio.NewReader(c.conn)
+		r := bufio.NewReader(socketReader(c.conn))
 		for {
 			line, err := readLine(r)
 			if err != nil {
@@ -387,27 +395,6 @@ func (c *client) write(r response) error {
 	return e.Encode(r)
 }
 
-// privateDir makes path 0700 if it is missing, and refuses anything but a directory of
-// this user that no one else can reach. Mkdir then Lstat leaves no window to swap it.
-func privateDir(path string) error {
-	if err := os.Mkdir(path, 0o700); err != nil && !errors.Is(err, os.ErrExist) {
-		return err
-	}
-	return CheckPrivateDir(path)
-}
-
-// CheckPrivateDir refuses anything but a directory of this user that no one else can reach.
-func CheckPrivateDir(path string) error {
-	fi, err := os.Lstat(path)
-	if err != nil {
-		return err
-	}
-	if st, ok := fi.Sys().(*syscall.Stat_t); !fi.IsDir() || !ok || int(st.Uid) != os.Getuid() || fi.Mode().Perm()&0o077 != 0 {
-		return fmt.Errorf("mesh: %s must be a directory of this user that no one else can reach", path)
-	}
-	return nil
-}
-
 // load reads the snapshot and replays the log after it. A torn last line, a crash mid-write,
 // is dropped; any other damage refuses the start rather than lose state.
 func (d *Daemon) load() error {
@@ -461,7 +448,7 @@ func (d *Daemon) load() error {
 		d.total += a.queued
 	}
 	d.logSize = int64(good)
-	if d.log, err = os.OpenFile(logPath, os.O_RDWR|os.O_APPEND, 0o600); err == nil && good < len(data) {
+	if d.log, err = os.OpenFile(logPath, os.O_RDWR|logOpenFlags, 0o600); err == nil && good < len(data) {
 		err = d.log.Truncate(int64(good))
 	}
 	return err
@@ -498,7 +485,7 @@ func (d *Daemon) saveLocked(r record) error {
 		return err
 	}
 	data = append(data, '\n')
-	if _, err = d.log.Write(data); err == nil {
+	if err = appendLog(d.log, data); err == nil {
 		err = d.log.Sync()
 	}
 	if err != nil { // cut a partial record so the next one does not land behind it
@@ -524,7 +511,7 @@ func (d *Daemon) compactLocked(since int64) {
 	}
 }
 
-// replaceFile writes data beside path, syncs it, renames it over path and syncs the directory.
+// replaceFile writes and syncs a new file before replacing the previous one.
 func replaceFile(path string, data []byte) error {
 	tmp := path + ".new"
 	f, err := os.OpenFile(tmp, os.O_CREATE|os.O_TRUNC|os.O_WRONLY, 0o600)
@@ -539,28 +526,16 @@ func replaceFile(path string, data []byte) error {
 		err = cerr
 	}
 	if err == nil {
-		err = os.Rename(tmp, path)
+		err = replaceSynced(tmp, path)
 	}
 	if err != nil {
 		os.Remove(tmp)
-		return err
 	}
-	dir, err := os.Open(filepath.Dir(path))
-	if err != nil {
-		return err
-	}
-	defer dir.Close()
-	return dir.Sync()
+	return err
 }
 
 func newID() string {
 	var b [8]byte
 	_, _ = rand.Read(b[:])
 	return hex.EncodeToString(b[:])
-}
-
-// alive reports whether pid runs; EPERM means it runs as another user.
-func alive(pid int) bool {
-	err := syscall.Kill(pid, 0)
-	return err == nil || errors.Is(err, syscall.EPERM)
 }
