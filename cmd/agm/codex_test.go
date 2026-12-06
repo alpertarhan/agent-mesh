@@ -19,6 +19,7 @@ func TestCodexHook(t *testing.T) {
 		{event: "SessionStart", state: "idle", ops: []string{"hello", "inbox", "ack"}},
 		{event: "UserPromptSubmit", state: "busy", ops: []string{"hello", "inbox", "ack"}},
 		{event: "PostToolUse", state: "busy", ops: []string{"hello", "inbox", "ack"}},
+		{event: "PostToolUse", state: "busy", ops: []string{"hello", "inbox"}}, // no mail
 		{event: "PermissionRequest", state: "waiting", ops: []string{"hello"}},
 		{event: "Stop", state: "idle", ops: []string{"hello", "start"}},
 		{event: "SessionEnd", ops: []string{"hello", "bye"}},
@@ -41,6 +42,9 @@ func TestCodexHook(t *testing.T) {
 					}
 					*result.(*identity) = identity{Name: "coder"}
 				case "inbox":
+					if !slices.Contains(tc.ops, "ack") {
+						break
+					}
 					*result.(*inboxResult) = inboxResult{More: true, Messages: []message{
 						{ID: "one", From: "peer", Body: body},
 						{ID: "two", From: "peer", Body: body},

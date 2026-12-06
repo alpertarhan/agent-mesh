@@ -15,6 +15,7 @@ func TestClaudeDelivery(t *testing.T) {
 	}{
 		{event: "SessionStart", source: "compact"},
 		{event: "UserPromptSubmit", state: "busy"},
+		{event: "UserPromptSubmit", state: "busy", empty: true},
 		{event: "PostToolUse", state: "busy"},
 		{event: "PermissionRequest", state: "waiting"},
 		{event: "Notification", notice: "elicitation_dialog", state: "waiting"},
