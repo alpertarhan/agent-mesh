@@ -12,6 +12,8 @@ import (
 	"path/filepath"
 	"syscall"
 	"time"
+
+	"github.com/alpertarhan/agent-mesh/internal/mesh"
 )
 
 type meshClient struct {
@@ -35,15 +37,21 @@ func socketPath() string {
 var launchDaemon = func() error { return detach("daemon") }
 
 func dialMesh(deadline time.Time) (*meshClient, error) {
+	sock := socketPath()
+	// A missing directory is the daemon's to create; one that exists must be ours, or we
+	// could be talking to another user's daemon.
+	if err := mesh.CheckPrivateDir(filepath.Dir(sock)); err != nil && !errors.Is(err, os.ErrNotExist) {
+		return nil, err
+	}
 	d := net.Dialer{Deadline: deadline}
-	c, err := d.Dial("unix", socketPath())
+	c, err := d.Dial("unix", sock)
 	if errors.Is(err, syscall.ENOENT) || errors.Is(err, syscall.ECONNREFUSED) {
 		if err := launchDaemon(); err != nil {
 			return nil, err
 		}
 		for c == nil && time.Now().Before(deadline) {
 			time.Sleep(min(25*time.Millisecond, time.Until(deadline)))
-			c, err = d.Dial("unix", socketPath())
+			c, err = d.Dial("unix", sock)
 		}
 		if err != nil {
 			return nil, fmt.Errorf("%w; run agm daemon to see why", err)

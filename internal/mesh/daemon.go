@@ -395,6 +395,11 @@ func privateDir(path string) error {
 	if err := os.Mkdir(path, 0o700); err != nil && !errors.Is(err, os.ErrExist) {
 		return err
 	}
+	return CheckPrivateDir(path)
+}
+
+// CheckPrivateDir refuses anything but a directory of this user that no one else can reach.
+func CheckPrivateDir(path string) error {
 	fi, err := os.Lstat(path)
 	if err != nil {
 		return err

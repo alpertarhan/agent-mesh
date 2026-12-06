@@ -120,7 +120,7 @@ func TestCutoverDeadlinesAndProtocol(t *testing.T) {
 	if socketPath() != filepath.Join(os.Getenv("HOME"), ".agent-mesh", "agm.sock") {
 		t.Fatalf("default socket = %q", socketPath())
 	}
-	t.Setenv("AGM_SOCKET", filepath.Join(os.Getenv("HOME"), "absent"))
+	t.Setenv("AGM_SOCKET", filepath.Join(os.Getenv("HOME"), "absent", "agm.sock"))
 	foreign := socketPath() + " is not an agent-mesh daemon: check AGM_SOCKET"
 	incompatible := "the daemon speaks protocol 2, not 3: run agm install, then restart this session"
 	launches, old := 0, launchDaemon
@@ -168,6 +168,13 @@ func TestCutoverDeadlinesAndProtocol(t *testing.T) {
 			tc.want != "" && (err == nil || !strings.HasSuffix(err.Error(), tc.want)) {
 			t.Fatalf("unexpected transport result: %v", err)
 		}
+	}
+	shared := filepath.Join(socketDir(t), "shared")
+	requireOK(t, os.Mkdir(shared, 0o700))
+	requireOK(t, os.Chmod(shared, 0o755))
+	t.Setenv("AGM_SOCKET", filepath.Join(shared, "agm.sock"))
+	if _, err := dialMesh(time.Now().Add(time.Second)); err == nil || !strings.HasSuffix(err.Error(), shared+" must be a directory of this user that no one else can reach") || launches != 1 {
+		t.Fatalf("dialed or launched in a socket directory others can reach: %v", err)
 	}
 }
 
