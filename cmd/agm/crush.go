@@ -4,31 +4,21 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
-	"os"
 	"path/filepath"
 	"regexp"
 	"slices"
 	"strings"
 )
 
+var crushEvents = eventSpecs{
+	"PreToolUse": {state: "busy", mail: true}, "TurnStart": {state: "busy"},
+	"TurnEnd": {state: "idle"}, "Interrupt": {state: "idle"},
+}
+
 func crushHook(h hookClient, in io.Reader) {
 	ev := readHook(in)
-	if ev.Session == "" {
-		return
-	}
-	p := helloParams{Protocol: 3, Session: ev.Session, Harness: "crush", PID: h.pid, Name: os.Getenv("AGM_NAME")}
-	switch ev.Event {
-	case "PreToolUse":
-		p.State, p.Intro = "busy", true
-	case "TurnStart":
-		p.State = "busy"
-	case "TurnEnd", "Interrupt":
-		p.State = "idle"
-	default:
-		return
-	}
-	var me identity
-	if h.call("hello", p, &me) != nil || !p.Intro {
+	me, mail, ok := h.register(ev, "crush", crushEvents)
+	if !ok || !mail {
 		return
 	}
 	text, ids := h.mail(h.intro(me, ev.Event), 16_000, 0)
@@ -84,7 +74,7 @@ func crushInstall(home, bin string, add bool) error {
 	if err != nil {
 		return err
 	}
-	events := []string{"PreToolUse", "TurnStart", "TurnEnd", "Interrupt"}
+	events := crushEvents.names()
 	var out strings.Builder
 	for line := range strings.SplitAfterSeq(string(prev), "\n") {
 		f := strings.Fields(line)

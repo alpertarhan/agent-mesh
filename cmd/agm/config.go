@@ -42,11 +42,13 @@ var errDropConfig = errors.New("remove empty config")
 
 func editSettings(path string, add, create bool, edit func(jsonConfig) (bool, error)) error {
 	write, err := planSettings(path, add, create, edit)
-	if err != nil || write == nil {
+	if err != nil {
 		return err
 	}
 	return write()
 }
+
+func noConfigWrite() error { return nil }
 
 func planSettings(path string, add, create bool, edit func(jsonConfig) (bool, error)) (func() error, error) {
 	prev, mode, err := readConfig(path)
@@ -56,7 +58,7 @@ func planSettings(path string, add, create bool, edit func(jsonConfig) (bool, er
 	doc := jsonConfig{}
 	if prev == nil {
 		if !add {
-			return nil, nil
+			return noConfigWrite, nil
 		}
 		if !create {
 			return nil, &os.PathError{Op: "open", Path: path, Err: os.ErrNotExist}
@@ -68,13 +70,13 @@ func planSettings(path string, add, create bool, edit func(jsonConfig) (bool, er
 	if err == errDropConfig {
 		return func() error { return os.Remove(path) }, nil
 	}
-	if err != nil || !changed {
-		return nil, err
+	if !changed || err != nil {
+		return noConfigWrite, err
 	}
 	data, err := json.MarshalIndent(doc, "", "  ")
 	data = append(data, '\n')
-	if err != nil || bytes.Equal(prev, data) {
-		return nil, err
+	if bytes.Equal(prev, data) || err != nil {
+		return noConfigWrite, err
 	}
 	return func() error { return writeFile(path, mode, data) }, nil
 }
@@ -140,27 +142,22 @@ func checkBin(bin string) error {
 	return nil
 }
 
-func editCommandHooks(doc jsonConfig, host, bin string, add, stopWait bool, events []string) (bool, error) {
-	hooks, err := objectField(doc, "hooks")
-	if err != nil {
-		return false, err
+func editEvents(doc jsonConfig, key, host, bin string, add, stopWait bool, events eventSpecs) (bool, error) {
+	hooks := doc
+	if key != "" {
+		var err error
+		hooks, err = objectField(doc, key)
+		if err != nil {
+			return false, err
+		}
 	}
-	changed, err := editEvents(hooks, host, bin, add, stopWait, events)
-	if changed {
-		setField(doc, "hooks", hooks, len(hooks) == 0)
-	}
-	return changed, err
-}
-
-// editEvents edits the event map itself: doc["hooks"] for most hosts, the document root for Droid.
-func editEvents(hooks jsonConfig, host, bin string, add, stopWait bool, events []string) (bool, error) {
 	if add {
 		if err := checkBin(bin); err != nil {
 			return false, err
 		}
 	}
 	changed := false
-	for _, event := range events {
+	for _, event := range events.names() {
 		var groups []jsonConfig
 		if err := readField(hooks, event, &groups); err != nil {
 			return false, fmt.Errorf("%s: %w", event, err)
@@ -209,16 +206,59 @@ func editEvents(hooks jsonConfig, host, bin string, add, stopWait bool, events [
 			setField(hooks, event, kept, len(kept) == 0)
 		}
 	}
+	if changed && key != "" {
+		setField(doc, key, hooks, len(hooks) == 0)
+	}
 	return changed, nil
 }
 
 func ourBinary(path, bin string) bool {
-	if path == bin {
-		return true
+	return path == bin || slices.Contains([]string{"agm", "agm.js", "agm-linux-x64", "agm-linux-arm64", "agm-darwin-x64", "agm-darwin-arm64"}, filepath.Base(path))
+}
+
+func editList(doc jsonConfig, parent, key string, add bool, ours func(string) bool, rules ...string) (bool, error) {
+	obj := doc
+	if parent != "" {
+		var err error
+		obj, err = objectField(doc, parent)
+		if err != nil {
+			return false, err
+		}
 	}
-	switch filepath.Base(path) {
-	case "agm", "agm.js", "agm-linux-x64", "agm-linux-arm64", "agm-darwin-x64", "agm-darwin-arm64":
-		return true
+	var list []json.RawMessage
+	if err := readField(obj, key, &list); err != nil {
+		return false, fmt.Errorf("%s: %w", key, err)
 	}
-	return false
+	kept := make([]json.RawMessage, 0, len(list))
+	first := -1
+	for _, raw := range list {
+		var rule string
+		if json.Unmarshal(raw, &rule) != nil || !ours(rule) {
+			kept = append(kept, raw)
+		} else if first == -1 {
+			first = len(kept)
+		}
+	}
+	if !add && first == -1 {
+		return false, nil
+	}
+	if add {
+		if first == -1 {
+			first = len(kept)
+		}
+		var entries []json.RawMessage
+		for _, rule := range rules {
+			raw, _ := json.Marshal(rule)
+			entries = append(entries, raw)
+		}
+		kept = slices.Insert(kept, first, entries...)
+	}
+	if slices.EqualFunc(list, kept, func(a, b json.RawMessage) bool { return bytes.Equal(a, b) }) {
+		return false, nil
+	}
+	setField(obj, key, kept, len(kept) == 0)
+	if parent != "" {
+		setField(doc, parent, obj, len(obj) == 0)
+	}
+	return true, nil
 }

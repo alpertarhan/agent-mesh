@@ -120,7 +120,7 @@ func TestCrushRC(t *testing.T) {
 	}
 	raw, err := os.ReadFile(rc)
 	want := orig
-	for _, ev := range []string{"PreToolUse", "TurnStart", "TurnEnd", "Interrupt"} {
+	for _, ev := range []string{"Interrupt", "PreToolUse", "TurnEnd", "TurnStart"} {
 		want += `hook add ` + ev + ` --command "/new/agm hook crush" --name agm` + "\n"
 	}
 	if err != nil || string(raw) != want {

@@ -3,47 +3,26 @@ package main
 import (
 	"fmt"
 	"io"
-	"os"
 	"path/filepath"
 )
 
+var codexEvents = eventSpecs{
+	"SessionStart": {state: "idle", mail: true}, "UserPromptSubmit": {state: "busy", mail: true},
+	"PreToolUse": {state: "busy"}, "PostToolUse": {state: "busy", mail: true},
+	"PermissionRequest": {state: "waiting"}, "Stop": {state: "idle"}, "Interrupt": {state: "idle"}, "SessionEnd": {},
+}
+
 func codexHook(h hookClient, in io.Reader, start func(string) error) {
 	ev := readHook(in)
-	if ev.Session == "" {
-		return
-	}
-	p := helloParams{Protocol: 3, Session: ev.Session}
-	var me identity
-	if ev.Event == "SessionEnd" {
-		h.bye(p)
-		return
-	}
-	switch ev.Event {
-	case "SessionStart":
-		p.Intro = true
-		if ev.Source != "compact" {
-			p.State = "idle"
-		}
-	case "UserPromptSubmit", "PostToolUse":
-		p.Intro, p.State = true, "busy"
-	case "PreToolUse":
-		p.State = "busy"
-	case "PermissionRequest":
-		p.State = "waiting"
-	case "Stop", "Interrupt":
-		p.State = "idle"
-	default:
-		return
-	}
-	p.Harness, p.Name, p.PID = "codex", os.Getenv("AGM_NAME"), h.pid
-	if h.call("hello", p, &me) != nil {
+	me, mail, ok := h.register(ev, "codex", codexEvents)
+	if !ok {
 		return
 	}
 	if ev.Event == "Stop" {
 		_ = start(ev.Session)
 		return
 	}
-	if !p.Intro {
+	if !mail {
 		return
 	}
 	text, ids := h.mail(h.intro(me, ev.Event), 8000, 0)
@@ -64,11 +43,8 @@ func codexInstall(home, bin string, add bool) error {
 	dir := filepath.Join(home, ".codex")
 	path := filepath.Join(dir, "rules", "agent-mesh.rules")
 
-	events := []string{
-		"SessionStart", "UserPromptSubmit", "PreToolUse", "PostToolUse", "PermissionRequest", "Stop", "Interrupt", "SessionEnd",
-	}
 	write, err := planSettings(filepath.Join(dir, "hooks.json"), add, true, func(doc jsonConfig) (bool, error) {
-		return editCommandHooks(doc, "codex", bin, add, false, events)
+		return editEvents(doc, "hooks", "codex", bin, add, false, codexEvents)
 	})
 	if err != nil {
 		return err
@@ -84,7 +60,7 @@ prefix_rule(
 )
 `, bin))
 	}
-	if err := ownedFile(path, "codex\n", data); err != nil || write == nil {
+	if err := ownedFile(path, "codex\n", data); err != nil {
 		return err
 	}
 	return write()

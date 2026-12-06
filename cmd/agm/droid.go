@@ -8,41 +8,15 @@ import (
 	"path/filepath"
 )
 
-var droidEvents = []string{"SessionStart", "UserPromptSubmit", "Stop", "Notification", "SessionEnd"}
+var droidEvents = eventSpecs{
+	"SessionStart": {state: "idle", mail: true}, "UserPromptSubmit": {state: "busy", mail: true},
+	"Stop": {state: "idle"}, "Notification": {}, "SessionEnd": {},
+}
 
 func droidHook(h hookClient, in io.Reader) {
 	ev := readHook(in)
-	if ev.Session == "" {
-		return
-	}
-	p := helloParams{Protocol: 3, Session: ev.Session}
-	switch ev.Event {
-	case "SessionEnd":
-		h.bye(p)
-		return
-	case "SessionStart":
-		if ev.Source != "compact" { // compaction can finish mid-turn
-			p.State = "idle"
-		}
-	case "UserPromptSubmit":
-		p.State = "busy"
-	case "Stop":
-		p.State = "idle"
-	case "Notification":
-		switch ev.Notice {
-		case "permission_prompt", "elicitation_dialog", "elicitation_url_dialog", "agent_needs_input":
-			p.State = "waiting"
-		case "idle_prompt":
-			p.State = "idle"
-		}
-	default:
-		return
-	}
-	p.Harness, p.Name, p.PID = "droid", os.Getenv("AGM_NAME"), h.pid
-	// Only these two events accept additionalContext; the others must not take mail.
-	p.Intro = ev.Event == "SessionStart" || ev.Event == "UserPromptSubmit"
-	var me identity
-	if h.call("hello", p, &me) != nil || !p.Intro {
+	me, mail, ok := h.register(ev, "droid", droidEvents)
+	if !ok || !mail {
 		return
 	}
 	text, ids := h.mail(h.intro(me, ev.Event), 16_000, 0)
@@ -64,7 +38,7 @@ func droidInstall(home, bin string, add bool) error {
 			return false, fmt.Errorf("%s: %w", path, err)
 		}
 		var cleared []string
-		for _, event := range droidEvents {
+		for _, event := range droidEvents.names() {
 			if string(doc[event]) == "null" {
 				return false, fmt.Errorf("%s must be an array of matcher groups", event)
 			}
@@ -77,7 +51,7 @@ func droidInstall(home, bin string, add bool) error {
 				return false, fmt.Errorf("%s already defines %s; move those handlers into hooks.json before installing", path, event)
 			}
 		}
-		changed, err := editEvents(doc, "droid", bin, add, false, droidEvents)
+		changed, err := editEvents(doc, "", "droid", bin, add, false, droidEvents)
 		if changed && !add {
 			for _, event := range cleared {
 				if _, present := doc[event]; !present {

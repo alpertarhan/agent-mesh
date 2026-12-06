@@ -9,6 +9,10 @@ import (
 	"strings"
 )
 
+var grokEvents = eventSpecs{
+	"SessionStart": {state: "idle"}, "UserPromptSubmit": {state: "busy"}, "Stop": {state: "idle"}, "SessionEnd": {},
+}
+
 func grokHook(h hookClient, in io.Reader) {
 	var ev struct {
 		Session string `json:"sessionId"`
@@ -17,24 +21,13 @@ func grokHook(h hookClient, in io.Reader) {
 	if err := json.NewDecoder(in).Decode(&ev); err != nil && err != io.EOF {
 		return
 	}
-	p := helloParams{Protocol: 3, Session: stdcmp.Or(ev.Session, os.Getenv("GROK_SESSION_ID"))}
-	if p.Session == "" {
-		return
+	normalized := strings.ReplaceAll(stdcmp.Or(ev.Event, os.Getenv("GROK_HOOK_EVENT")), "_", "")
+	for name := range grokEvents {
+		if strings.EqualFold(name, normalized) {
+			h.register(hookEvent{Session: stdcmp.Or(ev.Session, os.Getenv("GROK_SESSION_ID")), Event: name}, "grok", grokEvents)
+			break
+		}
 	}
-	switch strings.ToLower(strings.ReplaceAll(stdcmp.Or(ev.Event, os.Getenv("GROK_HOOK_EVENT")), "_", "")) {
-	case "sessionend":
-		h.bye(p)
-		return
-	case "sessionstart", "stop":
-		p.State = "idle"
-	case "userpromptsubmit":
-		p.State = "busy"
-	default:
-		return
-	}
-	// Grok drops hook stdout, so this connection must never lease mail.
-	p.Harness, p.Name, p.PID = "grok", os.Getenv("AGM_NAME"), h.pid
-	_ = h.call("hello", p, new(identity))
 }
 
 func grokInstall(home, bin string, add bool) error {
@@ -44,10 +37,9 @@ func grokInstall(home, bin string, add bool) error {
 	if err != nil {
 		return err
 	}
-	events := []string{"SessionStart", "UserPromptSubmit", "Stop", "SessionEnd"}
 	path := filepath.Join(dir, "hooks", "agent-mesh.json")
 	err = editSettings(path, add, true, func(doc jsonConfig) (bool, error) {
-		changed, err := editCommandHooks(doc, "grok", bin, add, false, events)
+		changed, err := editEvents(doc, "hooks", "grok", bin, add, false, grokEvents)
 		if err == nil && changed && !add && len(doc) == 0 {
 			return false, errDropConfig
 		}

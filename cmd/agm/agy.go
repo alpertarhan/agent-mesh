@@ -96,51 +96,17 @@ func agyInstall(home, bin string, add bool) error {
 	}
 	settings := filepath.Join(home, ".gemini", "antigravity-cli", "settings.json")
 	writeSettings, err := planSettings(settings, add, true, func(doc jsonConfig) (bool, error) {
-		perms, err := objectField(doc, "permissions")
-		if err != nil {
-			return false, err
-		}
-		var allow []json.RawMessage
-		if err := readField(perms, "allow", &allow); err != nil {
-			return false, err
-		}
 		// Settings are shared across conversations; only a hook can check a literal -as.
-		ours, _ := json.Marshal("command(regex:" + meshCommandPattern(bin, "") + ")")
-		var kept []json.RawMessage
-		had, placed := false, false
-		for _, raw := range allow {
-			var rule string
-			if json.Unmarshal(raw, &rule) == nil && agyOurRule(rule) {
-				had = true
-				if add && !placed { // replaced where it stands, so status never flips on a user rule after it
-					kept, placed = append(kept, ours), true
-				}
-				continue
-			}
-			kept = append(kept, raw)
-		}
-		if add && !placed {
-			kept = append(kept, ours)
-		}
-		if !add && !had {
-			return false, nil
-		}
-		setField(perms, "allow", kept, len(kept) == 0)
-		setField(doc, "permissions", perms, len(perms) == 0)
-		return true, nil
+		rule := "command(regex:" + meshCommandPattern(bin, "") + ")"
+		return editList(doc, "permissions", "allow", add, agyOurRule, rule)
 	})
 	if err != nil {
 		return err
 	}
-	if writeHooks != nil {
-		if err := writeHooks(); err != nil {
-			return err
-		}
+	if err := writeHooks(); err != nil {
+		return err
 	}
-	if writeSettings != nil {
-		return writeSettings()
-	}
-	return nil
+	return writeSettings()
 }
 
 // Generated rules share both the executable prefix and the argument grammar.

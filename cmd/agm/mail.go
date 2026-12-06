@@ -4,6 +4,9 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
+	"maps"
+	"os"
+	"slices"
 	"strings"
 	"time"
 )
@@ -25,6 +28,49 @@ func readHook(in io.Reader) hookEvent {
 		ev.Session = ""
 	}
 	return ev
+}
+
+type eventSpecs map[string]eventSpec
+
+type eventSpec struct {
+	state string
+	mail  bool
+	ttl   int
+}
+
+func (s eventSpecs) names() []string {
+	return slices.DeleteFunc(slices.Sorted(maps.Keys(s)), func(name string) bool { return name == "" })
+}
+
+func (h hookClient) register(ev hookEvent, harness string, specs eventSpecs) (me identity, mail, ok bool) {
+	spec, known := specs[ev.Event]
+	if !known {
+		spec, known = specs[""]
+	}
+	if ev.Session == "" || !known {
+		return me, false, false
+	}
+	p := helloParams{Protocol: 3, Session: ev.Session}
+	switch ev.Event {
+	case "SessionEnd":
+		h.bye(p)
+		return me, false, false
+	case "SessionStart":
+		if ev.Source == "compact" {
+			spec.state = ""
+		}
+	case "Notification":
+		switch ev.Notice {
+		case "permission_prompt", "elicitation_dialog", "elicitation_url_dialog", "agent_needs_input":
+			spec.state = "waiting"
+		case "idle_prompt":
+			spec.state = "idle"
+		}
+	}
+	p.Harness, p.Name, p.PID = harness, os.Getenv("AGM_NAME"), h.pid
+	p.State, p.Intro, p.TTL = spec.state, spec.mail, spec.ttl
+	err := h.call("hello", p, &me)
+	return me, spec.mail, err == nil
 }
 
 type helloParams struct {
