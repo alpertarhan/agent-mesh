@@ -5,7 +5,7 @@ on:
 permissions:
   contents: read
 jobs:
-  # A tag can point at any commit; publish only one whose main-branch run passed on both OSes.
+  # A tag can point at any commit; publish only one whose main-branch run passed on all three OSes.
   verify:
     runs-on: ubuntu-latest
     permissions:
@@ -15,8 +15,8 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           ok=$(gh api "repos/$GITHUB_REPOSITORY/commits/$GITHUB_SHA/check-runs?per_page=100" \
-            --jq '[.check_runs[] | select(.conclusion == "success") | .name | select(. == "test (ubuntu-latest)" or . == "test (macos-latest)")] | unique | length')
-          [ "$ok" = 2 ] || { echo "no passing test run on both OSes for $GITHUB_SHA; tag a commit from main after its checks finish" >&2; exit 1; }
+            --jq '[.check_runs[] | select(.conclusion == "success") | .name | select(. == "test (ubuntu-latest)" or . == "test (macos-latest)" or . == "windows")] | unique | length')
+          [ "$ok" = 3 ] || { echo "no passing test run on all three OSes for $GITHUB_SHA; tag a commit from main after its checks finish" >&2; exit 1; }
 
   # GitHub release (archives + checksums, with build provenance).
   goreleaser:
@@ -41,7 +41,9 @@ jobs:
       # verify: gh attestation verify agm_darwin_arm64.tar.gz -R alpertarhan/agent-mesh
       - uses: actions/attest@1e69f48acb82d1966a394da916b4c1698aa569d6 # v4.2.2
         with:
-          subject-path: "dist/*.tar.gz"
+          subject-path: |
+            dist/*.tar.gz
+            dist/*.zip
 
   # Homebrew formula (builds from the tag's source): push bump/agent-mesh-<version>
   # to alpertarhan/homebrew-tap; its bottles workflow builds, tests and uploads
@@ -90,7 +92,7 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           TAG: ${{ github.ref_name }}
         run: |
-          gh release download "$TAG" -p 'agm_*.tar.gz' -D dl
+          gh release download "$TAG" -p 'agm_*.tar.gz' -p agm_windows_amd64.zip -D dl
           mkdir -p npm/dist
           for f in dl/agm_*.tar.gz; do
             n=$(basename "$f" .tar.gz) # agm_<os>_<arch>
@@ -98,6 +100,7 @@ jobs:
             [ "$arch" = amd64 ] && arch=x64
             tar -xzf "$f" -C dl agm && mv dl/agm "npm/dist/agm-$os-$arch"
           done
+          unzip -p dl/agm_windows_amd64.zip agm.exe > npm/dist/agm-win32-x64.exe
           cp README.md LICENSE npm/
           cd npm && npm version --no-git-tag-version "${TAG#v}"
       - name: publish

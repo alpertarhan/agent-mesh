@@ -1,13 +1,14 @@
 #!/usr/bin/env node
-// Runs the prebuilt agm binary for this platform (all four ship in dist/, filled by
-// the release workflow). No install scripts, so it works with npm, pnpm and bun.
-// shortcut: one package with every platform (~10 MB); split into per-platform
+// Runs the prebuilt binary placed in dist/ by the release workflow.
+// No install scripts, so it works with npm, pnpm and bun.
+// shortcut: one package with every platform; split into per-platform
 // optionalDependencies if the download size matters.
 const { spawnSync } = require("node:child_process");
 const { chmodSync } = require("node:fs");
 const path = require("node:path");
 
-const bin = path.join(__dirname, "..", "dist", `agm-${process.platform}-${process.arch}`);
+const ext = process.platform === "win32" ? ".exe" : "";
+const bin = path.join(__dirname, "..", "dist", `agm-${process.platform}-${process.arch}${ext}`);
 try {
 	chmodSync(bin, 0o755);
 } catch {}
