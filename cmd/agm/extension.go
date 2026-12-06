@@ -8,7 +8,6 @@ import (
 	"github.com/alpertarhan/agent-mesh/internal/integrations"
 )
 
-// installExtension manages an embedded adapter or skill.
 func (i *installer) installExtension(home, bin, name string, add bool) error {
 	t := integrations.Find(name)
 	if add {

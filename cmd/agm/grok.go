@@ -1,7 +1,7 @@
 package main
 
 import (
-	stdcmp "cmp"
+	"cmp"
 	"encoding/json"
 	"io"
 	"os"
@@ -21,10 +21,10 @@ func grokHook(h hookClient, in io.Reader) {
 	if err := json.NewDecoder(in).Decode(&ev); err != nil && err != io.EOF {
 		return
 	}
-	normalized := strings.ReplaceAll(stdcmp.Or(ev.Event, os.Getenv("GROK_HOOK_EVENT")), "_", "")
+	normalized := strings.ReplaceAll(cmp.Or(ev.Event, os.Getenv("GROK_HOOK_EVENT")), "_", "")
 	for name := range grokEvents {
 		if strings.EqualFold(name, normalized) {
-			h.register(hookEvent{Session: stdcmp.Or(ev.Session, os.Getenv("GROK_SESSION_ID")), Event: name}, "grok", grokEvents)
+			h.register(hookEvent{Session: cmp.Or(ev.Session, os.Getenv("GROK_SESSION_ID")), Event: name}, "grok", grokEvents)
 			break
 		}
 	}
