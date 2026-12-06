@@ -1227,6 +1227,29 @@ func TestJournalFailuresLeaveDurableMail(t *testing.T) {
 	})
 }
 
+func TestRestartSkipsRecordsAlreadyInTheSnapshot(t *testing.T) {
+	old := compactAt
+	t.Cleanup(func() { compactAt = old })
+	m := boot(t)
+	ada, ben := peer(t, m.sock, "ada"), peer(t, m.sock, "ben")
+	m.d.mu.Lock()
+	compactAt = m.d.logSize + 1
+	m.d.mu.Unlock()
+	ben.mail("ada", "already in the snapshot")
+	m.stop()
+	saved, err := os.ReadFile(filepath.Join(m.dir, "state.json"))
+	must(t, err)
+	var snap snapshot
+	must(t, json.Unmarshal(saved, &snap))
+	// The snapshot rename may have reached disk before the log truncation.
+	last, err := json.Marshal(record{Seq: snap.Seq, Session: "ada", Msg: snap.Agents["ada"].Mail[0]})
+	must(t, err)
+	must(t, os.WriteFile(filepath.Join(m.dir, "state.log"), append(last, '\n'), 0o600))
+	m.start()
+	ada, _ = bind(t, m.sock, map[string]any{"session": "ada"})
+	require(t, bodies(ada.inbox(nil)) == "already in the snapshot", "restart replayed the last snapshotted send")
+}
+
 func TestIdleExit(t *testing.T) {
 	old := idleAfter
 	idleAfter = 80 * time.Millisecond
