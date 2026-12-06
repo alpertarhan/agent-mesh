@@ -379,6 +379,27 @@ func TestCallRedialsWhenTheDaemonClosedTheFirstConnection(t *testing.T) {
 	}
 }
 
+func TestListHidesOffline(t *testing.T) {
+	const two = `{"agents":[{"name":"a","harness":"pi","state":"offline"},{"name":"b","harness":"claude","state":"idle"},{"name":"c","harness":"pi","state":"offline"}]}`
+	for _, tc := range []struct{ agents, flag, want string }{
+		{two, "", "b claude idle\n2 offline (agm list --all)\n"},
+		{two, "--all", "a pi offline\nb claude idle\nc pi offline\n"},
+		{`{"agents":[{"name":"b","harness":"claude","state":"idle"}]}`, "", "b claude idle\n"},
+	} {
+		standIn(t, map[string]string{"list": tc.agents})
+		var out strings.Builder
+		requireOK(t, runCLI("", append([]string{"list"}, strings.Fields(tc.flag)...), &out))
+		if out.String() != tc.want {
+			t.Errorf("list %s: %q, want %q", tc.flag, out.String(), tc.want)
+		}
+	}
+	for _, args := range [][]string{{"list", "--al"}, {"list", "--all", "x"}} {
+		if runCLI("", args, io.Discard) == nil {
+			t.Errorf("%v accepted", args)
+		}
+	}
+}
+
 // standIn answers every request on a fresh AGM_SOCKET with results[method], or {}, and passes the requests on.
 func standIn(t *testing.T, results map[string]string) <-chan map[string]any {
 	t.Helper()

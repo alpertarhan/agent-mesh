@@ -23,7 +23,7 @@ var version = "dev"
 const usage = `agm [-as session] command
   install [harness...] | uninstall [harness...]
   send name text | ask name text | reply name id text
-  inbox | list | whoami
+  inbox | list [--all] | whoami
   daemon | version
 `
 
@@ -69,7 +69,11 @@ func runCLI(as string, args []string, out io.Writer) error {
 	}
 	var send map[string]any
 	switch cmd {
-	case "inbox", "whoami", "list":
+	case "list":
+		if len(args) > 1 || len(args) == 1 && args[0] != "--all" {
+			return errors.New("usage: agm list [--all]")
+		}
+	case "inbox", "whoami":
 		if len(args) != 0 {
 			return fmt.Errorf("usage: agm %s", cmd)
 		}
@@ -110,10 +114,18 @@ func runCLI(as string, args []string, out io.Writer) error {
 		if err := c.call("list", nil, &r); err != nil {
 			return err
 		}
+		offline := 0
 		for _, a := range r.Agents {
+			if a.State == "offline" && len(args) == 0 {
+				offline++
+				continue
+			}
 			if _, err := fmt.Fprintln(out, a.Name, a.Harness, a.State); err != nil {
 				return err
 			}
+		}
+		if offline > 0 {
+			return writeText(out, fmt.Sprintf("%d offline (agm list --all)\n", offline))
 		}
 		return nil
 	}
