@@ -4,7 +4,6 @@ import (
 	"bytes"
 	"cmp"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"strconv"
 	"strings"
@@ -21,6 +20,7 @@ func login(as string) helloParams {
 }
 
 func eachAncestor(visit func(pid int, name string) bool) {
+	parentOf := processTable()
 	for pid, depth := os.Getppid(), 0; pid > 1 && depth < 8; depth++ {
 		name, parent, ok := parentOf(pid)
 		if !ok || visit(pid, name) {
@@ -28,20 +28,6 @@ func eachAncestor(visit func(pid int, name string) bool) {
 		}
 		pid = parent
 	}
-}
-
-func parentOf(pid int) (string, int, bool) {
-	s := strconv.Itoa(pid)
-	if b, err := os.ReadFile("/proc/" + s + "/stat"); err == nil {
-		return parseStat(b)
-	}
-	b, err := exec.Command("ps", "-o", "ppid=,comm=", "-p", s).Output()
-	f := strings.Fields(string(b))
-	if err != nil || len(f) < 2 {
-		return "", 0, false
-	}
-	n, err := strconv.Atoi(f[0])
-	return filepath.Base(strings.Join(f[1:], " ")), n, err == nil
 }
 
 func parseStat(data []byte) (string, int, bool) {
@@ -60,7 +46,7 @@ func parseStat(data []byte) (string, int, bool) {
 func harnessPID() (pid int) {
 	eachAncestor(func(ancestor int, name string) bool {
 		switch strings.TrimPrefix(name, "-") {
-		case "sh", "bash", "zsh", "dash", "fish", "env":
+		case "sh", "bash", "zsh", "dash", "fish", "env", "cmd", "powershell", "pwsh":
 			return false
 		}
 		pid = ancestor
