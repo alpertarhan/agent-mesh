@@ -205,6 +205,17 @@ assert.equal(shown(d.id)[1].o.triggerTurn, true);
 persist(shown(d.id)[1].m);
 await until("d acked", () => acked().includes(d.id));
 
+// A run that settles while pi is still busy does not re-hand the dropped steer.
+ctx.isIdle = () => false;
+const d2 = await send("dropped, then busy");
+await until("steer d2", () => shown(d2.id).length === 1);
+h.agent_end({}, ctx);
+h.agent_settled({ aborted: false }, ctx);
+await sleep(100);
+assert.equal(shown(d2.id).length, 1, "a dropped steer was re-handed while pi was busy");
+persist(shown(d2.id)[0].m);
+await until("d2 acked", () => acked().includes(d2.id));
+
 // An error keeps pi's steer queue for the retry run, which persists the card after agent_end:
 // it is acked once and not handed again when the run settles.
 ctx.isIdle = () => false;
@@ -224,9 +235,17 @@ await until("handed after the host refused", () => shown(k.id).length === 1);
 persist(sent.at(-1).m);
 await until("k acked", () => acked().includes(k.id));
 
-// A question for the user makes the agent waiting.
+// A question for the user makes the agent waiting. Nested prompts keep it so, and an end
+// with no start does not carry the count below idle.
+h.ui_prompt_end({}, ctx);
+await sleep(100);
+assert.equal((await agent(me)).state, "idle", "a prompt end with no start changed the state");
+h.ui_prompt_start({}, ctx);
 h.ui_prompt_start({}, ctx);
 await until("waiting", async () => (await agent(me)).state === "waiting");
+h.ui_prompt_end({}, ctx);
+await sleep(100);
+assert.equal((await agent(me)).state, "waiting", "one end of two nested prompts ended the wait");
 h.ui_prompt_end({}, ctx);
 await until("idle again", async () => (await agent(me)).state === "idle");
 
@@ -238,6 +257,16 @@ sessionName = "Second Name";
 h.before_agent_start({ systemPrompt: "SP" });
 await until("renamed at the next turn", () => statuses.at(-1) === "agm · second-name");
 me = "second-name";
+
+// With no session name the wish is AGM_NAME; a session name wins over it.
+process.env.AGM_NAME = "env-name";
+sessionName = "";
+h.session_info_changed({}, ctx);
+await until("named from AGM_NAME", () => statuses.at(-1) === "agm · env-name");
+sessionName = "Second Name";
+h.session_info_changed({}, ctx);
+await until("the session name wins", () => statuses.at(-1) === "agm · second-name");
+process.env.AGM_NAME = "";
 
 // The note goes into the system prompt: pi sections, omp's array, or a plain string.
 const sections = { existing: "keep" };
