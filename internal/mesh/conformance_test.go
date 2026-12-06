@@ -435,6 +435,14 @@ func TestTransport(t *testing.T) {
 		id := c.request("list", nil)
 		require(t, string(c.recv().ID) == id, "the notification was answered")
 	})
+	t.Run("a long answer", func(t *testing.T) {
+		many := connect(t, m.sock)
+		for i := 0; i < 900; i++ {
+			many.hi(fmt.Sprintf("s%d", i), "", nil)
+		}
+		agents := many.ok("list", nil)
+		require(t, len(agents) > 65536, "a request is limited to one line, an answer is not: %d bytes", len(agents))
+	})
 	t.Run("line limit", func(t *testing.T) {
 		c := connect(t, m.sock)
 		padded := func(size int) string {
@@ -604,6 +612,7 @@ func TestStateOverTime(t *testing.T) {
 		require(t, got.State == "waiting" && got.Since.Equal(k.Now()), "after waiting: %+v at %v", got, k.Now())
 		k.Advance(59 * time.Second)
 		require(t, dora.list()["dora"].State == "waiting", "the state expired a second early")
+		bind(t, m.sock, map[string]any{"session": "dora"}) // a bind refreshes nothing
 		k.Advance(2 * time.Second)
 		eventually(t, "state unknown after the ttl", func() bool { return dora.list()["dora"].State == "unknown" })
 	})
@@ -613,6 +622,8 @@ func TestStateOverTime(t *testing.T) {
 		fay.nc.Close()
 		k.Advance(11 * time.Hour)
 		require(t, watcher.list()["fay"].State == "busy", "after 11 hours fay is not busy")
+		fayAgain, _ := bind(t, m.sock, map[string]any{"session": "fay"}) // a bind refreshes nothing
+		fayAgain.nc.Close()
 		k.Advance(time.Hour + time.Minute)
 		eventually(t, "fay offline after 12 hours", func() bool { return watcher.list()["fay"].State == "offline" })
 		require(t, watcher.list()["watcher"].State != "offline", "an agent with an open connection went offline")
@@ -638,6 +649,8 @@ func TestStateOverTime(t *testing.T) {
 		if _, ok := hugo.list()["gail"]; !ok {
 			t.Fatal("removed a minute early")
 		}
+		gailAgain, _ := bind(t, m.sock, map[string]any{"session": "gail"}) // a bind refreshes nothing
+		gailAgain.nc.Close()
 		k.Advance(2 * time.Minute)
 		eventually(t, "gail removed", func() bool { _, ok := hugo.list()["gail"]; return !ok })
 		hugo.fail("send", map[string]any{"to": "gail", "body": "hi"}, unknownAgent)
@@ -783,6 +796,19 @@ func TestInbox(t *testing.T) {
 		third, _ := bind(t, m.sock, map[string]any{"session": "olga"})
 		third.request("inbox", map[string]any{"wait_ms": 2000})
 		require(t, bodies(answered(t, third)) == "third", "a reader that closed kept its mail")
+	})
+	// a request queued behind a blocking inbox must not hide that its connection closed
+	t.Run("a close behind a pipelined request", func(t *testing.T) {
+		nico := peer(t, m.sock, "nico")
+		nico.mail("mia", "held")
+		slow, _ := bind(t, m.sock, map[string]any{"session": "mia"})
+		slow.inbox(nil)
+		slow.request("inbox", map[string]any{"wait_ms": 5000})
+		slow.request("list", nil)
+		slow.nc.Close()
+		other, _ := bind(t, m.sock, map[string]any{"session": "mia"})
+		other.request("inbox", map[string]any{"wait_ms": 5000})
+		require(t, bodies(answered(t, other)) == "held", "the lease came back only at the deadline of the wait")
 	})
 	t.Run("two readers", func(t *testing.T) {
 		vera, wade := peer(t, m.sock, "vera"), peer(t, m.sock, "wade")
