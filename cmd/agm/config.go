@@ -8,6 +8,7 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"runtime"
 	"slices"
 	"strings"
 	"unicode"
@@ -148,6 +149,12 @@ func (i *installer) writeFile(path string, mode os.FileMode, data []byte) error 
 }
 
 func checkBin(bin string) error {
+	if runtime.GOOS == "windows" { // the path only goes into the adapters, quoted; shells run agm by name
+		if !filepath.IsAbs(bin) {
+			return fmt.Errorf("install the executable at an absolute path: %q", bin)
+		}
+		return nil
+	}
 	if !filepath.IsAbs(bin) || strings.ContainsFunc(bin, func(r rune) bool {
 		return unicode.IsSpace(r) || unicode.IsControl(r) || strings.ContainsRune("\\`$\"';&|<>()*?[]{}!#", r)
 	}) {
