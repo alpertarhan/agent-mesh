@@ -144,9 +144,11 @@ const forX = () => synthetic().filter((c) => c.body.id === `msg_agentmesh${x.id}
 await until("x handed", () => forX().length === 1);
 forX()[0].answer(false);
 await sleep(100);
+const had = controls.length;
 controls.at(-1).destroy();
 await until("x handed by the new connection", () => forX().length === 2);
 await sleep(2500); // past the old hand's backoff
+assert.equal(controls.length, had + 1, "one drop opened more than one control connection");
 assert.equal(forX().length, 2, "the old hand kept retrying after the reconnect");
 forX()[1].answer(true);
 await until("x acked", async () => {
