@@ -9,8 +9,10 @@ import (
 	"io"
 	"net"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"runtime"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -24,6 +26,16 @@ func TestMain(m *testing.M) {
 		wd, _ := os.Getwd()
 		sid := processGroup()
 		_ = os.WriteFile(report, fmt.Appendf(nil, "%d %d %s %s", sid, os.Getpid(), wd, os.Getenv("AGM_SOCKET")), 0o600)
+		os.Exit(0)
+	}
+	if pidFile := os.Getenv("AGM_TEST_CLI"); pidFile != "" { // the binary as agm itself, and the daemon it detaches
+		if len(os.Args) > 1 && os.Args[1] == "daemon" {
+			_ = os.WriteFile(pidFile, []byte(strconv.Itoa(os.Getpid())), 0o600)
+		}
+		if err := runCLI("", os.Args[1:], io.Discard); err != nil {
+			fmt.Fprintln(os.Stderr, err)
+			os.Exit(1)
+		}
 		os.Exit(0)
 	}
 	dir, err := os.MkdirTemp(tempRoot, "agm")
@@ -482,6 +494,34 @@ func TestHookAndAskRequests(t *testing.T) {
 			}
 			break
 		}
+	}
+}
+
+// What detaching buys: the daemon a command started still answers after that command exited.
+func TestDaemonOutlivesTheCommand(t *testing.T) {
+	home, pidFile := socketDir(t), filepath.Join(socketDir(t), "pid")
+	setHome(t, home)
+	t.Setenv("AGM_SOCKET", filepath.Join(home, "agm.sock"))
+	bin, err := os.Executable()
+	requireOK(t, err)
+	cmd := exec.Command(bin, "list")
+	cmd.Env = append(os.Environ(), "AGM_TEST_CLI="+pidFile)
+	t.Cleanup(func() {
+		if b, err := os.ReadFile(pidFile); err == nil {
+			if pid, err := strconv.Atoi(string(b)); err == nil {
+				if p, err := os.FindProcess(pid); err == nil {
+					_ = p.Kill()
+					_, _ = p.Wait()
+				}
+			}
+		}
+	})
+	if out, err := cmd.CombinedOutput(); err != nil {
+		t.Fatalf("agm list: %v %s", err, out)
+	}
+	var out strings.Builder
+	if err := runCLI("", []string{"list"}, &out); err != nil { // launching a daemon here fails the test
+		t.Fatalf("the daemon did not outlive the command that started it: %v", err)
 	}
 }
 
