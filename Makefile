@@ -1,6 +1,4 @@
-.PHONY: all build test test-short fmt fmt-check vet check clean
-
-all: check build
+.PHONY: build test test-short fmt fmt-check vet check
 
 build:
 	go build -o agm ./cmd/agm
@@ -22,6 +20,3 @@ vet:
 
 # What CI runs on every push and pull request.
 check: fmt-check vet test
-
-clean:
-	rm -f agm
