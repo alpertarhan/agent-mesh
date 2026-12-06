@@ -435,6 +435,14 @@ func TestTransport(t *testing.T) {
 		id := c.request("list", nil)
 		require(t, string(c.recv().ID) == id, "the notification was answered")
 	})
+	t.Run("a long answer", func(t *testing.T) {
+		many := connect(t, m.sock)
+		for i := 0; i < 900; i++ {
+			many.hi(fmt.Sprintf("s%d", i), "", nil)
+		}
+		agents := many.ok("list", nil)
+		require(t, len(agents) > 65536, "a request is limited to one line, an answer is not: %d bytes", len(agents))
+	})
 	t.Run("line limit", func(t *testing.T) {
 		c := connect(t, m.sock)
 		padded := func(size int) string {
