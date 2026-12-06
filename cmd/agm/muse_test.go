@@ -58,7 +58,7 @@ func TestMuseHook(t *testing.T) {
 				}
 				return nil
 			}
-			h := hookClient{call: call, out: &out, pid: 41, bin: "agm"}
+			h := hookClient{call: call, out: &out, pid: 41, bin: "/opt/agm"}
 			payload, _ := json.Marshal(map[string]string{"hook_event_name": tc.event, "session_id": "m-1", "source": tc.source})
 			museHook(h, strings.NewReader(string(payload)))
 			if !slices.Equal(ops, tc.ops) {
@@ -70,7 +70,7 @@ func TestMuseHook(t *testing.T) {
 				t.Fatalf("invalid Muse output %q", s)
 			}
 			if slices.Contains(tc.ops, "ack") {
-				for _, want := range []string{"agm question q from peer:", "\n  question\n  second line", "agm reply peer q", "in reply to q"} {
+				for _, want := range []string{"agm question q from peer:", "\n  question\n  second line", "To reply: /opt/agm reply peer q '<answer>'\n", "in reply to q"} {
 					if !strings.Contains(s, want) {
 						t.Errorf("output missing %q: %q", want, s)
 					}
@@ -126,6 +126,14 @@ func TestMuseBudgetAndFailedOutput(t *testing.T) {
 			!slices.Equal(acked, []string{"one", "two", "three"}) ||
 			!strings.Contains(s, "more mail") || strings.Contains(s, "agm message four") {
 			t.Fatalf("wrote %d bytes, acked %v; want a bounded first batch with intro and queue hint", len(s), acked)
+		}
+	}
+}
+
+func TestReplyHintFallsBackToAgm(t *testing.T) {
+	for _, bin := range []string{"agm", "/opt/a;gm"} {
+		if s := messageText(message{ID: "q", From: "peer", Ask: true}, bin); !strings.Contains(s, "To reply: agm reply peer q '<answer>'\n") {
+			t.Fatalf("%q: %q", bin, s)
 		}
 	}
 }
