@@ -576,6 +576,15 @@ func TestHello(t *testing.T) {
 		eventually(t, "keen offline", func() bool { return watcher.list()["keen"].State == "offline" })
 		time.Sleep(100 * time.Millisecond) // the daemon notices a close on its own time
 		require(t, watcher.list()["casual"].State != "offline", "closing a connection without live said bye")
+		twin1, twin2 := connect(t, m.sock), connect(t, m.sock)
+		for _, c := range []*conn{twin1, twin2} {
+			c.hi("twin", "", map[string]any{"name": "twin", "live": true})
+		}
+		watcher.mail("twin", "m")
+		twin1.inbox(nil)
+		must(t, twin1.nc.Close())
+		eventually(t, "twin1's lease back", func() bool { return len(twin2.inbox(nil).Messages) == 1 }) // the daemon handles a close in one step
+		require(t, watcher.list()["twin"].State != "offline", "closing one of two live connections said bye")
 	})
 	t.Run("intro", func(t *testing.T) { // last: the restart closes every connection above
 		ask := map[string]any{"intro": true}
