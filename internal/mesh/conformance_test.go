@@ -525,7 +525,6 @@ func TestHello(t *testing.T) {
 		require(t, got.Name == strings.Repeat("a", 32), "a session of 128 bytes with a name of 32 characters: %+v", got)
 	})
 	t.Run("names", func(t *testing.T) {
-		nameRE := regexp.MustCompile(`^[a-z0-9-]{1,32}$`)
 		one, two, three := connect(t, m.sock), connect(t, m.sock), connect(t, m.sock)
 		if got := one.hi("s1", "", map[string]any{"name": "Alice Smith"}); got.Name != "alice-smith" {
 			t.Fatalf("the wish became %q", got.Name)
@@ -537,8 +536,9 @@ func TestHello(t *testing.T) {
 			t.Fatalf("a long wish became %q", got.Name)
 		}
 		one.hi("s1", "busy", nil) // no wish: a known agent keeps its name
-		picked, agents := connect(t, m.sock).hi("s4", "", nil).Name, alice.list()
-		require(t, nameRE.MatchString(picked) && len(agents) == 6 && agents["alice-smith"].Harness == "pi" && agents["alice-smith"].State == "busy", "picked %q among %+v", picked, agents)
+		picked, next := connect(t, m.sock).hi("s4", "", nil).Name, connect(t, m.sock).hi("s5", "", nil).Name
+		agents := alice.list()
+		require(t, picked == "pi" && next == "pi-2" && len(agents) == 7 && agents["pi"].Harness == "pi" && agents["alice-smith"].Harness == "pi" && agents["alice-smith"].State == "busy", "picked %q and %q among %+v", picked, next, agents)
 		if got := one.hi("s1", "", map[string]any{"name": "alicia"}); got.Name != "alicia" {
 			t.Fatalf("a new wish gave %q", got.Name)
 		}
