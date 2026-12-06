@@ -16,6 +16,19 @@ import (
 	"github.com/alpertarhan/agent-mesh/internal/mesh"
 )
 
+// No test may reach a real socket or start a process unless it sets up its own.
+func TestMain(m *testing.M) {
+	dir, err := os.MkdirTemp("/tmp", "agm")
+	if err != nil {
+		panic(err)
+	}
+	_ = os.Setenv("AGM_SOCKET", filepath.Join(dir, "absent"))
+	launchDaemon = func() error { return errors.New("test launched a daemon") }
+	code := m.Run()
+	_ = os.RemoveAll(dir)
+	os.Exit(code)
+}
+
 func TestCutoverInboxWritesBeforeAck(t *testing.T) {
 	dir := socketDir(t)
 	sock := filepath.Join(dir, "s")
