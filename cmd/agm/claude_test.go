@@ -137,7 +137,7 @@ func TestClaudeWriteFailure(t *testing.T) {
 func TestClaudeInstaller(t *testing.T) {
 	home := t.TempDir()
 	path := filepath.Join(home, ".claude", "settings.json")
-	const original = `{"hooks":{"SessionStart":[{"matcher":"x","hooks":[{"type":"command","command":"/old/agm hook claude"},{"type":"command","command":"foreign-hook && check"},{"type":"command","command":"/usr/bin/other hook claude"}]}]},"permissions":{"allow":["Bash(ls:*)","Bash(agm *)","Bash(/old/agm:*)","Bash(agm restart *)","Bash(agm watch)","fish(agm list)","Bash(other list)","Bash(agm unknown)","Bash(agm list x)","Bash(agm listx"]},"theme":"auto"}`
+	const original = `{"hooks":{"SessionStart":[{"matcher":"x","hooks":[{"type":"command","command":"/old/agm hook claude"},{"type":"command","command":"foreign-hook && check"},{"type":"command","command":"/usr/bin/other hook claude"}]}]},"permissions":{"allow":["Bash(ls:*)","Bash(agm *)","Bash(/old/agm:*)","Bash(agm restart *)","Bash(agm watch)","Bash(agm send *)","Bash(agm whoami)","Bash(agm resolve)","fish(agm list)","Bash(other list)","Bash(agm unknown)","Bash(agm list x)","Bash(agm listx"]},"theme":"auto"}`
 	writeFixture(t, path, original, 0o600)
 
 	for _, bin := range []string{"/old/agm", "/old/agm", "/new/agm"} {
@@ -162,7 +162,7 @@ func TestClaudeInstaller(t *testing.T) {
 			t.Errorf("uninstall removed %q", want)
 		}
 	}
-	for _, removed := range []string{"PermissionRequest", "asyncRewake", "agm send", "agm hook claude"} {
+	for _, removed := range []string{"PermissionRequest", "asyncRewake", "agm send", "agm whoami", "agm resolve", "agm hook claude"} {
 		if strings.Contains(got, removed) {
 			t.Errorf("uninstall left %q", removed)
 		}
@@ -172,6 +172,10 @@ func TestClaudeInstaller(t *testing.T) {
 		if new(installer).claudeInstall(home, "/new/agm", true) == nil || readFixture(t, path) != bad {
 			t.Fatalf("settings %q accepted or changed", bad)
 		}
+	}
+	writeFixture(t, path, `{"permissions":{"allow":["Bash(agm list)"]}}`, 0o600)
+	if err := new(installer).claudeInstall(home, "", false); err != nil || strings.Contains(readFixture(t, path), "agm list") {
+		t.Fatalf("uninstall kept a legacy rule: %v", err)
 	}
 	if err := new(installer).claudeInstall(t.TempDir(), "/opt/agm", true); err != nil {
 		t.Fatalf("install without settings: %v", err)
