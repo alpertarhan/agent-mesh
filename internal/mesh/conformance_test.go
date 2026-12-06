@@ -908,6 +908,9 @@ func TestInbox(t *testing.T) {
 }
 
 func TestRestartKeepsAgentsMailAndAcks(t *testing.T) {
+	old := compactAt
+	compactAt = 1 // each restart below loads state.json and replays what followed it
+	t.Cleanup(func() { compactAt = old })
 	m := boot(t)
 	ada, ben := peer(t, m.sock, "ada"), peer(t, m.sock, "ben")
 	kept, gone := ben.mail("ada", "kept"), ben.mail("ada", "gone")
@@ -915,6 +918,8 @@ func TestRestartKeepsAgentsMailAndAcks(t *testing.T) {
 	ada.ack(gone)
 	ben.ok("bye", nil)
 	m.stop()
+	_, err := os.Stat(filepath.Join(m.dir, "state.json"))
+	require(t, err == nil, "no snapshot was written: %v", err)
 	m.start()
 	ada, _ = bind(t, m.sock, map[string]any{"session": "ada"})
 	agents := ada.list()
