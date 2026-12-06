@@ -292,7 +292,7 @@ func TestInstallSettingsParsing(t *testing.T) {
 	for _, bad := range []string{"// mine\n{}", `{"a":1,}`, "null", "[]"} {
 		writeFixture(t, path, bad, 0o600)
 		err := new(installer).claudeInstall(home, "/opt/agm", true)
-		if want := path + " is not plain JSON (comments and trailing commas are not supported); agm left it unchanged"; err == nil || !strings.Contains(err.Error(), want) || readFixture(t, path) != bad {
+		if want := path + " is not a plain JSON object (no comments or trailing commas); agm left it unchanged"; err == nil || !strings.Contains(err.Error(), want) || readFixture(t, path) != bad {
 			t.Fatalf("%q: %v", bad, err)
 		}
 	}
