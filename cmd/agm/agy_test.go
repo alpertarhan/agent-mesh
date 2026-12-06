@@ -153,9 +153,8 @@ func TestAgyInstaller(t *testing.T) {
 		t.Fatalf("uninstall: %v %v %s", err, allow(), readFixture(t, hooks))
 	}
 	link := settings + ".user"
-	if err := os.Rename(settings, link); err != nil || os.Symlink(link, settings) != nil {
-		t.Fatal(err)
-	}
+	requireOK(t, os.Rename(settings, link))
+	requireOK(t, os.Symlink(link, settings))
 	if err := new(installer).agyInstall(home, "/opt/agm", true); err == nil || len(allow()) != 1 || strings.Contains(readFixture(t, hooks), "agent-mesh") {
 		t.Fatalf("install edited a linked config: %v", err)
 	}

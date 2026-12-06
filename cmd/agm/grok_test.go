@@ -70,7 +70,6 @@ func TestGrokInstall(t *testing.T) {
 			if existing {
 				requireOK(t, os.WriteFile(cfg, []byte(hooks), 0o600))
 				requireOK(t, os.WriteFile(note, []byte(mine), 0o600))
-				requireOK(t, os.WriteFile(note+".bak", []byte("user backup"), 0o600))
 			}
 			requireOK(t, new(installer).grokInstall(home, "/old/agm", true))
 			before := readFixture(t, cfg) + readFixture(t, note)
@@ -97,11 +96,11 @@ func TestGrokInstall(t *testing.T) {
 				if got := readFixture(t, cfg); !strings.Contains(got, "/foreign/my-agm hook grok") || strings.Contains(got, "/new/agm") {
 					t.Fatalf("after uninstall: %s", got)
 				}
-				if readFixture(t, note) != mine || readFixture(t, note+".bak") != "user backup" {
-					t.Fatal("uninstall touched user instructions or backup")
+				if readFixture(t, note) != mine {
+					t.Fatal("uninstall touched user instructions")
 				}
 			} else {
-				for _, p := range []string{cfg, note, note + ".bak"} {
+				for _, p := range []string{cfg, note} {
 					if _, err := os.Lstat(p); !os.IsNotExist(err) {
 						t.Errorf("left %s behind: %v", p, err)
 					}

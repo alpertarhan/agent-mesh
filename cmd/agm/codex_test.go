@@ -95,7 +95,7 @@ func TestCodexWake(t *testing.T) {
 		{name: "accepted", deliver: true, accept: true},
 		{name: "refused", deliver: true},
 		{name: "end"},
-		{name: "connection lost", replyErr: net.ErrClosed},
+		{name: "inbox error", replyErr: net.ErrClosed},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			var ops []string

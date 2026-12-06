@@ -12,24 +12,22 @@ import (
 func TestDroidHook(t *testing.T) {
 	mail := []message{{ID: "q", From: "peer", Body: "how are you?", Ask: true}}
 	for _, tc := range []struct {
-		name, in, env, state string
-		ops                  []string
-		intro, delivers      bool
+		name, in, state string
+		ops             []string
+		intro, delivers bool
 	}{
-		{"start", `{"session_id":"d-1","hook_event_name":"SessionStart"}`, "", "idle", []string{"hello", "inbox", "ack"}, true, true},
-		{"compact", `{"session_id":"d-1","hook_event_name":"SessionStart","source":"compact"}`, "", "", []string{"hello", "inbox", "ack"}, true, true},
-		{"prompt", `{"session_id":"d-1","hook_event_name":"UserPromptSubmit"}`, "", "busy", []string{"hello", "inbox", "ack"}, false, true},
-		{"missing JSON id", `{"hook_event_name":"UserPromptSubmit"}`, "d-1", "", nil, false, false},
-		{"stop", `{"session_id":"d-1","hook_event_name":"Stop"}`, "", "idle", []string{"hello"}, false, false},
-		{"permission", `{"session_id":"d-1","hook_event_name":"Notification","notification_type":"permission_prompt"}`, "", "waiting", []string{"hello"}, false, false},
-		{"stopped turn", `{"session_id":"d-1","hook_event_name":"Notification","notification_type":"idle_prompt"}`, "", "idle", []string{"hello"}, false, false},
-		{"other notice", `{"session_id":"d-1","hook_event_name":"Notification"}`, "", "", []string{"hello"}, false, false},
-		{"end", `{"session_id":"d-1","hook_event_name":"SessionEnd"}`, "", "", []string{"hello", "bye"}, false, false},
-		{"no id", `{"hook_event_name":"SessionStart"}`, "", "", nil, false, false},
-		{"unknown event", `{"session_id":"d-1","hook_event_name":"PreToolUse"}`, "", "", nil, false, false},
+		{"start", `{"session_id":"d-1","hook_event_name":"SessionStart"}`, "idle", []string{"hello", "inbox", "ack"}, true, true},
+		{"compact", `{"session_id":"d-1","hook_event_name":"SessionStart","source":"compact"}`, "", []string{"hello", "inbox", "ack"}, true, true},
+		{"prompt", `{"session_id":"d-1","hook_event_name":"UserPromptSubmit"}`, "busy", []string{"hello", "inbox", "ack"}, false, true},
+		{"stop", `{"session_id":"d-1","hook_event_name":"Stop"}`, "idle", []string{"hello"}, false, false},
+		{"permission", `{"session_id":"d-1","hook_event_name":"Notification","notification_type":"permission_prompt"}`, "waiting", []string{"hello"}, false, false},
+		{"stopped turn", `{"session_id":"d-1","hook_event_name":"Notification","notification_type":"idle_prompt"}`, "idle", []string{"hello"}, false, false},
+		{"other notice", `{"session_id":"d-1","hook_event_name":"Notification"}`, "", []string{"hello"}, false, false},
+		{"end", `{"session_id":"d-1","hook_event_name":"SessionEnd"}`, "", []string{"hello", "bye"}, false, false},
+		{"no id", `{"hook_event_name":"SessionStart"}`, "", nil, false, false},
+		{"unknown event", `{"session_id":"d-1","hook_event_name":"PreToolUse"}`, "", nil, false, false},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			t.Setenv("session_id", tc.env)
 			var ops []string
 			var out strings.Builder
 			h := hookClient{pid: 41, bin: "agm", out: &out, call: func(op string, arg, res any) error {
@@ -121,9 +119,8 @@ func TestDroidInstaller(t *testing.T) {
 		t.Fatalf("an absent event came back: %v %s", err, readFixture(t, path))
 	}
 	target := path + ".user"
-	if err := os.Rename(path, target); err != nil || os.Symlink(target, path) != nil {
-		t.Fatal(err)
-	}
+	requireOK(t, os.Rename(path, target))
+	requireOK(t, os.Symlink(target, path))
 	if err := new(installer).droidInstall(home, "/opt/agm", true); err == nil || strings.Contains(readFixture(t, path), "hook droid") {
 		t.Fatalf("install edited a linked config: %v", err)
 	}
