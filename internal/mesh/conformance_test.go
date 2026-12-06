@@ -899,6 +899,27 @@ func TestInbox(t *testing.T) {
 		eventually(t, "ipse offline once its live connection closed", func() bool { return juno.list()["ipse"].State == "offline" })
 		require(t, bodies(other.inbox(nil)) == "held", "the lease came back only at the deadline of the blocking inbox")
 	})
+	t.Run("waiters apart", func(t *testing.T) {
+		rex, sue := peer(t, m.sock, "rex"), peer(t, m.sock, "sue")
+		asked := sue.mail("rex", "question")
+		rex.ack(asked)
+		wait := func(session string, p map[string]any) *conn { // the daemon orders waiters as it handles them
+			c := connect(t, m.sock)
+			c.hi(session, "", nil)
+			c.request("inbox", p)
+			time.Sleep(80 * time.Millisecond)
+			return c
+		}
+		sueWaits := wait("sue", map[string]any{"wait_ms": 5000})
+		replier := wait("rex", map[string]any{"reply_to": asked, "wait_ms": 5000})
+		plain := wait("rex", map[string]any{"wait_ms": 5000}) // replaces no other agent's, and no other reply's, waiter
+		sue.mail("rex", "plain")
+		require(t, bodies(answered(t, plain)) == "plain", "the plain waiter did not get the plain message")
+		sue.ok("send", map[string]any{"to": "rex", "body": "the reply", "reply_to": asked})
+		require(t, bodies(answered(t, replier)) == "the reply", "the waiter for the reply was replaced by a plain one")
+		rex.mail("sue", "for sue")
+		require(t, bodies(answered(t, sueWaits)) == "for sue", "another agent's inbox replaced sue's waiter")
+	})
 	t.Run("two readers", func(t *testing.T) {
 		vera, wade := peer(t, m.sock, "vera"), peer(t, m.sock, "wade")
 		for _, text := range []string{"one", "two"} {
