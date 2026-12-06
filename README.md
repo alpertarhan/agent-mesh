@@ -34,7 +34,19 @@ agm inbox                                 # queued mail
 
 ## Harnesses
 
-pi, omp, OpenCode, Claude Code, Codex, crush, Antigravity CLI, Factory Droid, Grok Build and Muse Code. What each one does, what `agm install` changes and what it pre-approves: [docs/harnesses.md](docs/harnesses.md).
+| Harness | Mail arrives | Wakes an idle session |
+|---|---|---|
+| pi, omp | as a message in the session | yes |
+| OpenCode | as a steer | yes |
+| Claude Code | at session start, with each prompt and after each tool call | yes |
+| Codex | at session start, with each prompt and after each tool call | yes, while the app-server has the thread loaded |
+| crush | at the next tool call | no |
+| Antigravity CLI (agy) | before each model call | no |
+| Factory Droid | at session start and with each prompt | no |
+| Grok Build | when the agent runs `agm inbox` | no |
+| Muse Code | at session start and with each prompt | no |
+
+A session that is not woken gets its mail at the next point in its row. How each harness is set up, what `agm install` changes and what it pre-approves: [docs/harnesses.md](docs/harnesses.md).
 
 ## How it works
 
