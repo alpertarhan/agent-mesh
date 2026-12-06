@@ -466,6 +466,24 @@ func TestTransport(t *testing.T) {
 		require(t, string(r.ID) == inboxID && time.Since(start) >= 250*time.Millisecond, "answered id %s after %v, want the waiting inbox %s first", r.ID, time.Since(start), inboxID)
 		require(t, string(c.recv().ID) == listID, "answered out of order, want %s", listID)
 	})
+	t.Run("queue limit", func(t *testing.T) {
+		watcher := peer(t, m.sock, "watcher")
+		queued := func(n, wait int) (*conn, string) {
+			c := connect(t, m.sock)
+			c.hi("quinn", "", map[string]any{"name": "quinn", "live": true})
+			c.request("inbox", map[string]any{"wait_ms": wait}) // the one being answered
+			for ; n > 0; n-- {
+				c.request("list", nil)
+			}
+			return c, strconv.FormatInt(c.id, 10)
+		}
+		kept, last := queued(128, 300)
+		for string(kept.recv().ID) != last {
+		}
+		kept.nc.Close()
+		queued(129, 5000)
+		eventually(t, "quinn offline once the daemon closed its connection", func() bool { a, ok := watcher.list()["quinn"]; return ok && a.State == "offline" })
+	})
 	t.Run("needs hello", func(t *testing.T) {
 		c := connect(t, m.sock)
 		for method, params := range map[string]any{
@@ -539,6 +557,12 @@ func TestHello(t *testing.T) {
 		picked, next := connect(t, m.sock).hi("s4", "", nil).Name, connect(t, m.sock).hi("s5", "", nil).Name
 		agents := alice.list()
 		require(t, picked == "pi" && next == "pi-2" && len(agents) == 7 && agents["pi"].Harness == "pi" && agents["alice-smith"].Harness == "pi" && agents["alice-smith"].State == "busy", "picked %q and %q among %+v", picked, next, agents)
+		if got := connect(t, m.sock).hi("s6", "", map[string]any{"name": "--Alice Smith--"}); got.Name != "alice-smith-3" {
+			t.Fatalf("a trimmed wish became %q", got.Name)
+		}
+		if got := connect(t, m.sock).hi("s7", "", map[string]any{"name": strings.Repeat("w", 40)}); got.Name != strings.Repeat("w", 30)+"-2" {
+			t.Fatalf("a held long wish became %q", got.Name)
+		}
 		if got := one.hi("s1", "", map[string]any{"name": "alicia"}); got.Name != "alicia" {
 			t.Fatalf("a new wish gave %q", got.Name)
 		}
