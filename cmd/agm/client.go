@@ -90,11 +90,11 @@ func (c *meshClient) call(method string, params, out any) error {
 		Result json.RawMessage
 	}
 	if err != nil || json.Unmarshal(line, &r) != nil || r.JSONRPC != "2.0" || r.ID != c.id {
-		return protocolError("daemon response is not JSON-RPC 2.0 for this request; check AGM_SOCKET")
+		return protocolError(socketPath() + " is not an agent-mesh daemon: check AGM_SOCKET")
 	}
 	if r.Error != nil {
 		if r.Error.Code == 5 {
-			return protocolError(fmt.Sprintf("incompatible daemon protocol %d (agm requires 3); check AGM_SOCKET", r.Error.Data.Protocol))
+			return protocolError(fmt.Sprintf("the daemon speaks protocol %d, not 3: run agm install, then restart this session", r.Error.Data.Protocol))
 		}
 		return fmt.Errorf("%s: %s", method, r.Error.Message)
 	}

@@ -84,9 +84,9 @@ func TestCutoverDeadlinesAndProtocol(t *testing.T) {
 	}
 	for _, tc := range []struct{ reply, want string }{
 		{"", ""},
-		{`{"id":1,"error":{"code":"bad_request"}}` + "\n", "not JSON-RPC"},
-		{"plain old daemon", "not JSON-RPC"},
-		{`{"jsonrpc":"2.0","id":1,"error":{"code":5,"data":{"protocol":2}}}` + "\n", "protocol 2"},
+		{`{"id":1,"error":{"code":"bad_request"}}` + "\n", "is not an agent-mesh daemon: check AGM_SOCKET"},
+		{"plain old daemon", "is not an agent-mesh daemon: check AGM_SOCKET"},
+		{`{"jsonrpc":"2.0","id":1,"error":{"code":5,"data":{"protocol":2}}}` + "\n", "the daemon speaks protocol 2, not 3: run agm install, then restart this session"},
 	} {
 		client, server := net.Pipe()
 		go func() {
@@ -103,7 +103,7 @@ func TestCutoverDeadlinesAndProtocol(t *testing.T) {
 		requireOK(t, client.SetDeadline(time.Now().Add(100*time.Millisecond)))
 		c := &meshClient{Conn: client, input: bufio.NewReader(client)}
 		var err error
-		if tc.want == "protocol 2" {
+		if tc.want == "the daemon speaks protocol 2, not 3: run agm install, then restart this session" {
 			err = readCLI(c, inboxParams{ReplyTo: "q", WaitMS: 1}, io.Discard)
 		} else {
 			err = c.call("list", nil, nil)
@@ -130,5 +130,17 @@ func TestCutoverIdentityAndInput(t *testing.T) {
 	}
 	if err := runCLI("", []string{"send", "peer", "\xff"}, io.Discard); err == nil || !strings.Contains(err.Error(), "UTF-8") {
 		t.Fatalf("invalid UTF-8 was not refused: %v", err)
+	}
+}
+
+func TestInstallOverBlankSettings(t *testing.T) {
+	home := t.TempDir()
+	path := filepath.Join(home, ".claude", "settings.json")
+	for _, blank := range []string{"", " \t\n"} {
+		writeFixture(t, path, blank, 0o600)
+		requireOK(t, claudeInstall(home, "/opt/agm", true))
+		if !strings.Contains(readFixture(t, path), "SessionStart") {
+			t.Fatal("blank settings file was not updated")
+		}
 	}
 }

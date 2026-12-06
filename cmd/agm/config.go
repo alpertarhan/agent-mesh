@@ -61,7 +61,7 @@ func planSettings(path string, add, create bool, edit func(jsonConfig) (bool, er
 		if !create {
 			return nil, &os.PathError{Op: "open", Path: path, Err: os.ErrNotExist}
 		}
-	} else if err := json.Unmarshal(prev, &doc); err != nil || doc == nil {
+	} else if len(bytes.TrimSpace(prev)) > 0 && (json.Unmarshal(prev, &doc) != nil || doc == nil) {
 		return nil, fmt.Errorf("%s: expected a JSON object", path)
 	}
 	changed, err := edit(doc)

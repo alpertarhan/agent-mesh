@@ -3,6 +3,7 @@ package main
 import (
 	"errors"
 	"io"
+	"os"
 	"path/filepath"
 )
 
@@ -29,7 +30,7 @@ func museHook(h hookClient, in io.Reader) {
 	default:
 		return
 	}
-	p.Harness, p.PID = "muse", h.pid
+	p.Harness, p.Name, p.PID = "muse", os.Getenv("AGM_NAME"), h.pid
 	if h.call("hello", p, &me) != nil || !p.Intro {
 		return // Muse only accepts plain output at start or prompt, not at Stop.
 	}
