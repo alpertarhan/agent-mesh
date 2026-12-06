@@ -30,7 +30,11 @@ func TestAdapterScripts(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	t.Cleanup(func() { os.RemoveAll(dir) })
+	t.Cleanup(func() {
+		if err := os.RemoveAll(dir); err != nil {
+			t.Errorf("remove %s: %v", dir, err)
+		}
+	})
 	probe := filepath.Join(dir, "probe.mts")
 	if err := os.WriteFile(probe, []byte("const x: number = 1;\nconsole.log(process.execPath);\n"), 0o600); err != nil {
 		t.Fatal(err)
@@ -56,13 +60,20 @@ func TestAdapterScripts(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			t.Cleanup(func() { d.Close() })
+			t.Cleanup(func() {
+				if err := d.Close(); err != nil {
+					t.Errorf("stop the daemon: %v", err)
+				}
+			})
 			tg := Find(tc.harness)
 			adapter := filepath.Join(dir, name+"-"+tc.file)
 			if err := os.WriteFile(adapter, []byte(tg.Render("/nonexistent/agm")), 0o600); err != nil {
 				t.Fatal(err)
 			}
-			script, _ := filepath.Abs(filepath.Join("testdata", tc.script))
+			script, err := filepath.Abs(filepath.Join("testdata", tc.script))
+			if err != nil {
+				t.Fatal(err)
+			}
 			ctx, stop := context.WithTimeout(context.Background(), 60*time.Second)
 			defer stop()
 			cmd := exec.CommandContext(ctx, node, script, adapter, tc.mode, tc.harness)
