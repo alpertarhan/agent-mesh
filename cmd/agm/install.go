@@ -44,8 +44,8 @@ func manage(names []string, add bool, out io.Writer) error {
 	}
 	var result error
 	for _, name := range names {
-		t, err := integrations.Find(name)
-		if err != nil || t.Detect == "" && (!all || name != "skill") {
+		t := integrations.Find(name)
+		if t.Detect == "" && (!all || name != "skill") {
 			result = errors.Join(result, fmt.Errorf("unknown harness %q", name))
 			continue
 		}
