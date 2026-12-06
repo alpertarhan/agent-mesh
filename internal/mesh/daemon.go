@@ -420,20 +420,6 @@ func syncDir(dir string) error {
 	return err
 }
 
-func checkPrivateDir(path string, mayChmod bool) error {
-	fi, err := os.Stat(path)
-	if errors.Is(err, os.ErrNotExist) {
-		return nil
-	}
-	if err != nil {
-		return err
-	}
-	if !fi.IsDir() || fi.Mode().Perm()&0o077 != 0 && !mayChmod {
-		return fmt.Errorf("mesh: %s must not be group- or world-readable", path)
-	}
-	return nil
-}
-
 func ensurePrivateDir(path string, mayChmod bool) error {
 	fi, err := os.Stat(path)
 	if errors.Is(err, os.ErrNotExist) {
