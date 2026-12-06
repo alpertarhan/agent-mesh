@@ -169,4 +169,12 @@ func TestCodexInstall(t *testing.T) {
 	if _, err := os.Stat(rule); !os.IsNotExist(err) {
 		t.Fatalf("rule left behind: %v", err)
 	}
+	home = t.TempDir()
+	writeFixture(t, filepath.Join(home, ".codex", "rules", "agent-mesh.rules"), "# mine\n", 0o600)
+	if err := new(installer).codexInstall(home, "/opt/agm", true); err == nil {
+		t.Fatal("installed over a foreign rules file")
+	}
+	if _, err := os.Stat(filepath.Join(home, ".codex", "hooks.json")); !os.IsNotExist(err) {
+		t.Fatalf("hooks.json written although the rules file was refused: %v", err)
+	}
 }

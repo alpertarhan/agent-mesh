@@ -284,6 +284,20 @@ func TestCutoverIdentityAndInput(t *testing.T) {
 func TestInstallSettingsParsing(t *testing.T) {
 	home := t.TempDir()
 	path := filepath.Join(home, ".claude", "settings.json")
+	requireOK(t, new(installer).claudeInstall(home, "/opt/agm", true))
+	for p, want := range map[string]os.FileMode{path: 0o600, filepath.Dir(path): 0o700} {
+		if st, err := os.Stat(p); err != nil || st.Mode().Perm() != want {
+			t.Fatalf("%s: %v, want mode %o", p, err, want)
+		}
+	}
+	busy := filepath.Join(home, "busy")
+	requireOK(t, os.MkdirAll(filepath.Join(busy, "x"), 0o700))
+	if new(installer).writeFile(busy, 0o600, []byte("{}")) == nil {
+		t.Fatal("replaced a directory")
+	}
+	if left, _ := filepath.Glob(filepath.Join(home, ".agm-*")); len(left) != 0 {
+		t.Fatalf("a failed rename left %v", left)
+	}
 	for _, blank := range []string{"", " \t\n"} {
 		writeFixture(t, path, blank, 0o600)
 		requireOK(t, new(installer).claudeInstall(home, "/opt/agm", true))

@@ -92,6 +92,7 @@ func TestDroidInstaller(t *testing.T) {
 
 	// A root Stop: [] already clears the settings.json handler, so installing is no new shadow.
 	const original = `{"hooksDisabled":true,"Empty":[],"Other":[{"foo":1},null],"Foreign":[{"matcher":"x"}],"Stop":[],"Notification":[{"hooks":[{"type":"command","command":"mine"}]}]}`
+	writeFixture(t, dir+"/settings.json", `{"hooks":{"Stop":[{"hooks":[{"type":"command","command":"user-stop"}]}],"Notification":[{"hooks":[{"type":"command","command":"user-note"}]}]}}`, 0o600)
 	writeFixture(t, path, original, 0o600)
 	requireOK(t, new(installer).droidInstall(home, "/other/agm", true))
 	for _, bin := range []string{"/opt/agm", "/opt/agm"} {
