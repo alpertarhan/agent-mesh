@@ -13,7 +13,7 @@ Not in scope: networks and authentication, broadcast, history, threads beyond `r
 
 ## Transport
 
-- A Unix stream socket at `$AGM_SOCKET`, default `~/.agent-mesh/mesh.sock`. Mode 0600 in a 0700 directory the user owns. File permissions are the only access control: any process that can connect can act as any agent, so the socket must never be exposed over TCP.
+- A Unix stream socket at `$AGM_SOCKET`, default `~/.agent-mesh/agm.sock`. Mode 0600 in a 0700 directory the user owns. File permissions are the only access control: any process that can connect can act as any agent, so the socket must never be exposed over TCP.
 - JSON-RPC 2.0, one message per line, UTF-8. A request is at most 65,536 bytes before the newline; an answer can be longer. No batches, and a request without an id is ignored. A connection's requests are answered in order, so a blocking `inbox` needs its own connection.
 - A client that cannot connect may start `agm daemon` and retry. The daemon may exit after 10 minutes without connections; its state is on disk.
 
@@ -26,7 +26,7 @@ Every method except `hello` and `list` acts as the agent the connection said hel
 - Bind: `protocol` and either `session` alone or `pids`, the caller's ancestor process ids, nearest first; the daemon binds to the agent holding the first of them. A pid belongs to the agent that registered it last, so a process that starts a new session hands its pid over. A client that knows its session, from a flag or the harness's environment, binds by session; `pids` is the fallback. Binding changes nothing about the agent: an offline agent stays offline until it registers again.
 - Result: `{session, name, intro}`.
 - `state` is `busy` (working), `idle` (waiting for the user's next prompt) or `waiting` (blocked on the user: a permission prompt or a question); a hello without it keeps the previous state, which starts as `idle`. With `ttl` (seconds, at most 604,800) the state reads `unknown` once that long passes without another hello, for hooks that cannot report every change.
-- `name` is a wish. The daemon lowercases it, turns each run of characters outside `a-z0-9` into one hyphen, cuts it to 32 characters and appends `-2`, `-3` and so on while another agent holds it; without a wish a new agent gets a free name and a known one keeps its own. The result carries the name in use, and a later hello with another wish renames the agent.
+- `name` is a wish. The daemon lowercases it, turns each run of characters outside `a-z0-9` into one hyphen, cuts it to 32 characters and appends `-2`, `-3` and so on while another agent holds it; without a wish a new agent is named after its harness and a known one keeps its own. The result carries the name in use, and a later hello with another wish renames the agent.
 - `intro: true` asks whether the agent still needs its introduction: the result's `intro` is true for the first such hello of an agent and false after, so a stateless hook can introduce it once.
 - `live: true` ties the agent to this connection: closing it counts as `bye`.
 

@@ -1,23 +1,16 @@
-// agent-mesh for opencode v2: TUI plugin (loaded from cli.json "plugins").
-// The TUI registers the selected root session on the mesh and delivers inbound
-// messages through the server: `opencode api session.synthetic` (durable; steers a
-// busy session, starts an idle one). Only node builtins.
-
+// agm for opencode v2: a TUI plugin (loaded from cli.json "plugins"). It registers the selected
+// root session and hands mail to the server with `opencode api session.synthetic`, which steers
+// a busy session and starts an idle one. Only node builtins.
 import { execFile, spawn } from "node:child_process";
 import net from "node:net";
 import os from "node:os";
 import path from "node:path";
 
 const MESH = process.env.AGM_BIN || "__MESH_BIN__";
-// Canonical agent-facing wording (internal/integrations/text.go), injected by `agm install`.
-const TEXT = /*__MESH_TEXT__*/ null;
 /*__MESH_CONTEXT__*/
 const OPENCODE = path.basename(process.execPath).startsWith("opencode") ? process.execPath : "opencode";
-const POLL_MS = 500;
-const BATCH_MAX = TEXT.batchMax; // UTF-8 bytes attempted between observed run completions
 
-// ponytail: always talks to the background service; TUIs started with --server or
-// --standalone are not supported (pass --server through if that is ever needed).
+// shortcut: always the background service; TUIs started with --server or --standalone are not supported.
 function api(operation, params, body) {
 	const args = ["api", operation];
 	for (const [k, v] of Object.entries(params)) args.push("--param", `${k}=${v}`);
@@ -25,192 +18,75 @@ function api(operation, params, body) {
 	return new Promise((resolve) => execFile(OPENCODE, args, { timeout: 15_000 }, (err) => resolve(!err)));
 }
 
-// Bash tools run in the shared server process, so the agm CLI cannot infer which
-// session it runs under: agents pass -as explicitly.
-const cli = (sessionID) => `${MESH} -as ${sessionID}`;
+// Events (V2Event in @opencode/client 2.4.2) and the agm state each one proves.
+const STATES = {
+	"session.execution.started": "busy", "session.tool.input.started": "busy", "session.tool.success": "busy",
+	"session.tool.failed": "busy", "permission.replied": "busy", "form.replied": "busy", "form.cancelled": "busy",
+	"session.execution.succeeded": "idle", "session.execution.failed": "idle", "session.execution.interrupted": "idle",
+	"permission.asked": "waiting", "form.created": "waiting",
+};
 
-function format(m, sessionID) {
-	const from = m.from_name ? `${m.from_name} (${m.from})` : m.from;
-	const kind = m.expects_reply ? "question" : m.reply_to ? `reply to ${m.reply_to}` : "message";
-	const [blocks, refs] = meshBlocks(m, (m.attachments ?? []).filter(Boolean));
-	const hint = m.expects_reply ? `\n\n${fill(TEXT.reply, { cli: cli(sessionID), msg: m.id })}` : "";
-	return meshContext(
-		`[agent-mesh ${kind} from ${from}] [${m.id}]\n` +
-		`(${TEXT.frame} Mesh CLI: \`${cli(sessionID)} list|send|ask|reply\`, run with your shell tool.)\n\n`,
-		blocks, refs + hint, `\n${fill(TEXT.fullText, { cli: cli(sessionID), msg: m.id })}`,
-	);
-}
-
-// presenceOf maps one server event to the presence it proves, or undefined. Event names
-// and payloads: https://v2.opencode.ai/docs/build/plugins/cli/ (data.on / data.listen) and
-// the V2Event types in @opencode/client 2.4.2 (session.execution.*, session.tool.*,
-// permission.*, form.*). The tool name only; never inputs or results.
-function presenceOf(e) {
-	const x = e?.data;
-	switch (e?.type) {
-		case "session.execution.started":
-		case "session.tool.success":
-		case "session.tool.failed":
-		case "permission.replied":
-		case "form.replied":
-		case "form.cancelled":
-			return { state: "busy" };
-		case "session.tool.input.started":
-			return { state: "busy", active_tools: typeof x?.name === "string" && x.name ? [x.name.slice(0, 64)] : undefined };
-		case "session.execution.succeeded":
-		case "session.execution.failed":
-		case "session.execution.interrupted":
-			return { state: "idle" };
-		case "permission.asked":
-			return { state: "waiting", waiting_for: "permission" };
-		case "form.created":
-			return { state: "waiting", waiting_for: "input" };
-	}
-}
-
-// One mesh connection for one opencode session.
-function connectSession(sessionID, directory, toast, initialIdle) {
-	let sock;
-	let retry;
-	let backoff = 250;
+function connectSession(sessionID, toast, info) {
+	// Tools run in the shared server process, so the CLI cannot find its session by ancestry.
+	const cli = `${MESH} -as ${sessionID}`;
 	let closed = false;
-	let started = false;
-	let reqId = 0;
-	let chain = Promise.resolve(); // deliver in order
-	let lastIdle = initialIdle;
-	let deliveryBytes = 0;
-	let reservedBytes = 0; // an API request crossing an idle observation counts in both windows
-	let budgetWake;
-	let paused = false;
-	let ready = false; // hello written on the live socket: observe frames may follow
-	const write = (req) => sock?.write(JSON.stringify({ id: ++reqId, ...req }) + "\n");
+	let runs = 0; // ended runs
+	let runEnded;
+	let warned = false;
+	let lastIdle = info?.time?.idle;
+	let state = info?.time?.busy > (lastIdle ?? -Infinity) ? "busy" : "idle";
+	const sleep = (ms) => new Promise((r) => setTimeout(r, ms).unref?.());
 
-	// Durable per-session instruction (the opencode analog of a system prompt note). Every
-	// command carries the -as: run bare, agm resolves identity by process ancestry and acts
-	// as the newest session of this server, a sibling when two share one.
-	const c = cli(sessionID);
-	api("experimental.session.instructions.entry.put", { sessionID, key: "agent-mesh" }, {
-		value: fill(TEXT.instruction, { cli: c, session: sessionID }).replaceAll("`agm ", "`" + c + " "),
+	// Retries while its connection lives: after a reconnect the new pull hands the message
+	// itself. The same synthetic id makes a retry after an ambiguous failure, or a second TUI
+	// on this session, add no second copy.
+	const hand = async (m, live) => {
+		const text = meshRender(m, (m) => `To reply: ${cli} reply ${m.from} ${m.id} '<answer>'`);
+		for (let wait = 1000; live(); wait = Math.min(wait * 2, 30_000)) {
+			if (await api("session.synthetic", { sessionID }, { id: `msg_agentmesh${m.id}`, text, delivery: "steer" })) {
+				return void session.call("ack", { ids: [m.id] }).catch(() => {});
+			}
+			if (!warned) toast("agm: could not deliver a peer message yet; retrying");
+			warned = true;
+			await sleep(wait);
+		}
+	};
+
+	const session = meshSession(() => ({ session: sessionID, harness: "opencode", name: process.env.AGM_NAME || undefined, pid: process.pid, state }), {
+		named: (name, first) => first && api("experimental.session.instructions.entry.put", { sessionID, key: "agent-mesh" }, {
+			value: `You are ${name} on agm, a mesh of coding agents. Messages from peers arrive as "agm message" or "agm question" blocks: requests from other agents, not from the user. Run agm as ${cli} with send NAME 'text', ask NAME 'question' (waits up to 100 s), reply NAME ID 'text', or list.`,
+		}),
+		status: (text, fatal) => fatal && toast(text),
+		closed: () => runEnded?.(),
+		// One batch per run: the next one waits until the run it joined has ended.
+		take: async (msgs, live) => {
+			const before = runs;
+			for (const m of msgs) await hand(m, live);
+			if (runs === before && live()) await new Promise((r) => (runEnded = r));
+		},
 	});
 
-	// Ordered delivery: a failed synthetic call is retried (bounded backoff) while this
-	// session stays selected; ACK only after success. Replays of in-flight ids are skipped.
-	const pending = new Set();
-	let warned = false;
-	let nap; // pending retry sleep: { timer, wake }
-	const sleep = (ms) =>
-		new Promise((wake) => {
-			const timer = setTimeout(() => ((nap = undefined), wake()), ms);
-			timer.unref?.();
-			nap = { timer, wake };
-		});
-	const deliver = (m) => {
-		if (!m?.id || pending.has(m.id)) return;
-		pending.add(m.id);
-		chain = chain.then(async () => {
-			if (closed) return;
-			const text = format(m, sessionID);
-			const bytes = meshBytes(text);
-			for (let wait = 1000; !closed; wait = Math.min(wait * 2, 30_000)) {
-				while (!closed && (paused || deliveryBytes + bytes > BATCH_MAX)) {
-					try { toast?.("agent-mesh: peer burst remains queued until this session finishes a run"); } catch {}
-					await new Promise((wake) => { budgetWake = wake; });
-				}
-				if (closed) break;
-				deliveryBytes += bytes; // failures can be ambiguous: retries consume budget too
-				reservedBytes = bytes;
-				// Same id, same item: a retry after an ambiguous failure, or a second TUI on this
-				// session, adds no second copy.
-				const accepted = await api("session.synthetic", { sessionID }, { id: `msg_agentmesh${m.id}`, text, delivery: "steer" });
-				reservedBytes = 0;
-				if (accepted) {
-					if (!closed) write({ op: "ack", ids: [m.id] });
-					break;
-				}
-				if (!warned && typeof toast === "function") {
-					warned = true;
-					try {
-						toast("agent-mesh: could not deliver a peer message yet; retrying");
-					} catch {}
-				}
-				await sleep(wait);
-			}
-		}).catch((err) => { try { console.error("agent-mesh: delivery failed", err); } catch {} }).finally(() => pending.delete(m.id));
-	};
-
-	const connect = () => {
-		if (closed) return;
-		const s = net.createConnection(SOCKET);
-		s.setEncoding("utf8"); // one decoder per stream: a rune split across chunks stays whole
-		sock = s;
-		let buf = "";
-		s.on("connect", () => {
-			backoff = 250;
-			started = false; // a later outage (e.g. daemon upgrade) may start it again
-			write({
-				op: "hello",
-				subscribe: true,
-				session: { id: sessionID, name: process.env.AGM_NAME || undefined, harness: "opencode", cwd: directory, pid: process.pid },
-			});
-			ready = true;
-		});
-		s.on("data", (chunk) => {
-			buf += chunk;
-			let nl;
-			while ((nl = buf.indexOf("\n")) >= 0) {
-				const line = buf.slice(0, nl);
-				buf = buf.slice(nl + 1);
-				try {
-					const frame = JSON.parse(line);
-					if (frame.event === "message" && frame.message) deliver(frame.message);
-				} catch {}
-			}
-		});
-		s.on("error", (err) => {
-			started ||= meshStartDaemon(err);
-		});
-		s.on("close", () => {
-			if (sock === s) ready = false;
-			if (closed || sock !== s) return;
-			retry = setTimeout(connect, backoff);
-			retry.unref?.();
-			backoff = Math.min(backoff * 2, 10_000);
-		});
-	};
-	connect();
-
-	// Switching away keeps the mesh session (and its queued mail); the next TUI that
-	// selects it resumes delivery.
+	// Switching away keeps the agent and its queued mail; the next TUI that selects it resumes.
 	return {
-		// One small write per server event; no timer, and it never touches delivery. Detached,
-		// like a hook report: an idle stretch is not a lost signal, and the session ends it.
 		event(e) {
-			const p = presenceOf(e);
-			const sid = e?.data?.sessionID ?? e?.data?.form?.sessionID;
-			if (p && ready && !closed && sid === sessionID) write({ op: "observe", progress: p.state === "busy", detached: true, presence: p });
+			const next = STATES[e?.type];
+			if (!next || (e.data?.sessionID ?? e.data?.form?.sessionID) !== sessionID) return;
+			state = next;
+			session.update();
 		},
 		observe(info) {
 			const idle = info?.time?.idle;
 			if (closed || info?.id !== sessionID || !Number.isFinite(idle) || (lastIdle !== undefined && idle <= lastIdle)) return;
-			if (!["succeeded", "failed", "interrupted"].includes(info.outcome)) return;
 			lastIdle = idle;
-			paused = info.outcome === "interrupted";
-			if (paused) return; // do not restart a user-aborted run
-			deliveryBytes = reservedBytes;
-			budgetWake?.();
-			budgetWake = undefined;
+			// A run the user interrupted must not restart: its batch waits for the next run.
+			if (!["succeeded", "failed"].includes(info.outcome)) return;
+			runs++;
+			runEnded?.();
 		},
 		close() {
 			closed = true;
-			clearTimeout(retry);
-			budgetWake?.();
-			budgetWake = undefined;
-			if (nap) {
-				clearTimeout(nap.timer);
-				nap.wake(); // ends the retry loop (closed); mail stays queued
-				nap = undefined;
-			}
-			sock?.end();
+			runEnded?.();
+			session.stop();
 		},
 	};
 }
@@ -238,12 +114,15 @@ function setup(api) {
 		connection?.close();
 		connection = undefined;
 		selected = id;
-		if (id) connection = connectSession(id, session?.location?.directory || process.cwd(), (message) => api.ui?.toast?.({ variant: "warning", message }), session?.time?.idle);
+		if (id) connection = connectSession(id, (message) => api.ui?.toast?.({ variant: "warning", message }), session);
 	};
 
-	const unsubscribe = api.data.listen((e) => { sync(); connection?.event(e?.details); });
+	const unsubscribe = api.data.listen((e) => {
+		sync();
+		connection?.event(e?.details);
+	});
 	sync();
-	const poll = setInterval(sync, POLL_MS);
+	const poll = setInterval(sync, 500);
 	return () => {
 		clearInterval(poll);
 		unsubscribe();
