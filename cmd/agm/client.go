@@ -2,114 +2,73 @@ package main
 
 import (
 	"bufio"
-	"bytes"
 	"encoding/json"
 	"errors"
 	"fmt"
-	"io"
 	"net"
 	"os"
 	"os/exec"
 	"path/filepath"
-	"strconv"
-	"strings"
 	"syscall"
 	"time"
-
-	"github.com/alpertarhan/agent-mesh/internal/broker"
 )
 
-type client struct {
-	id               string // session id after session(); empty for anonymous connections
-	nc               net.Conn
-	sc               *bufio.Scanner
-	nextID           int64
-	events           []*broker.Message // pushed while waiting for a response
-	proto            int               // daemon protocol, once checked
-	coordination     int               // negotiated optional coordination capability
-	idempotency      int               // negotiated sender-scoped retry keys
-	hookHold         int               // connection-owned hook delivery
-	deliveryTracking int
-	roleSupport      int
-	reportTo         int
-	taskLifecycle    int  // linked, explicitly declared task states
-	fresh            bool // session() created the session: nothing has told this agent about the mesh yet
-	hierarchy        *broker.HookHierarchy
-
-	deadline time.Time
+type meshClient struct {
+	net.Conn
+	input *bufio.Reader
+	id    int
 }
 
-// rpcDeadline, when set, is the shared budget for daemon startup, dial and RPCs.
-var rpcDeadline time.Time
-
-// idleDeadline is the I/O deadline of a connection whose command sets none.
-var idleDeadline = 30 * time.Second
-
-// dial connects to the daemon, starting it if the socket is not answering.
-func dial() (*client, error) {
-	deadline := rpcDeadline
-	if deadline.IsZero() {
-		deadline = time.Now().Add(idleDeadline)
+func socketPath() string {
+	if p := os.Getenv("AGM_SOCKET"); p != "" {
+		if path, err := filepath.Abs(p); err == nil {
+			p = path
+		}
+		return p
 	}
-	nc, err := dialDaemon(deadline)
-	if err != nil {
-		return nil, coded(codeUnavailable, err)
-	}
-	if err := nc.SetDeadline(deadline); err != nil {
-		nc.Close()
-		return nil, coded(codeUnavailable, err)
-	}
-	sc := bufio.NewScanner(nc)
-	sc.Buffer(make([]byte, 4<<10), broker.MaxFrame)
-	return &client{nc: nc, sc: sc, deadline: deadline}, nil
+	home, _ := os.UserHomeDir()
+	return filepath.Join(home, ".agent-mesh", "agm.sock")
 }
 
-// Only retry before connecting: a failed RPC may already have committed.
-func dialDaemon(deadline time.Time) (net.Conn, error) {
-	sock := socketPath()
+var launchDaemon = func() error { return detach("daemon") }
+
+func dialMesh(deadline time.Time) (*meshClient, error) {
 	d := net.Dialer{Deadline: deadline}
-	nc, err := d.Dial("unix", sock)
-	for i := 0; err != nil && i < 40; i++ {
-		if !deadline.IsZero() && time.Until(deadline) <= 0 {
-			err = os.ErrDeadlineExceeded
-			break
+	c, err := d.Dial("unix", socketPath())
+	if errors.Is(err, syscall.ENOENT) || errors.Is(err, syscall.ECONNREFUSED) {
+		if err := launchDaemon(); err != nil {
+			return nil, err
 		}
-		// The first starter can lose the socket lock to a daemon draining its handlers.
-		if i == 0 || i == 20 {
-			if err := startDaemon(sock); err != nil {
-				return nil, err
-			}
+		for c == nil && time.Now().Before(deadline) {
+			time.Sleep(min(25*time.Millisecond, time.Until(deadline)))
+			c, err = d.Dial("unix", socketPath())
 		}
-		pause := 50 * time.Millisecond
-		if !deadline.IsZero() {
-			pause = min(pause, time.Until(deadline))
+		if err != nil {
+			return nil, fmt.Errorf("%w; run agm daemon to see why", err)
 		}
-		time.Sleep(pause)
-		nc, err = d.Dial("unix", sock)
 	}
 	if err != nil {
-		return nil, fmt.Errorf("daemon did not come up on %s: %w; see %s", sock, err, filepath.Join(filepath.Dir(sock), "daemon.log"))
+		return nil, fmt.Errorf("connect to agent-mesh: %w", err)
 	}
-	return nc, nil
+	if err := c.SetDeadline(deadline); err != nil {
+		c.Close()
+		return nil, err
+	}
+	return &meshClient{Conn: c, input: bufio.NewReader(c)}, nil
 }
 
-var executable = os.Executable // a test seam: the daemon is this binary
-
-func startDaemon(sock string) error {
-	exe, err := executable()
+func detach(args ...string) error {
+	bin, err := os.Executable()
 	if err != nil {
 		return err
 	}
-	if err := os.MkdirAll(filepath.Dir(sock), 0o700); err != nil {
-		return err
+	cmd := exec.Command(bin, args...)
+	if args[0] == "daemon" {
+		if cmd.Dir, err = os.UserHomeDir(); err != nil {
+			return err
+		}
+		cmd.Env = append(os.Environ(), "AGM_SOCKET="+socketPath())
 	}
-	logf, err := os.OpenFile(filepath.Join(filepath.Dir(sock), "daemon.log"), os.O_CREATE|os.O_APPEND|os.O_WRONLY, 0o600)
-	if err != nil {
-		return err
-	}
-	defer logf.Close()
-	cmd := exec.Command(exe, "daemon", "-auto")
-	cmd.Stdout, cmd.Stderr = logf, logf
 	cmd.SysProcAttr = &syscall.SysProcAttr{Setsid: true}
 	if err := cmd.Start(); err != nil {
 		return err
@@ -117,377 +76,54 @@ func startDaemon(sock string) error {
 	return cmd.Process.Release()
 }
 
-// restart stops a running daemon and starts one from this binary. Subscribed
-// adapters reconnect on their own; queued mail survives in the spool.
-func restart() error {
-	sock := socketPath()
-	if nc, err := net.Dial("unix", sock); err == nil {
-		_, _ = nc.Write([]byte(`{"id":1,"op":"shutdown"}` + "\n")) // best effort: the daemon may be gone already
-		_ = nc.SetReadDeadline(time.Now().Add(3 * time.Second))
-		_, _ = io.Copy(io.Discard, nc) // returns when the daemon closes the connection
-		nc.Close()
-		stopped := false
-		for i := 0; i < 40 && !stopped; i++ { // wait for the listener to go away
-			c, err := net.Dial("unix", sock)
-			if stopped = err != nil; !stopped {
-				c.Close()
-				time.Sleep(50 * time.Millisecond)
-			}
-		}
-		if !stopped {
-			return fmt.Errorf("daemon did not stop (older version?); stop the process listening on %s by its pid (ss -xlp on Linux, lsof on macOS)", sock)
-		}
+func (c *meshClient) call(method string, params, out any) error {
+	c.id++
+	req := map[string]any{"jsonrpc": "2.0", "id": c.id, "method": method, "params": params}
+	if params == nil {
+		delete(req, "params")
 	}
-	c, err := dial()
-	if err != nil {
+	if err := json.NewEncoder(c).Encode(req); err != nil {
 		return err
 	}
-	c.nc.Close()
-	return nil
-}
-
-// requireID refuses a typed id that names a listed session without being its id: a
-// name or a prefix would otherwise register a second session that takes that mail. It asks
-// the daemon's own resolution, so it follows the same rules as a send target.
-func (c *client) requireID(id string) error {
-	if err := c.readProtocol(); err != nil {
+	line, err := c.input.ReadBytes('\n')
+	if err != nil && len(line) == 0 {
 		return err
-	}
-	if c.proto < 2 {
-		return nil // no resolve before protocol 2; the verb's own check reports an old daemon
-	}
-	var who broker.SessionInfo
-	err := c.call(broker.Request{Op: "resolve", SendReq: broker.SendReq{To: id}}, &who)
-	var e *broker.Error
-	if errors.As(err, &e) && e.Code == broker.CodeUnknownTarget {
-		return nil // not listed: a new session, which hello registers
-	}
-	if err != nil {
-		return err // ambiguous, or the daemon did not answer
-	}
-	if who.ID != id {
-		return &broker.Error{Code: broker.CodeAmbiguous, Message: fmt.Sprintf("%q is the name or prefix of session %s, not an id; pass its id", id, who.ID)}
-	}
-	return nil
-}
-
-// asSource says where a non-empty -as value came from (main sets it).
-var asSource = "flag -as"
-
-// identityVars: the variables a harness exports to name a session, in the order they
-// are read, and the harness each implies.
-var identityVars = []struct{ env, harness string }{
-	// Codex runs shell commands under a shared app-server daemon, so ancestor PIDs
-	// cannot tell its sessions apart. CODEX_SESSION_ID is the identity the root
-	// thread and all its descendants share; a subagent's shell has its own thread
-	// in CODEX_THREAD_ID, which no hook registers.
-	{"CODEX_SESSION_ID", "codex"},
-	{"CODEX_THREAD_ID", "codex"},
-	// Antigravity exports its conversation id the same way.
-	{"ANTIGRAVITY_CONVERSATION_ID", "agy"},
-	// Grok Build documents the variable for hooks; when the shell tool inherits it,
-	// sessions of one process are still told apart.
-	{"GROK_SESSION_ID", "grok"},
-	{"MUSE_SESSION_ID", "muse"},
-	// pi: every tool process has it, each subagent its own value, although they
-	// share one process.
-	{"PI_SESSION_ID", "pi"},
-}
-
-// Identity precedence is an explicit id, a harness variable, then process ancestry.
-func (c *client) identify(as string, roster *[]broker.SessionInfo) (id, source, harness string, err error) {
-	if as != "" {
-		return as, asSource, "", nil
-	}
-	for _, v := range identityVars {
-		if id := os.Getenv(v.env); id != "" {
-			return id, "env " + v.env, v.harness, nil
-		}
-	}
-	var list []broker.SessionInfo
-	if roster != nil {
-		list = *roster
-	} else if err := c.call(broker.Request{Op: "list"}, &list); err != nil {
-		return "", "", "", err
-	}
-	// Crush can use one process for several sessions. Pick its most recent session.
-	eachAncestor(func(p proc) bool {
-		var best *broker.SessionInfo
-		for i := range list {
-			if s := &list[i]; s.PID == p.pid && (best == nil || s.LastSeen.After(best.LastSeen)) {
-				best = s
-			}
-		}
-		if best != nil {
-			id, source = best.ID, fmt.Sprintf("process ancestry (harness pid %d)", p.pid)
-		}
-		return best != nil
-	})
-	if id == "" {
-		return "", "", "", coded(codeNoIdentity, errors.New("no session id: pass -as, set AGM_SESSION, or run inside a registered harness"))
-	}
-	return id, source, "", nil
-}
-
-// session dials and says hello as the identified session: a command, or a hook on an event that can
-// carry context. It counts as having told the agent about the mesh.
-func session(id string, info broker.SessionInfo) (*client, error) {
-	return helloAs(id, info, false, true, "")
-}
-
-// helloAs is session for a hook on an event that cannot carry context when presenceOnly is set: the
-// daemon then keeps the session untold, and the first hello that can carry context still gets new.
-// given: id was typed (-as or $AGM_SESSION) and may not be the name or prefix of a listed
-// session; a hook's id is the one its harness chose.
-func helloAs(id string, info broker.SessionInfo, presenceOnly, given bool, hierarchy string) (*client, error) {
-	c, err := dial()
-	if err != nil {
-		return nil, err
-	}
-	typed := id != "" // the -as or $AGM_SESSION value itself, not an env or ancestry id
-	var harness string
-	if id, _, harness, err = c.identify(id, nil); err != nil {
-		c.nc.Close()
-		return nil, err
-	}
-	if given && typed {
-		if err := c.requireID(id); err != nil {
-			c.nc.Close()
-			return nil, err
-		}
-	}
-	info.ID = id
-	if info.Harness == "" { // a command's first hello: known as the harness that named it, until a hook says otherwise
-		info.Harness = harness
-	}
-	var res struct {
-		ID        string                `json:"id"`
-		New       bool                  `json:"new"` // absent from a daemon that predates it: then false
-		Hierarchy *broker.HookHierarchy `json:"hierarchy"`
-	}
-	req := broker.Request{Op: "hello", Session: &info, PresenceOnly: presenceOnly, HookHierarchy: hierarchy}
-	if err := c.call(req, &res); err != nil {
-		c.nc.Close()
-		return nil, err
-	}
-	c.id, c.fresh, c.hierarchy = id, res.New, res.Hierarchy
-	return c, nil
-}
-
-func (c *client) readProtocol() error {
-	if c.proto != 0 {
-		return nil
 	}
 	var r struct {
-		Protocol, Coordination, Idempotency, Role int
-		HookHold                                  int `json:"hook_hold"`
-		TaskLifecycle                             int `json:"task_lifecycle"`
-		DeliveryTracking                          int `json:"delivery_tracking"`
-		ReportTo                                  int `json:"report_to"`
+		JSONRPC string
+		ID      int
+		Error   *struct {
+			Code    int
+			Message string
+			Data    struct{ Protocol int }
+		}
+		Result json.RawMessage
 	}
-	err := c.call(broker.Request{Op: "protocol"}, &r)
-	var be *broker.Error
-	if errors.As(err, &be) && (be.Code == broker.CodeBadRequest || be.Code == broker.CodeNotRegistered) {
-		// A daemon from before the protocol op: "unknown op" after hello, or
-		// not_registered before it (anonymous commands such as resolve). Timeouts and
-		// transport errors are not answers and stay what they are.
-		r.Protocol, err = 1, nil
+	if err != nil || json.Unmarshal(line, &r) != nil || r.JSONRPC != "2.0" || r.ID != c.id {
+		return fmt.Errorf("%s is not an agent-mesh daemon: check AGM_SOCKET", socketPath())
 	}
-	if err != nil {
-		return err
+	if r.Error != nil {
+		p, _ := params.(map[string]any)
+		to, _ := p["to"].(string)
+		switch r.Error.Code {
+		case 2:
+			if to != "" {
+				return fmt.Errorf("no agent named %q; agm list shows who is on the mesh", to)
+			}
+			return errors.New("no agent matches this session; agm list shows who is on the mesh")
+		case 3:
+			return errors.New("the text is over 4,000 bytes; put it in a file and send the path")
+		case 4:
+			return fmt.Errorf("%s's mailbox is full", to)
+		case 5:
+			return fmt.Errorf("the daemon speaks protocol %d, not 3: run agm install, then restart this session", r.Error.Data.Protocol)
+		case -32602:
+			return errors.New("text must be non-blank UTF-8 without control, format, or line and paragraph separator characters except tabs and newlines; reply IDs must be 16 lowercase hex digits")
+		}
+		return fmt.Errorf("%s: %s", method, r.Error.Message)
 	}
-	c.coordination, c.idempotency, c.hookHold = r.Coordination, r.Idempotency, r.HookHold
-	c.taskLifecycle, c.roleSupport, c.reportTo = r.TaskLifecycle, r.Role, r.ReportTo
-	c.deliveryTracking = r.DeliveryTracking
-	c.proto = r.Protocol
-	return nil
-}
-
-// Older daemons silently ignore fields they don't recognize, so check before sending.
-func (c *client) needProtocol(feature string) error {
-	if err := c.readProtocol(); err != nil {
-		return err
-	}
-	if c.proto < broker.Protocol {
-		return restartFor(fmt.Sprintf("the running daemon (protocol %d) is older than this agm (protocol %d) and does not support %s", c.proto, broker.Protocol, feature))
-	}
-	return nil
-}
-
-func restartFor(reason string) error {
-	exe, _ := os.Executable()
-	return coded(codeOutdated, fmt.Errorf("%s; restart it with this binary: %s restart", reason, shellQuote(cmp(exe, "agm"))))
-}
-
-func (c *client) needCapability(have *int, want int, feature, description string) error {
-	if err := c.needProtocol(feature); err != nil {
-		return err
-	}
-	if *have < want {
-		return restartFor("the running daemon lacks " + description)
+	if out != nil {
+		return json.Unmarshal(r.Result, out)
 	}
 	return nil
-}
-
-func (c *client) needIdempotency() error {
-	return c.needCapability(&c.idempotency, broker.IdempotencySupport, "-key", "idempotent sends")
-}
-
-type proc struct {
-	pid  int
-	comm string
-}
-
-// eachAncestor visits the parent, then the grandparent, and so on up to 8 levels,
-// until visit returns true. It stops at the first match: a level costs a process
-// start wherever there is no /proc, which is more than the rest of the command.
-func eachAncestor(visit func(proc) bool) {
-	pid := os.Getppid()
-	for range 8 {
-		if pid <= 1 {
-			return
-		}
-		p, ppid, ok := parentOf(pid)
-		if !ok || visit(p) {
-			return
-		}
-		pid = ppid
-	}
-}
-
-// parentOf names the process pid as ps does and gives its parent. /proc is read
-// first: on Linux ps reports the same name from there, without a process start.
-func parentOf(pid int) (p proc, ppid int, ok bool) {
-	if data, err := os.ReadFile("/proc/" + strconv.Itoa(pid) + "/stat"); err == nil {
-		if comm, parent, ok := parseStat(data); ok {
-			return proc{pid, comm}, parent, true
-		}
-	}
-	b, err := exec.Command("ps", "-o", "ppid=,comm=", "-p", strconv.Itoa(pid)).Output()
-	f := strings.Fields(string(b))
-	if err != nil || len(f) < 2 {
-		return proc{}, 0, false
-	}
-	ppid, err = strconv.Atoi(f[0])
-	if err != nil {
-		return proc{}, 0, false
-	}
-	return proc{pid, filepath.Base(strings.Join(f[1:], " "))}, ppid, true
-}
-
-// parseStat reads "pid (comm) state ppid ...": comm may hold spaces and parentheses.
-func parseStat(data []byte) (comm string, ppid int, ok bool) {
-	open, shut := bytes.IndexByte(data, '('), bytes.LastIndexByte(data, ')')
-	if open < 0 || shut < open {
-		return "", 0, false
-	}
-	f := strings.Fields(string(data[shut+1:])) // state ppid ...
-	if len(f) < 2 {
-		return "", 0, false
-	}
-	ppid, err := strconv.Atoi(f[1])
-	if err != nil {
-		return "", 0, false
-	}
-	return filepath.Base(string(data[open+1 : shut])), ppid, true
-}
-
-// harnessPID is the nearest non-shell ancestor: hooks run as `sh -c ...` under Claude
-// Code and Codex, but directly under crush.
-func harnessPID() int {
-	pid := 0
-	eachAncestor(func(p proc) bool {
-		switch strings.TrimPrefix(p.comm, "-") {
-		case "sh", "bash", "zsh", "dash", "fish", "env":
-			return false
-		}
-		pid = p.pid
-		return true
-	})
-	return pid
-}
-
-func (c *client) call(req broker.Request, out any) error {
-	c.nextID++
-	req.ID = c.nextID
-	data, err := json.Marshal(req)
-	if err != nil {
-		return err
-	}
-	if len(data) >= broker.MaxFrame { // the daemon would drop the connection
-		return coded(codeTooLarge, fmt.Errorf("request is %d bytes encoded, limit %d; share big content with -ref PATH instead", len(data), broker.MaxMessage))
-	}
-	if _, err := c.nc.Write(append(data, '\n')); err != nil {
-		return coded(codeTransport, err)
-	}
-	for {
-		var frame struct {
-			broker.Event
-			ID     int64           `json:"id"`
-			Result json.RawMessage `json:"result"`
-			Error  *broker.Error   `json:"error"`
-		}
-		if err := c.next(&frame); err != nil {
-			return err
-		}
-		if frame.Event.Event == "message" {
-			c.events = append(c.events, frame.Message)
-			continue
-		}
-		if frame.ID != req.ID {
-			continue
-		}
-		if frame.Error != nil {
-			return frame.Error
-		}
-		if out == nil || len(frame.Result) == 0 {
-			return nil
-		}
-		return json.Unmarshal(frame.Result, out)
-	}
-}
-
-// waitReply blocks until a message replying to msgID is pushed to this connection.
-func (c *client) waitReply(msgID string, timeout time.Duration) (*broker.Message, error) {
-	return c.waitReplyUntil(msgID, time.Now().Add(timeout), timeout)
-}
-
-// waitReplyUntil is waitReply with an absolute deadline (timeout is for the message).
-func (c *client) waitReplyUntil(msgID string, deadline time.Time, timeout time.Duration) (*broker.Message, error) {
-	if err := c.nc.SetReadDeadline(deadline); err != nil {
-		return nil, coded(codeTransport, err)
-	}
-	for {
-		for _, m := range c.events {
-			if m.ReplyTo == msgID {
-				return m, nil
-			}
-		}
-		c.events = c.events[:0]
-		var ev broker.Event
-		if err := c.next(&ev); err != nil {
-			var ne net.Error
-			if errors.As(err, &ne) && ne.Timeout() {
-				return nil, coded(codeTimeout, fmt.Errorf("no reply to %s within %s; the question stays answerable: %s wait -reply-to %s (or check %s inbox)", msgID, timeout, meshCmd(), msgID, meshCmd()))
-			}
-			return nil, err
-		}
-		if ev.Message != nil {
-			c.events = append(c.events, ev.Message)
-		}
-	}
-}
-
-func (c *client) next(v any) error {
-	if !c.sc.Scan() {
-		if err := c.sc.Err(); err != nil {
-			var ne net.Error
-			if errors.As(err, &ne) && ne.Timeout() {
-				return coded(codeTimeout, err)
-			}
-			return coded(codeTransport, err)
-		}
-		return coded(codeTransport, errors.New("daemon closed the connection"))
-	}
-	return coded(codeTransport, json.Unmarshal(c.sc.Bytes(), v))
 }
