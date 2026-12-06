@@ -218,7 +218,7 @@ func (c *conn) mail(to, body string) string {
 	c.t.Helper()
 	var r struct{ ID string }
 	must(c.t, json.Unmarshal(c.ok("send", map[string]any{"to": to, "body": body}), &r))
-	require(c.t, r.ID != "", "send answered an empty id")
+	require(c.t, idRE.MatchString(r.ID), "send answered the id %q", r.ID)
 	return r.ID
 }
 
@@ -347,6 +347,8 @@ func eventually(t *testing.T, what string, done func() bool) {
 	}
 }
 
+var idRE = regexp.MustCompile(`^[0-9a-f]{16}$`)
+
 func tree(dir string) string {
 	entries, _ := os.ReadDir(dir)
 	var s []string
@@ -371,6 +373,10 @@ func TestStartSecuresTheSocketAndRefusesUnsafePaths(t *testing.T) {
 	}{
 		{"a directory others can reach", func(t *testing.T, dir, _ string) { must(t, os.Chmod(dir, 0o755)) }},
 		{"a file at the socket path", func(t *testing.T, _, sock string) { must(t, os.WriteFile(sock, []byte("mine"), 0o600)) }},
+		{"a symlink at the directory", func(t *testing.T, dir, _ string) {
+			must(t, os.Rename(dir, dir+"-real"))
+			must(t, os.Symlink(dir+"-real", dir))
+		}},
 		{"a symlink at the socket path", func(t *testing.T, dir, sock string) {
 			must(t, os.WriteFile(filepath.Join(dir, "target"), []byte("mine"), 0o600))
 			must(t, os.Symlink(filepath.Join(dir, "target"), sock))
@@ -484,6 +490,13 @@ func TestHello(t *testing.T) {
 			{"protocol as text", base(func(p map[string]any) { p["protocol"] = "3" }), invalidParams},
 			{"protocol 2", base(func(p map[string]any) { p["protocol"] = 2 }), wrongProtocol},
 			{"harness not text", base(func(p map[string]any) { p["harness"] = 7 }), invalidParams},
+			{"an empty harness", base(func(p map[string]any) { p["harness"] = "" }), invalidParams},
+			{"a harness with an uppercase letter", base(func(p map[string]any) { p["harness"] = "Pi" }), invalidParams},
+			{"a harness with an escape", base(func(p map[string]any) { p["harness"] = "pi\x1b" }), invalidParams},
+			{"a harness over 32 characters", base(func(p map[string]any) { p["harness"] = strings.Repeat("p", 33) }), invalidParams},
+			{"pid 0", base(func(p map[string]any) { p["pid"] = 0 }), invalidParams},
+			{"pid 2 to the 31st", base(func(p map[string]any) { p["pid"] = 1 << 31 }), invalidParams},
+			{"ttl 604,801", base(func(p map[string]any) { p["ttl"] = 604801 }), invalidParams},
 			{"no session", base(func(p map[string]any) { delete(p, "session") }), invalidParams},
 			{"empty session", base(func(p map[string]any) { p["session"] = "" }), invalidParams},
 			{"session over 128 bytes", base(func(p map[string]any) { p["session"] = strings.Repeat("s", 129) }), invalidParams},
@@ -547,6 +560,7 @@ func TestHello(t *testing.T) {
 		require(t, got.Name == "hal" && again.list()["hal"].State == "offline", "a bind after bye brought the agent back: %+v", got)
 		connect(t, m.sock).fail("hello", map[string]any{"protocol": 3, "pids": []int{nobody, nobody - 1}}, unknownAgent)
 		connect(t, m.sock).fail("hello", map[string]any{"protocol": 3, "session": "nobody"}, unknownAgent)
+		connect(t, m.sock).fail("hello", map[string]any{"protocol": 3, "pids": []int{0, parent}}, invalidParams)
 	})
 	t.Run("live", func(t *testing.T) {
 		watcher := peer(t, m.sock, "watcher")
@@ -649,6 +663,12 @@ func TestSend(t *testing.T) {
 		{"a body with a control character", map[string]any{"to": "ivy", "body": "a\x01b"}, invalidParams},
 		{"a body with a carriage return", map[string]any{"to": "ivy", "body": "a\rb"}, invalidParams},
 		{"an unknown agent", map[string]any{"to": "nobody", "body": "x"}, unknownAgent},
+		{"a reply_to with a newline", map[string]any{"to": "ivy", "body": "x", "reply_to": "0123456789abc\ndef"}, invalidParams},
+		{"a reply_to in uppercase", map[string]any{"to": "ivy", "body": "x", "reply_to": "ABCDEF0123456789"}, invalidParams},
+		{"a short reply_to", map[string]any{"to": "ivy", "body": "x", "reply_to": "abc"}, invalidParams},
+		{"a body with a line separator", map[string]any{"to": "ivy", "body": "a\u2028b"}, invalidParams},
+		{"a body with a paragraph separator", map[string]any{"to": "ivy", "body": "a\u2029b"}, invalidParams},
+		{"a body with a format character", map[string]any{"to": "ivy", "body": "a\u200bb"}, invalidParams},
 	} {
 		t.Run(tc.name, func(t *testing.T) { jack.fail("send", tc.params, tc.code) })
 	}
@@ -659,8 +679,9 @@ func TestSend(t *testing.T) {
 	require(t, bodies(ivy.inbox(nil)) == "", "a refused message was queued")
 	ivy.mail("jack", strings.Repeat("a", 4000))
 	ivy.mail("jack", strings.Repeat("a", 3990)+"\n")
+	asked := jack.mail("ivy", "first")
 	jack.ok("bye", nil)
-	ivy.ok("send", map[string]any{"to": "jack", "body": "a question", "ask": true})
+	ivy.ok("send", map[string]any{"to": "jack", "body": "a question", "ask": true, "reply_to": asked})
 	ivy.ok("send", map[string]any{"to": "jack", "body": "a tab\tand\nlines"})
 	back := connect(t, m.sock)
 	back.hi("jack", "", nil)
@@ -693,6 +714,25 @@ func TestMailboxCaps(t *testing.T) {
 	for i := 0; i < 4; i++ {
 		kim.mail("lee", body)
 	} // the acked mail freed the room
+}
+
+func TestStateGrowsWithQueuedMailNotWithSends(t *testing.T) {
+	m := boot(t)
+	peer(t, m.sock, "reader")
+	sender := peer(t, m.sock, "sender")
+	body := strings.Repeat("b", 3000)
+	for i := 0; i < 300; i++ {
+		sender.mail("reader", body)
+	}
+	entries, err := os.ReadDir(m.dir)
+	must(t, err)
+	var held int64
+	for _, e := range entries {
+		if info, err := e.Info(); err == nil && e.Type().IsRegular() {
+			held += info.Size()
+		}
+	}
+	require(t, held < int64(3*300*len(body)), "the state directory holds %d bytes for %d bytes of queued mail", held, 300*len(body))
 }
 
 func TestInbox(t *testing.T) {
