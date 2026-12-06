@@ -115,7 +115,9 @@ export default function agentMesh(pi) {
 		async execute(_id, p, _signal, _update, c) {
 			if (!mine(c) || !session?.connected()) throw new Error("agm is not connected");
 			if ((p.action === "reply") !== !!p.reply_to) throw new Error("reply_to is required for reply and only for reply");
-			const r = await session.call("send", { to: p.to, body: p.body, reply_to: p.reply_to, ask: p.action === "ask" || undefined });
+			const r = await session.call("send", { to: p.to, body: p.body, reply_to: p.reply_to, ask: p.action === "ask" || undefined }).catch((e) => {
+				throw e.code === 3 ? new Error("the text is over 4,000 bytes, two more for each line after the first; put it in a file and send the path") : e;
+			});
 			return { content: [{ type: "text", text: `queued ${r.id} for ${p.to}` }], details: r };
 		},
 	});

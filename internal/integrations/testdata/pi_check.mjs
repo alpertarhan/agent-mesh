@@ -275,6 +275,16 @@ persist(shown(ans.id)[0].m);
 await assert.rejects(invoke({ action: "reply", to: "bob", body: "x" }), /reply_to/);
 await assert.rejects(invoke({ action: "send", to: "bob", body: "x", reply_to: q.id }), /reply_to/);
 
+// A body over the daemon's line limit is refused at once, in the body rule's words, and the
+// connection stays: the daemon answers such a line with a null id, for the oldest request.
+const hellosBefore = hellos().length;
+const t0 = Date.now();
+await assert.rejects(invoke({ action: "send", to: "bob", body: "x".repeat(70_000) }), /the text is over 4,000 bytes, two more for each line after the first/);
+assert.ok(Date.now() - t0 < 2000, "an oversized send waited for the call timeout");
+await sleep(300);
+assert.equal(hellos().length, hellosBefore, "an oversized send reopened the connection");
+assert.notEqual((await agent(me)).state, "offline", "an oversized send took the agent offline");
+
 // A session switch before pi persisted a message returns it to that session.
 ctx.isIdle = () => false;
 const s = await send("survive a switch");

@@ -43,8 +43,10 @@ function meshConnect(onClose) {
 				fail(Object.assign(new Error("not an agm protocol 3 daemon"), { code: 5, foreign: true }));
 				return void s.destroy();
 			}
-			const p = pending.get(f.id);
-			pending.delete(f.id);
+			// A line the daemon could not read is answered with a null id: it was the oldest
+			// pending request, since a connection's requests are answered in order.
+			const [key, p] = f.id === null ? pending.entries().next().value ?? [] : [f.id, pending.get(f.id)];
+			pending.delete(key);
 			if (f.error) p?.reject(Object.assign(new Error(f.error.message), { code: f.error.code, data: f.error.data }));
 			else p?.resolve(f.result);
 		}
