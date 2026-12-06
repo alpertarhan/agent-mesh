@@ -320,7 +320,7 @@ func (k *clock) Advance(d time.Duration) {
 func freeze(t *testing.T) *clock {
 	t.Helper()
 	old := now
-	start := time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC)
+	start := time.Date(2026, 1, 1, 3, 0, 0, 0, time.FixedZone("EAT", 3*3600))
 	k := &clock{}
 	k.t.Store(&start)
 	now = k.Now
@@ -621,6 +621,8 @@ func TestStateOverTime(t *testing.T) {
 		dora.hi("dora", "busy", map[string]any{"name": "dora"})
 		busySince := dora.list()["dora"].Since
 		require(t, busySince.Equal(k.Now()), "since %v, want %v", busySince, k.Now())
+		_, offset := busySince.Zone()
+		require(t, offset == 0, "since %v is not UTC", busySince)
 		k.Advance(time.Minute)
 		dora.hi("dora", "busy", nil)
 		got := dora.list()["dora"]
