@@ -7,7 +7,6 @@
     "type": "git",
     "url": "git+https://github.com/alpertarhan/agent-mesh.git"
   },
-  "homepage": "https://github.com/alpertarhan/agent-mesh",
   "keywords": ["ai-agents", "claude-code", "codex", "opencode", "cli"],
   "bin": {
     "agm": "bin/agm.js"
