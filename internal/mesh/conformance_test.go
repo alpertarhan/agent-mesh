@@ -714,6 +714,7 @@ func TestSend(t *testing.T) {
 }
 
 func TestMailboxCaps(t *testing.T) {
+	k := freeze(t)
 	oldQueued, oldTotal := maxQueued, maxTotal
 	maxQueued, maxTotal = 10000, 15000
 	t.Cleanup(func() { maxQueued, maxTotal = oldQueued, oldTotal })
@@ -736,6 +737,51 @@ func TestMailboxCaps(t *testing.T) {
 	for i := 0; i < 4; i++ {
 		kim.mail("lee", body)
 	} // the acked mail freed the room
+	// n bodies of 1,002 and one of weight last: the limits are 10,000 a mailbox and 15,000 in all
+	fill := func(from *conn, to string, n, last int) {
+		from.t.Helper()
+		for i := 0; i < n; i++ {
+			from.mail(to, body)
+		}
+		from.mail(to, strings.Repeat("b", last-2))
+	}
+	full := func(from *conn, to string, room int) { // one byte more than room
+		from.t.Helper()
+		from.fail("send", map[string]any{"to": to, "body": strings.Repeat("b", room-1)}, mailboxFull)
+	}
+	drain := func(cs ...*conn) {
+		for _, c := range cs {
+			for _, msg := range c.inbox(map[string]any{"max_bytes": 30000}).Messages {
+				c.ack(msg.ID)
+			}
+		}
+	}
+	full(kim, "lee", 982) // lee holds 9,018
+	kim.mail("lee", strings.Repeat("b", 980))
+	for i := 0; i < 4; i++ {
+		lee.mail("kim", body)
+	} // 14,008 in all
+	full(lee, "kim", 992)
+	lee.mail("kim", strings.Repeat("b", 990)) // exactly 15,000
+	drain(kim, lee)
+	fill(kim, "lee", 9, 982) // the acked mail freed its room in the mailbox and in the total
+	fill(lee, "kim", 4, 992)
+	m.stop()
+	m.start()
+	kim, _ = bind(t, m.sock, map[string]any{"session": "kim"})
+	lee, _ = bind(t, m.sock, map[string]any{"session": "lee"})
+	full(kim, "lee", 2) // a restart counts the mail again
+	full(lee, "kim", 2)
+	drain(lee)
+	fill(kim, "lee", 9, 982) // and its acks free room as before
+	drain(kim, lee)
+	pat := peer(t, m.sock, "pat")
+	fill(kim, "pat", 9, 982)
+	must(t, pat.nc.Close())
+	k.Advance(8 * 24 * time.Hour)
+	eventually(t, "pat removed with its mail", func() bool { _, ok := kim.list()["pat"]; return !ok })
+	fill(kim, "lee", 9, 982) // the removed agent's mail left the total
+	fill(lee, "kim", 4, 992)
 }
 
 func TestStateGrowsWithQueuedMailNotWithSends(t *testing.T) {
