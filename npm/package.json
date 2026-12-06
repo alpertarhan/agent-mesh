@@ -1,13 +1,13 @@
 {
   "name": "@alpertarhan/agent-mesh",
   "version": "0.0.0",
-  "description": "Local message queues, requests and replies between coding sessions across harnesses",
+  "description": "Local messaging between coding agents across harnesses",
   "license": "MIT",
   "repository": {
     "type": "git",
     "url": "git+https://github.com/alpertarhan/agent-mesh.git"
   },
-  "keywords": ["ai-agents", "claude-code", "codex", "opencode", "cli"],
+  "keywords": ["ai-agents", "coding-agents", "multi-agent", "claude-code", "codex", "opencode", "cli"],
   "bin": {
     "agm": "bin/agm.js"
   },
