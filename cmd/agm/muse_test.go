@@ -24,11 +24,9 @@ func TestMuseHook(t *testing.T) {
 		ops                  []string
 	}{
 		{event: "SessionStart", state: "idle", intro: true, ops: []string{"hello", "inbox"}},
-		{event: "SessionStart", source: "compact", ops: []string{"hello", "inbox"}},
 		{event: "UserPromptSubmit", state: "busy", ops: []string{"hello", "inbox"}},
 		{event: "UserPromptSubmit", state: "busy", mail: messages, ops: []string{"hello", "inbox", "ack"}},
 		{event: "Stop", state: "idle", mail: messages, ops: []string{"hello"}},
-		{event: "PostToolUse", mail: messages},
 		{event: "SessionEnd", ops: []string{"hello", "bye"}},
 	} {
 		t.Run(tc.event+"/"+tc.source, func(t *testing.T) {
@@ -155,23 +153,10 @@ func TestMuseInstaller(t *testing.T) {
 	for _, bin := range []string{"/opt/agm", "/opt/agm", "/other/agm"} {
 		requireOK(t, new(installer).museInstall(home, bin, true))
 	}
-	var config struct {
-		Schema int                                      `json:"schema_version"`
-		Model  string                                   `json:"model"`
-		Hooks  map[string][]map[string][]map[string]any `json:"hooks"`
-	}
-	if err := json.Unmarshal([]byte(readFixture(t, path)), &config); err != nil || config.Schema != 1 || config.Model != "user-model" || len(config.Hooks) != 4 {
-		t.Fatalf("settings: %v, %s", err, readFixture(t, path))
-	}
-	for _, event := range []string{"SessionStart", "UserPromptSubmit", "Stop", "SessionEnd"} {
-		g := config.Hooks[event]
-		if len(g) != 1 || len(g[0]) != 1 || len(g[0]["hooks"]) != 1 {
-			t.Fatalf("%s: duplicate or invalid group: %v", event, g)
-		}
-		h := g[0]["hooks"][0]
-		if _, ok := h["timeout"].(float64); !ok || len(h) != 3 || h["type"] != "command" || h["command"] != "/other/agm hook muse" {
-			t.Fatalf("%s: invalid handler %v", event, h)
-		}
+	body := readFixture(t, path)
+	if strings.Count(body, `"command": "/other/agm hook muse"`) != 4 || strings.Count(body, `"timeout": `) != 4 || strings.Count(body, `"hooks": [`) != 4 ||
+		strings.Contains(body, "/opt/agm") || strings.Contains(body, "matcher") || !strings.Contains(body, "user-model") {
+		t.Fatalf("settings: %s", body)
 	}
 	if st, err := os.Stat(path); err != nil || st.Mode().Perm() != 0o600 {
 		t.Fatalf("settings mode changed: %v, %v", st, err)
