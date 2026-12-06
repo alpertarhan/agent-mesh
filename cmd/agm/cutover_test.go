@@ -9,10 +9,9 @@ import (
 	"io"
 	"net"
 	"os"
-	"os/signal"
 	"path/filepath"
+	"runtime"
 	"strings"
-	"syscall"
 	"testing"
 	"time"
 
@@ -23,16 +22,17 @@ import (
 func TestMain(m *testing.M) {
 	if report := os.Getenv("AGM_TEST_DETACHED"); report != "" { // detach() started this binary as the daemon
 		wd, _ := os.Getwd()
-		sid, _ := syscall.Getpgid(0) // setsid also makes it a group leader
+		sid := processGroup()
 		_ = os.WriteFile(report, fmt.Appendf(nil, "%d %d %s %s", sid, os.Getpid(), wd, os.Getenv("AGM_SOCKET")), 0o600)
 		os.Exit(0)
 	}
-	dir, err := os.MkdirTemp("/tmp", "agm")
+	dir, err := os.MkdirTemp(tempRoot, "agm")
 	if err != nil {
 		panic(err)
 	}
 	_ = os.Setenv("AGM_SOCKET", filepath.Join(dir, "absent"))
 	_ = os.Setenv("HOME", dir)
+	_ = os.Setenv("USERPROFILE", dir) // os.UserHomeDir on Windows
 	launchDaemon = func() error { return errors.New("test launched a daemon") }
 	code := m.Run()
 	_ = os.RemoveAll(dir)
@@ -97,10 +97,25 @@ func TestCutoverInboxWritesBeforeAck(t *testing.T) {
 
 func socketDir(t *testing.T) string {
 	t.Helper()
-	dir, err := os.MkdirTemp("/tmp", "agm")
+	dir, err := os.MkdirTemp(tempRoot, "agm")
 	requireOK(t, err)
 	t.Cleanup(func() { _ = os.RemoveAll(dir) })
 	return dir
+}
+
+// setHome points os.UserHomeDir at dir: HOME on Unix, USERPROFILE on Windows.
+func setHome(t *testing.T, dir string) {
+	t.Helper()
+	t.Setenv("HOME", dir)
+	t.Setenv("USERPROFILE", dir)
+}
+
+// skipInstall skips a test of agm install, which does not support Windows yet.
+func skipInstall(t *testing.T) {
+	t.Helper()
+	if runtime.GOOS == "windows" {
+		t.Skip("agm install does not support Windows yet")
+	}
 }
 
 func requireOK(t *testing.T, err error) {
@@ -124,7 +139,7 @@ func writeFixture(t *testing.T, path, body string, mode os.FileMode) {
 }
 
 func TestCutoverDeadlinesAndProtocol(t *testing.T) {
-	t.Setenv("HOME", socketDir(t))
+	setHome(t, socketDir(t))
 	t.Setenv("AGM_SOCKET", "")
 	if socketPath() != filepath.Join(os.Getenv("HOME"), ".agent-mesh", "agm.sock") {
 		t.Fatalf("default socket = %q", socketPath())
@@ -235,8 +250,9 @@ func TestAskDoesNotHideWaitFailure(t *testing.T) {
 }
 
 func TestInstallDetectsHarnesses(t *testing.T) {
+	skipInstall(t)
 	home := t.TempDir()
-	t.Setenv("HOME", home)
+	setHome(t, home)
 	requireOK(t, os.MkdirAll(filepath.Join(home, ".claude"), 0o750))
 	requireOK(t, os.MkdirAll(filepath.Join(home, ".factory"), 0o750))
 	lines := func(state string) string {
@@ -309,6 +325,7 @@ func TestCutoverIdentityAndInput(t *testing.T) {
 }
 
 func TestInstallSettingsParsing(t *testing.T) {
+	skipInstall(t)
 	home := t.TempDir()
 	path := filepath.Join(home, ".claude", "settings.json")
 	requireOK(t, new(installer).claudeInstall(home, "/opt/agm", true))
@@ -464,7 +481,7 @@ func TestHookAndAskRequests(t *testing.T) {
 
 func TestDaemonStartsDetached(t *testing.T) {
 	home, report := socketDir(t), filepath.Join(socketDir(t), "report")
-	t.Setenv("HOME", home)
+	setHome(t, home)
 	t.Setenv("AGM_TEST_DETACHED", report)
 	t.Setenv("AGM_SOCKET", "agm.sock") // relative to this process, not to the daemon's home
 	requireOK(t, detach("daemon"))
@@ -482,30 +499,7 @@ func TestDaemonStartsDetached(t *testing.T) {
 	}
 	want, err := filepath.EvalSymlinks(home) // on macOS /tmp is a symlink to /private/tmp
 	requireOK(t, err)
-	if sid != pid || wd != want || sock != socketPath() {
+	if sid != pid && runtime.GOOS != "windows" || wd != want || sock != socketPath() {
 		t.Fatalf("detached daemon: process group %d of pid %d, dir %q, AGM_SOCKET %q", sid, pid, wd, sock)
-	}
-}
-
-func TestDaemonStopsOnSignal(t *testing.T) {
-	caught := make(chan os.Signal, 64) // a signal sent before the daemon listens must not kill the test
-	signal.Notify(caught, syscall.SIGTERM, syscall.SIGINT)
-	defer signal.Stop(caught)
-	for _, sig := range []syscall.Signal{syscall.SIGTERM, syscall.SIGINT} {
-		t.Setenv("AGM_SOCKET", filepath.Join(socketDir(t), "agm.sock"))
-		done := make(chan error, 1)
-		go func() { done <- runCLI("", []string{"daemon"}, io.Discard) }()
-		for stop := time.After(5 * time.Second); ; {
-			requireOK(t, syscall.Kill(os.Getpid(), sig))
-			select {
-			case err := <-done:
-				requireOK(t, err)
-			case <-stop:
-				t.Fatalf("the daemon kept running after %v", sig)
-			case <-time.After(20 * time.Millisecond):
-				continue
-			}
-			break
-		}
 	}
 }

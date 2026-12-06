@@ -152,6 +152,7 @@ func TestCodexWake(t *testing.T) {
 }
 
 func TestCodexInstall(t *testing.T) {
+	skipInstall(t)
 	home := t.TempDir()
 	requireOK(t, new(installer).codexInstall(home, "/opt/agm", true))
 	rule := filepath.Join(home, ".codex", "rules", "agent-mesh.rules")

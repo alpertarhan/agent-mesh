@@ -7,6 +7,7 @@ import (
 )
 
 func TestCheckBin(t *testing.T) {
+	skipInstall(t)
 	for bin, ok := range map[string]bool{
 		"/opt/agm-1.0/agm": true, "agm": false, "/opt/my agm": false, "/opt/a\tb/agm": false, "/opt/a#b/agm": false, "/opt/$HOME/agm": false, "/opt/a\x01b/agm": false,
 	} {

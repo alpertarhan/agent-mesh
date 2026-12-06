@@ -142,6 +142,7 @@ func TestClaudeWriteFailure(t *testing.T) {
 }
 
 func TestClaudeInstaller(t *testing.T) {
+	skipInstall(t)
 	home := t.TempDir()
 	path := filepath.Join(home, ".claude", "settings.json")
 	const original = `{"hooks":{"SessionStart":[{"matcher":"x","hooks":[{"type":"command","command":"/old/agm hook claude"},{"type":"command","command":"foreign-hook && check"},{"type":"command","command":"/usr/bin/other hook claude"}]}]},"permissions":{"allow":["Bash(ls:*)","Bash(agm *)","Bash(/old/agm:*)","Bash(agm restart *)","Bash(agm watch)","Bash(agm send *)","Bash(agm whoami)","Bash(agm resolve)","fish(agm list)","Bash(other list)","Bash(agm unknown)","Bash(agm list x)","Bash(agm listx"]},"theme":"auto"}`
