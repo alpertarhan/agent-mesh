@@ -31,6 +31,8 @@ func TestMain(m *testing.M) {
 	if pidFile := os.Getenv("AGM_TEST_CLI"); pidFile != "" { // the binary as agm itself, and the daemon it detaches
 		if len(os.Args) > 1 && os.Args[1] == "daemon" {
 			_ = os.WriteFile(pidFile, []byte(strconv.Itoa(os.Getpid())), 0o600)
+			// A test binary killed or timed out runs no cleanup; the daemon must not outlive it for long.
+			time.AfterFunc(time.Minute, func() { os.Exit(0) })
 		}
 		if err := runCLI("", os.Args[1:], io.Discard); err != nil {
 			fmt.Fprintln(os.Stderr, err)
