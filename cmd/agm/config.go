@@ -23,6 +23,9 @@ func readField(doc jsonConfig, key string, value any) error {
 }
 
 func objectField(doc jsonConfig, key string) (jsonConfig, error) {
+	if key == "" {
+		return doc, nil
+	}
 	var obj jsonConfig
 	err := readField(doc, key, &obj)
 	if obj == nil {
@@ -154,13 +157,9 @@ func checkBin(bin string) error {
 }
 
 func editEvents(doc jsonConfig, key, host, bin string, add, stopWait bool, events eventSpecs) (bool, error) {
-	hooks := doc
-	if key != "" {
-		var err error
-		hooks, err = objectField(doc, key)
-		if err != nil {
-			return false, err
-		}
+	hooks, err := objectField(doc, key)
+	if err != nil {
+		return false, err
 	}
 	if add {
 		if err := checkBin(bin); err != nil {
@@ -230,13 +229,9 @@ func ourBinary(path, bin string) bool {
 }
 
 func editList(doc jsonConfig, parent, key string, add bool, ours func(string) bool, rules ...string) (bool, error) {
-	obj := doc
-	if parent != "" {
-		var err error
-		obj, err = objectField(doc, parent)
-		if err != nil {
-			return false, err
-		}
+	obj, err := objectField(doc, parent)
+	if err != nil {
+		return false, err
 	}
 	var list []json.RawMessage
 	if err := readField(obj, key, &list); err != nil {
