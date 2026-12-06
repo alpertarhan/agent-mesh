@@ -15,6 +15,7 @@ import (
 	"strconv"
 	"strings"
 	"sync/atomic"
+	"syscall"
 	"testing"
 	"time"
 )
@@ -501,6 +502,37 @@ func TestTransport(t *testing.T) {
 		}
 		c.ok("list", nil)
 	})
+}
+
+type acceptErrorOnce struct {
+	net.Listener
+	err error
+}
+
+func (l *acceptErrorOnce) Accept() (net.Conn, error) {
+	if err := l.err; err != nil {
+		l.err = nil
+		return nil, err
+	}
+	return l.Listener.Accept()
+}
+
+func TestAcceptRecoversWhenDescriptorsReturn(t *testing.T) {
+	dir := socketDir(t)
+	sock := filepath.Join(dir, "mesh.sock")
+	ln, err := net.Listen("unix", sock)
+	must(t, err)
+	lock, err := os.Create(filepath.Join(dir, "state.lock"))
+	must(t, err)
+	d := &Daemon{
+		ln:   &acceptErrorOnce{Listener: ln, err: os.NewSyscallError("accept", syscall.EMFILE)},
+		sock: sock, lockf: lock, done: make(chan struct{}), clients: map[*client]bool{},
+	}
+	t.Cleanup(func() { _ = d.Close() })
+	go d.accept()
+	c := connect(t, sock)
+	must(t, c.nc.SetDeadline(time.Now().Add(time.Second)))
+	c.ok("list", nil)
 }
 
 func TestHello(t *testing.T) {

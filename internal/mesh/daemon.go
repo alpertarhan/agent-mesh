@@ -213,6 +213,14 @@ func (d *Daemon) idleLocked() {
 func (d *Daemon) accept() {
 	for {
 		conn, err := d.ln.Accept()
+		if errors.Is(err, syscall.EMFILE) || errors.Is(err, syscall.ENFILE) {
+			select {
+			case <-d.done:
+				return
+			case <-time.After(50 * time.Millisecond):
+				continue
+			}
+		}
 		if err != nil {
 			return
 		}
