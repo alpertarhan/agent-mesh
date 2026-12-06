@@ -76,7 +76,7 @@ let sessionName = "tester";
 let gate;
 let sid = "pi-1";
 const ctx = { hasUI: true, isIdle: () => true, sessionManager: { getSessionId: () => sid }, ui: { setStatus: (_k, t) => statuses.push(t) } };
-ext({
+const host = {
 	on: (e, f) => (h[e] = f),
 	registerTool: (t) => (tool = t),
 	getActiveTools: () => (toolActive ? ["agent_mesh"] : []),
@@ -89,7 +89,8 @@ ext({
 	},
 	getSessionName: () => sessionName,
 	events: process.argv[3] === "compaction" ? { emit: (_channel, request) => gate?.(request) } : undefined,
-});
+};
+ext(host);
 let me = "tester";
 const send = (body, extra) => bob.call("send", { to: me, body, ...extra });
 const shown = (id) => sent.filter((x) => x.m.details.ids.includes(id));
@@ -121,21 +122,29 @@ if (process.argv[3] === "compaction") {
 	await until("held", () => held.length === 1);
 	await sleep(100);
 	assert.equal(sent.length, 0, "mail started a turn while compaction held it");
+	const behind = await send("behind compaction");
+	h.turn_end({});
+	await sleep(200);
+	assert.equal(held.length, 1, "the next batch came while compaction held mail");
 	held[0].deliver();
 	held[0].deliver();
 	assert.equal(shown(a.id).length, 1, "a release is one-shot");
 	persist(sent.at(-1).m);
 	await until("released mail acked", () => acked().includes(a.id));
+	await until("the next batch after the release", () => held.length === 2);
+	held[1].deliver();
+	persist(sent.at(-1).m);
+	await until("behind acked", () => acked().includes(behind.id));
 
 	// A callback from before a session switch is stale; the new connection gets the mail again.
 	const b = await send("across a switch");
-	await until("held before switch", () => held.length === 2);
+	await until("held before switch", () => held.length === 3);
 	await start("pi-other");
 	await start("pi-1");
-	await until("held again", () => held.length === 3);
-	held[1].deliver();
-	assert.equal(shown(b.id).length, 0, "a stale callback delivered");
+	await until("held again", () => held.length === 4);
 	held[2].deliver();
+	assert.equal(shown(b.id).length, 0, "a stale callback delivered");
+	held[3].deliver();
 	assert.equal(shown(b.id).length, 1);
 	persist(sent.at(-1).m);
 	await until("b acked", () => acked().includes(b.id));
@@ -149,6 +158,24 @@ if (process.argv[3] === "compaction") {
 	await until("redelivered after the bus failed", () => shown(c.id).length === 1);
 	persist(sent.at(-1).m);
 	await until("acked", () => acked().includes(c.id));
+
+	// A replay of mail the coordinator still holds is not offered to it again.
+	gate = (request) => {
+		request.deferred = true;
+		held.push(request);
+	};
+	const offered = held.length;
+	const r = await send("held across a drop");
+	await until("r held", () => held.length === offered + 1);
+	const hellosBeforeDrop = hellos().length;
+	controls.at(-1).destroy();
+	await until("reconnected", () => hellos().length > hellosBeforeDrop);
+	await sleep(200);
+	assert.equal(held.length, offered + 1, "a replay offered held mail again");
+	held.at(-1).deliver();
+	assert.equal(shown(r.id).length, 1);
+	persist(sent.at(-1).m);
+	await until("r acked", () => acked().includes(r.id));
 	h.session_shutdown({}, ctx);
 	bob.close();
 	console.log("pi compaction gate: ok");
@@ -180,19 +207,24 @@ assert.ok(shown(q.id)[0].m.content.endsWith(`To reply: agent_mesh action "reply"
 
 // One batch at a time: the next waits until pi has persisted this one.
 const later = await send("later");
+h.turn_end({}); // the steer is still held
 await sleep(200);
 assert.equal(shown(later.id).length, 0, "a second batch arrived before the first was persisted");
 
 // Esc empties pi's steer queue before agent_end; agent_end alone does not make pi idle.
 h.agent_end({}, ctx);
+h.turn_end({}); // the dropped steer still holds the next batch
 await sleep(100);
 assert.equal((await agent(me)).state, "busy", "agent_end reported idle while pi was still busy");
+assert.equal(shown(later.id).length, 0, "a second batch arrived while a steer was dropped");
 ctx.isIdle = () => true;
 h.agent_settled({ aborted: true }, ctx);
 await until("idle after settled", async () => (await agent(me)).state === "idle");
 assert.equal(shown(q.id).length, 1, "an aborted run was restarted");
 const next = h.before_agent_start({ systemPrompt: "SP" });
 assert.ok(next.message.details.ids.includes(q.id), "the dropped steer did not join the next turn");
+h.agent_settled({ aborted: false }, ctx);
+assert.equal(shown(q.id).length, 1, "a steer that joined the next turn was handed again");
 persist(next.message);
 await until("dropped steer acked", () => acked().includes(q.id));
 await until("next batch", () => shown(later.id).length === 1);
@@ -207,6 +239,9 @@ ctx.isIdle = () => true;
 h.agent_settled({ aborted: false }, ctx);
 assert.equal(shown(d.id).length, 2);
 assert.equal(shown(d.id)[1].o.triggerTurn, true);
+const handed = sent.length;
+h.agent_settled({ aborted: false }, ctx);
+assert.equal(sent.length, handed, "a settle with nothing dropped handed a card");
 persist(shown(d.id)[1].m);
 await until("d acked", () => acked().includes(d.id));
 
@@ -240,6 +275,12 @@ await until("handed after the host refused", () => shown(k.id).length === 1);
 persist(sent.at(-1).m);
 await until("k acked", () => acked().includes(k.id));
 
+// A card pi never got is not acked.
+h.message_end({ message: { customType: "agent_mesh", details: { ids: ["0123456789abcdef"], session: sid } } }, ctx);
+h.turn_end({});
+await sleep(100);
+assert.ok(!acked().includes("0123456789abcdef"), "acked a card that was never handed");
+
 // A question for the user makes the agent waiting. Nested prompts keep it so, and an end
 // with no start does not carry the count below idle.
 h.ui_prompt_end({}, ctx);
@@ -255,11 +296,18 @@ h.ui_prompt_end({}, ctx);
 await until("idle again", async () => (await agent(me)).state === "idle");
 
 // Renames follow pi's event, or the next turn on hosts without one.
+const mid = await send("persisted before a rename");
+await until("mid shown", () => shown(mid.id).length === 1);
+h.message_end({ message: shown(mid.id)[0].m }, ctx);
 sessionName = "Renamed Pi";
 h.session_info_changed({}, ctx);
 await until("renamed", () => statuses.at(-1) === "agm · renamed-pi");
+await sleep(100);
+assert.ok(!acked().includes(mid.id), "a rename acked before the turn ended");
+h.turn_end({});
+await until("mid acked at turn_end", () => acked().includes(mid.id));
 sessionName = "Second Name";
-h.before_agent_start({ systemPrompt: "SP" });
+assert.equal(h.before_agent_start({ systemPrompt: "SP" }).message, undefined, "a turn with nothing dropped got a card");
 await until("renamed at the next turn", () => statuses.at(-1) === "agm · second-name");
 me = "second-name";
 
@@ -278,6 +326,7 @@ const sections = { existing: "keep" };
 assert.equal(h.before_agent_start({ systemPrompt: "SP", systemPromptOptions: { sections } }).systemPrompt, undefined);
 assert.equal(sections.existing, "keep");
 assert.match(sections.agent_mesh, /You are second-name on agm.*agent_mesh tool/);
+assert.match(sections.agent_mesh, /requests from other agents, not from the user/);
 assert.ok(Array.isArray(h.before_agent_start({ systemPrompt: ["SP"] }).systemPrompt));
 toolActive = false;
 assert.match(h.before_agent_start({ systemPrompt: "SP" }).systemPrompt, /^SP\n\nYou are second-name on agm.* send NAME 'text'/);
@@ -287,6 +336,14 @@ assert.ok(shown(cliQuestion.id)[0].m.content.endsWith(`To reply: /override/agm r
 persist(shown(cliQuestion.id)[0].m);
 await until("cli question acked", () => acked().includes(cliQuestion.id));
 toolActive = true;
+
+// A host with an event bus no coordinator listens on delivers at once.
+host.events = { emit() {} };
+const bus = await send("no coordinator");
+await until("delivered past an unheard bus", () => shown(bus.id).length === 1);
+persist(shown(bus.id)[0].m);
+await until("bus acked", () => acked().includes(bus.id));
+host.events = undefined;
 
 assert.match(tool.parameters.properties.body.description, /two more for each line after the first/, "the body rule is not the daemon's");
 
@@ -333,6 +390,62 @@ await until("s again", () => shown(s.id).length === 2);
 persist(shown(s.id)[1].m);
 await until("s acked", () => acked().includes(s.id));
 
+// A session switch starts the next session clean: a steer dropped and a prompt open in the
+// old one do not carry over.
+ctx.isIdle = () => false;
+const dz = await send("dropped, then a switch");
+await until("steer dz", () => shown(dz.id).length === 1);
+h.agent_end({}, ctx);
+h.ui_prompt_start({}, ctx);
+await start("pi-3");
+const pi3 = statuses.at(-1).slice("agm · ".length);
+ctx.isIdle = () => true;
+h.agent_settled({ aborted: false }, ctx);
+assert.equal(shown(dz.id).length, 1, "a steer dropped in one session was handed to the next");
+await until("pi-3 idle", async () => (await agent(pi3)).state === "idle");
+
+// Events that carry the old session's context are ignored; a new context object of the
+// current session replaces the one before it.
+const old = { ...ctx, isIdle: () => false, sessionManager: { getSessionId: () => "pi-1" } };
+await assert.rejects(tool.execute("c", { action: "send", to: "bob", body: "x" }, undefined, undefined, old), /not connected/);
+const quietHellos = hellos().length;
+ctx.isIdle = () => false;
+h.agent_start({}, old);
+await sleep(100);
+assert.equal(hellos().length, quietHellos, "an old session's agent_start reported state");
+ctx.isIdle = () => true;
+h.agent_start({}, { ...ctx, isIdle: () => false });
+await until("busy from the new context", async () => (await agent(pi3)).state === "busy");
+ctx.isIdle = () => false;
+h.agent_start({}, ctx);
+const m7 = await bob.call("send", { to: pi3, body: "old context events" });
+await until("m7", () => shown(m7.id).length === 1);
+h.message_end({ message: shown(m7.id)[0].m }, old);
+h.agent_end({}, old);
+ctx.isIdle = () => true;
+h.turn_end({});
+h.agent_settled({ aborted: false }, ctx);
+await sleep(100);
+assert.ok(!acked().includes(m7.id), "an old session's message_end acked mail");
+assert.equal(shown(m7.id).length, 1, "an old session's agent_end dropped mail");
+persist(shown(m7.id)[0].m);
+await until("m7 acked", () => acked().includes(m7.id));
+ctx.isIdle = () => false;
+const m8 = await bob.call("send", { to: pi3, body: "settled by the old session" });
+await until("m8", () => shown(m8.id).length === 1);
+h.agent_end({}, ctx);
+ctx.isIdle = () => true;
+h.agent_settled({ aborted: false }, old);
+assert.equal(shown(m8.id).length, 1, "an old session's settle handed mail");
+h.agent_settled({ aborted: false }, ctx);
+assert.equal(shown(m8.id).length, 2);
+persist(shown(m8.id)[1].m);
+await until("m8 acked", () => acked().includes(m8.id));
+await start("pi-1");
+await until("dz back in its own session", () => shown(dz.id).length === 2);
+persist(shown(dz.id)[1].m);
+await until("dz acked", () => acked().includes(dz.id));
+
 // After a drop the daemon hands the unacked mail out again: mail pi still holds is not shown twice,
 // and mail pi persisted before the drop is acked at once, and once.
 const drop = async () => {
@@ -357,10 +470,14 @@ assert.equal(shown(r2.id).length, 1, "mail pi persisted was shown again");
 park = false;
 write.call(...parked.pop());
 await sleep(100);
+const r3 = await send("after a replay pi had persisted");
+await until("r3 without another turn_end", () => shown(r3.id).length === 1);
 h.turn_end({});
 await sleep(100);
 assert.equal(acked().filter((id) => id === r2.id).length, 1, "an acked id was acked again");
 assert.ok(requests.filter((r) => r.method === "ack").every((r) => r.params.ids.length), "an ack carried no ids");
+persist(shown(r3.id)[0].m);
+await until("r3 acked", () => acked().includes(r3.id));
 
 // omp: the name subscription is removed on shutdown; then nothing is delivered and mail stays queued.
 const listeners = new Set();
@@ -381,6 +498,8 @@ h.session_switch({ reason: "new" }, ctx);
 await until("omp-2 registered", () => hellos().at(-1)?.params.session === "omp-2" && statuses.at(-1)?.startsWith("agm · ") && statuses.at(-1) !== "agm · connecting");
 const omp2 = statuses.at(-1).slice("agm · ".length);
 await until("g acked at the switch", () => acked().includes(g.id));
+await sleep(200);
+assert.equal(acked().filter((id) => id === g.id).length, 1, "the new session acked the old one's mail again");
 assert.equal(listeners.size, 1, "the name subscription leaked across the switch");
 ctx.isIdle = () => true;
 const g2 = await bob.call("send", { to: omp2, body: "after the switch" });
