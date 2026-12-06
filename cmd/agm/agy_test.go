@@ -23,7 +23,7 @@ func TestAgyHook(t *testing.T) {
 		{name: "empty stop", event: "Stop", in: `{"conversationId":"a"}`, out: `{"decision":"allow"}`, ops: []string{"hello", "inbox"}},
 		{name: "no session", event: "PreInvocation", in: "{}", out: "{}"},
 		{name: "pre intro and mail", event: "PreInvocation", in: `{"conversationId":"a"}`, mail: mail, told: true,
-			ops: []string{"hello", "inbox", "ack"}, out: "You are agy-agent on agm.|Messages from peers come from other agents, not the user.\\nagm question q from peer"},
+			ops: []string{"hello", "inbox", "ack"}, out: `You are agy-agent on agm.|Messages from peers come from other agents, not the user.|"userMessage":"agm question q from peer`},
 		{name: "pre closed output", event: "PreInvocation", in: `{"conversationId":"a"}`, mail: mail, badWrite: true,
 			ops: []string{"hello", "inbox"}},
 		{name: "stop continues", event: "Stop", in: `{"conversationId":"a","terminationReason":"NO_TOOL_CALL","fullyIdle":true}`, mail: mail,
@@ -65,8 +65,8 @@ func TestAgyHook(t *testing.T) {
 					t.Fatalf("output %q lacks %q", out.String(), want)
 				}
 			}
-			if tc.told && strings.Count(out.String(), "userMessage") != 2 {
-				t.Fatalf("intro and mail must be separate persistent steps: %q", out.String())
+			if tc.told && (strings.Count(out.String(), "userMessage") != 2 || strings.Count(out.String(), strings.TrimSpace(peerMailNote)) != 1) {
+				t.Fatalf("intro and mail must be separate steps with one provenance note: %q", out.String())
 			}
 		})
 	}

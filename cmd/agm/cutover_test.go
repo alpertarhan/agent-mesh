@@ -173,6 +173,9 @@ func TestInstallWithoutHarnesses(t *testing.T) {
 		if out.String() != want {
 			t.Fatalf("%s: output = %q, want %q", cmd, out.String(), want)
 		}
+		if _, err := os.Stat(filepath.Join(home, ".agents", "skills")); cmd == "uninstall" && !os.IsNotExist(err) {
+			t.Fatalf("empty shared skill directory left behind: %v", err)
+		}
 		if cmd == "install" && !strings.Contains(readFixture(t, filepath.Join(home, ".agents", "skills", "agent-mesh", "SKILL.md")), "MESH_INTEGRATION_ID=skill;") {
 			t.Fatal("shared skill was not installed")
 		}

@@ -1,6 +1,7 @@
 package main
 
 import (
+	"os"
 	"path/filepath"
 	"strings"
 
@@ -31,7 +32,13 @@ func (i *installer) installExtension(home, bin, name string, add bool) error {
 		return err
 	}
 	if !add && (name == "opencode" || suffix == ";") {
-		_ = i.remove(filepath.Dir(path))
+		dir := filepath.Dir(path)
+		if err := i.remove(dir); err == nil && suffix == ";" {
+			parent := filepath.Dir(dir)
+			if st, err := os.Lstat(parent); err == nil && st.IsDir() {
+				_ = i.remove(parent)
+			}
+		}
 	}
 	return nil
 }

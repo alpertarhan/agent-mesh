@@ -143,9 +143,10 @@ func (ev hookEvent) isMeshCommand(bin string) bool {
 
 func introText(name, bin string) string {
 	head := "You are " + name + " on agm. " + peerMailNote
-	text := fmt.Sprintf("%sRun %s list to find agents, %s send NAME 'message' to send, and %s inbox to read mail.\n", head, bin, bin, bin)
+	const verbs = " with list, send NAME 'message', ask NAME 'question', reply NAME ID '<answer>', or inbox.\n"
+	text := head + "Run " + bin + verbs
 	if len(text) > 600 {
-		return head + "Use the installed agm executable: list finds agents, send NAME 'message' sends, and inbox reads mail.\n"
+		return head + "Run agm from PATH" + verbs
 	}
 	return text
 }

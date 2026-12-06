@@ -42,10 +42,12 @@ func agyHook(h hookClient, event string, in io.Reader) {
 		return
 	}
 	var steps []map[string]string
+	note := peerMailNote
 	if !stop && me.Intro {
 		steps = append(steps, map[string]string{"userMessage": introText(me.Name, h.bin)})
+		note = ""
 	}
-	text, ids := h.mail(peerMailNote, 16_000, 0)
+	text, ids := h.mail(note, 16_000, 0)
 	resp := noop
 	switch {
 	case len(ids) > 0 && stop:

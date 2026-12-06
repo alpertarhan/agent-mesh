@@ -153,9 +153,7 @@ func TestMuseInstaller(t *testing.T) {
 		t.Fatalf("unsafe executable installed: %v", err)
 	}
 	for _, bin := range []string{"/opt/agm", "/opt/agm", "/other/agm"} {
-		if err := new(installer).museInstall(home, bin, true); err != nil {
-			t.Fatal(err)
-		}
+		requireOK(t, new(installer).museInstall(home, bin, true))
 	}
 	var config struct {
 		Schema int                                      `json:"schema_version"`
@@ -182,16 +180,19 @@ func TestMuseInstaller(t *testing.T) {
 		t.Fatalf("uninstall did not preserve settings: %v, %s", err, readFixture(t, path))
 	}
 	linkTarget := path + ".user"
-	if err := os.Rename(path, linkTarget); err != nil {
-		t.Fatal(err)
-	}
-	if err := os.Symlink(linkTarget, path); err != nil {
-		t.Fatal(err)
-	}
+	requireOK(t, os.Rename(path, linkTarget))
+	requireOK(t, os.Symlink(linkTarget, path))
 	if err := new(installer).museInstall(home, "/opt/agm", true); err == nil || strings.Contains(readFixture(t, path), "hook muse") {
 		t.Fatalf("install edited a linked config: %v", err)
 	}
 	if got, err := os.Readlink(path); err != nil || got != linkTarget {
 		t.Fatalf("config link changed: %q, %v", got, err)
+	}
+}
+
+func TestIntroKeepsLongExecutablePath(t *testing.T) {
+	bin := "/" + strings.Repeat("x", 195) + "/agm"
+	if intro := introText(strings.Repeat("x", 32), bin); len(intro) > 600 || strings.Count(intro, bin) != 1 {
+		t.Fatalf("intro must show 200-byte executable path once within 600 bytes: %q", intro)
 	}
 }
