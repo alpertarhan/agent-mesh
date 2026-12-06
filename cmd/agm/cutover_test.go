@@ -138,7 +138,7 @@ func TestCutoverDeadlinesAndProtocol(t *testing.T) {
 		{`{"jsonrpc":"2.0","id":2,"result":{}}` + "\n", foreign},
 		{`{"jsonrpc":"2.0","id":1,"error":{"code":5,"data":{"protocol":2}}}` + "\n", incompatible},
 		{`{"jsonrpc":"2.0","id":1,"error":{"code":2}}` + "\n", `no agent named "bob"; agm list shows who is on the mesh`},
-		{`{"jsonrpc":"2.0","id":1,"error":{"code":3}}` + "\n", "the text is over 4,000 bytes; put it in a file and send the path"},
+		{`{"jsonrpc":"2.0","id":1,"error":{"code":3}}` + "\n", "the text is over 4,000 bytes, counting two more for each line after the first; put it in a file and send the path"},
 		{`{"jsonrpc":"2.0","id":1,"error":{"code":4}}` + "\n", "bob's mailbox is full"},
 		{`{"jsonrpc":"2.0","id":1,"error":{"code":-32602}}` + "\n", "reply IDs must be 16 lowercase hex digits"},
 	} {

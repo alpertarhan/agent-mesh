@@ -126,7 +126,7 @@ func (c *meshClient) call(method string, params, out any) error {
 			}
 			return errors.New("no agent matches this session; agm list shows who is on the mesh")
 		case 3:
-			return errors.New("the text is over 4,000 bytes; put it in a file and send the path")
+			return errors.New("the text is over 4,000 bytes, counting two more for each line after the first; put it in a file and send the path")
 		case 4:
 			return fmt.Errorf("%s's mailbox is full", to)
 		case 5:
