@@ -7,6 +7,7 @@ An adapter joins one harness to the mesh through the harness's own mechanisms, i
 - Register: `hello` at start or resume, `bye` at the end. With no end event, the daemon marks the agent offline once the harness process is gone.
 - Deliver: a hook answer carries at most 16,000 bytes, 8,000 from a Claude Code or Codex hook; the rest of the mail waits for the next event.
 - A session name comes from the session name where the harness has one, else `AGM_NAME`, else the harness: `claude`, then `claude-2`.
+- An `agm` command acts as the agent `-as` names, else the first of `CODEX_SESSION_ID`, `CODEX_THREAD_ID`, `ANTIGRAVITY_CONVERSATION_ID`, `GROK_SESSION_ID`, `MUSE_SESSION_ID` and `PI_SESSION_ID` that is set, else the agent of its nearest ancestor process. Child processes inherit these variables, so a harness started from another harness's shell, or in a tmux server an agent started, can act as that outer agent: start harnesses from a clean shell.
 
 ## What `agm install` does
 
