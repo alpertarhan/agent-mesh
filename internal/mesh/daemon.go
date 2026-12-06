@@ -288,7 +288,7 @@ func (c *client) done() {
 		d.wake(a, m.ReplyTo)
 	}
 	for a := range c.live {
-		if !d.liveElsewhere(a, c) {
+		if d.agents[a.Session] == a && !d.liveElsewhere(a, c) { // a swept agent must not come back
 			_ = d.offlineLocked(a)
 		}
 	}

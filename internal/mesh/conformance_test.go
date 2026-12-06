@@ -651,6 +651,21 @@ func TestStateOverTime(t *testing.T) {
 		fresh := connect(t, m.sock)
 		require(t, fresh.hi("gail", "idle", map[string]any{"name": "gail"}).Name == "gail" && len(fresh.inbox(nil).Messages) == 0, "the name or the mailbox outlived the agent")
 	})
+	t.Run("a closed connection leaves a re-registered session alone", func(t *testing.T) { // last: the restart closes every connection above
+		mover, watcher := connect(t, m.sock), peer(t, m.sock, "watcher2")
+		mover.hi("ghost", "", map[string]any{"name": "ghost", "live": true})
+		mover.hi("heir", "", map[string]any{"name": "heir", "live": true}) // the connection moves on; ghost stays in its live set
+		k.Advance(7*24*time.Hour + time.Minute)
+		_, ok := watcher.list()["ghost"]
+		require(t, !ok, "ghost outlived its seven days")
+		connect(t, m.sock).hi("ghost", "", map[string]any{"name": "phantom"})
+		must(t, mover.nc.Close())
+		eventually(t, "heir removed once the connection closed", func() bool { _, ok := watcher.list()["heir"]; return !ok })
+		m.stop()
+		m.start()
+		got := connect(t, m.sock).list()["phantom"]
+		require(t, got.Name == "phantom" && got.State != "offline", "the old agent's close was replayed over the new one: %+v", got)
+	})
 }
 
 func TestSend(t *testing.T) {
