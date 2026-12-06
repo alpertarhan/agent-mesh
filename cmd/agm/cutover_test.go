@@ -39,6 +39,17 @@ func TestCutoverInboxWritesBeforeAck(t *testing.T) {
 	if err := runCLI("receiver", []string{"inbox"}, &out); err != nil || out.Len() != 0 {
 		t.Fatalf("already-written mail: %q, %v", out.String(), err)
 	}
+	out.Reset()
+	requireOK(t, runCLI("", []string{"list"}, &out))
+	if !strings.Contains(out.String(), "receiver pi idle\n") {
+		t.Fatalf("list: %q", out.String())
+	}
+	out.Reset()
+	requireOK(t, runCLI("receiver", []string{"whoami"}, &out))
+	requireOK(t, runCLI("receiver", []string{"send", "peer", "hi"}, &out))
+	if id, ok := strings.CutPrefix(out.String(), "receiver\n"); !ok || len(id) != 17 {
+		t.Fatalf("whoami and send: %q", out.String())
+	}
 }
 
 func socketDir(t *testing.T) string {
