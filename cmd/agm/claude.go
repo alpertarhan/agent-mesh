@@ -63,7 +63,7 @@ func (i *installer) claudeInstall(home, bin string, add bool) error {
 			}
 			removed = append(removed, rule)
 			return true
-		})
+		}, "")
 		return changed || edited, err
 	})
 	if err == nil {

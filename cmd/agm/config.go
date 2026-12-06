@@ -228,7 +228,7 @@ func ourBinary(path, bin string) bool {
 	return path == bin || slices.Contains([]string{"agm", "agm.js", "agm-linux-x64", "agm-linux-arm64", "agm-darwin-x64", "agm-darwin-arm64"}, filepath.Base(path))
 }
 
-func editList(doc jsonConfig, parent, key string, add bool, ours func(string) bool, rules ...string) (bool, error) {
+func editList(doc jsonConfig, parent, key string, add bool, ours func(string) bool, rule string) (bool, error) {
 	obj, err := objectField(doc, parent)
 	if err != nil {
 		return false, err
@@ -247,19 +247,12 @@ func editList(doc jsonConfig, parent, key string, add bool, ours func(string) bo
 			first = len(kept)
 		}
 	}
-	if !add && first == -1 {
-		return false, nil
-	}
 	if add {
 		if first == -1 {
 			first = len(kept)
 		}
-		var entries []json.RawMessage
-		for _, rule := range rules {
-			raw, _ := json.Marshal(rule)
-			entries = append(entries, raw)
-		}
-		kept = slices.Insert(kept, first, entries...)
+		raw, _ := json.Marshal(rule)
+		kept = slices.Insert(kept, first, raw)
 	}
 	if slices.EqualFunc(list, kept, func(a, b json.RawMessage) bool { return bytes.Equal(a, b) }) {
 		return false, nil
