@@ -859,7 +859,8 @@ func TestInbox(t *testing.T) {
 			require(t, !got.More && len(got.Messages) == 0, "leased mail was handed out again: %q", bodies(got))
 		}
 		olga.fail("ack", map[string]any{"ids": first}, invalidParams)
-		olga.ack(first, "no-such-id", forPaul) // whichever connection leased them, only its own mail goes
+		twin.ack(first)                 // whichever connection leased it
+		olga.ack("no-such-id", forPaul) // only the agent's own mail goes
 		require(t, bodies(paul.inbox(nil)) == "for paul", "an ack reached another agent's mail")
 		paul.ack(forPaul)
 		require(t, len(paul.inbox(nil).Messages) == 0, "the acked message came back")
