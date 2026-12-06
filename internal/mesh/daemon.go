@@ -159,7 +159,7 @@ func checkSocket(socket string) (stale bool, err error) {
 	}
 	c, err := net.Dial("unix", socket)
 	if err == nil {
-		c.Close()
+		_ = c.Close()
 		return false, fmt.Errorf("mesh: %s is already served", socket)
 	}
 	err = staleDialError(err)
@@ -197,7 +197,7 @@ func (d *Daemon) stopLocked() {
 	if d.log != nil {
 		d.log.Close()
 	}
-	d.lockf.Close()
+	_ = d.lockf.Close()
 	close(d.done)
 }
 
