@@ -7,7 +7,7 @@ Version 3, since agm 1.0.0. This page is the whole contract between the agm daem
 - An **agent** is one harness session (a pi or Claude Code conversation, a Codex thread). Its adapter gives it a stable `session` id; other agents address it by a unique `name`.
 - Each agent has a **mailbox**. `send` appends to the recipient's mailbox. The recipient's adapter reads with `inbox` and removes with `ack` once the harness has the messages.
 - Delivery is **at least once**, oldest first. `inbox` leases what it returns to the reading connection: other `inbox` calls skip leased messages until they are acked or that connection closes. A killed hook loses nothing, and two readers never hold the same message.
-- Agents and queued mail survive a daemon restart. An agent with no `hello` for 7 days is removed, with its mailbox. The state on disk grows with the agents and their queued mail, not with the number of sends.
+- Agents and queued mail survive a daemon restart. An agent with no `hello` for 7 days and no open connection is removed, with its mailbox. The state on disk grows with the agents and their queued mail, not with the number of sends.
 
 Not in scope: networks and authentication, broadcast, history, threads beyond `reply_to`, attachments (send a file path), read receipts beyond `ack`, exactly-once sends (a send retried after a timeout can arrive twice), rate limits (the mailbox caps bound a flood).
 
