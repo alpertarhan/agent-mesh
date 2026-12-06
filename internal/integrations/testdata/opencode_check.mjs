@@ -39,7 +39,7 @@ const agent = async (name) => (await bob.call("list")).agents.find((a) => a.name
 const calls = [];
 const toasts = [];
 const context = vm.createContext({
-	process: { env: { AGM_SOCKET: process.env.AGM_SOCKET, AGM_NAME: "coder" }, execPath: "node", pid: 4242 },
+	process: { env: { AGM_SOCKET: process.env.AGM_SOCKET, AGM_NAME: "coder" }, execPath: "node", pid: process.pid },
 	net, os, path, console, setTimeout, clearTimeout, setInterval, clearInterval,
 	execFile: (_bin, args, _opts, cb) => calls.push({ op: args[1], body: JSON.parse(args.at(-1)), answer: (ok) => cb(ok ? null : new Error("busy")) }),
 	spawn: () => assert.fail("started a daemon"),
