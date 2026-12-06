@@ -23,7 +23,7 @@ func agyHook(h hookClient, event string, in io.Reader) {
 		noop = map[string]string{"decision": "allow"}
 	}
 	if (!stop && event != "PreInvocation") || json.NewDecoder(in).Decode(&ev) != nil || ev.Session == "" {
-		h.agyWrite(noop)
+		_ = encodeJSON(h.out, noop, "")
 		return
 	}
 	idle := ev.FullyIdle == nil || *ev.FullyIdle // false while background tasks run
@@ -38,7 +38,7 @@ func agyHook(h hookClient, event string, in io.Reader) {
 	// Mail is taken only at a genuine completion: not a cancel, an error, a limit or our own continuation.
 	genuine := !ev.Continuing && (ev.Reason == "" || ev.Reason == "NO_TOOL_CALL") && idle
 	if h.call("hello", p, &me) != nil || stop && !genuine {
-		h.agyWrite(noop)
+		_ = encodeJSON(h.out, noop, "")
 		return
 	}
 	var steps []map[string]string
@@ -58,7 +58,7 @@ func agyHook(h hookClient, event string, in io.Reader) {
 	if len(steps) > 0 {
 		resp = map[string]any{"injectSteps": steps}
 	}
-	if !h.agyWrite(resp) || len(ids) == 0 {
+	if encodeJSON(h.out, resp, "") != nil || len(ids) == 0 {
 		return
 	}
 	_ = h.call("ack", ackParams{IDs: ids}, nil)
@@ -66,10 +66,6 @@ func agyHook(h hookClient, event string, in io.Reader) {
 		p.State, p.Intro = "busy", false
 		_ = h.call("hello", p, new(identity))
 	}
-}
-
-func (h hookClient) agyWrite(resp any) bool {
-	return encodeJSON(h.out, resp, "") == nil
 }
 
 func (i *installer) agyInstall(home, bin string, add bool) error {
