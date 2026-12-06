@@ -40,7 +40,7 @@ const (
 	meshVerbs  = "(send|ask|reply|inbox|list|whoami)"
 	meshGap    = `[ \t]+`
 	meshBare   = `[-A-Za-z0-9_./:=,+@%]`
-	meshQuoted = `|'[^']*'|"[^"$` + "`" + `\\]*"`
+	meshQuoted = `|'[^'\\\\]*'|"[^"$` + "`" + `\\]*"`
 	meshArgs   = "(" + meshGap + "(" + meshBare + meshQuoted + `)+)*[ \t]*$`
 )
 

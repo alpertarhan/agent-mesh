@@ -91,7 +91,7 @@ func TestCrushAllowsOnlyMessaging(t *testing.T) {
 	for _, cmd := range []string{
 		"/opt/agm send bob hi; echo chained", "/opt/agm send bob hi && echo chained", `/opt/agm send bob "$(echo substitution)"`,
 		"/opt/agm send bob \"`echo substitution`\"", "/opt/agm send bob hi | sh", "/opt/agm send bob hi > file",
-		"/opt/agm send bob hi\necho chained", "/opt/agm send bob 6*7", `/opt/agm send bob "unterminated`, "echo agm send bob hi",
+		"/opt/agm send bob hi\necho chained", `/opt/agm send bob 'a\\''; echo INJECTED; echo ''b\\'`, "/opt/agm send bob 'C:\\dir'", "/opt/agm send bob 6*7", `/opt/agm send bob "unterminated`, "echo agm send bob hi",
 		"/other/agm send bob hi", "AGM_SESSION=other /opt/agm inbox", "agm list", "/opt/agm -as other inbox", "/opt/agm -as other send bob hi",
 		"/opt/agm send bob ~", "/opt/agm send bob ^a", "/opt/agm daemon", "/opt/agm install", "/opt/agm show q", "/opt/agm watch", "/opt/agm send-file bob file",
 		`/opt/agm -as "me"other inbox`, `/opt/agm -as 'me'other inbox`, `/opt/agm -as me;echo chained`,
