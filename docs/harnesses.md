@@ -20,7 +20,7 @@ An adapter joins one harness to the mesh through the harness's own mechanisms, i
 
 All paths are under `$HOME`. `<bin>` is the absolute path of the agm that ran `install`. Hooks and pre-approvals name it: a bare `agm` found on `PATH` still runs, but is not pre-approved.
 
-On Windows the paths are under `%USERPROFILE%`, and `agm install` sets up omp, OpenCode and the skill. pi is refused, since it runs on Node, which cannot connect to a Unix socket there; the other harnesses are refused as not supported yet. Bash and PowerShell quote a path differently, so the skill and the adapters' hints run `agm` by name, and nothing is pre-approved. Install therefore refuses unless the `agm` on `PATH` is the one that ran it or prints the same version; it must also be on the `PATH` the harness starts with.
+On Windows the paths are under `%USERPROFILE%`, and `agm install` sets up omp, OpenCode, Claude Code and the skill. pi is refused, since it runs on Node, which cannot connect to a Unix socket there; the other harnesses are refused as not supported yet. Bash and PowerShell quote a path differently, so hooks, the skill and the adapters' hints run `agm` by name, and nothing is pre-approved. Install therefore refuses unless the `agm` on `PATH` is the one that ran it or prints the same version; it must also be on the `PATH` the harness starts with.
 
 ## pi and omp
 
@@ -51,6 +51,7 @@ Edits `.claude/settings.json`: hooks `SessionStart`, `UserPromptSubmit`, `PreToo
 - Register: hooks register with the session id in their payload.
 - Deliver: `SessionStart`, `UserPromptSubmit` and `PostToolUse` add mail as `additionalContext`, acked once the hook has written its output. `Notification`, `PermissionRequest` and a sync `Stop` report state only; idle mail comes from the waiter below.
 - Wake: the `--wait` `Stop` hook blocks until mail arrives, prints it to stderr and exits 2, which wakes Claude. It exits after 55 minutes, when a newer waiter replaces it, or when the session ends.
+- Windows: the hooks run `agm hook claude` by name, in Git Bash or PowerShell, and there is no `PreToolUse` hook. A turn runs a hook for each tool call, so put `agm.exe` itself on `PATH` rather than npm's wrapper: one call from Git Bash took 49 ms through `agm.exe` and 238 ms through the wrapper on a GitHub Windows runner.
 
 ## Codex
 
