@@ -86,8 +86,10 @@ assert.ok(Buffer.byteLength(note) - "/nonexistent/agm -as oc-1".length <= 450, n
 calls.find((c) => c.op === "experimental.session.instructions.entry.put").answer(true);
 
 // Server events set the state; another session's events do not.
-for (const [type, state] of [["session.execution.started", "busy"], ["permission.asked", "waiting"], ["session.execution.succeeded", "idle"]]) {
-	s.event({ type, data: { sessionID: "oc-1" } });
+const rows = [["session.execution.started", "busy"], ["permission.asked", "waiting"], ["permission.replied", "busy"], ["form.created", "waiting"],
+	["session.execution.succeeded", "idle"], ["session.execution.started", "busy"], ["session.execution.interrupted", "idle"]];
+for (const [type, state] of rows) {
+	s.event({ type, data: type === "form.created" ? { form: { sessionID: "oc-1" } } : { sessionID: "oc-1" } });
 	await until(state, async () => (await agent("coder")).state === state);
 }
 s.event({ type: "session.execution.started", data: { sessionID: "oc-other" } });
@@ -168,18 +170,86 @@ await until("selected again", () => controls.at(-1) !== chosen && controls.at(-1
 dispose();
 await controls.at(-1).done;
 
+// A cycle of parentIDs selects nothing instead of hanging root().
+Object.assign(sessions, { a: { parentID: "b" }, b: { parentID: "a" } });
+route = { type: "session", sessionID: "a" };
+const before = controls.length;
+vm.runInContext("setup", context)(api)();
+assert.equal(controls.length, before, "a cyclic session was registered");
+
 // A socket that does not answer JSON-RPC 2.0 stops the plugin with a toast instead of re-dialing.
 const odd = path.join(path.dirname(process.env.AGM_SOCKET), "odd.sock");
 let dials = 0;
 const server = net.createServer((sock) => (dials++, sock.on("data", () => sock.write("OK 0.x\n")))).listen(odd);
 await new Promise((r) => server.once("listening", r));
-const oddCtx = vm.createContext({ ...context, process: { ...context.process, env: { AGM_SOCKET: odd } } });
-vm.runInContext(fs.readFileSync(process.argv[2], "utf8").replace(/^import .*;$/gm, "").replace(/^export default .*$/m, ""), oddCtx);
+const load = (over) => {
+	const c = vm.createContext({ ...context, ...over });
+	vm.runInContext(fs.readFileSync(process.argv[2], "utf8").replace(/^import .*;$/gm, "").replace(/^export default .*$/m, ""), c);
+	return c;
+};
+const oddCtx = load({ process: { ...context.process, env: { AGM_SOCKET: odd } } });
 const stopped = vm.runInContext("connectSession", oddCtx)(client, "oc-odd", (t) => toasts.push(t));
 await until("incompatible toast", () => toasts.at(-1) === `agm · ${odd} is not an agent-mesh daemon: check AGM_SOCKET`);
 await sleep(1500);
 assert.equal(dials, 1, "re-dialed a daemon of another protocol");
 stopped.close();
 server.close();
+
+// A daemon that comes and goes; flaky() runs the plugin against it, its waits shortened by scale.
+const fake = (file, answerInbox) => {
+	const conns = new Set();
+	const stats = { hello: 0, inbox: 0 };
+	let srv;
+	return {
+		stats,
+		up: () => new Promise((r) => (srv = net.createServer((sock) => {
+			conns.add(sock.on("error", () => {}).on("close", () => conns.delete(sock)));
+			sock.setEncoding("utf8").on("data", (d) => d.split("\n").filter(Boolean).forEach((l) => {
+				const q = JSON.parse(l);
+				stats[q.method]++;
+				if (q.method === "inbox" && !answerInbox) return;
+				sock.write(JSON.stringify({ jsonrpc: "2.0", id: q.id, result: q.method === "hello" ? { name: "fake" } : { messages: [] } }) + "\n");
+			}));
+		}).listen(file, r))),
+		down: () => (srv.close(), conns.forEach((c) => c.destroy())),
+	};
+};
+const flaky = (file, scale = 1) => {
+	const spawned = [];
+	const delays = [];
+	const c = load({
+		process: { ...context.process, env: { AGM_SOCKET: file } },
+		spawn: () => (spawned.push(1), { on() { return this; }, unref() {} }),
+		// The call timeouts stay real; every other wait is recorded and shortened.
+		setTimeout: (f, ms) => (ms === 10_000 || ms === 3_010_000 ? setTimeout(f, ms) : (delays.push(ms), setTimeout(f, ms / scale))),
+	});
+	return { delays, spawned, conn: vm.runInContext("connectSession", c)(client, "oc-flaky", () => {}) };
+};
+const dir = path.dirname(process.env.AGM_SOCKET);
+
+// An empty inbox is polled about once a second, not in a loop.
+const quiet = fake(path.join(dir, "quiet.sock"), true);
+await quiet.up();
+const polled = flaky(path.join(dir, "quiet.sock"));
+await sleep(1300);
+assert.ok(quiet.stats.inbox >= 1 && quiet.stats.inbox <= 3, `an empty inbox was polled ${quiet.stats.inbox} times in 1.3 s`);
+polled.conn.close();
+quiet.down();
+
+// The reconnect backoff doubles to 30 s and restarts after a good connect; one outage starts one daemon.
+const gone = path.join(dir, "gone.sock");
+const outage = flaky(gone, 100);
+await until("backoff to the cap", () => outage.delays.length >= 8);
+assert.deepEqual(outage.delays.slice(0, 8), [1000, 2000, 4000, 8000, 16000, 30000, 30000, 30000]);
+assert.equal(outage.spawned.length, 1, "one outage started more than one daemon");
+const back = fake(gone);
+await back.up();
+await until("reconnected", () => back.stats.hello >= 2);
+const seen = outage.delays.length;
+back.down();
+await until("retry after the drop", () => outage.delays.length > seen);
+assert.equal(outage.delays[seen], 1000, "the backoff did not restart after a good connect");
+await until("a daemon for the second outage", () => outage.spawned.length === 2);
+outage.conn.close();
 bob.close();
 console.log("opencode plugin: ok");
