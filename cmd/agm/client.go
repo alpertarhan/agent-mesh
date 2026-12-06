@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"net"
 	"os"
 	"os/exec"
@@ -15,8 +16,9 @@ import (
 
 type meshClient struct {
 	net.Conn
-	input *bufio.Reader
-	id    int
+	input    *bufio.Reader
+	id       int
+	deadline time.Time
 }
 
 func socketPath() string {
@@ -54,7 +56,7 @@ func dialMesh(deadline time.Time) (*meshClient, error) {
 		c.Close()
 		return nil, err
 	}
-	return &meshClient{Conn: c, input: bufio.NewReader(c)}, nil
+	return &meshClient{Conn: c, input: bufio.NewReader(c), deadline: deadline}, nil
 }
 
 func detach(args ...string) error {
@@ -82,11 +84,23 @@ func (c *meshClient) call(method string, params, out any) error {
 	if params == nil {
 		delete(req, "params")
 	}
-	if err := json.NewEncoder(c).Encode(req); err != nil {
-		return err
+	err := json.NewEncoder(c).Encode(req)
+	var line []byte
+	if err == nil {
+		line, err = c.input.ReadBytes('\n')
 	}
-	line, err := c.input.ReadBytes('\n')
 	if err != nil && len(line) == 0 {
+		// A daemon exiting for idle can close a connection it accepted without reading it.
+		// The first request is hello or list, so it is safe to send once more on a new connection.
+		if c.id == 1 && (errors.Is(err, io.EOF) || errors.Is(err, syscall.EPIPE) || errors.Is(err, syscall.ECONNRESET)) {
+			n, err := dialMesh(c.deadline)
+			if err != nil {
+				return err
+			}
+			_ = c.Close()
+			c.Conn, c.input = n.Conn, n.input
+			return c.call(method, params, out)
+		}
 		return err
 	}
 	var r struct {

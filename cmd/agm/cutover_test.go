@@ -2,7 +2,9 @@ package main
 
 import (
 	"bufio"
+	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
 	"net"
 	"os"
@@ -241,4 +243,32 @@ func TestInstallOverBlankSettings(t *testing.T) {
 			t.Fatal("blank settings file was not updated")
 		}
 	}
+}
+
+// A daemon that exits for being idle can close a connection it had already accepted.
+func TestCallRedialsWhenTheDaemonClosedTheFirstConnection(t *testing.T) {
+	sock := filepath.Join(socketDir(t), "s")
+	t.Setenv("AGM_SOCKET", sock)
+	ln, err := net.Listen("unix", sock)
+	requireOK(t, err)
+	defer func() { _ = ln.Close() }()
+	go func() {
+		for n := 1; n <= 2; n++ {
+			conn, err := ln.Accept()
+			if err != nil {
+				return
+			}
+			if n == 2 {
+				var req struct{ ID int }
+				line, _ := bufio.NewReader(conn).ReadBytes('\n')
+				_ = json.Unmarshal(line, &req)
+				_, _ = fmt.Fprintf(conn, `{"jsonrpc":"2.0","id":%d,"result":{}}`+"\n", req.ID)
+			}
+			_ = conn.Close()
+		}
+	}()
+	c, err := dialMesh(time.Now().Add(2 * time.Second))
+	requireOK(t, err)
+	defer func() { _ = c.Close() }()
+	requireOK(t, c.call("list", nil, nil))
 }
