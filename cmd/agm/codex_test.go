@@ -18,6 +18,7 @@ func TestCodexHook(t *testing.T) {
 	}{
 		{event: "SessionStart", state: "idle", ops: []string{"hello", "inbox", "ack"}},
 		{event: "UserPromptSubmit", state: "busy", ops: []string{"hello", "inbox", "ack"}},
+		{event: "PostToolUse", state: "busy", ops: []string{"hello", "inbox", "ack"}},
 		{event: "PermissionRequest", state: "waiting", ops: []string{"hello"}},
 		{event: "Stop", state: "idle", ops: []string{"hello", "start"}},
 		{event: "SessionEnd", ops: []string{"hello", "bye"}},
@@ -106,7 +107,7 @@ func TestCodexWake(t *testing.T) {
 						t.Fatalf("waiter registered instead of binding: %+v", p)
 					}
 				case "inbox":
-					if ms := params.(inboxParams).WaitMS; ms <= 30000 || ms >= 3600000 {
+					if ms := params.(inboxParams).WaitMS; ms != 55*60*1000 {
 						t.Fatalf("wait_ms = %d", ms)
 					}
 					if tc.deliver {
