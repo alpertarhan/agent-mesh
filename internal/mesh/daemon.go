@@ -560,9 +560,6 @@ func (d *Daemon) replay(path string) error {
 
 func applyRecord(d *Daemon, rec record) {
 	if rec.Agent != nil && rec.Agent.Session != "" {
-		if rec.Agent.Offline {
-			rec.Agent.OfflineRestart = true
-		}
 		d.agents[rec.Agent.Session] = rec.Agent
 	}
 }
@@ -598,7 +595,7 @@ func bodyWeight(body string) int {
 	if body == "" {
 		return 0
 	}
-	return len(body) + 2*strings.Count(body, "\n")
+	return len(body) + 2*(strings.Count(body, "\n") + 1)
 }
 
 func cleanLine(s string) bool {
