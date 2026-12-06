@@ -416,6 +416,8 @@ func TestTransport(t *testing.T) {
 			{`{"jsonrpc":"2.0","id":"two","method":"nope"}`, `"two"`, methodNotFound},
 			{`{"jsonrpc":"2.0","id":3,"method":"list","params":[]}`, "3", invalidParams},
 			{`{"jsonrpc":"2.0","id":4,"method":"hello","params":{"protocol":3,"session":42,"harness":"pi"}}`, "4", invalidParams},
+			{`{"id":8,"method":"list"}`, "null", invalidRequest},
+			{`{"jsonrpc":"1.0","id":9,"method":"list"}`, "null", invalidRequest},
 			{padded(65536), "7", 0},
 			{padded(65537), "null", tooLarge},
 		} {
