@@ -4,9 +4,8 @@ An adapter joins one harness to the mesh through the harness's own mechanisms, i
 
 ## What every adapter does
 
-- Register: `hello` with the harness's session id at start or resume, `bye` at the end. With no end event, the daemon marks the agent offline when the harness process is gone. An agent with no `hello` for 7 days and no open connection is removed with its mail.
-- Deliver: take mail from `inbox`, write it into what the model sees, then `ack` only what the harness took. A hook answer carries at most 16,000 bytes, 8,000 from a Claude Code or Codex hook; the rest of the mail waits for the next event.
-- Send: the `agm` CLI. Where a harness has a native tool, that is named below.
+- Register: `hello` at start or resume, `bye` at the end. With no end event, the daemon marks the agent offline once the harness process is gone.
+- Deliver: a hook answer carries at most 16,000 bytes, 8,000 from a Claude Code or Codex hook; the rest of the mail waits for the next event.
 - A session name comes from the session name where the harness has one, else `AGM_NAME`, else the harness: `claude`, then `claude-2`.
 
 ## What `agm install` does
@@ -45,7 +44,7 @@ Edits `.claude/settings.json`: hooks `SessionStart`, `UserPromptSubmit`, `PreToo
 
 - Before use, accept Claude's [workspace trust](https://code.claude.com/docs/en/hooks#workspace-trust) dialog for the folder; settings-file hooks wait for it in interactive sessions.
 - Register: hooks register with the session id in their payload.
-- Deliver: `SessionStart`, `UserPromptSubmit` and `PostToolUse` add mail as `additionalContext`, acked once the hook has written its output. `PreToolUse`, `Notification`, `PermissionRequest` and a sync `Stop` report state only; idle mail comes from the waiter below.
+- Deliver: `SessionStart`, `UserPromptSubmit` and `PostToolUse` add mail as `additionalContext`, acked once the hook has written its output. `Notification`, `PermissionRequest` and a sync `Stop` report state only; idle mail comes from the waiter below.
 - Wake: the `--wait` `Stop` hook blocks until mail arrives, prints it to stderr and exits 2, which wakes Claude. It exits after 55 minutes, when a newer waiter replaces it, or when the session ends.
 
 ## Codex
