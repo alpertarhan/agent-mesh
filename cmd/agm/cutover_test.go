@@ -480,7 +480,9 @@ func TestDaemonStartsDetached(t *testing.T) {
 			t.Fatal("the detached process never reported")
 		}
 	}
-	if sid != pid || wd != home || sock != socketPath() {
+	want, err := filepath.EvalSymlinks(home) // on macOS /tmp is a symlink to /private/tmp
+	requireOK(t, err)
+	if sid != pid || wd != want || sock != socketPath() {
 		t.Fatalf("detached daemon: process group %d of pid %d, dir %q, AGM_SOCKET %q", sid, pid, wd, sock)
 	}
 }
