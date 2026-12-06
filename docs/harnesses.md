@@ -35,9 +35,9 @@ Installs `.pi/agent/extensions/agent-mesh.ts` or `.omp/agent/extensions/agent-me
 Installs `.config/opencode/agent-mesh/tui.js` and adds `"./agent-mesh"` to `plugins` in `.config/opencode/cli.json`. It needs OpenCode v2. Nothing is pre-approved.
 
 - Register: the root session selected in the TUI. Switching sessions disconnects the old one; its mail stays queued until a TUI selects it again, for at most 7 days.
-- Deliver and Wake: `opencode api session.synthetic` with `delivery: "steer"` steers a busy session and starts an idle one. A failed call is retried in order while the session stays selected.
+- Deliver and Wake: `session.synthetic` with `delivery: "steer"`, through the client OpenCode gives the plugin, steers a busy session and starts an idle one. A failed call is retried in order while the session stays selected.
 - Send: the CLI. Shell commands run in OpenCode's shared server, so the CLI cannot infer the session: every command starts with `agm -as <session id>`, as the plugin tells the agent.
-- Only the background OpenCode service is supported, not TUIs started with `--server` or `--standalone`.
+- The plugin talks only to the server hosting its TUI, the background service or a `--standalone` one, and never starts another.
 
 ## Claude Code
 

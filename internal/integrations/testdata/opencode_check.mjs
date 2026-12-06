@@ -1,5 +1,5 @@
-// Checks the opencode plugin's host quirks against the real daemon, with a stand-in for
-// `opencode api`. Run by TestAdapterScripts: node opencode_check.mjs <tui.js>
+// Checks the opencode plugin's host quirks against the real daemon, with a stand-in for the
+// client opencode gives a plugin. Run by TestAdapterScripts: node opencode_check.mjs <tui.js>
 import assert from "node:assert/strict";
 import fs from "node:fs";
 import net from "node:net";
@@ -35,8 +35,13 @@ const bob = rpc();
 await bob.call("hello", { protocol: 3, session: "bob-session", harness: "test", name: "bob", live: true });
 const agent = async (name) => (await bob.call("list")).agents.find((a) => a.name === name);
 
-// The stand-in `opencode api`: each call waits for the check to answer it.
+// The stand-in plugin client: each call waits for the check to answer it.
 const calls = [];
+const call = (op) => (body) => new Promise((resolve, reject) => calls.push({ op, body, answer: (ok) => (ok ? resolve() : reject(new Error("busy"))) }));
+const client = {
+	session: { synthetic: call("session.synthetic") },
+	experimental: { session: { instructions: { entry: { put: call("experimental.session.instructions.entry.put") } } } },
+};
 const toasts = [];
 const controls = []; // the plugin's control connections, and the hellos each wrote
 const tap = {
@@ -57,18 +62,22 @@ const tap = {
 const context = vm.createContext({
 	process: { env: { AGM_SOCKET: process.env.AGM_SOCKET, AGM_NAME: "coder" }, execPath: "node", pid: process.pid },
 	net: tap, os, path, console, setTimeout, clearTimeout, setInterval, clearInterval,
-	execFile: (_bin, args, _opts, cb) => calls.push({ op: args[1], body: JSON.parse(args.at(-1)), answer: (ok) => cb(ok ? null : new Error("busy")) }),
+	// The opencode CLI reaches only the background service, never a --standalone TUI's server,
+	// and starts that service when it is not running.
+	execFile: () => assert.fail("ran a subprocess"),
+	execFileSync: () => assert.fail("ran a subprocess"),
 	spawn: () => assert.fail("started a daemon"),
 });
 vm.runInContext(fs.readFileSync(process.argv[2], "utf8").replace(/^import .*;$/gm, "").replace(/^export default .*$/m, ""), context);
-const connect = (id, info = { time: { idle: 1 } }) => vm.runInContext("connectSession", context)(id, (t) => toasts.push(t), info);
+const connect = (id, info = { time: { idle: 1 } }) => vm.runInContext("connectSession", context)(client, id, (t) => toasts.push(t), info);
 const synthetic = () => calls.filter((c) => c.op === "session.synthetic");
 
 const s = connect("oc-1");
 await until("registered", async () => (await agent("coder"))?.harness === "opencode");
 // Tools run in the shared server process: every command in the instruction carries -as.
 await until("instruction", () => calls.some((c) => c.op === "experimental.session.instructions.entry.put"));
-const note = calls.find((c) => c.op === "experimental.session.instructions.entry.put").body.value;
+const { sessionID, key, value: note } = calls.find((c) => c.op === "experimental.session.instructions.entry.put").body;
+assert.deepEqual([sessionID, key], ["oc-1", "agent-mesh"]);
 assert.match(note, /^You are coder on agm/);
 assert.match(note, /Run agm as \/nonexistent\/agm -as oc-1 with send .*, ask .*, reply .*, or list\.$/);
 assert.ok(Buffer.byteLength(note) - "/nonexistent/agm -as oc-1".length <= 450, note); // 600 with a 150-byte command
@@ -92,7 +101,7 @@ const q = await bob.call("send", { to: "coder", body: "review?", ask: true });
 await until("synthetic", () => synthetic().length === 1);
 const first = synthetic()[0];
 assert.equal(first.body.id, `msg_agentmesh${q.id}`);
-assert.equal(first.body.delivery, "steer");
+assert.deepEqual([first.body.sessionID, first.body.delivery], ["oc-1", "steer"]);
 assert.equal(first.body.text, `agm question ${q.id} from bob:\n  review?\nTo reply: /nonexistent/agm -as oc-1 reply bob ${q.id} '<answer>'\n`);
 first.answer(false);
 await until("retry", () => synthetic().length === 2);
@@ -149,7 +158,7 @@ const server = net.createServer((sock) => (dials++, sock.on("data", () => sock.w
 await new Promise((r) => server.once("listening", r));
 const oddCtx = vm.createContext({ ...context, process: { ...context.process, env: { AGM_SOCKET: odd } } });
 vm.runInContext(fs.readFileSync(process.argv[2], "utf8").replace(/^import .*;$/gm, "").replace(/^export default .*$/m, ""), oddCtx);
-const stopped = vm.runInContext("connectSession", oddCtx)("oc-odd", (t) => toasts.push(t));
+const stopped = vm.runInContext("connectSession", oddCtx)(client, "oc-odd", (t) => toasts.push(t));
 await until("incompatible toast", () => toasts.at(-1) === `agm · ${odd} is not an agent-mesh daemon: check AGM_SOCKET`);
 await sleep(1500);
 assert.equal(dials, 1, "re-dialed a daemon of another protocol");
