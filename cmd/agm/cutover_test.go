@@ -78,31 +78,47 @@ func writeFixture(t *testing.T, path, body string, mode os.FileMode) {
 }
 
 func TestCutoverDeadlinesAndProtocol(t *testing.T) {
-	t.Setenv("AGM_SOCKET", filepath.Join(socketDir(t), "absent"))
+	t.Setenv("HOME", socketDir(t))
+	t.Setenv("AGM_SOCKET", "")
+	if socketPath() != filepath.Join(os.Getenv("HOME"), ".agent-mesh", "agm.sock") {
+		t.Fatalf("default socket = %q", socketPath())
+	}
+	t.Setenv("AGM_SOCKET", filepath.Join(os.Getenv("HOME"), "absent"))
 	var started bool
 	start := time.Now()
 	_, err := dialMesh(start.Add(25*time.Millisecond), func() error { started = true; return nil })
 	if err == nil || !started || time.Since(start) > time.Second {
 		t.Fatalf("cold start exceeded the budget or did not run: %v", err)
 	}
-	for _, reply := range []string{"", `{"id":1,"error":{"code":"bad_request"}}` + "\n"} {
+	for _, tc := range []struct{ reply, want string }{
+		{"", ""},
+		{`{"id":1,"error":{"code":"bad_request"}}` + "\n", "not JSON-RPC"},
+		{"plain old daemon", "not JSON-RPC"},
+		{`{"jsonrpc":"2.0","id":1,"error":{"code":5,"data":{"protocol":2}}}` + "\n", "protocol 2"},
+	} {
 		client, server := net.Pipe()
 		go func() {
 			defer server.Close()
 			if _, err := bufio.NewReader(server).ReadBytes('\n'); err != nil {
 				return
 			}
-			if reply == "" {
+			if tc.reply == "" {
 				_, _ = server.Read(make([]byte, 1))
 			} else {
-				_, _ = io.WriteString(server, reply)
+				_, _ = io.WriteString(server, tc.reply)
 			}
 		}()
 		requireOK(t, client.SetDeadline(time.Now().Add(100*time.Millisecond)))
-		err := (&meshClient{Conn: client, input: bufio.NewReader(client)}).call("list", nil, nil)
+		c := &meshClient{Conn: client, input: bufio.NewReader(client)}
+		var err error
+		if tc.want == "protocol 2" {
+			err = readCLI(c, inboxParams{ReplyTo: "q", WaitMS: 1}, io.Discard)
+		} else {
+			err = c.call("list", nil, nil)
+		}
 		_ = client.Close()
-		if reply == "" && !errors.Is(err, os.ErrDeadlineExceeded) ||
-			reply != "" && (err == nil || !strings.Contains(err.Error(), "older agm daemon")) {
+		if tc.want == "" && !errors.Is(err, os.ErrDeadlineExceeded) ||
+			tc.want != "" && (err == nil || !strings.Contains(err.Error(), tc.want)) {
 			t.Fatalf("unexpected transport result: %v", err)
 		}
 	}

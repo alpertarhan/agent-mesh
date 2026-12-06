@@ -140,7 +140,7 @@ func readCLI(c *meshClient, params inboxParams, out io.Writer) error {
 	}
 	var r inboxResult
 	err := c.call("inbox", params, &r)
-	if params.ReplyTo != "" && (err != nil || len(r.Messages) == 0) {
+	if _, incompatible := errors.AsType[protocolError](err); params.ReplyTo != "" && !incompatible && len(r.Messages) == 0 {
 		return writeText(out, "The reply to "+params.ReplyTo+" will arrive as a message.\n")
 	}
 	if err != nil {

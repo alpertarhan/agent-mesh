@@ -24,7 +24,7 @@ func socketPath() string {
 		return p
 	}
 	home, _ := os.UserHomeDir()
-	return filepath.Join(home, ".agent-mesh", "mesh.sock")
+	return filepath.Join(home, ".agent-mesh", "agm.sock")
 }
 
 func dialMesh(deadline time.Time, start func() error) (*meshClient, error) {
@@ -62,6 +62,10 @@ func detach(args ...string) error {
 	return cmd.Process.Release()
 }
 
+type protocolError string
+
+func (e protocolError) Error() string { return string(e) }
+
 func (c *meshClient) call(method string, params, out any) error {
 	c.id++
 	req := map[string]any{"jsonrpc": "2.0", "id": c.id, "method": method, "params": params}
@@ -72,19 +76,26 @@ func (c *meshClient) call(method string, params, out any) error {
 		return err
 	}
 	line, err := c.input.ReadBytes('\n')
-	if err != nil {
+	if err != nil && len(line) == 0 {
 		return err
 	}
 	var r struct {
 		JSONRPC string
 		ID      int
-		Error   *struct{ Message string }
-		Result  json.RawMessage
+		Error   *struct {
+			Code    int
+			Message string
+			Data    struct{ Protocol int }
+		}
+		Result json.RawMessage
 	}
-	if json.Unmarshal(line, &r) != nil || r.JSONRPC != "2.0" || r.ID != c.id {
-		return errors.New("unexpected daemon response; stop any older agm daemon and retry")
+	if err != nil || json.Unmarshal(line, &r) != nil || r.JSONRPC != "2.0" || r.ID != c.id {
+		return protocolError("daemon response is not JSON-RPC 2.0 for this request; check AGM_SOCKET")
 	}
 	if r.Error != nil {
+		if r.Error.Code == 5 {
+			return protocolError(fmt.Sprintf("incompatible daemon protocol %d (agm requires 3); check AGM_SOCKET", r.Error.Data.Protocol))
+		}
 		return fmt.Errorf("%s: %s", method, r.Error.Message)
 	}
 	if out != nil {
