@@ -531,7 +531,7 @@ func TestAcceptRecoversWhenDescriptorsReturn(t *testing.T) {
 	sock := filepath.Join(dir, "mesh.sock")
 	ln, err := net.Listen("unix", sock)
 	must(t, err)
-	lock, err := os.Create(filepath.Join(dir, "state.lock"))
+	lock, err := os.CreateTemp(dir, "lock-")
 	must(t, err)
 	d := &Daemon{
 		ln:   &acceptErrorOnce{Listener: ln, err: os.NewSyscallError("accept", syscall.EMFILE)},
@@ -1231,7 +1231,8 @@ func TestRestartSkipsRecordsAlreadyInTheSnapshot(t *testing.T) {
 	old := compactAt
 	t.Cleanup(func() { compactAt = old })
 	m := boot(t)
-	ada, ben := peer(t, m.sock, "ada"), peer(t, m.sock, "ben")
+	peer(t, m.sock, "ada")
+	ben := peer(t, m.sock, "ben")
 	m.d.mu.Lock()
 	compactAt = m.d.logSize + 1
 	m.d.mu.Unlock()
@@ -1246,7 +1247,7 @@ func TestRestartSkipsRecordsAlreadyInTheSnapshot(t *testing.T) {
 	must(t, err)
 	must(t, os.WriteFile(filepath.Join(m.dir, "state.log"), append(last, '\n'), 0o600))
 	m.start()
-	ada, _ = bind(t, m.sock, map[string]any{"session": "ada"})
+	ada, _ := bind(t, m.sock, map[string]any{"session": "ada"})
 	require(t, bodies(ada.inbox(nil)) == "already in the snapshot", "restart replayed the last snapshotted send")
 }
 
