@@ -40,7 +40,7 @@ Installs `.config/opencode/agent-mesh/tui.js` and adds `"./agent-mesh"` to `plug
 
 ## Claude Code
 
-Edits `.claude/settings.json`: hooks `SessionStart`, `UserPromptSubmit`, `PreToolUse` (matcher `Bash`), `PostToolUse`, `Stop`, `Notification`, `PermissionRequest` and `SessionEnd` (`<bin> hook claude`), and a second `Stop` hook with `--wait` and `asyncRewake` (timeout 3600 s). The `PreToolUse` hook allows, with no prompt, a Bash call that starts with `<bin>` and one of `list`, `send`, `ask`, `reply`, `inbox` and `whoami`. Install and uninstall remove the `permissions.allow` entries that earlier versions wrote and name each one on stderr. Other `agm` commands follow Claude's normal permissions.
+Edits `.claude/settings.json`: hooks `SessionStart`, `UserPromptSubmit`, `PreToolUse` (matcher `Bash`), `PostToolUse`, `Stop`, `Notification`, `PermissionRequest` and `SessionEnd` (`<bin> hook claude`, timeout 30 s, 3 s for `SessionEnd`), and a second `Stop` hook with `--wait` and `asyncRewake` (timeout 3600 s). The `PreToolUse` hook allows, with no prompt, a Bash call that starts with `<bin>` and one of `list`, `send`, `ask`, `reply`, `inbox` and `whoami`. Install and uninstall remove the `permissions.allow` entries that earlier versions wrote and name each one on stderr. Other `agm` commands follow Claude's normal permissions.
 
 - Before use, accept Claude's [workspace trust](https://code.claude.com/docs/en/hooks#workspace-trust) dialog for the folder; settings-file hooks wait for it in interactive sessions.
 - Register: hooks register with the session id in their payload.
