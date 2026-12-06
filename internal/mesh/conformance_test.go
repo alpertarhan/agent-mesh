@@ -615,7 +615,9 @@ func TestHello(t *testing.T) {
 			require(t, got.Name == "late", "a pid still belonged to the agent that registered it first: %+v", got)
 		}
 		hal.ok("bye", nil)
-		again, got := bind(t, m.sock, map[string]any{"session": "h"})
+		again, got := bind(t, m.sock, map[string]any{
+			"session": "h", "name": "ignored", "state": "ignored", "pid": 0, "ttl": -1,
+		})
 		require(t, got.Name == "hal" && again.list()["hal"].State == "offline", "a bind after bye brought the agent back: %+v", got)
 		connect(t, m.sock).fail("hello", map[string]any{"protocol": 3, "pids": []int{nobody, nobody - 1}}, unknownAgent)
 		connect(t, m.sock).fail("hello", map[string]any{"protocol": 3, "session": "nobody"}, unknownAgent)
