@@ -267,7 +267,7 @@ func TestCutoverIdentityAndInput(t *testing.T) {
 	}
 }
 
-func TestInstallOverBlankSettings(t *testing.T) {
+func TestInstallSettingsParsing(t *testing.T) {
 	home := t.TempDir()
 	path := filepath.Join(home, ".claude", "settings.json")
 	for _, blank := range []string{"", " \t\n"} {
@@ -275,6 +275,13 @@ func TestInstallOverBlankSettings(t *testing.T) {
 		requireOK(t, new(installer).claudeInstall(home, "/opt/agm", true))
 		if !strings.Contains(readFixture(t, path), "SessionStart") {
 			t.Fatal("blank settings file was not updated")
+		}
+	}
+	for _, bad := range []string{"// mine\n{}", `{"a":1,}`, "null", "[]"} {
+		writeFixture(t, path, bad, 0o600)
+		err := new(installer).claudeInstall(home, "/opt/agm", true)
+		if want := path + " is not plain JSON (comments and trailing commas are not supported); agm left it unchanged"; err == nil || !strings.Contains(err.Error(), want) || readFixture(t, path) != bad {
+			t.Fatalf("%q: %v", bad, err)
 		}
 	}
 }
