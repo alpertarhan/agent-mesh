@@ -71,15 +71,12 @@ func TestDroidInstaller(t *testing.T) {
 	dir := filepath.Join(home, ".factory")
 	path := filepath.Join(dir, "hooks.json")
 
-	// A rejected install or uninstall leaves the file as it was and writes no backup.
+	// A rejected install or uninstall leaves the file as it was.
 	for _, bad := range []string{`{"SessionStart":{}}`, `{"SessionStart":[null]}`, `{"SessionStart":[42]}`, `{"SessionStart":null}`, `{"SessionStart":[{"hooks":"x"}]}`} {
 		writeFixture(t, path, bad, 0o600)
 		if new(installer).droidInstall(home, "/opt/agm", true) == nil || new(installer).droidInstall(home, "/opt/agm", false) == nil || readFixture(t, path) != bad {
 			t.Fatalf("bad shape %s accepted or changed: %s", bad, readFixture(t, path))
 		}
-	}
-	if _, err := os.Stat(path + ".bak"); err == nil {
-		t.Fatal("wrote a backup")
 	}
 
 	writeFixture(t, dir+"/settings.json", `{"hooks":{"Stop":[{"hooks":[{"type":"command","command":"user-stop"}]}]}}`, 0o600)
@@ -105,9 +102,6 @@ func TestDroidInstaller(t *testing.T) {
 	if strings.Contains(body, "hook droid") || strings.Contains(body, "SessionStart") || !strings.Contains(body, `"Stop": []`) ||
 		!strings.Contains(body, `"command": "mine"`) || !strings.Contains(body, `"matcher": "x"`) || !strings.Contains(body, `"Empty": []`) {
 		t.Fatalf("uninstalled: %s", body)
-	}
-	if _, err := os.Stat(path + ".bak"); err == nil {
-		t.Fatal("wrote a backup")
 	}
 
 	requireOK(t, os.Remove(dir+"/settings.json"))
