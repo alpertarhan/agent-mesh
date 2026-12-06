@@ -1,6 +1,7 @@
 // Checks the opencode plugin's host quirks against the real daemon, with a stand-in for the
 // client opencode gives a plugin. Run by TestAdapterScripts: node opencode_check.mjs <tui.js>
 import assert from "node:assert/strict";
+import { spawn } from "node:child_process";
 import fs from "node:fs";
 import net from "node:net";
 import os from "node:os";
@@ -202,9 +203,11 @@ const odd = path.join(path.dirname(process.env.AGM_SOCKET), "odd.sock");
 let dials = 0;
 const server = net.createServer((sock) => (dials++, sock.on("data", () => sock.write("OK 0.x\n")))).listen(odd);
 await new Promise((r) => server.once("listening", r));
-const load = (over) => {
+const load = (over, bin = "/nonexistent/agm") => {
 	const c = vm.createContext({ ...context, ...over });
-	vm.runInContext(fs.readFileSync(process.argv[2], "utf8").replace(/^import .*;$/gm, "").replace(/^export default .*$/m, ""), c);
+	const src = fs.readFileSync(process.argv[2], "utf8").replace(/^import .*;$/gm, "").replace(/^export default .*$/m, "");
+	assert.ok(src.includes('const MESH = "/nonexistent/agm";'));
+	vm.runInContext(src.replace('const MESH = "/nonexistent/agm";', "const MESH = " + JSON.stringify(bin) + ";"), c);
 	return c;
 };
 const oddCtx = load({ process: { ...context.process, env: { AGM_SOCKET: odd } } });
@@ -227,6 +230,7 @@ const fake = (file, answerInbox) => {
 			sock.setEncoding("utf8").on("data", (d) => d.split("\n").filter(Boolean).forEach((l) => {
 				const q = JSON.parse(l);
 				stats[q.method]++;
+				stats[q.method + "Params"] = q.params;
 				if (q.method === "inbox" && !answerInbox) return;
 				sock.write(JSON.stringify({ jsonrpc: "2.0", id: q.id, result: q.method === "hello" ? { name: "fake" } : { messages: [] } }) + "\n");
 			}));
@@ -253,6 +257,7 @@ await quiet.up();
 const polled = flaky(path.join(dir, "quiet.sock"));
 await sleep(1300);
 assert.ok(quiet.stats.inbox >= 1 && quiet.stats.inbox <= 3, `an empty inbox was polled ${quiet.stats.inbox} times in 1.3 s`);
+assert.equal(quiet.stats.inboxParams?.wait_ms, 3_000_000, "the inbox does not block");
 polled.conn.close();
 quiet.down();
 
@@ -285,5 +290,82 @@ await sleep(1200); // past a first retry
 assert.equal(sockets.length, dialed, "dialed a socket in a shared directory");
 assert.equal(started.length, 0, "started a daemon for a shared directory");
 refused.close();
+
+const env = (file) => ({ process: { ...context.process, env: { AGM_SOCKET: file } } });
+const serve = async (file, answer) => {
+	const peers = [];
+	const srv = net.createServer((sock) => {
+		peers.push(sock.on("error", () => {}));
+		sock.setEncoding("utf8").on("data", (d) => d.split("\n").filter(Boolean).forEach((l) => answer(sock, JSON.parse(l))));
+	}).listen(file);
+	await new Promise((r) => srv.once("listening", r));
+	return { peers, close: () => (srv.close(), peers.forEach((x) => x.destroy())) };
+};
+const reply = (sock, q, body) => sock.write(JSON.stringify({ jsonrpc: "2.0", id: q.id, ...body }) + "\n");
+
+// A character split across two reads arrives whole.
+const splitFile = path.join(dir, "split.sock");
+const splitSrv = await serve(splitFile, (sock, q) => {
+	const line = Buffer.from(JSON.stringify({ jsonrpc: "2.0", id: q.id, result: { name: "caf\u00e9\u20ac" } }) + "\n");
+	const cut = line.indexOf(0xe2) + 1; // inside the euro sign
+	sock.write(line.subarray(0, cut));
+	setTimeout(() => sock.write(line.subarray(cut)), 50);
+});
+const splitConn = vm.runInContext("meshConnect", load(env(splitFile)))();
+assert.equal((await splitConn.call("hello", {})).name, "caf\u00e9\u20ac");
+splitConn.close();
+splitSrv.close();
+
+// A daemon of another protocol stops the plugin with a toast naming its version.
+const oldFile = path.join(dir, "old.sock");
+const oldSrv = await serve(oldFile, (sock, q) => reply(sock, q, { error: { code: 5, message: "protocol", data: { protocol: 2 } } }));
+const oldSession = vm.runInContext("connectSession", load(env(oldFile)))(client, "oc-old", (t) => toasts.push(t));
+await until("protocol toast", () => toasts.at(-1) === "agm · the daemon speaks protocol 2, not 3: run agm install, then restart this session");
+oldSession.close();
+oldSrv.close();
+
+// A closed connection rejects its pending calls and closes its linked inbox; a call times out
+// only when unanswered, and a daemon that stops answering ends the connection.
+const hushFile = path.join(dir, "hush.sock");
+const hush = await serve(hushFile, (sock, q) => q.method === "hello" && reply(sock, q, { result: {} }));
+const settled = (p, ms) => Promise.race([p.then(() => "resolved", (e) => e.message), sleep(ms).then(() => "pending")]);
+const hushConnect = vm.runInContext("meshConnect", load({ ...env(hushFile), setTimeout: (f, ms) => setTimeout(f, ms === 10_000 ? 300 : ms) }));
+let linkClosed = false;
+const ctl = hushConnect();
+await ctl.call("hello", {});
+ctl.linked = hushConnect(() => (linkClosed = true));
+const pendingSend = ctl.call("send", {});
+await sleep(50);
+hush.peers[0].destroy();
+assert.equal(await settled(pendingSend, 200), "agm connection closed");
+await until("the linked inbox closed", () => linkClosed);
+const kept = hushConnect();
+await kept.call("hello", {});
+await sleep(500); // past the shortened call timeout
+assert.equal(await settled(kept.call("hello", {}), 200), "resolved", "an answered call still ended the connection");
+assert.equal(await settled(kept.call("inbox", {}), 1000), "agm connection closed", "an unanswered call hung");
+hush.close();
+
+// With no daemon the plugin starts one, once per outage: agm daemon, in its own session and the
+// home directory, with an absolute AGM_SOCKET, unref'd so it never keeps the host alive. A
+// missing agm binary does not crash the host.
+const nobin = vm.runInContext("connectSession", load({ ...env(path.join(dir, "nobin.sock")), spawn }))(client, "oc-nobin", () => {});
+await sleep(300);
+nobin.close();
+const report = path.join(dir, "started");
+const fakeAgm = path.join(dir, "fake-agm");
+fs.writeFileSync(fakeAgm, "#!/bin/sh\necho $$ $(ps -o pgid= -p $$) $1 $AGM_SOCKET $(pwd -P) >> " + report + "\nsleep 2\n", { mode: 0o700 });
+const reports = () => (fs.existsSync(report) ? fs.readFileSync(report, "utf8").split("\n").filter(Boolean) : []);
+const stale = path.join(dir, "stale.sock"); // a socket file whose daemon died without removing it
+await new Promise((r) => spawn(process.execPath, ["-e", "require('net').createServer().listen(process.argv[1], () => process.kill(process.pid, 'SIGKILL'))", stale]).on("exit", r));
+for (const file of [path.join(dir, "none.sock"), stale]) {
+	const seen = reports().length;
+	const s = vm.runInContext("connectSession", load({ ...env(path.relative(process.cwd(), file)), spawn }, fakeAgm))(client, "oc-start", () => {});
+	await until("a daemon for " + path.basename(file), () => reports().length === seen + 1);
+	const [pid, pgid, arg, sock, cwd] = reports().at(-1).split(" ");
+	assert.deepEqual([pgid, arg, sock, cwd], [pid, "daemon", file, fs.realpathSync(os.homedir())]);
+	assert.ok(!process.getActiveResourcesInfo().includes("ProcessWrap"), "the started daemon keeps the host alive");
+	s.close();
+}
 bob.close();
 console.log("opencode plugin: ok");
