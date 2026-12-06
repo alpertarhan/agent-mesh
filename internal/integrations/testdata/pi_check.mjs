@@ -2,8 +2,10 @@
 // Run by TestAdapterScripts: node pi_check.mjs <agent-mesh.mts> [compaction]
 import assert from "node:assert/strict";
 import net from "node:net";
+import os from "node:os";
 import { pathToFileURL } from "node:url";
 
+console.log("home " + os.homedir());
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 async function until(what, fn) {
 	for (const end = Date.now() + 3000; Date.now() < end; await sleep(20)) if (await fn()) return;

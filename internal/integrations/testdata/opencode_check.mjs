@@ -7,6 +7,7 @@ import os from "node:os";
 import path from "node:path";
 import vm from "node:vm";
 
+console.log("home " + os.homedir());
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 async function until(what, fn) {
 	for (const end = Date.now() + 4000; Date.now() < end; await sleep(20)) if (await fn()) return;

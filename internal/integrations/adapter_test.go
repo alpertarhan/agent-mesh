@@ -1,10 +1,12 @@
 package integrations
 
 import (
+	"bytes"
 	"context"
 	"os"
 	"os/exec"
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 
@@ -30,12 +32,17 @@ func TestAdapterScripts(t *testing.T) {
 	}
 	t.Cleanup(func() { os.RemoveAll(dir) })
 	probe := filepath.Join(dir, "probe.mts")
-	if err := os.WriteFile(probe, []byte("const x: number = 1;\n"), 0o600); err != nil {
+	if err := os.WriteFile(probe, []byte("const x: number = 1;\nconsole.log(process.execPath);\n"), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	if out, err := exec.Command(node, probe).CombinedOutput(); err != nil {
-		unavailable("node cannot run TypeScript: %s", out)
+	var stdout, stderr bytes.Buffer
+	probeCmd := exec.Command(node, probe)
+	probeCmd.Stdout, probeCmd.Stderr = &stdout, &stderr
+	if err := probeCmd.Run(); err != nil {
+		unavailable("node cannot run TypeScript: %v %s", err, stderr.String())
 	}
+	// The binary itself: the checks run with another HOME, which a shim may need to find node.
+	node = strings.TrimSpace(stdout.String())
 
 	for name, tc := range map[string]struct{ harness, file, script, mode string }{
 		"pi":             {"pi", "agent-mesh.mts", "pi_check.mjs", ""},
@@ -59,11 +66,19 @@ func TestAdapterScripts(t *testing.T) {
 			ctx, stop := context.WithTimeout(context.Background(), 60*time.Second)
 			defer stop()
 			cmd := exec.CommandContext(ctx, node, script, adapter, tc.mode, tc.harness)
-			// Only pi and omp read AGM_BIN; it differs from the rendered path so a check can tell them apart.
-			cmd.Env = append(os.Environ(), "AGM_SOCKET="+sock, "AGM_BIN=/override/agm", "AGM_NAME=")
+			// A home of its own: an adapter that ignored AGM_SOCKET would reach the live mesh.
+			// Only pi and omp read AGM_BIN, which differs from the rendered path so a check can tell them apart.
+			home := filepath.Join(dir, name+"-home")
+			if err := os.Mkdir(home, 0o700); err != nil {
+				t.Fatal(err)
+			}
+			cmd.Env = append(os.Environ(), "HOME="+home, "AGM_SOCKET="+sock, "AGM_BIN=/override/agm", "AGM_NAME=")
 			out, err := cmd.CombinedOutput()
 			if err != nil {
 				t.Fatalf("%v\n%s", err, out)
+			}
+			if !strings.Contains(string(out), "home "+home) {
+				t.Fatalf("the check ran outside %s:\n%s", home, out)
 			}
 			t.Logf("%s", out)
 		})
