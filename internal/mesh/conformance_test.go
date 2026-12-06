@@ -1348,6 +1348,9 @@ func TestJournalFailuresLeaveDurableMail(t *testing.T) {
 		require(t, owner.Name == "ben", "failed registration changed pid owner to %q", owner.Name)
 	})
 	t.Run("partial append", func(t *testing.T) {
+		if runtime.GOOS == "windows" {
+			t.Skip("RLIMIT_FSIZE is Unix-only")
+		}
 		if runtime.GOOS == "darwin" {
 			t.Skip("macOS let the append pass RLIMIT_FSIZE in CI; the cut is the same code on every OS")
 		}
