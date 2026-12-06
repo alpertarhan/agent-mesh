@@ -96,7 +96,7 @@ func windowsSupport(name string) error {
 	case "pi":
 		return errors.New("not on Windows: pi runs on Node, which cannot connect to a Unix socket there")
 	}
-	return errors.New("Windows is not supported yet")
+	return errors.New("not supported on Windows yet")
 }
 
 // checkPath makes sure the agm on PATH is this one: on Windows the skill and the adapters'
