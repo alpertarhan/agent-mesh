@@ -2,10 +2,16 @@ package main
 
 import (
 	"encoding/json"
+	"fmt"
+	"os"
+	"os/exec"
 	"path/filepath"
+	"runtime"
 	"slices"
 	"strings"
 	"testing"
+
+	"github.com/alpertarhan/agent-mesh/internal/mesh"
 )
 
 func TestClaudeDelivery(t *testing.T) {
@@ -214,6 +220,55 @@ func TestClaudePreToolUseApproval(t *testing.T) {
 		const allow = `{"hookSpecificOutput":{"hookEventName":"PreToolUse","permissionDecision":"allow"}}`
 		if want := map[bool]string{true: allow}[tc.ok]; strings.TrimSpace(out.String()) != want {
 			t.Fatalf("%+v: approval = %q", tc, out.String())
+		}
+	}
+}
+
+// The installed hook command, run as Claude Code runs it, by Git Bash and PowerShell on Windows,
+// under a profile path with a space and non-ASCII letters, reaches the daemon.
+func TestClaudeHookRunsInTheShells(t *testing.T) {
+	type shell struct{ name, flag string }
+	shells := []shell{{"sh", "-c"}}
+	if runtime.GOOS == "windows" {
+		shells = []shell{{`C:\Program Files\Git\bin\bash.exe`, "-c"}, {"powershell", "-Command"}}
+	}
+	home := filepath.Join(socketDir(t), "Ali Ağ")
+	requireOK(t, mesh.EnsurePrivateDir(home))
+	setHome(t, home)
+	t.Setenv("AGM_SOCKET", "")
+	// This test binary runs as agm: by its path on Unix, through PATH as agm.exe on Windows.
+	test, err := os.Executable()
+	requireOK(t, err)
+	bin := filepath.Join(socketDir(t), "agm")
+	if runtime.GOOS == "windows" {
+		bin += ".exe"
+	}
+	writeFixture(t, bin, readFixture(t, test), 0o755)
+	t.Setenv("PATH", filepath.Dir(bin)+string(os.PathListSeparator)+os.Getenv("PATH"))
+	t.Setenv("AGM_TEST_CLI", filepath.Join(socketDir(t), "pid"))
+	requireOK(t, new(installer).claudeInstall(home, bin, true))
+	var settings struct {
+		Hooks map[string][]struct{ Hooks []struct{ Command string } }
+	}
+	requireOK(t, json.Unmarshal([]byte(readFixture(t, filepath.Join(home, ".claude", "settings.json"))), &settings))
+	if _, ok := settings.Hooks["PreToolUse"]; ok == (runtime.GOOS == "windows") {
+		t.Fatalf("PreToolUse installed: %v, on %s", ok, runtime.GOOS)
+	}
+	command := settings.Hooks["UserPromptSubmit"][0].Hooks[0].Command
+	d, err := mesh.Start(socketPath(), filepath.Dir(socketPath()))
+	requireOK(t, err)
+	t.Cleanup(func() { _ = d.Close() })
+	for i, sh := range shells {
+		session := fmt.Sprintf("shell-%d", i)
+		cmd := exec.Command(sh.name, sh.flag, command)
+		cmd.Stdin = strings.NewReader(`{"session_id":"` + session + `","hook_event_name":"UserPromptSubmit"}`)
+		if out, err := cmd.CombinedOutput(); err != nil {
+			t.Fatalf("%s ran %q: %v %s", sh.name, command, err, out)
+		}
+		var out strings.Builder
+		requireOK(t, runCLI(session, []string{"whoami"}, &out))
+		if !strings.HasPrefix(out.String(), "claude") {
+			t.Fatalf("%s: the hook did not register %s: %q", sh.name, session, out.String())
 		}
 	}
 }
