@@ -5,8 +5,10 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"runtime"
+	"strings"
 
 	"github.com/alpertarhan/agent-mesh/internal/integrations"
 )
@@ -21,9 +23,6 @@ func (i *installer) record(err error) error {
 func (i *installer) remove(path string) error { return i.record(os.Remove(path)) }
 
 func manage(names []string, add bool, out io.Writer) error {
-	if runtime.GOOS == "windows" {
-		return errors.New("agm install and uninstall do not support Windows yet")
-	}
 	home, err := os.UserHomeDir()
 	if err != nil {
 		return err
@@ -31,6 +30,11 @@ func manage(names []string, add bool, out io.Writer) error {
 	bin, err := os.Executable()
 	if err != nil {
 		return err
+	}
+	if add && runtime.GOOS == "windows" {
+		if err := checkPath(bin); err != nil {
+			return err
+		}
 	}
 	i := new(installer)
 	edit := map[string]func(string, string, bool) error{
@@ -52,6 +56,12 @@ func manage(names []string, add bool, out io.Writer) error {
 		if t.Detect == "" && (!all || name != "skill") {
 			result = errors.Join(result, fmt.Errorf("unknown harness %q", name))
 			continue
+		}
+		if runtime.GOOS == "windows" {
+			if err := windowsSupport(name); err != nil {
+				result = errors.Join(result, fmt.Errorf("%s: %w", name, err))
+				continue
+			}
 		}
 		i.changed = false
 		if f := edit[name]; f != nil {
@@ -76,4 +86,34 @@ func manage(names []string, add bool, out io.Writer) error {
 		result = errors.Join(result, err)
 	}
 	return result
+}
+
+// windowsSupport refuses a harness agm cannot serve on Windows yet.
+func windowsSupport(name string) error {
+	switch name {
+	case "omp", "opencode", "skill":
+		return nil
+	case "pi":
+		return errors.New("not on Windows: pi runs on Node, which cannot connect to a Unix socket there")
+	}
+	return errors.New("Windows is not supported yet")
+}
+
+// checkPath makes sure the agm on PATH is this one: on Windows the skill and the adapters'
+// hints run agm by name, since bash and PowerShell quote a path differently.
+func checkPath(bin string) error {
+	found, err := exec.LookPath("agm")
+	if err != nil {
+		return fmt.Errorf("agm is not on PATH, and on Windows the harnesses run it by name: add %s to PATH", filepath.Dir(bin))
+	}
+	if a, err := os.Stat(found); err == nil {
+		if b, err := os.Stat(bin); err == nil && os.SameFile(a, b) {
+			return nil
+		}
+	}
+	out, err := exec.Command(found, "version").Output() // npm's agm.cmd runs this binary through a wrapper
+	if got := strings.TrimSpace(string(out)); err != nil || got != version {
+		return fmt.Errorf("the agm on PATH is %s, version %q, not this one, %s, version %q: put this one first on PATH", found, got, bin, version)
+	}
+	return nil
 }

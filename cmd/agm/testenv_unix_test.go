@@ -12,6 +12,9 @@ import (
 	"time"
 )
 
+// testBin stands for the installed binary in rendered files.
+const testBin = "/opt/agm"
+
 // tempRoot keeps socket paths short: macOS allows about 104 bytes.
 const tempRoot = "/tmp"
 
