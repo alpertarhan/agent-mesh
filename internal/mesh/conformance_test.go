@@ -845,6 +845,11 @@ func TestInbox(t *testing.T) {
 		for _, msg := range append(got.Messages, rest.Messages...) {
 			quinn.ack(msg.ID)
 		}
+		for i := 0; i < 5; i++ {
+			ruth.mail("quinn", strings.Repeat("c", 4000)) // counts 4,002: three fit in the default 16,000
+		}
+		got = quinn.inbox(nil)
+		require(t, got.More && len(got.Messages) == 3, "the default budget gave %d messages, more %v; want 3 and more", len(got.Messages), got.More)
 	})
 	t.Run("waits", func(t *testing.T) {
 		sam, tina := peer(t, m.sock, "sam"), peer(t, m.sock, "tina")
