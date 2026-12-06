@@ -511,6 +511,7 @@ const staleName = statuses.at(-1).slice("agm · ".length);
 holdAnswers(controlOf("pi-stale"));
 ctx.isIdle = () => false;
 h.agent_end({}, ctx); // a state hello goes out; its answer is kept back
+// The old session wrote nothing at its stop, since it persisted no mail: the next to write is the new one.
 holdNext = true;
 sid = "pi-next";
 h.session_start({}, ctx);
