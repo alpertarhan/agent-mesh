@@ -14,7 +14,9 @@ brew install alpertarhan/tap/agent-mesh
 # or: go install github.com/alpertarhan/agent-mesh/cmd/agm@latest
 ```
 
-Binaries exist for macOS and Linux, on ARM64 and x86-64; Windows is not supported yet ([#112](https://github.com/alpertarhan/agent-mesh/issues/112)). `install.sh` verifies the release checksum, installs to `~/.local/bin` and honors `AGM_INSTALL_DIR`.
+macOS and Linux binaries are available for ARM64 and x86-64. Homebrew and `install.sh` are for macOS and Linux only. The script verifies the release checksum, installs to `~/.local/bin` and honors `AGM_INSTALL_DIR`.
+
+On Windows x86-64, download `agm_windows_amd64.zip` from the [release page](https://github.com/alpertarhan/agent-mesh/releases/latest) and put the extracted `agm.exe` on `PATH`. npm also works, but use the zip for Claude Code: its hooks run agm for each tool call, and the npm shim adds startup time. There is no native Windows ARM64 build yet.
 
 Upgrading from 0.x: read the [1.0.0 release notes](https://github.com/alpertarhan/agent-mesh/releases/tag/v1.0.0). Run `agm install` again after every agm upgrade.
 
