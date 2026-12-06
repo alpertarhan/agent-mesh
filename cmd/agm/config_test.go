@@ -8,7 +8,7 @@ import (
 
 func TestCheckBin(t *testing.T) {
 	for bin, ok := range map[string]bool{
-		"/opt/agm-1.0/agm": true, "agm": false, "/opt/my agm": false, "/opt/a\tb/agm": false, "/opt/a#b/agm": false, "/opt/$HOME/agm": false,
+		"/opt/agm-1.0/agm": true, "agm": false, "/opt/my agm": false, "/opt/a\tb/agm": false, "/opt/a#b/agm": false, "/opt/$HOME/agm": false, "/opt/a\x01b/agm": false,
 	} {
 		if (checkBin(bin) == nil) != ok {
 			t.Errorf("checkBin(%q) accepted = %v, want %v", bin, !ok, ok)

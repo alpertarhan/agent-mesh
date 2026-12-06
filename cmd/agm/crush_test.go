@@ -1,6 +1,7 @@
 package main
 
 import (
+	"cmp"
 	"encoding/json"
 	"path/filepath"
 	"slices"
@@ -11,14 +12,15 @@ import (
 func TestCrushHook(t *testing.T) {
 	introduced := map[string]bool{}
 	for _, c := range []struct {
-		id, event, input, decision, state string
-		wantIntro, wantMail, bad          bool
+		id, event, tool, input, decision, state string
+		wantIntro, wantMail, bad                bool
 	}{
 		{id: "a", event: "TurnStart", state: "busy"},
 		{id: "a", event: "PreToolUse", input: `{"command":{"mcp":true}}`, decision: "none", state: "busy", wantIntro: true},
 		{id: "a", event: "PreToolUse", input: `{"command":"/opt/agm -as a inbox"}`, decision: "allow", state: "busy"},
 		{id: "a", event: "PreToolUse", input: `{"command":"/opt/agm -as b inbox"}`, decision: "none", state: "busy", wantMail: true},
 		{id: "a", event: "PreToolUse", input: `{"command":"make"}`, decision: "none", state: "busy", wantMail: true, bad: true},
+		{id: "a", event: "PreToolUse", tool: "edit", input: `{"command":"/opt/agm -as a inbox"}`, decision: "none", state: "busy", wantMail: true},
 		{id: "a", event: "TurnEnd", state: "idle"},
 		{id: "b", event: "PreToolUse", input: `{"command":"make"}`, decision: "none", state: "busy", wantIntro: true},
 		{id: "b", event: "Interrupt", state: "idle"},
@@ -52,7 +54,7 @@ func TestCrushHook(t *testing.T) {
 		if c.bad {
 			h.out = closedHookOutput{}
 		}
-		in := `{"session_id":"` + c.id + `","hook_event_name":"` + c.event + `","tool_name":"bash"`
+		in := `{"session_id":"` + c.id + `","hook_event_name":"` + c.event + `","tool_name":"` + cmp.Or(c.tool, "bash") + `"`
 		if c.input != "" {
 			in += `,"tool_input":` + c.input
 		}
@@ -104,6 +106,9 @@ func TestCrushAllowsOnlyMessaging(t *testing.T) {
 			t.Errorf("command unexpectedly approved: %q", cmd)
 		}
 	}
+	if meshCommandAllowed("/opt/a;gm inbox", "me", "/opt/a;gm") {
+		t.Error("approved a command for an unsafe executable")
+	}
 }
 
 func TestCrushRC(t *testing.T) {
@@ -122,6 +127,9 @@ func TestCrushRC(t *testing.T) {
 	}
 	if raw != want {
 		t.Fatalf("install: %q", raw)
+	}
+	if new(installer).crushInstall(home, "/opt/a;gm", true) == nil || readFixture(t, rc) != want {
+		t.Fatal("installed an unsafe executable")
 	}
 	requireOK(t, new(installer).crushInstall(home, "/new/agm", false))
 	if raw := readFixture(t, rc); raw != orig {
