@@ -50,7 +50,8 @@ var processTable = func() func(pid int) (string, int, bool) {
 		}
 		defer syscall.CloseHandle(h)
 		var x syscall.Filetime
-		return t, syscall.GetProcessTimes(h, &t, &x, &x, &x) == nil
+		ok = syscall.GetProcessTimes(h, &t, &x, &x, &x) == nil // before t is read
+		return t, ok
 	}
 	return func(pid int) (string, int, bool) {
 		p, ok := procs[pid]
