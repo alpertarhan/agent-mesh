@@ -11,6 +11,9 @@ const shells = {
 	"git bash": (cmd) => spawnSync("C:\\Program Files\\Git\\bin\\bash.exe", ["-c", cmd]),
 	"powershell 5.1": (cmd) => spawnSync("powershell.exe", ["-NoProfile", "-Command", cmd]),
 	pwsh: (cmd) => spawnSync("pwsh", ["-NoProfile", "-Command", cmd]),
+	// A home Windows 11 decodes a native command's output with the OEM code page; this runner is set to UTF-8.
+	"powershell 5.1, OEM 437 output": (cmd) => spawnSync("powershell.exe", ["-NoProfile", "-Command", "[Console]::OutputEncoding = [Text.Encoding]::GetEncoding(437); " + cmd]),
+	"powershell 5.1, OEM 857 output": (cmd) => spawnSync("powershell.exe", ["-NoProfile", "-Command", "[Console]::OutputEncoding = [Text.Encoding]::GetEncoding(857); " + cmd]),
 };
 const direct = (args, input) => spawnSync(agm, args, { input });
 const hex = (s) => Buffer.from(s, "utf8").toString("hex");
@@ -48,7 +51,7 @@ for (const [shell, run] of Object.entries(shells)) {
 	for (const body of bodies) {
 		const sent = run("agm -as tx send " + rx + " '" + body + "'");
 		const out = sent.stdout.toString();
-		const id = /queued (\S+)/.exec(out)?.[1];
+		const id = /^[0-9a-f]{16}$/.test(out.trim()) ? out.trim() : undefined;
 		const got = id && stored(id);
 		const inbox = run("agm -as rx inbox");
 		const back = id && readBack(inbox.stdout.toString("utf8"), id);
