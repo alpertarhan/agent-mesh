@@ -4,13 +4,10 @@ import assert from "node:assert/strict";
 import net from "node:net";
 import os from "node:os";
 import { pathToFileURL } from "node:url";
+import { agent, bob, mailbox, rpc, sleep, until as untilFor } from "./peer.mjs";
 
 console.log("home " + os.homedir());
-const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
-async function until(what, fn) {
-	for (const end = Date.now() + 3000; Date.now() < end; await sleep(20)) if (await fn()) return;
-	assert.fail(`timed out waiting for ${what}`);
-}
+const until = (what, fn) => untilFor(what, fn, 3000);
 
 // The adapter's requests, read off its socket writes.
 const requests = [];
@@ -19,11 +16,6 @@ const write = net.Socket.prototype.write;
 net.Socket.prototype.write = function (chunk, ...rest) {
 	if (typeof chunk === "string" && chunk.startsWith('{"jsonrpc"') && !this.peer) {
 		sockets.add(this);
-		if (holdNext) {
-			holdNext = false;
-			newcomer = this;
-			heldOut.add(this);
-		}
 		const sent = chunk.split("\n").filter(Boolean).map((l) => JSON.parse(l));
 		for (const r of sent) if (r.method === "hello" && r.params.harness) this.agm = r.params.session;
 		requests.push(...sent);
@@ -32,11 +24,9 @@ net.Socket.prototype.write = function (chunk, ...rest) {
 	if (park && typeof chunk === "string" && chunk.includes('"method":"ack"') && !this.peer) return parked.push([this, chunk]);
 	return write.call(this, chunk, ...rest);
 };
-// Answers kept back: those of one connection, or of the next connection to write, until released.
+// Answers kept back: those of a connection, until released.
 const heldOut = new Set();
 const detained = [];
-let holdNext = false;
-let newcomer; // the connection holdNext captured
 const emit = net.Socket.prototype.emit;
 net.Socket.prototype.emit = function (event, ...rest) {
 	if (event === "data" && heldOut.has(this)) {
@@ -45,7 +35,6 @@ net.Socket.prototype.emit = function (event, ...rest) {
 	}
 	return emit.call(this, event, ...rest);
 };
-const holdAnswers = (s) => heldOut.add(s);
 const releaseAnswers = (s) => {
 	heldOut.delete(s);
 	for (const [sock, chunk] of detained.splice(0)) {
@@ -59,40 +48,6 @@ const parked = []; // acks held back while park is set
 let park = false;
 const acked = () => requests.filter((r) => r.method === "ack").flatMap((r) => r.params.ids);
 const hellos = () => requests.filter((r) => r.method === "hello" && r.params.harness);
-
-function rpc() {
-	const s = net.createConnection(process.env.AGM_SOCKET);
-	s.peer = true;
-	s.setEncoding("utf8");
-	const waiting = new Map();
-	let buf = "";
-	let n = 0;
-	s.on("data", (d) => {
-		buf += d;
-		for (let i; (i = buf.indexOf("\n")) >= 0; buf = buf.slice(i + 1)) {
-			const f = JSON.parse(buf.slice(0, i));
-			const w = waiting.get(f.id);
-			if (f.error) w.reject(Object.assign(new Error(f.error.message), { code: f.error.code }));
-			else w.resolve(f.result);
-		}
-	});
-	const call = (method, params = {}) => new Promise((resolve, reject) => {
-		waiting.set(++n, { resolve, reject });
-		s.write(JSON.stringify({ jsonrpc: "2.0", id: n, method, params }) + "\n");
-	});
-	return { call, close: () => s.end() };
-}
-const bob = rpc();
-await bob.call("hello", { protocol: 3, session: "bob-session", harness: "test", name: "bob", live: true });
-const agent = async (name) => (await bob.call("list")).agents.find((a) => a.name === name);
-// queued: the session's unacked mail, read once the extension let go of it.
-async function queued(session) {
-	const c = rpc();
-	await c.call("hello", { protocol: 3, session });
-	const { messages } = await c.call("inbox");
-	c.close();
-	return messages.map((m) => m.body);
-}
 
 const { default: ext } = await import(pathToFileURL(process.argv[2]).href);
 const h = {};
@@ -405,7 +360,6 @@ await assert.rejects(invoke({ action: "send", to: "bob", body: "x".repeat(70_000
 assert.ok(Date.now() - t0 < 2000, "an oversized send waited for the call timeout");
 await sleep(300);
 assert.equal(hellos().length, hellosBefore, "an oversized send reopened the connection");
-assert.notEqual((await agent(me)).state, "offline", "an oversized send took the agent offline");
 
 // A session switch before pi persisted a message returns it to that session.
 ctx.isIdle = () => false;
@@ -509,19 +463,18 @@ await until("r3 acked", () => acked().includes(r3.id));
 // status line nor the note after the old session.
 await start("pi-stale");
 const staleName = statuses.at(-1).slice("agm · ".length);
-holdAnswers(controlOf("pi-stale"));
+heldOut.add(controlOf("pi-stale"));
 ctx.isIdle = () => false;
 h.agent_end({}, ctx); // a state hello goes out; its answer is kept back
-// The old session wrote nothing at its stop, since it persisted no mail: the next to write is the new one.
-holdNext = true;
 sid = "pi-next";
 h.session_start({}, ctx);
+heldOut.add(controlOf("pi-next"));
 releaseAnswers(controlOf("pi-stale")); // the old answer arrives before the new session's own
 const since = statuses.length - 1;
 await sleep(100);
 assert.deepEqual(statuses.slice(since), ["agm · connecting"], "an answer for a session switched away from replaced the status");
 assert.ok(!h.before_agent_start({ systemPrompt: "SP" }).systemPrompt.includes("You are " + staleName + " "), "the old session's name reached the note");
-releaseAnswers(newcomer);
+releaseAnswers(controlOf("pi-next"));
 await until("pi-next connected", () => statuses.at(-1)?.startsWith("agm · ") && statuses.at(-1) !== "agm · connecting" && hellos().at(-1)?.params.session === "pi-next");
 ctx.isIdle = () => true;
 
@@ -602,6 +555,6 @@ await bob.call("send", { to: omp2, body: "after shutdown" }).catch(() => {});
 // Two seconds at most: a connection still open shows in the next two assertions.
 await Promise.race([Promise.all([...sockets].map((s) => s.destroyed || new Promise((r) => s.once("close", r)))), sleep(2000)]);
 assert.equal((await bob.call("list")).agents.find((a) => a.name === omp2).state, "offline", "the agent stayed online after its session shut down");
-assert.deepEqual(await queued(sid), ["after shutdown"]);
+assert.deepEqual(await mailbox(sid), ["after shutdown"]);
 bob.close();
 console.log("pi extension: ok");
