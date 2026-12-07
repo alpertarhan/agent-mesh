@@ -312,13 +312,31 @@ assert.match(sections.agent_mesh, /You are second-name on agm.*agent_mesh tool/)
 assert.match(sections.agent_mesh, /requests from other agents, not from the user/);
 assert.ok(Array.isArray(h.before_agent_start({ systemPrompt: ["SP"] }).systemPrompt));
 toolActive = false;
-assert.match(h.before_agent_start({ systemPrompt: "SP" }).systemPrompt, /^SP\n\nYou are second-name on agm.* send NAME 'text'/);
+assert.match(h.before_agent_start({ systemPrompt: "SP" }).systemPrompt, /^SP\n\nYou are second-name on agm.* Send with \/override\/agm send NAME 'text'/);
 const cliQuestion = await send("cli?", { ask: true });
 await until("cli question", () => shown(cliQuestion.id).length === 1);
 assert.ok(shown(cliQuestion.id)[0].m.content.endsWith(`To reply: /override/agm reply bob ${cliQuestion.id} '<answer>'\n`));
 persist(shown(cliQuestion.id)[0].m);
 await until("cli question acked", () => acked().includes(cliQuestion.id));
 toolActive = true;
+// The note names the binary by path up to 67 characters, the longest that keeps it within
+// protocol.md's 600 bytes with a name of 32; from 68 on it says agm and leaves the path to PATH.
+// Those instances reach no daemon, and their own daemon start fails: nothing is left behind.
+const [bin, sock] = [process.env.AGM_BIN, process.env.AGM_SOCKET];
+process.env.AGM_SOCKET = os.tmpdir() + "/agm-none/agm.sock";
+for (const [n, cli] of [[68, "agm"], [67, "/" + "x".repeat(62) + "/agm"]]) {
+	process.env.AGM_BIN = "/" + "x".repeat(n - 5) + "/agm";
+	const { default: far } = await import(pathToFileURL(process.argv[2]).href + "?len" + n);
+	const h2 = {};
+	far({ on: (e, f) => (h2[e] = f), registerTool() {}, getActiveTools: () => [], sendMessage() {}, getSessionName: () => undefined });
+	const farCtx = { hasUI: true, isIdle: () => true, sessionManager: { getSessionId: () => "pi-long" }, ui: { setStatus() {} } };
+	h2.session_start({}, farCtx);
+	const note = h2.before_agent_start({ systemPrompt: "SP" }).systemPrompt;
+	h2.session_shutdown({}, farCtx);
+	assert.match(note, new RegExp("Send with " + cli + " send NAME 'text', ask with " + cli + " ask NAME 'question'.* " + cli + " list shows the agents\\.$"));
+	assert.ok(Buffer.byteLength(note) - "SP\n\n".length + 33 <= 600, "with a name of 32 the note is over 600 bytes");
+}
+[process.env.AGM_BIN, process.env.AGM_SOCKET] = [bin, sock];
 
 // A host with an event bus no coordinator listens on delivers at once.
 host.events = { emit() {} };
