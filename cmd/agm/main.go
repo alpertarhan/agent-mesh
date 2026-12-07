@@ -186,7 +186,7 @@ func readCLI(c *meshClient, params inboxParams, out io.Writer) (err error) {
 	if err != nil {
 		return err
 	}
-	return printBatch(c, r, out)
+	return printBatch(c, r, out, false)
 }
 
 // waitCLI returns only with mail or once the session is offline: the harnesses that run it
@@ -202,7 +202,7 @@ func waitCLI(c *meshClient, wait time.Duration, out io.Writer) error {
 			return err
 		}
 		if len(r.Messages) > 0 {
-			return printBatch(c, r, out)
+			return printBatch(c, r, out, true)
 		}
 		if time.Now().Before(until) { // the daemon ends a wait early only for an offline session
 			return writeText(out, "agm: stopped waiting: this session is offline; do not start inbox --wait again.\n")
@@ -210,9 +210,12 @@ func waitCLI(c *meshClient, wait time.Duration, out io.Writer) error {
 	}
 }
 
-func printBatch(c *meshClient, r inboxResult, out io.Writer) error {
+func printBatch(c *meshClient, r inboxResult, out io.Writer, wait bool) error {
 	bin, _ := os.Executable()
 	text, ids := batchText(r, "", 0, bin)
+	if wait { // the instruction comes with every wake, after the intro is long compacted away
+		text += waitHint(agmCommand(bin))
+	}
 	if err := writeText(out, text); err != nil {
 		return err
 	}

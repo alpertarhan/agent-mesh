@@ -25,7 +25,7 @@ func codexHook(h hookClient, in io.Reader, start func(string) error) {
 	if !mail {
 		return
 	}
-	intro := h.intro(me, ev.Event)
+	intro := h.intro(me, ev.Event, false)
 	text, ids := h.mail(intro, 8000-len(peerMailNote), 0)
 	if intro == "" && len(ids) > 0 {
 		text = peerMailNote + text

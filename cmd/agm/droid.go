@@ -25,7 +25,7 @@ func droidHook(h hookClient, in io.Reader) {
 	if !ok || !mail {
 		return
 	}
-	text, ids := h.mail(h.intro(me, ev.Event), 16_000, 0)
+	text, ids := h.mail(h.intro(me, ev.Event, false), 16_000, 0)
 	h.hookContext(ev.Event, text, ids)
 }
 

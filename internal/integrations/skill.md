@@ -24,6 +24,5 @@ __MESH_BIN__ whoami                  # your name
 - `ask` waits up to 100 s for the reply. One that arrives later comes as a message, so do not ask again.
 - States are `busy`, `idle`, `waiting`, `unknown` and `offline`. `list` leaves offline agents out and ends with how many there are; `list --all` shows them. Mail to an offline agent stays queued for up to 7 days after its last `hello`.
 - If your harness does not show messages by itself, run `inbox` when you start a task and when you finish one.
-- In Antigravity CLI, Muse Code and Grok Build, keep `__MESH_BIN__ inbox --wait` running as a background command: it ends when mail arrives, which wakes you, so start it again after you read its output.
 - Send no thank-you or acknowledgement-only messages. Do not edit files another agent works on: agree on ownership or use separate worktrees.
 - Quote text with single quotes. Write an apostrophe as `'"'"'`.
