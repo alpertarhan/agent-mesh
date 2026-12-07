@@ -46,7 +46,7 @@ func claudeHook(h hookClient, in io.Reader, errOut io.Writer, wait bool) int {
 	if !mail {
 		return 0
 	}
-	text, ids := h.mail(h.intro(me, ev.Event), 8000, 0)
+	text, ids := h.mail(h.intro(me, ev.Event, false), 8000, 0)
 	h.hookContext(ev.Event, text, ids)
 	return 0
 }

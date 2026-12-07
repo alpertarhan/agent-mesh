@@ -68,7 +68,7 @@ func (i *installer) grokInstall(home, bin string, add bool) error {
 		if text != "" && !strings.HasSuffix(text, "\n") {
 			text += "\n"
 		}
-		text += mark + " installed by agent-mesh -->\nRun `" + bin + " inbox` at the start of a task and before reporting it done.\n" +
+		text += mark + " installed by agent-mesh -->\nRun `" + bin + " inbox` at the start of a task and before reporting it done.\n" + waitHint(bin) +
 			"See the agent-mesh skill for sending.\n" + end + "\n"
 	}
 	if text == string(prev) {

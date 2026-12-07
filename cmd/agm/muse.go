@@ -18,7 +18,7 @@ func museHook(h hookClient, in io.Reader) {
 	if !ok || !mail {
 		return
 	}
-	text, ids := h.mail(h.intro(me, ev.Event), 16_000, 0)
+	text, ids := h.mail(h.intro(me, ev.Event, true), 16_000, 0)
 	if writeText(h.out, text) == nil && len(ids) > 0 {
 		_ = h.call("ack", ackParams{IDs: ids}, nil)
 	}

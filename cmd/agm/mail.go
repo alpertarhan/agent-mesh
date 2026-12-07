@@ -124,9 +124,9 @@ type hookClient struct {
 	bin  string
 }
 
-func (h hookClient) intro(me identity, event string) string {
+func (h hookClient) intro(me identity, event string, wake bool) string {
 	if me.Intro || event == "SessionStart" {
-		return introText(me.Name, h.bin)
+		return introText(me.Name, h.bin, wake)
 	}
 	return ""
 }
@@ -147,14 +147,25 @@ func agmCommand(bin string) string {
 	return bin
 }
 
-func introText(name, bin string) string {
+// introText adds waitHint for the harnesses that wake an agent when a background command ends.
+func introText(name, bin string, wake bool) string {
 	head := "You are " + name + " on agm. " + peerMailNote
 	const verbs = " with list, send NAME 'message', ask NAME 'question', reply NAME ID '<answer>', or inbox.\n"
 	text := head + "Run " + agmCommand(bin) + verbs
+	if wake {
+		text += waitHint(agmCommand(bin))
+	}
 	if len(text) > 600 {
-		return head + "Run agm from PATH" + verbs
+		text = head + "Run agm from PATH" + verbs
+		if wake {
+			text += waitHint("agm")
+		}
 	}
 	return text
+}
+
+func waitHint(agm string) string {
+	return "agm: keep " + agm + " inbox --wait running as a background command; it ends when mail arrives, which wakes you, so start it again after you read its output.\n"
 }
 
 func messageText(m message, bin string) string {

@@ -103,7 +103,7 @@ func TestInboxWait(t *testing.T) {
 	held()
 	second := waiter() // queues behind the first instead of ending it
 	requireOK(t, c.call("send", map[string]string{"to": "receiver", "body": "one"}, nil))
-	if out := first(); !strings.Contains(out, "from peer:\n  one\n") {
+	if out := first(); !strings.Contains(out, "from peer:\n  one\n") || !strings.HasSuffix(out, " inbox --wait running as a background command; it ends when mail arrives, which wakes you, so start it again after you read its output.\n") {
 		t.Fatalf("first waiter: %q", out)
 	}
 	held()

@@ -89,7 +89,7 @@ func TestGrokInstall(t *testing.T) {
 				strings.Contains(got, "/foreign/my-agm hook grok") != existing {
 				t.Fatalf("unexpected hooks: %s", got)
 			}
-			if !strings.Contains(text, "/new/agm inbox") || strings.Contains(text, "/old/agm") ||
+			if !strings.Contains(text, "/new/agm inbox") || !strings.Contains(text, "keep /new/agm inbox --wait running") || strings.Contains(text, "/old/agm") ||
 				strings.Count(text, "MESH_INTEGRATION_ID=grok") != 1 || strings.HasPrefix(text, mine) != existing {
 				t.Fatalf("unexpected instructions: %q", text)
 			}
