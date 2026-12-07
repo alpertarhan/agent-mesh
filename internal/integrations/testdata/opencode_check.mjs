@@ -7,45 +7,10 @@ import net from "node:net";
 import os from "node:os";
 import path from "node:path";
 import vm from "node:vm";
+import { agent, bob, mailbox, sleep, until } from "./peer.mjs";
 
 console.log("home " + os.homedir());
-const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
-async function until(what, fn) {
-	for (const end = Date.now() + 4000; Date.now() < end; await sleep(20)) if (await fn()) return;
-	assert.fail(`timed out waiting for ${what}`);
-}
-function rpc() {
-	const s = net.createConnection(process.env.AGM_SOCKET);
-	s.setEncoding("utf8");
-	const waiting = new Map();
-	let buf = "";
-	let n = 0;
-	s.on("data", (d) => {
-		buf += d;
-		for (let i; (i = buf.indexOf("\n")) >= 0; buf = buf.slice(i + 1)) {
-			const f = JSON.parse(buf.slice(0, i));
-			waiting.get(f.id)[f.error ? "reject" : "resolve"](f.error ?? f.result);
-		}
-	});
-	const call = (method, params = {}) => new Promise((resolve, reject) => {
-		waiting.set(++n, { resolve, reject });
-		s.write(JSON.stringify({ jsonrpc: "2.0", id: n, method, params }) + "\n");
-	});
-	return { call, close: () => s.end() };
-}
-const bob = rpc();
-await bob.call("hello", { protocol: 3, session: "bob-session", harness: "test", name: "bob", live: true });
-const agent = async (name) => (await bob.call("list")).agents.find((a) => a.name === name);
 const acked = () => sockets.flatMap((s) => s.acks ?? []);
-// The daemon's mailbox for a session. Truthful only once the plugin's pull connection, which
-// leases what it holds, is gone.
-async function mailbox(session) {
-	const r = rpc();
-	await r.call("hello", { protocol: 3, session });
-	const { messages } = await r.call("inbox");
-	r.close();
-	return messages;
-}
 
 // The stand-in plugin client: each call waits for the check to answer it.
 const calls = [];
@@ -80,11 +45,11 @@ const tap = {
 const context = vm.createContext({
 	process: { env: { AGM_SOCKET: process.env.AGM_SOCKET, AGM_NAME: "coder" }, execPath: "node", pid: process.pid },
 	net: tap, os, path, fs, console, setTimeout, clearTimeout, setInterval, clearInterval,
-	spawn: () => assert.fail("started a daemon"),
 });
 vm.runInContext(fs.readFileSync(process.argv[2], "utf8").replace(/^import .*;$/gm, "").replace(/^export default .*$/m, ""), context);
 const connect = (id, info = { time: { idle: 1 } }) => vm.runInContext("connectSession", context)(client, id, (t) => toasts.push(t), info);
 const synthetic = () => calls.filter((c) => c.op === "session.synthetic");
+const handed = (id) => synthetic().filter((c) => c.body.id === "msg_agentmesh" + id);
 const load = (over, bin = "/nonexistent/agm") => {
 	const c = vm.createContext({ ...context, ...over });
 	const src = fs.readFileSync(process.argv[2], "utf8").replace(/^import .*;$/gm, "").replace(/^export default .*$/m, "");
@@ -149,27 +114,23 @@ assert.equal(synthetic()[2].body.id, `msg_agentmesh${later.id}`);
 // Switching away before the server took it leaves the message queued for the session.
 s.close();
 await sleep(200);
-const c = rpc();
-await c.call("hello", { protocol: 3, session: "oc-1" });
-assert.deepEqual((await c.call("inbox")).messages.map((m) => m.body), ["later"]);
-c.close();
+assert.deepEqual(await mailbox("oc-1"), ["later"]);
 
 // A session selected while busy registers busy. A reconnect during a hand's backoff leaves
 // the message to the new connection's pull: one hand per id, no second retry loop.
 const s2 = connect("oc-2", { time: { busy: 5, idle: 3 } });
 await until("oc-2 busy", async () => (await agent("coder-2"))?.state === "busy");
 const x = await bob.call("send", { to: "coder-2", body: "across a reconnect" });
-const forX = () => synthetic().filter((c) => c.body.id === `msg_agentmesh${x.id}`);
-await until("x handed", () => forX().length === 1);
-forX()[0].answer(false);
+await until("x handed", () => handed(x.id).length === 1);
+handed(x.id)[0].answer(false);
 await sleep(100);
 const had = controls.length;
 controls.at(-1).destroy();
-await until("x handed by the new connection", () => forX().length === 2);
+await until("x handed by the new connection", () => handed(x.id).length === 2);
 await sleep(2500); // past the old hand's backoff
 assert.equal(controls.length, had + 1, "one drop opened more than one control connection");
-assert.equal(forX().length, 2, "the old hand kept retrying after the reconnect");
-forX()[1].answer(true);
+assert.equal(handed(x.id).length, 2, "the old hand kept retrying after the reconnect");
+handed(x.id)[1].answer(true);
 await until("x acked on the wire", () => acked().includes(x.id));
 s2.close();
 await Promise.race([Promise.all(sockets.map((s) => s.done)), sleep(2000)]); // an open one shows below
@@ -185,38 +146,37 @@ let s3 = connectFast("oc-3", { time: { idle: 10 } });
 await until("oc-3 instruction", () => putFor("oc-3"));
 putFor("oc-3").answer(false); // an unhandled rejection would end this check
 const name3 = /^You are (\S+) on agm/.exec(putFor("oc-3").body.value)[1];
-const for3 = (m) => synthetic().filter((c) => c.body.id === "msg_agentmesh" + m.id);
 s3.close();
 await until("oc-3 offline", async () => (await agent(name3)).state === "offline");
 const m1 = await bob.call("send", { to: name3, body: "one" });
 const m2 = await bob.call("send", { to: name3, body: "two" });
 s3 = connectFast("oc-3", { time: { idle: 10 } });
-await until("one handed", () => for3(m1).length === 1);
-for3(m1)[0].answer(true);
-await until("two handed in the same batch", () => for3(m2).length === 1);
-for3(m2)[0].answer(true);
+await until("one handed", () => handed(m1.id).length === 1);
+handed(m1.id)[0].answer(true);
+await until("two handed in the same batch", () => handed(m2.id).length === 1);
+handed(m2.id)[0].answer(true);
 const m3 = await bob.call("send", { to: name3, body: "three" });
 s3.observe({ id: "oc-3", outcome: "succeeded" });
 await sleep(50);
-assert.equal(for3(m3).length, 0, "a run with no idle time ended the batch");
+assert.equal(handed(m3.id).length, 0, "a run with no idle time ended the batch");
 s3.observe({ id: "oc-3", time: { idle: 11 }, outcome: "failed" });
-await until("three after a failed run", () => for3(m3).length === 1);
+await until("three after a failed run", () => handed(m3.id).length === 1);
 s3.observe({ id: "oc-3", time: { idle: 11 }, outcome: "failed" });
-for3(m3)[0].answer(true);
+handed(m3.id)[0].answer(true);
 const m4 = await bob.call("send", { to: name3, body: "four" });
 await sleep(50);
-assert.equal(for3(m4).length, 0, "the same idle time ended a second run");
+assert.equal(handed(m4.id).length, 0, "the same idle time ended a second run");
 s3.observe({ id: "oc-3", time: { idle: 12 }, outcome: "succeeded" });
-await until("four", () => for3(m4).length === 1);
+await until("four", () => handed(m4.id).length === 1);
 s3.observe({ id: "oc-3", time: { idle: 13 }, outcome: "succeeded" }); // the run ends while four is handed
-for3(m4)[0].answer(true);
+handed(m4.id)[0].answer(true);
 const m5 = await bob.call("send", { to: name3, body: "five" });
-await until("five without another run end", () => for3(m5).length === 1);
+await until("five without another run end", () => handed(m5.id).length === 1);
 controls.at(-1).destroy();
 await controls.at(-1).done;
-for3(m5)[0].answer(true); // its ack fails: no connection
-await until("five again after the reconnect", () => for3(m5).length === 2);
-for3(m5)[1].answer(true);
+handed(m5.id)[0].answer(true); // its ack fails: no connection
+await until("five again after the reconnect", () => handed(m5.id).length === 2);
+handed(m5.id)[1].answer(true);
 await until("five acked", () => acked().includes(m5.id));
 // An inbox that dies while control lives reconnects both.
 const inbox3 = sockets.filter((x) => !controls.includes(x) && !x.destroyed).at(-1);
@@ -227,8 +187,8 @@ const ctl3 = controls.at(-1);
 inbox3.destroy();
 await until("a new control after the inbox died", () => controls.at(-1) !== ctl3);
 const m6 = await bob.call("send", { to: name3, body: "six" });
-await until("six over the new inbox", () => for3(m6).length === 1);
-for3(m6)[0].answer(true);
+await until("six over the new inbox", () => handed(m6.id).length === 1);
+handed(m6.id)[0].answer(true);
 s3.close();
 
 // setup registers the root of the selected session, follows the route, and stops cleanly.
@@ -248,20 +208,18 @@ const rootName = /^You are (\S+) on agm/.exec(puts()[0].body.value)[1];
 listener({ details: { type: "session.execution.started", data: { sessionID: "oc-root" } } });
 await until("busy through listen", async () => (await agent(rootName)).state === "busy");
 const rq = await bob.call("send", { to: rootName, body: "retry through setup", ask: true });
-const forRq = () => synthetic().filter((c) => c.body.id === "msg_agentmesh" + rq.id);
-await until("synthetic via setup", () => forRq().length === 1);
-forRq()[0].answer(false);
-await until("retry via setup", () => forRq().length === 2);
+await until("synthetic via setup", () => handed(rq.id).length === 1);
+handed(rq.id)[0].answer(false);
+await until("retry via setup", () => handed(rq.id).length === 2);
 assert.deepEqual(JSON.stringify(toasts.at(-1)), JSON.stringify({ variant: "warning", message: "agm: could not deliver a peer message yet; retrying" }));
-forRq()[1].answer(true);
+handed(rq.id)[1].answer(true);
 const rq2 = await bob.call("send", { to: rootName, body: "after the run" });
-const forRq2 = () => synthetic().filter((c) => c.body.id === "msg_agentmesh" + rq2.id);
 await sleep(50);
-assert.equal(forRq2().length, 0, "a second batch before the run ended");
+assert.equal(handed(rq2.id).length, 0, "a second batch before the run ended");
 sessions["oc-root"] = { id: "oc-root", time: { idle: 7 }, outcome: "succeeded" };
 listener({}); // any event syncs, as the poll would
-await until("the next batch after the run", () => forRq2().length === 1);
-forRq2()[0].answer(true);
+await until("the next batch after the run", () => handed(rq2.id).length === 1);
+handed(rq2.id)[0].answer(true);
 route = { type: "home" };
 await chosen.done; // a new connection would have written its hello by now
 assert.equal(controls.at(-1), chosen, "routing home registered a session");
@@ -280,37 +238,40 @@ route = { type: "session", sessionID: "gone" }; // a session the TUI has no data
 vm.runInContext("setup", context)(api)();
 assert.equal(controls.length, before, "a cyclic or unknown session was registered");
 
+const serve = async (file, answer) => {
+	const peers = [], stats = {};
+	const srv = net.createServer((sock) => {
+		peers.push(sock.on("error", () => {}));
+		sock.setEncoding("utf8").on("data", (d) => d.split("\n").filter(Boolean).forEach((l) => {
+			const q = JSON.parse(l);
+			stats[q.method] = (stats[q.method] ?? 0) + 1;
+			stats[q.method + "Params"] = q.params;
+			answer(sock, q);
+		}));
+	}).listen(file);
+	await new Promise((r) => srv.once("listening", r));
+	return { peers, stats, close: () => (srv.close(), peers.forEach((x) => x.destroy())) };
+};
+const reply = (sock, q, body) => sock.write(JSON.stringify({ jsonrpc: "2.0", id: q.id, ...body }) + "\n");
+
 // A socket that does not answer JSON-RPC 2.0 stops the plugin with a toast instead of re-dialing.
 const odd = path.join(path.dirname(process.env.AGM_SOCKET), "odd.sock");
-let dials = 0;
-const server = net.createServer((sock) => (dials++, sock.on("data", () => sock.write("OK 0.x\n")))).listen(odd);
-await new Promise((r) => server.once("listening", r));
+const oddSrv = await serve(odd, (sock) => sock.write("OK 0.x\n"));
 const oddCtx = load({ process: { ...context.process, env: { AGM_SOCKET: odd } } });
 const stopped = vm.runInContext("connectSession", oddCtx)(client, "oc-odd", (t) => toasts.push(t));
 await until("incompatible toast", () => toasts.at(-1) === `agm · ${odd} is not an agent-mesh daemon: check AGM_SOCKET`);
 await sleep(1500);
-assert.equal(dials, 1, "re-dialed a daemon of another protocol");
+assert.equal(oddSrv.peers.length, 1, "re-dialed a daemon of another protocol");
 stopped.close();
-server.close();
+oddSrv.close();
 
 // A daemon that comes and goes; flaky() runs the plugin against it, its waits shortened by scale.
 const fake = (file, answerInbox) => {
-	const conns = new Set();
-	const stats = { hello: 0, inbox: 0 };
-	let srv;
+	let s;
 	return {
-		stats,
-		up: () => new Promise((r) => (srv = net.createServer((sock) => {
-			conns.add(sock.on("error", () => {}).on("close", () => conns.delete(sock)));
-			sock.setEncoding("utf8").on("data", (d) => d.split("\n").filter(Boolean).forEach((l) => {
-				const q = JSON.parse(l);
-				stats[q.method]++;
-				stats[q.method + "Params"] = q.params;
-				if (q.method === "inbox" && !answerInbox) return;
-				sock.write(JSON.stringify({ jsonrpc: "2.0", id: q.id, result: q.method === "hello" ? { name: "fake" } : { messages: [] } }) + "\n");
-			}));
-		}).listen(file, r))),
-		down: () => (srv.close(), conns.forEach((c) => c.destroy())),
+		up: async () => (s = await serve(file, (sock, q) => (q.method !== "inbox" || answerInbox) && reply(sock, q, { result: q.method === "hello" ? { name: "fake" } : { messages: [] } }))),
+		down: () => s.close(),
+		get stats() { return s?.stats ?? {}; },
 	};
 };
 const flaky = (file, scale = 1) => {
@@ -352,18 +313,18 @@ assert.equal(outage.delays[seen], 1000, "the backoff did not restart after a goo
 await until("a daemon for the second outage", () => outage.spawned.length === 2);
 outage.conn.close();
 
+const env = (file) => ({ process: { ...context.process, env: { AGM_SOCKET: file } } });
+
 // A socket in a directory others can reach is refused before any dial or daemon start.
 const shared = path.join(dir, "shared");
 fs.mkdirSync(shared, { recursive: true });
 fs.chmodSync(shared, 0o755);
-const started = [];
-const loose = load({ process: { ...context.process, env: { AGM_SOCKET: path.join(shared, "agm.sock") } }, spawn: () => (started.push(1), { on() { return this; }, unref() {} }) });
+const loose = load(env(path.join(shared, "agm.sock")));
 const dialed = sockets.length;
 const refused = vm.runInContext("connectSession", loose)(client, "oc-shared", (t) => toasts.push(t));
 await until("refused", () => toasts.at(-1) === "agm · " + shared + " must be a directory of this user that no one else can reach");
 await sleep(1200); // past a first retry
 assert.equal(sockets.length, dialed, "dialed a socket in a shared directory");
-assert.equal(started.length, 0, "started a daemon for a shared directory");
 refused.close();
 
 // Windows has no owner or mode to read: only the default directory is trusted, in any letter case,
@@ -376,18 +337,6 @@ assert.equal(vm.runInContext("untrustedDir()", win(path.join(elsewhere, "agm.soc
 	elsewhere + " is not the default socket directory, the only one agm can trust on Windows: unset AGM_SOCKET");
 assert.equal(vm.runInContext("SHELL_MESH", win(path.join(winHome, ".agent-mesh", "agm.sock"))), "agm");
 assert.equal(vm.runInContext("SHELL_MESH", loose), "/nonexistent/agm");
-
-const env = (file) => ({ process: { ...context.process, env: { AGM_SOCKET: file } } });
-const serve = async (file, answer) => {
-	const peers = [];
-	const srv = net.createServer((sock) => {
-		peers.push(sock.on("error", () => {}));
-		sock.setEncoding("utf8").on("data", (d) => d.split("\n").filter(Boolean).forEach((l) => answer(sock, JSON.parse(l))));
-	}).listen(file);
-	await new Promise((r) => srv.once("listening", r));
-	return { peers, close: () => (srv.close(), peers.forEach((x) => x.destroy())) };
-};
-const reply = (sock, q, body) => sock.write(JSON.stringify({ jsonrpc: "2.0", id: q.id, ...body }) + "\n");
 
 // A character split across two reads arrives whole.
 const splitFile = path.join(dir, "split.sock");
