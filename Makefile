@@ -1,19 +1,12 @@
-.PHONY: build test fmt fmt-check vet check
+.PHONY: build fmt check
 
 build:
 	go build -o agm ./cmd/agm
 
-test:
-	go test -race -timeout 30m ./...
-
 fmt:
 	gofmt -w .
 
-fmt-check:
+check:
 	@files=$$(gofmt -l .) || exit $$?; if [ -n "$$files" ]; then echo "gofmt needed:"; echo "$$files"; exit 1; fi
-
-vet:
 	go vet ./...
-
-# What CI runs on every push and pull request.
-check: fmt-check vet test
+	go test -race -timeout 30m ./...
