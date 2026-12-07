@@ -66,7 +66,12 @@ prefix_rule(
 )
 `, bin, bin+" send peer hi", bin+" install", bin+" daemon"))
 	}
-	if err := i.ownedFile(path, "codex\n", data); err != nil {
+	if !add { // the hooks go even when the rules file is not ours
+		if err := write(); err != nil {
+			return err
+		}
+	}
+	if err := i.ownedFile(path, "codex\n", data); err != nil || !add {
 		return err
 	}
 	return write()
