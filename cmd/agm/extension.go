@@ -24,7 +24,7 @@ func (i *installer) installExtension(home, bin, name string, add bool) error {
 	}
 	if !add && (name == "opencode" || suffix == ";") {
 		dir := filepath.Dir(path)
-		if err := i.remove(dir); err == nil && suffix == ";" {
+		if st, err := os.Lstat(dir); err == nil && st.IsDir() && i.remove(dir) == nil && suffix == ";" { // a linked folder is the user's
 			parent := filepath.Dir(dir)
 			if st, err := os.Lstat(parent); err == nil && st.IsDir() {
 				_ = i.remove(parent)
