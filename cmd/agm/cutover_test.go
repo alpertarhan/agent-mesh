@@ -93,6 +93,16 @@ func TestCutoverInboxWritesBeforeAck(t *testing.T) {
 	if !strings.Contains(out.String(), "receiver pi idle\n") {
 		t.Fatalf("list: %q", out.String())
 	}
+	for _, v := range []string{"CODEX_SESSION_ID", "CODEX_THREAD_ID", "ANTIGRAVITY_CONVERSATION_ID", "GROK_SESSION_ID", "MUSE_SESSION_ID", "PI_SESSION_ID", "OPENCODE_SESSION_ID"} {
+		t.Setenv(v, "")
+	}
+	table := processTable // no session variable and no ancestor to bind by
+	processTable = func() func(int) (string, int, bool) { return func(int) (string, int, bool) { return "", 0, false } }
+	err = runCLI("", []string{"whoami"}, io.Discard)
+	processTable = table
+	if err == nil || !strings.Contains(err.Error(), "no agent matches this session") {
+		t.Fatalf("whoami with nothing to bind by: %v", err)
+	}
 	out.Reset()
 	requireOK(t, runCLI("receiver", []string{"whoami"}, &out))
 	requireOK(t, runCLI("receiver", []string{"send", "peer", "hi"}, &out))
