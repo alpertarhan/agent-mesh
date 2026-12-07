@@ -404,6 +404,9 @@ func (d *Daemon) load() error {
 		if err := json.Unmarshal(data, &s); err != nil {
 			return fmt.Errorf("mesh: damaged state.json: %w", err)
 		}
+		if s.Seq <= 0 || s.Agents == nil {
+			return errors.New("mesh: damaged state.json: invalid sequence or missing agents")
+		}
 		d.seq, d.agents, d.snapSize = s.Seq, s.Agents, int64(len(data))
 	} else if !errors.Is(err, os.ErrNotExist) {
 		return err
@@ -437,9 +440,6 @@ func (d *Daemon) load() error {
 	}
 	if d.seq == 0 {
 		return errors.New("mesh: state.log has no complete records")
-	}
-	if d.agents == nil {
-		d.agents = map[string]*agent{}
 	}
 	for _, a := range d.agents {
 		for _, m := range a.Mail {
