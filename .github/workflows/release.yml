@@ -62,8 +62,11 @@ jobs:
           set -euo pipefail
           version=${TAG#v}
           sha=$(curl -fsSL --retry 5 "$SRC" | sha256sum | cut -d' ' -f1)
-          install -m 600 /dev/null key && printf '%s\n' "$KEY" > key
-          export GIT_SSH_COMMAND="ssh -i $PWD/key -o IdentitiesOnly=yes -o StrictHostKeyChecking=accept-new"
+          key=$(mktemp)
+          trap 'rm -f "$key"' EXIT
+          printf '%s\n' "$KEY" > "$key"
+          unset KEY
+          export GIT_SSH_COMMAND="ssh -i $key -o IdentitiesOnly=yes -o StrictHostKeyChecking=accept-new"
           git clone -q --depth 1 git@github.com:alpertarhan/homebrew-tap.git tap
           cd tap
           f=Formula/agent-mesh.rb
