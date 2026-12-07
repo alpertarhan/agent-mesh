@@ -137,11 +137,12 @@ jobs:
         run: |
           gh release download "$TAG" -p 'agm_*.tar.gz' -p agm_windows_amd64.zip -D dl
           mkdir -p npm/dist
-          for f in dl/agm_*.tar.gz; do
+          for f in dl/agm_{linux,darwin}_{amd64,arm64}.tar.gz; do
             n=$(basename "$f" .tar.gz) # agm_<os>_<arch>
             os=${n#agm_}; os=${os%_*}; arch=${n##*_}
             [ "$arch" = amd64 ] && arch=x64
-            tar -xzf "$f" -C dl agm && mv dl/agm "npm/dist/agm-$os-$arch"
+            tar -xzf "$f" -C dl agm
+            mv dl/agm "npm/dist/agm-$os-$arch"
           done
           unzip -p dl/agm_windows_amd64.zip agm.exe > npm/dist/agm-win32-x64.exe
           cp README.md LICENSE npm/
