@@ -55,14 +55,14 @@ func (i *installer) grokInstall(home, bin string, add bool) error {
 	const mark = "<!-- MESH_INTEGRATION_ID=grok;"
 	const end = "<!-- end agent-mesh -->"
 	text := string(prev)
-	if i := strings.Index(text, mark); i == 0 || i > 0 && text[i-1] == '\n' {
+	if at := strings.Index(text, mark); at == 0 || at > 0 && text[at-1] == '\n' {
 		tail := ""
-		if _, rest, ok := strings.Cut(text[i:], end); ok {
+		if _, rest, ok := strings.Cut(text[at:], end); ok {
 			tail = strings.TrimPrefix(rest, "\n")
 		} else {
-			_, tail, _ = strings.Cut(text[i:], "\n")
+			_, tail, _ = strings.Cut(text[at:], "\n")
 		}
-		text = text[:i] + tail
+		text = text[:at] + tail
 	}
 	if add {
 		if text != "" && !strings.HasSuffix(text, "\n") {
