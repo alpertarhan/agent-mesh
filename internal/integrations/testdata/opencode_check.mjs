@@ -315,17 +315,21 @@ outage.conn.close();
 
 const env = (file) => ({ process: { ...context.process, env: { AGM_SOCKET: file } } });
 
-// A socket in a directory others can reach is refused before any dial or daemon start.
-const shared = path.join(dir, "shared");
-fs.mkdirSync(shared, { recursive: true });
-fs.chmodSync(shared, 0o755);
-const loose = load(env(path.join(shared, "agm.sock")));
-const dialed = sockets.length;
-const refused = vm.runInContext("connectSession", loose)(client, "oc-shared", (t) => toasts.push(t));
-await until("refused", () => toasts.at(-1) === "agm · " + shared + " must be a directory of this user that no one else can reach");
-await sleep(1200); // past a first retry
-assert.equal(sockets.length, dialed, "dialed a socket in a shared directory");
-refused.close();
+// A socket in a directory others can reach, as anyone or through its group, is refused before
+// any dial or daemon start.
+let loose;
+for (const [name, mode] of [["shared", 0o755], ["group", 0o740]]) {
+	const shared = path.join(dir, name);
+	fs.mkdirSync(shared, { recursive: true });
+	fs.chmodSync(shared, mode);
+	loose = load(env(path.join(shared, "agm.sock")));
+	const dialed = sockets.length;
+	const refused = vm.runInContext("connectSession", loose)(client, "oc-" + name, (t) => toasts.push(t));
+	await until("refused in " + name, () => toasts.at(-1) === "agm · " + shared + " must be a directory of this user that no one else can reach");
+	await sleep(1200); // past a first retry
+	assert.equal(sockets.length, dialed, "dialed a socket in a " + name + " directory");
+	refused.close();
+}
 
 // Windows has no owner or mode to read: only the default directory is trusted, in any letter case,
 // and a shell runs agm by name.
