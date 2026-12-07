@@ -63,3 +63,23 @@ for (const [shell, run] of Object.entries(shells)) {
 	}
 }
 for (const r of rows) console.log([r.shell, JSON.stringify(r.body), "sent: " + r.sent, "read: " + r.read].join("\t"));
+
+// Follow-up: the MSYS_NO_PATHCONV=1 prefix in each shell, and omp's way of running Git Bash
+// (bash -l -c, its environment, no MSYS variables).
+const follow = {
+	"git bash, prefix": (b) => shells["git bash"]("MSYS_NO_PATHCONV=1 agm -as tx send " + rx + " '" + b + "'"),
+	"omp-style bash -l -c": (b) => spawnSync("C:\\Program Files\\Git\\bin\\bash.exe", ["-l", "-c", "agm -as tx send " + rx + " '" + b + "'"], { env: { ...process.env, OMPCODE: "1", CLAUDECODE: "1", CI: "true", GIT_EDITOR: "true" } }),
+	"powershell 5.1, prefix": (b) => shells["powershell 5.1"]("MSYS_NO_PATHCONV=1 agm -as tx send " + rx + " '" + b + "'"),
+	"pwsh, prefix": (b) => shells.pwsh("MSYS_NO_PATHCONV=1 agm -as tx send " + rx + " '" + b + "'"),
+};
+for (const [name, run] of Object.entries(follow)) {
+	for (const body of ["/review done", "--file=/x"]) {
+		const r = run(body);
+		const out = r.stdout.toString().trim();
+		const id = /^[0-9a-f]{16}$/.test(out) ? out : undefined;
+		const got = id && stored(id);
+		console.log([name, JSON.stringify(body), id ? (got === body ? "intact" : "CHANGED: " + JSON.stringify(got)) : "FAILED: " + (r.stderr.toString() + out).replace(/\s+/g, " ").slice(0, 160)].join("\t"));
+		direct(["-as", "rx", "inbox"]);
+	}
+}
+
