@@ -23,7 +23,7 @@ var version = "dev"
 const usage = `agm [-as session] command
   install [harness...] | uninstall [harness...]
   send name text | ask name text | reply name id text
-  inbox | list [--all] | whoami
+  inbox [--wait] | list [--all] | whoami
   daemon | version
 `
 
@@ -71,9 +71,13 @@ func runCLI(as string, args []string, out io.Writer) error {
 		if len(args) > 1 || len(args) == 1 && args[0] != "--all" {
 			return errors.New("usage: agm list [--all]")
 		}
-	case "inbox", "whoami":
+	case "inbox":
+		if len(args) > 1 || len(args) == 1 && args[0] != "--wait" {
+			return errors.New("usage: agm inbox [--wait]")
+		}
+	case "whoami":
 		if len(args) != 0 {
-			return fmt.Errorf("usage: agm %s", cmd)
+			return errors.New("usage: agm whoami")
 		}
 	case "send", "ask", "reply":
 		n := 1
@@ -134,6 +138,14 @@ func runCLI(as string, args []string, out io.Writer) error {
 	if cmd == "whoami" {
 		return writeText(out, me.Name+"\n")
 	}
+	if cmd == "inbox" && len(args) == 1 {
+		lock, err := waitLock(me.Session)
+		if err != nil {
+			return err
+		}
+		defer lock.Close()
+		return waitCLI(c, time.Hour, out)
+	}
 	if cmd == "inbox" {
 		return readCLI(c, inboxParams{}, out)
 	}
@@ -174,6 +186,31 @@ func readCLI(c *meshClient, params inboxParams, out io.Writer) (err error) {
 	if err != nil {
 		return err
 	}
+	return printBatch(c, r, out)
+}
+
+// waitCLI returns only with mail or once the session is offline: the harnesses that run it
+// in the background wake the agent whenever it exits.
+func waitCLI(c *meshClient, wait time.Duration, out io.Writer) error {
+	for {
+		until := time.Now().Add(wait)
+		if err := c.SetDeadline(until.Add(30 * time.Second)); err != nil {
+			return err
+		}
+		var r inboxResult
+		if err := c.call("inbox", inboxParams{WaitMS: int(wait.Milliseconds())}, &r); err != nil {
+			return err
+		}
+		if len(r.Messages) > 0 {
+			return printBatch(c, r, out)
+		}
+		if time.Now().Before(until) { // the daemon ends a wait early only for an offline session
+			return writeText(out, "agm: stopped waiting: this session is offline; do not start inbox --wait again.\n")
+		}
+	}
+}
+
+func printBatch(c *meshClient, r inboxResult, out io.Writer) error {
 	bin, _ := os.Executable()
 	text, ids := batchText(r, "", 0, bin)
 	if err := writeText(out, text); err != nil {

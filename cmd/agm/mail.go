@@ -90,8 +90,9 @@ type helloParams struct {
 }
 
 type identity struct {
-	Name  string `json:"name"`
-	Intro bool   `json:"intro"`
+	Session string `json:"session"`
+	Name    string `json:"name"`
+	Intro   bool   `json:"intro"`
 }
 
 type message struct {

@@ -375,6 +375,8 @@ func TestCutoverIdentityAndInput(t *testing.T) {
 		{[]string{"ask", "-no-wait", "bob", "q"}, "flags go before the command"},
 		{[]string{"reply", "bob", "-h", "a"}, "flags go before the command"},
 		{[]string{"reply", "bob", "", "a"}, "missing recipient, reply id or message"},
+		{[]string{"inbox", "--x"}, "usage: agm inbox [--wait]"},
+		{[]string{"inbox", "--wait", "x"}, "usage: agm inbox [--wait]"},
 	} {
 		if err := runCLI("", tc.args, io.Discard); err == nil || !strings.Contains(err.Error(), tc.want) {
 			t.Fatalf("%q: %v, want %q", tc.args, err, tc.want)

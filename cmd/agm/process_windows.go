@@ -2,6 +2,7 @@ package main
 
 import (
 	"errors"
+	"io"
 	"os"
 	"strings"
 	"syscall"
@@ -13,6 +14,10 @@ const (
 	wsaENETDOWN     = syscall.Errno(10050) // what connect returns for a socket path that does not exist
 	wsaECONNREFUSED = syscall.Errno(10061)
 )
+
+func waitLock(string) (io.Closer, error) {
+	return nil, errors.New("agm inbox --wait is not on Windows")
+}
 
 var detachAttr = &syscall.SysProcAttr{CreationFlags: detachedProcess | syscall.CREATE_NEW_PROCESS_GROUP, NoInheritHandles: true}
 
