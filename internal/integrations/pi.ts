@@ -91,6 +91,9 @@ export default function agentMesh(pi) {
 	}
 
 	// Events of a session pi has already switched away from are ignored.
+	const offMesh = (c) => c?.agent?.kind === "sub" // omp names its subagents, an advisor's tool calls included
+		|| (c?.hasUI === false && c?.mode !== "rpc") // would take the pid of the session that joined
+		|| (c?.mode === "rpc" && process.env.AGM_AGENT_PID === String(process.ppid)); // a delegate a joined agent started directly; with a terminal it may be omp's /restart
 	const mine = (c) => {
 		if (!sessionId || (c && c.sessionManager?.getSessionId() !== sessionId)) return false;
 		if (c) ctx = c;
@@ -113,6 +116,7 @@ export default function agentMesh(pi) {
 			},
 		},
 		async execute(_id, p, _signal, _update, c) {
+			if (offMesh(c)) throw new Error(`agm: subagents, RPC delegates and sessions without a UI do not join the mesh. From a shell the agm command acts as the session that did (agm whoami says which): ${SHELL_MESH} send <name> '<text>'`);
 			if (!mine(c) || !session?.connected()) throw new Error("agm is not connected");
 			if ((p.action === "reply") !== !!p.reply_to) throw new Error("reply_to is required for reply and only for reply");
 			const r = await session.call("send", { to: p.to, body: p.body, reply_to: p.reply_to, ask: p.action === "ask" || undefined }).catch((e) => {
@@ -123,6 +127,7 @@ export default function agentMesh(pi) {
 	});
 
 	const start = (c) => {
+		if (offMesh(c)) return;
 		ctx = c;
 		const id = c.sessionManager.getSessionId();
 		if (id === sessionId && session?.connected()) return;
@@ -132,6 +137,7 @@ export default function agentMesh(pi) {
 		session = meshSession(() => ({ session: id, harness: HARNESS, name: wish(), pid: process.pid, state: current() }), {
 			named: (n, first) => {
 				name = n;
+				process.env.AGM_AGENT_PID = String(process.pid); // once joined: a child process compares its parent with it
 				footer(`agm · ${n}`);
 				if (first) ack();
 			},

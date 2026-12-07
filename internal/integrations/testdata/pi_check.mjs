@@ -138,6 +138,7 @@ assert.equal(statuses.at(-1), "agm · tester");
 const first = hellos()[0].params;
 assert.deepEqual([first.protocol, first.pid, first.live, first.name], [3, process.pid, true, "tester"]);
 assert.equal(first.harness, process.argv[4]);
+assert.equal(process.env.AGM_AGENT_PID, String(process.pid), "a joined session did not publish its pid");
 
 if (process.argv[3] === "compaction") {
 	// The coordinator holds mail: nothing reaches pi and nothing is acked until it releases it.
@@ -524,6 +525,40 @@ releaseAnswers(newcomer);
 await until("pi-next connected", () => statuses.at(-1)?.startsWith("agm · ") && statuses.at(-1) !== "agm · connecting" && hellos().at(-1)?.params.session === "pi-next");
 ctx.isIdle = () => true;
 
+// A session without a UI of its own does not join the mesh: print and JSON mode, and the sessions an
+// extension makes in-process, which both harnesses bind with no UI (omp also names them in the agent's
+// identity, which covers an advisor's tool calls inside a main session). It does not join, its tool
+// says so, and the main session goes on sending while such sessions come and go.
+{
+	const before = hellos().length;
+	for (const [what, mark] of [
+		["omp's task subagent", { agent: { kind: "sub", id: "0-Explore", name: "explore", depth: 1, parentId: "Main" } }],
+		["print mode", { hasUI: false, mode: "print" }],
+		["JSON mode", { hasUI: false, mode: "json" }],
+	]) {
+		const aside = { ...ctx, sessionManager: { getSessionId: () => "pi-child" }, ...mark }; // its own session, as a child has
+		h.session_start({}, aside);
+		await sleep(200);
+		assert.equal(hellos().length, before, `${what}: the session joined the mesh`);
+		await assert.rejects(tool.execute("aside", { action: "send", to: "bob", body: "from aside" }, undefined, undefined, aside), /do not join the mesh.*whoami.*send/, `${what}: the tool did not say why, or where to send`);
+	}
+	await invoke({ action: "send", to: "bob", body: "the main session still sends" });
+	assert.equal((await bobInbox()).at(-1).body, "the main session still sends");
+	// RPC sessions join: pi gives them a UI, and omp's headless RPC has none and stays in by its mode. A
+	// process a joined agent started directly is a delegate while it speaks RPC; with a terminal it is a
+	// person's session, as after omp's /restart, and joins.
+	for (const [id, mark, started, joins] of [["omp-rpc-child", { mode: "rpc" }, true, false], ["pi-rpc", { mode: "rpc" }, false, true], ["omp-rpc", { hasUI: false, mode: "rpc" }, false, true], ["omp-restart", {}, true, true]]) {
+		process.env.AGM_AGENT_PID = String(started ? process.ppid : process.pid); // what such a process inherits
+		sid = id;
+		h.session_start({}, { ...ctx, ...mark });
+		if (!joins) {
+			await sleep(200);
+			assert.equal(hellos().length, before, `${id}: an RPC child of a joined agent joined the mesh`);
+			continue;
+		}
+		await until(`${id} registered`, () => hellos().at(-1)?.params.session === id && statuses.at(-1)?.startsWith("agm · ") && statuses.at(-1) !== "agm · connecting");
+	}
+}
 // omp: the name subscription is removed on shutdown; then nothing is delivered and mail stays queued.
 const listeners = new Set();
 ctx.sessionManager.onSessionNameChanged = (fn) => (listeners.add(fn), () => listeners.delete(fn));
