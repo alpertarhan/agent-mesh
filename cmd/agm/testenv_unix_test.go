@@ -65,7 +65,7 @@ func TestInboxWait(t *testing.T) {
 	d, err := mesh.Start(sock, dir)
 	requireOK(t, err)
 	defer d.Close()
-	c, err := dialMesh(time.Now().Add(time.Second))
+	c, err := dialMesh(time.Now().Add(30 * time.Second)) // the race detector slows the waiters
 	requireOK(t, err)
 	defer c.Close()
 	for _, name := range []string{"receiver", "peer"} {
