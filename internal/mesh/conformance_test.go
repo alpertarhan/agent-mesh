@@ -669,6 +669,13 @@ func TestHello(t *testing.T) {
 			_, got = bind(t, m.sock, map[string]any{"pids": []int{parent}})
 			require(t, got.Name == "late", "a pid still belonged to the agent that registered it first: %+v", got)
 		}
+		m.stop()
+		m.start()
+		m.d.mu.Lock()
+		oldPID := m.d.agents["h"].PID
+		m.d.mu.Unlock()
+		require(t, oldPID == 0, "restart gave the transferred pid back to the earlier agent")
+		hal, _ = bind(t, m.sock, map[string]any{"session": "h"})
 		hal.ok("bye", nil)
 		again, got := bind(t, m.sock, map[string]any{
 			"session": "h", "name": "ignored", "state": "ignored", "pid": 0, "ttl": -1,
@@ -677,6 +684,7 @@ func TestHello(t *testing.T) {
 		connect(t, m.sock).fail("hello", map[string]any{"protocol": 3, "pids": []int{nobody, nobody - 1}}, unknownAgent)
 		connect(t, m.sock).fail("hello", map[string]any{"protocol": 3, "session": "nobody"}, unknownAgent)
 		connect(t, m.sock).fail("hello", map[string]any{"protocol": 3, "pids": []int{0, parent}}, invalidParams)
+
 	})
 	t.Run("live", func(t *testing.T) {
 		watcher := peer(t, m.sock, "watcher")
@@ -1334,7 +1342,8 @@ func TestJournalFailuresLeaveDurableMail(t *testing.T) {
 			t.Skip("macOS let the append pass RLIMIT_FSIZE in CI; the cut is the same code on every OS")
 		}
 		m := boot(t)
-		peer(t, m.sock, "ada")
+		pid := os.Getpid()
+		connect(t, m.sock).hi("ada", "", map[string]any{"name": "ada", "pid": pid})
 		m.stop()
 		path := filepath.Join(m.dir, "state.log")
 		before, err := os.Stat(path)
@@ -1342,16 +1351,27 @@ func TestJournalFailuresLeaveDurableMail(t *testing.T) {
 		exe, err := os.Executable()
 		must(t, err)
 		cmd := exec.Command(exe) // #nosec G204 -- The child is this test binary, not caller input.
-		cmd.Env = append(os.Environ(), "AGM_TEST_DAEMON_DIR="+m.dir, fmt.Sprintf("AGM_TEST_LOG_LIMIT=%d", before.Size()+17))
+		cmd.Env = append(os.Environ(), "AGM_TEST_DAEMON_DIR="+m.dir, fmt.Sprintf("AGM_TEST_LOG_LIMIT=%d", before.Size()+256))
 		must(t, cmd.Start())
 		t.Cleanup(func() { _ = cmd.Process.Kill(); _ = cmd.Wait() })
 		eventually(t, "limited daemon listening", func() bool { _, err := os.Stat(m.sock); return err == nil })
 		ada, _ := bind(t, m.sock, map[string]any{"session": "ada"})
-		e := ada.fail("send", map[string]any{"to": "ada", "body": "must not persist"}, -32603)
+		e := ada.fail("send", map[string]any{"to": "ada", "body": strings.Repeat("x", 256)}, -32603)
 		require(t, strings.Contains(e.Message, syscall.EFBIG.Error()), "did not hit file size limit: %q", e.Message)
 		after, err := os.Stat(path)
 		must(t, err)
 		require(t, after.Size() == before.Size(), "failed append left %d journal bytes", after.Size()-before.Size())
+		// The old short PID-clear record fits, but the new registration does not.
+		e = ada.fail("hello", map[string]any{
+			"protocol": 3, "session": strings.Repeat("s", 128), "harness": "pi", "pid": pid,
+		}, -32603)
+		require(t, strings.Contains(e.Message, syscall.EFBIG.Error()), "did not hit file size limit: %q", e.Message)
+		must(t, cmd.Process.Kill())
+		var exit *exec.ExitError
+		require(t, errors.As(cmd.Wait(), &exit) && exit.ExitCode() == testKilledExitCode, "limited daemon did not die by the kill")
+		m.start()
+		_, owner := bind(t, m.sock, map[string]any{"pids": []int{pid}})
+		require(t, owner.Session == "ada", "failed registration changed pid owner to %q", owner.Session)
 	})
 	t.Run("snapshot", func(t *testing.T) {
 		old := compactAt

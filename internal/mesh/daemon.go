@@ -457,10 +457,7 @@ func (d *Daemon) load() error {
 func (d *Daemon) apply(r record) {
 	d.seq = r.Seq
 	if r.Agent != nil {
-		if old := d.agents[r.Agent.Session]; old != nil {
-			r.Agent.Mail = old.Mail
-		}
-		d.agents[r.Agent.Session] = r.Agent
+		d.putAgent(r.Agent)
 	}
 	if a := d.agents[r.Session]; a != nil && r.Msg != nil {
 		a.Mail = append(a.Mail, r.Msg)

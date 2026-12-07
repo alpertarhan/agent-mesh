@@ -124,23 +124,10 @@ func (c *client) hello(params json.RawMessage) (any, error) {
 		intro = p.Intro && !n.Intro
 		n.Intro = n.Intro || p.Intro
 		n.Offline, n.LastHello, n.TTL = false, t, p.TTL
-		for _, o := range d.agents { // a pid belongs to the agent that registered it last
-			if o != a && pid > 0 && o.PID == pid {
-				o.PID = 0
-				if err := d.saveLocked(record{Agent: o}); err != nil {
-					o.PID = pid
-					return nil, err
-				}
-			}
-		}
 		if err := d.saveLocked(record{Agent: &n}); err != nil {
 			return nil, err
 		}
-		if a == nil {
-			a = &agent{}
-			d.agents[p.Session] = a
-		}
-		*a = n
+		a = d.putAgent(&n)
 	}
 	c.agent = a
 	if p.Live {
@@ -163,10 +150,25 @@ func validSession(s string) bool {
 	return len(s) > 0 && len(s) <= 128 && !strings.ContainsFunc(s, unicode.IsControl)
 }
 
+func (d *Daemon) putAgent(n *agent) *agent {
+	if old := d.byPID(n.PID); old != nil && old.Session != n.Session {
+		old.PID = 0
+	}
+	if a := d.agents[n.Session]; a != nil {
+		n.Mail, n.queued = a.Mail, a.queued
+		*a = *n
+		return a
+	}
+	d.agents[n.Session] = n
+	return n
+}
+
 func (d *Daemon) byPID(pid int) *agent {
-	for _, a := range d.agents {
-		if pid > 0 && a.PID == pid {
-			return a
+	if pid > 0 {
+		for _, a := range d.agents {
+			if a.PID == pid {
+				return a
+			}
 		}
 	}
 	return nil
