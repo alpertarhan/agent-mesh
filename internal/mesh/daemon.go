@@ -86,7 +86,7 @@ type client struct {
 	agent *agent
 	live  map[*agent]bool
 	held  map[*msg]*agent // what this connection leased, and whose mail it is
-	gone  chan struct{}   // closed once the peer closed the connection
+	gone  chan struct{}   // closed when the connection reader exits
 }
 
 type waiter struct {
