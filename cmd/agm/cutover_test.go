@@ -37,7 +37,11 @@ func TestMain(m *testing.M) {
 		if len(os.Args) > 1 && os.Args[1] == "hook" {
 			os.Exit(runHook(os.Args[2:]))
 		}
-		if err := runCLI("", os.Args[1:], os.Stdout); err != nil {
+		as, args := "", os.Args[1:]
+		if len(args) > 1 && args[0] == "-as" {
+			as, args = args[1], args[2:]
+		}
+		if err := runCLI(as, args, os.Stdout); err != nil {
 			fmt.Fprintln(os.Stderr, err)
 			os.Exit(1)
 		}

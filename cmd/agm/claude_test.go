@@ -10,7 +10,9 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"time"
 
+	"github.com/alpertarhan/agent-mesh/internal/integrations"
 	"github.com/alpertarhan/agent-mesh/internal/mesh"
 )
 
@@ -272,3 +274,85 @@ func TestClaudeHookRunsInTheShells(t *testing.T) {
 		}
 	}
 }
+
+// On Windows the lines an agent is given to run, the skill's send line and the hooks' reply hint,
+// keep eight bodies byte for byte in both shells, each quoted by the skill's rule for it.
+func TestWindowsLinesKeepBodiesInTheShells(t *testing.T) {
+	if runtime.GOOS != "windows" {
+		t.Skip("Git Bash and PowerShell on Windows")
+	}
+	home := filepath.Join(socketDir(t), "Ali Ağ")
+	requireOK(t, mesh.EnsurePrivateDir(home))
+	setHome(t, home)
+	t.Setenv("AGM_SOCKET", "")
+	test, err := os.Executable()
+	requireOK(t, err)
+	bin := filepath.Join(socketDir(t), "agm.exe")
+	writeFixture(t, bin, readFixture(t, test), 0o755)
+	t.Setenv("PATH", filepath.Dir(bin)+string(os.PathListSeparator)+os.Getenv("PATH"))
+	t.Setenv("AGM_TEST_CLI", filepath.Join(socketDir(t), "pid"))
+	d, err := mesh.Start(socketPath(), filepath.Dir(socketPath()))
+	requireOK(t, err)
+	t.Cleanup(func() { _ = d.Close() })
+	name := map[string]string{}
+	for _, session := range []string{"rx", "tx"} {
+		hook := exec.Command(bin, "hook", "claude")
+		hook.Stdin = strings.NewReader(`{"session_id":"` + session + `","hook_event_name":"SessionStart"}`)
+		requireOK(t, hook.Run())
+		var out strings.Builder
+		requireOK(t, runCLI(session, []string{"whoami"}, &out))
+		name[session] = strings.TrimSpace(out.String())
+	}
+	skill := integrations.Find("claude-skill").Render(bin)
+	if !strings.Contains(skill, "MSYS_NO_PATHCONV=1") || !strings.Contains(skill, `''`) {
+		t.Fatal("the skill lost a shell's rule")
+	}
+	var send string
+	for _, line := range strings.Split(skill, "\n") {
+		if strings.HasPrefix(line, "agm send ") {
+			send, _, _ = strings.Cut(line, "#")
+		}
+	}
+	c, err := dialMesh(time.Now().Add(5 * time.Second))
+	requireOK(t, err)
+	requireOK(t, c.call("hello", helloParams{Protocol: 3, Session: "rx"}, nil))
+	var asked struct{ ID string }
+	requireOK(t, c.call("send", map[string]any{"to": name["tx"], "body": "question", "ask": true}, &asked))
+	_ = c.Close()
+	hint := strings.TrimPrefix(strings.TrimSpace(strings.SplitAfter(messageText(message{ID: asked.ID, From: name["rx"], Ask: true}, bin), "\n")[2]), "To reply: ")
+	lines := map[string]string{ // each run as tx, to rx, with the body in place of the placeholder
+		"skill send": strings.Replace(strings.Replace(strings.TrimSpace(send), "<name>", name["rx"], 1), "'<text>'", "BODY", 1),
+		"reply hint": strings.Replace(hint, "'<answer>'", "BODY", 1),
+	}
+	type shell struct {
+		path, flag, prefix, apostrophe string
+	}
+	shells := map[string]shell{ // the skill's rule for each
+		"Git Bash": {`C:\Program Files\Git\bin\bash.exe`, "-c", gitBashPrefix, `'"'"'`},
+		"pwsh":     {"pwsh", "-Command", "", "''"},
+	}
+	bodies := []string{"/review done", `C:\work\a b`, `a "quoted" word`, "ağ üç şık", "$HOME and $(echo x)", "--file=/x", "tick ` here", "don't"}
+	for sh, how := range shells {
+		for what, line := range lines {
+			if !strings.HasPrefix(line, "agm ") || !strings.Contains(line, "BODY") {
+				t.Fatalf("%s: unexpected line %q", what, line)
+			}
+			for _, body := range bodies {
+				quoted := "'" + strings.ReplaceAll(body, "'", how.apostrophe) + "'"
+				run := how.prefix + strings.Replace(strings.Replace(line, "BODY", quoted, 1), "agm ", "agm -as tx ", 1)
+				out, err := exec.Command(how.path, how.flag, run).CombinedOutput()
+				if err != nil {
+					t.Fatalf("%s, %s %q: %v %s", sh, what, run, err, out)
+				}
+				var inbox strings.Builder
+				requireOK(t, runCLI("rx", []string{"inbox"}, &inbox))
+				if want := "\n  " + body + "\n"; !strings.Contains(inbox.String(), want) {
+					t.Errorf("%s, %s: %q arrived as %q", sh, what, body, inbox.String())
+				}
+			}
+		}
+	}
+}
+
+// gitBashPrefix is the skill's Git Bash rule; without it Git Bash rewrites /review and --file=/x.
+const gitBashPrefix = "MSYS_NO_PATHCONV=1 "
