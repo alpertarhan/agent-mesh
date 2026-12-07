@@ -491,7 +491,7 @@ await until("r2 shown", () => shown(r2.id).length === 1);
 h.message_end({ message: shown(r2.id)[0].m }, ctx);
 park = true; // the daemon hands r2 out again before it hears the ack
 await drop();
-assert.equal(parked.length, 1, "no ack for r2 after the reconnect");
+await until("an ack for r2 after the reconnect", () => parked.length === 1);
 assert.equal(shown(r2.id).length, 1, "mail pi persisted was shown again");
 park = false;
 write.call(...parked.pop());
