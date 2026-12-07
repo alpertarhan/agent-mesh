@@ -130,4 +130,9 @@ func TestCrushRC(t *testing.T) {
 	if raw := readFixture(t, rc); raw != orig {
 		t.Fatalf("uninstall: %q", raw)
 	}
+	writeFixture(t, rc, "set x 1", 0o600)
+	requireOK(t, new(installer).crushInstall(home, "/new/agm", true))
+	if raw := readFixture(t, rc); !strings.HasPrefix(raw, "set x 1\nhook add ") {
+		t.Fatalf("install joined a hook to the last line: %q", raw)
+	}
 }

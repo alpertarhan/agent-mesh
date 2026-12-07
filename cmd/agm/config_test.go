@@ -27,8 +27,9 @@ func TestEditEventsKeepsOtherHosts(t *testing.T) {
 	}}, false)
 	type group struct {
 		Hooks []struct {
-			Command string
-			Timeout int
+			Command     string
+			Timeout     int
+			AsyncRewake bool
 		}
 	}
 	hooks := func() map[string][]group {
@@ -40,7 +41,8 @@ func TestEditEventsKeepsOtherHosts(t *testing.T) {
 		_, err := editEvents(doc, "hooks", "claude", "/opt/agm", add, true, claudeEvents)
 		requireOK(t, err)
 		h := hooks()
-		if add && (len(h["SessionEnd"]) != 1 || h["SessionEnd"][0].Hooks[0].Timeout != 3 || len(h["Stop"]) != 3 || h["Stop"][2].Hooks[0].Timeout != 30) {
+		if add && (len(h["SessionEnd"]) != 1 || h["SessionEnd"][0].Hooks[0].Timeout != 3 || len(h["Stop"]) != 3 || h["Stop"][2].Hooks[0].Timeout != 30 ||
+			h["Stop"][2].Hooks[1].Timeout != 3600 || !h["Stop"][2].Hooks[1].AsyncRewake) {
 			t.Fatalf("install timeouts: %+v", h)
 		}
 		if !slices.ContainsFunc(h["Stop"], func(g group) bool { return g.Hooks[0].Command == foreign }) {
