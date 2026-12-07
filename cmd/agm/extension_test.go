@@ -83,6 +83,16 @@ func TestPiExtensions(t *testing.T) {
 			}
 		}
 	}
+	home := t.TempDir() // a skill folder linked into the user's dotfiles stays
+	link := filepath.Join(home, ".agents", "skills", "agent-mesh")
+	requireOK(t, os.MkdirAll(filepath.Dir(link), 0o700))
+	requireOK(t, os.Symlink(t.TempDir(), link))
+	for _, add := range []bool{true, false} {
+		requireOK(t, new(installer).installExtension(home, testBin, "skill", add))
+	}
+	if _, err := os.Lstat(link); err != nil {
+		t.Fatalf("uninstall removed a linked skill folder: %v", err)
+	}
 }
 
 func TestOpencodeUninstallKeepsPluginWhenConfigWriteFails(t *testing.T) {
