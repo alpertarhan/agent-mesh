@@ -26,9 +26,12 @@ if command -v sha256sum >/dev/null; then sum=$(sha256sum "$tmp/$file"); else sum
 grep -q "^${sum%% *}  $file\$" "$tmp/checksums.txt" || { echo "agm: checksum mismatch for $file" >&2; exit 1; }
 
 tar -xzf "$tmp/$file" -C "$tmp" agm
+[ ! -d "$dir/agm" ] || { echo "agm: $dir/agm is a directory" >&2; exit 1; }
 chmod 755 "$tmp/agm"
+# Run the staged binary first so one that cannot run here leaves the old install in place.
+version=$("$tmp/agm" version)
 mv -f "$tmp/agm" "$dir/agm"
 
-echo "installed agm $("$dir/agm" version) to $dir/agm"
+echo "installed agm $version to $dir/agm"
 case ":$PATH:" in *":$dir:"*) ;; *) echo "note: $dir is not on your PATH" ;; esac
 echo "next: agm install"
