@@ -25,7 +25,7 @@ func connDropped(err error) bool {
 	return errors.Is(err, syscall.EPIPE) || errors.Is(err, syscall.ECONNRESET)
 }
 
-func processTable() func(pid int) (string, int, bool) { return parentOf }
+var processTable = func() func(pid int) (string, int, bool) { return parentOf }
 
 func parentOf(pid int) (string, int, bool) {
 	s := strconv.Itoa(pid)
