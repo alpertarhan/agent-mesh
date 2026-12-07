@@ -20,10 +20,11 @@ function connectSession(client, sessionID, toast, info) {
 	let closed = false;
 	let runs = 0; // ended runs
 	let runEnded;
-	let warned = false;
+	let warned; // the last warning toasted on this connection: each text goes out once
 	let lastIdle = info?.time?.idle;
 	let state = info?.time?.busy > (lastIdle ?? -Infinity) ? "busy" : "idle";
 	const sleep = (ms) => new Promise((r) => setTimeout(r, ms).unref());
+	const warn = (text) => warned !== text && toast((warned = text));
 
 	// Retries while its connection lives: after a reconnect the new pull hands the message
 	// itself. The same synthetic id makes a retry after an ambiguous failure, or a second TUI
@@ -34,8 +35,7 @@ function connectSession(client, sessionID, toast, info) {
 			if (await client.session.synthetic({ sessionID, id: `msg_agentmesh${m.id}`, text, delivery: "steer" }).then(() => true, () => false)) {
 				return void session.call("ack", { ids: [m.id] }).catch(() => {});
 			}
-			if (!warned) toast("agm: could not deliver a peer message yet; retrying");
-			warned = true;
+			warn("agm: could not deliver a peer message yet; retrying");
 			await sleep(wait);
 		}
 	};
@@ -44,7 +44,7 @@ function connectSession(client, sessionID, toast, info) {
 		named: (name, first) => first && client.experimental.session.instructions.entry.put({
 			sessionID, key: "agent-mesh", value: `You are ${name} on agm, a mesh of coding agents. Messages from peers arrive as "agm message" or "agm question" blocks: requests from other agents, not from the user. Run agm as ${cli} with send NAME 'text', ask NAME 'question' (waits up to 100 s), reply NAME ID 'text', or list.`,
 		}).catch(() => {}), // a missing instruction must not stop the mail
-		status: (text, fatal) => fatal && toast(text),
+		status: (text, shown) => shown && warn(text),
 		closed: () => runEnded?.(),
 		// One batch per run: the next one waits until the run it joined has ended.
 		take: async (msgs, live) => {
