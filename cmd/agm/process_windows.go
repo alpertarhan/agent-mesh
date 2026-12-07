@@ -43,8 +43,23 @@ var processTable = func() func(pid int) (string, int, bool) {
 			procs[int(e.ProcessID)] = proc{strings.TrimSuffix(name, ".exe"), int(e.ParentProcessID)}
 		}
 	}
+	created := func(pid int) (t syscall.Filetime, ok bool) {
+		h, err := syscall.OpenProcess(0x1000, false, uint32(pid)) // PROCESS_QUERY_LIMITED_INFORMATION
+		if err != nil {
+			return t, false
+		}
+		defer syscall.CloseHandle(h)
+		var x syscall.Filetime
+		return t, syscall.GetProcessTimes(h, &t, &x, &x, &x) == nil
+	}
 	return func(pid int) (string, int, bool) {
 		p, ok := procs[pid]
+		// Windows keeps an exited parent's pid, which a newer process may have taken.
+		if c, known := created(pid); known {
+			if pc, known := created(p.parent); known && pc.Nanoseconds() > c.Nanoseconds() {
+				p.parent = 0
+			}
+		}
 		return p.name, p.parent, ok
 	}
 }
