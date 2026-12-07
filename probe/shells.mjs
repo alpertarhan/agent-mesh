@@ -13,6 +13,9 @@ const shells = {
 	pwsh: (cmd) => spawnSync("pwsh", ["-NoProfile", "-Command", cmd]),
 	// A home Windows 11 decodes a native command's output with the OEM code page; this runner is set to UTF-8.
 	"powershell 5.1, OEM 437 output": (cmd) => spawnSync("powershell.exe", ["-NoProfile", "-Command", "[Console]::OutputEncoding = [Text.Encoding]::GetEncoding(437); " + cmd]),
+	// Output that passes through a PowerShell pipeline is decoded and encoded again.
+	"powershell 5.1, OEM 437, inbox | Out-String": (cmd) => spawnSync("powershell.exe", ["-NoProfile", "-Command", "[Console]::OutputEncoding = [Text.Encoding]::GetEncoding(437); " + cmd + (cmd.endsWith(" inbox") ? " | Out-String" : "")]),
+	"pwsh, inbox | Out-String": (cmd) => spawnSync("pwsh", ["-NoProfile", "-Command", cmd + (cmd.endsWith(" inbox") ? " | Out-String" : "")]),
 	"powershell 5.1, OEM 857 output": (cmd) => spawnSync("powershell.exe", ["-NoProfile", "-Command", "[Console]::OutputEncoding = [Text.Encoding]::GetEncoding(857); " + cmd]),
 };
 const direct = (args, input) => spawnSync(agm, args, { input });
