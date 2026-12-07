@@ -36,14 +36,6 @@ func testSecurityDescriptor(t *testing.T, value string) uintptr {
 	return sd
 }
 
-func createTestACL(t *testing.T, path, value string) {
-	t.Helper()
-	name, err := syscall.UTF16PtrFromString(path)
-	must(t, err)
-	sa := syscall.SecurityAttributes{Length: uint32(unsafe.Sizeof(syscall.SecurityAttributes{})), SecurityDescriptor: testSecurityDescriptor(t, value)}
-	must(t, syscall.CreateDirectory(name, &sa))
-}
-
 func TestWindowsPrivateDir(t *testing.T) {
 	root := socketDir(t)
 	good := filepath.Join(root, "create")
@@ -69,7 +61,11 @@ func TestWindowsPrivateDir(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			path := filepath.Join(root, strings.ReplaceAll(tc.name, " ", "-"))
-			createTestACL(t, path, tc.sddl)
+			name, err := syscall.UTF16PtrFromString(path)
+			must(t, err)
+			sa := syscall.SecurityAttributes{SecurityDescriptor: testSecurityDescriptor(t, tc.sddl)}
+			sa.Length = uint32(unsafe.Sizeof(sa))
+			must(t, syscall.CreateDirectory(name, &sa))
 			require(t, CheckPrivateDir(path) != nil, "accepted %s directory", tc.name)
 			require(t, EnsurePrivateDir(path) != nil, "create-or-check accepted %s directory", tc.name)
 		})
