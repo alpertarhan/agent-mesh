@@ -151,10 +151,13 @@ func validSession(s string) bool {
 }
 
 func (d *Daemon) putAgent(n *agent) *agent {
-	if old := d.byPID(n.PID); old != nil && old.Session != n.Session {
-		old.PID = 0
+	a := d.agents[n.Session]
+	if a == nil || a.PID != n.PID {
+		if old := d.byPID(n.PID); old != nil {
+			old.PID = 0
+		}
 	}
-	if a := d.agents[n.Session]; a != nil {
+	if a != nil {
 		n.Mail, n.queued = a.Mail, a.queued
 		*a = *n
 		return a

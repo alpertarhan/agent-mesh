@@ -684,7 +684,6 @@ func TestHello(t *testing.T) {
 		connect(t, m.sock).fail("hello", map[string]any{"protocol": 3, "pids": []int{nobody, nobody - 1}}, unknownAgent)
 		connect(t, m.sock).fail("hello", map[string]any{"protocol": 3, "session": "nobody"}, unknownAgent)
 		connect(t, m.sock).fail("hello", map[string]any{"protocol": 3, "pids": []int{0, parent}}, invalidParams)
-
 	})
 	t.Run("live", func(t *testing.T) {
 		watcher := peer(t, m.sock, "watcher")
