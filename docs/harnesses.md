@@ -20,7 +20,7 @@ An adapter joins one harness to the mesh through the harness's own mechanisms, i
 
 All paths are under `$HOME`. `<bin>` is the absolute path of the agm that ran `install`. Hooks and pre-approvals name it: a bare `agm` found on `PATH` still runs, but is not pre-approved.
 
-On Windows the paths are under `%USERPROFILE%`, and `agm install` sets up omp, OpenCode, Claude Code and the skill. pi is refused, since it runs on Node, which cannot connect to a Unix socket there; the other harnesses are refused as not supported yet. Bash and PowerShell quote a path differently, so hooks, the skill and the adapters' hints run `agm` by name, and nothing is pre-approved. Install therefore refuses unless the `agm` on `PATH` is the one that ran it or prints the same version; it must also be on the `PATH` the harness starts with.
+On Windows the paths are under `%USERPROFILE%`, and `agm install` sets up omp, OpenCode, Claude Code and the skill. pi is refused, since it runs on Node, which cannot connect to a Unix socket there; the other harnesses are refused as not supported yet. Bash and PowerShell quote a path differently, so hooks, the skill and the adapters' hints run `agm` by name, and nothing is pre-approved. Install therefore refuses unless the `agm` on `PATH` is the one that ran it or prints the same version; it must also be on the `PATH` the harness starts with. Prefer Scoop or the release zip over npm: in Windows PowerShell 5.1, npm's `agm.ps1` does not run under the default execution policy, so with npm set `Set-ExecutionPolicy -Scope CurrentUser RemoteSigned` or use PowerShell 7 (`pwsh`).
 
 ## pi and omp
 
@@ -31,7 +31,7 @@ Installs `.pi/agent/extensions/agent-mesh.ts` or `.omp/agent/extensions/agent-me
 - Wake: starts a turn in an idle session; a busy session gets a steer.
 - Send: the native `agent_mesh` tool with `send`, `ask` and `reply`, where `ask` returns at once and the reply arrives as a message; or the CLI.
 - `AGM_BIN` overrides the binary it runs.
-- Windows: omp only, which runs the extension on Bun. The extension cannot read a directory's owner or access list there, so it uses only the default socket directory and refuses a custom `AGM_SOCKET`.
+- Windows: omp only, which runs the extension on Bun. The extension cannot read a directory's owner or access list there, so it uses only the default socket directory and refuses a custom `AGM_SOCKET`. Send with the `agent_mesh` tool: omp runs shell commands in Git Bash, whose path conversion rewrites path-like arguments such as `/review done`.
 
 ## OpenCode
 
@@ -41,7 +41,7 @@ Installs `.config/opencode/agent-mesh/tui.js` and adds `"./agent-mesh"` to `plug
 - Deliver and Wake: `session.synthetic` with `delivery: "steer"`, through the client OpenCode gives the plugin, steers a busy session and starts an idle one. A failed call is retried in order while the session stays selected.
 - Send: the CLI. Shell commands run in OpenCode's shared server, so the CLI cannot infer the session: every command starts with `agm -as <session id>`, as the plugin tells the agent.
 - The plugin talks only to the server hosting its TUI, the background service or a `--standalone` one, and never starts another.
-- Windows: the plugin runs on Bun and, as on omp, uses only the default socket directory.
+- Windows: the plugin runs on Bun and, as on omp, uses only the default socket directory. The agent's `agm` commands need PowerShell 7 (`pwsh`) on `PATH`: Windows PowerShell 5.1 drops double quotes from a native command's arguments, so `a "quoted" word` arrives as `a quoted word`. `agm install opencode` says so when `pwsh` is missing.
 
 ## Claude Code
 
@@ -51,7 +51,7 @@ Edits `.claude/settings.json`: hooks `SessionStart`, `UserPromptSubmit`, `PreToo
 - Register: hooks register with the session id in their payload.
 - Deliver: `SessionStart`, `UserPromptSubmit` and `PostToolUse` add mail as `additionalContext`, acked once the hook has written its output. `Notification`, `PermissionRequest` and a sync `Stop` report state only; idle mail comes from the waiter below.
 - Wake: the `--wait` `Stop` hook blocks until mail arrives, prints it to stderr and exits 2, which wakes Claude. It exits after 55 minutes, when a newer waiter replaces it, or when the session ends.
-- Windows: the hooks run `agm hook claude` by name, in Git Bash or PowerShell, and there is no `PreToolUse` hook. A turn runs a hook for each tool call, so put `agm.exe` itself on `PATH` rather than npm's wrapper: one call from Git Bash took 49 ms through `agm.exe` and 238 ms through the wrapper on a GitHub Windows runner.
+- Windows: the hooks run `agm hook claude` by name, and there is no `PreToolUse` hook. Claude Code runs the agent's shell commands in its PowerShell tool, on by default for claude.ai and Console accounts: `pwsh`, else Windows PowerShell 5.1. Its Bash tool runs Git Bash, for POSIX scripts and where the PowerShell tool is off; without Git Bash there is no Bash tool. The skill and the hooks' hints write bare `agm`, and the skill gives each shell's quoting rule: in Git Bash `MSYS_NO_PATHCONV=1` goes in front, or path-like text is rewritten (`/review done` arrives as `C:/Program Files/Git/review done`). `agm install claude` says so when `pwsh` is missing, since Windows PowerShell 5.1 drops double quotes from a native command's arguments. A turn runs a hook for each tool call, so install agm with Scoop or the release zip rather than npm. On a GitHub Windows runner one call took, from Git Bash, 49 ms through `agm.exe`, 52.5 to 62.6 ms through Scoop's shim and 238 ms through npm's wrapper; from PowerShell, 11 ms, 8.8 to 23.6 ms and 83 ms.
 
 ## Codex
 
