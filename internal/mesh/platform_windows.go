@@ -99,23 +99,31 @@ func checkWindowsDir(path, user string) error {
 		return fmt.Errorf("mesh: %s must be a directory, not a reparse point", path)
 	}
 
+	sddl, err := objectSDDL(h)
+	if err != nil {
+		return err
+	}
+	if !privateDescriptor(sddl, user) {
+		return fmt.Errorf("mesh: %s must be owned by this user with a private inheritable access list; let agm create it", path)
+	}
+	return nil
+}
+
+func objectSDDL(h syscall.Handle) (string, error) {
 	var sd uintptr
 	r, _, _ := getSecurityInfo.Call(uintptr(h), fileObject, ownerAndDACL, 0, 0, 0, 0, uintptr(unsafe.Pointer(&sd)))
 	if r != 0 {
-		return syscall.Errno(r)
+		return "", syscall.Errno(r)
 	}
 	defer syscall.LocalFree(syscall.Handle(sd))
 	var text *uint16
 	var n uint32
-	r, _, err = toSDDL.Call(sd, sddlRevision, ownerAndDACL, uintptr(unsafe.Pointer(&text)), uintptr(unsafe.Pointer(&n)))
+	r, _, err := toSDDL.Call(sd, sddlRevision, ownerAndDACL, uintptr(unsafe.Pointer(&text)), uintptr(unsafe.Pointer(&n)))
 	if r == 0 {
-		return err
+		return "", err
 	}
 	defer syscall.LocalFree(syscall.Handle(uintptr(unsafe.Pointer(text))))
-	if !privateDescriptor(syscall.UTF16ToString(unsafe.Slice(text, n)), user) {
-		return fmt.Errorf("mesh: %s must be owned by this user with a private inheritable access list; let agm create it", path)
-	}
-	return nil
+	return syscall.UTF16ToString(unsafe.Slice(text, n)), nil
 }
 
 func canonicalSID(s string) string {
