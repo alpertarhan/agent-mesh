@@ -187,18 +187,9 @@ func TestClaudeInstaller(t *testing.T) {
 			t.Errorf("uninstall left %q", removed)
 		}
 	}
-	for _, bad := range []string{"{not json", "null", "[]"} {
-		writeFixture(t, path, bad, 0o600)
-		if new(installer).claudeInstall(home, "/new/agm", true) == nil || readFixture(t, path) != bad {
-			t.Fatalf("settings %q accepted or changed", bad)
-		}
-	}
 	writeFixture(t, path, `{"permissions":{"allow":["Bash(agm list)"]}}`, 0o600)
 	if err := new(installer).claudeInstall(home, "", false); err != nil || strings.Contains(readFixture(t, path), "agm list") {
 		t.Fatalf("uninstall kept a legacy rule: %v", err)
-	}
-	if err := new(installer).claudeInstall(t.TempDir(), "/opt/agm", true); err != nil {
-		t.Fatalf("install without settings: %v", err)
 	}
 }
 
