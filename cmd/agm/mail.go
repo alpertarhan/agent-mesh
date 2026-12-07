@@ -21,7 +21,8 @@ type hookEvent struct {
 	Notice  string          `json:"notification_type"`
 	Tool    string          `json:"tool_name"`
 	Input   json.RawMessage `json:"tool_input"`
-	AgentID string          `json:"agent_id"` // Claude Code and Codex: the hook fired in a subagent or in-process teammate
+	AgentID string          `json:"agent_id"`           // Claude Code and Codex: the hook fired in a subagent or in-process teammate
+	Caller  string          `json:"calling_session_id"` // Droid: the session that started this Task subagent
 }
 
 func readHook(in io.Reader) hookEvent {

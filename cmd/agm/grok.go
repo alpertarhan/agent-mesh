@@ -17,9 +17,13 @@ func grokHook(h hookClient, in io.Reader) {
 	var ev struct {
 		Session string `json:"sessionId"`
 		Event   string `json:"hookEventName"`
+		Child   string `json:"subagentType"`
 	}
 	if err := json.NewDecoder(in).Decode(&ev); err != nil && err != io.EOF {
 		return
+	}
+	if ev.Child != "" {
+		return // a subagent: not an agent of its own
 	}
 	normalized := strings.ReplaceAll(cmp.Or(ev.Event, os.Getenv("GROK_HOOK_EVENT")), "_", "")
 	for name := range grokEvents {
