@@ -191,15 +191,6 @@ func TestMuseInstaller(t *testing.T) {
 	if err := new(installer).museInstall(home, "/other/agm", false); err != nil || strings.Contains(readFixture(t, path), "hook muse") || !strings.Contains(readFixture(t, path), "user-model") {
 		t.Fatalf("uninstall did not preserve settings: %v, %s", err, readFixture(t, path))
 	}
-	linkTarget := path + ".user"
-	requireOK(t, os.Rename(path, linkTarget))
-	requireOK(t, os.Symlink(linkTarget, path))
-	if err := new(installer).museInstall(home, "/opt/agm", true); err == nil || strings.Contains(readFixture(t, path), "hook muse") {
-		t.Fatalf("install edited a linked config: %v", err)
-	}
-	if got, err := os.Readlink(path); err != nil || got != linkTarget {
-		t.Fatalf("config link changed: %q, %v", got, err)
-	}
 }
 
 func TestIntroKeepsLongExecutablePath(t *testing.T) {

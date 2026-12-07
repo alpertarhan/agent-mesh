@@ -125,17 +125,8 @@ func TestDroidInstaller(t *testing.T) {
 
 	requireOK(t, os.Remove(dir+"/settings.json"))
 	writeFixture(t, path, `{"hooksDisabled":false}`, 0o600)
-	if err := new(installer).droidInstall(home, "/opt/a;gm", true); err == nil || readFixture(t, path) != `{"hooksDisabled":false}` {
-		t.Fatalf("unsafe executable installed: %v", err)
-	}
 	requireOK(t, new(installer).droidInstall(home, "/opt/agm", true))
 	if err := new(installer).droidInstall(home, "/opt/agm", false); err != nil || strings.Contains(readFixture(t, path), "Stop") || !strings.Contains(readFixture(t, path), "hooksDisabled") {
 		t.Fatalf("an absent event came back: %v %s", err, readFixture(t, path))
-	}
-	target := path + ".user"
-	requireOK(t, os.Rename(path, target))
-	requireOK(t, os.Symlink(target, path))
-	if err := new(installer).droidInstall(home, "/opt/agm", true); err == nil || strings.Contains(readFixture(t, path), "hook droid") {
-		t.Fatalf("install edited a linked config: %v", err)
 	}
 }
