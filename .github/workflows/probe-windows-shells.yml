@@ -1,0 +1,53 @@
+name: probe-windows-shells
+on:
+  push:
+    branches: [test/112-windows-shells-probe]
+permissions:
+  contents: read
+jobs:
+  probe:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with: {persist-credentials: false}
+      - uses: actions/setup-go@40f1582b2485089dde7abd97c1529aa768e1baff # v5
+        with: {go-version-file: go.mod}
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
+        with: {node-version: 24}
+      - name: Runner facts
+        shell: pwsh
+        run: |
+          "== code pages"; Get-ItemProperty HKLM:\SYSTEM\CurrentControlSet\Control\Nls\CodePage | Select-Object ACP, OEMCP | Format-List
+          "== pwsh"; $PSVersionTable.PSVersion.ToString(); Get-ExecutionPolicy -List | Format-Table -AutoSize
+          "== powershell.exe"; powershell.exe -NoProfile -Command '$PSVersionTable.PSVersion.ToString(); Get-ExecutionPolicy -List | Format-Table -AutoSize; "OutputEncoding " + [Console]::OutputEncoding.CodePage; "InputEncoding " + [Console]::InputEncoding.CodePage'
+          "== Defender"; Get-MpComputerStatus | Select-Object RealTimeProtectionEnabled, AMRunningMode, AntivirusEnabled | Format-List
+      - name: Bodies through the shells
+        shell: pwsh
+        run: |
+          $root = New-Item -ItemType Directory -Path "$env:RUNNER_TEMP/agw/Ali Ağ"
+          $bin = New-Item -ItemType Directory -Path "$env:RUNNER_TEMP/agw/bin"
+          go build -o "$bin/agm.exe" ./cmd/agm
+          $env:USERPROFILE = $root.FullName
+          $env:HOME = $root.FullName
+          Remove-Item Env:AGM_SOCKET -ErrorAction SilentlyContinue
+          $env:PATH = "$($bin.FullName);$env:PATH"
+          node probe/shells.mjs "$bin/agm.exe"
+      - name: npm package under Restricted
+        shell: pwsh
+        run: |
+          Copy-Item -Recurse npm "$env:RUNNER_TEMP/pkg"
+          New-Item -ItemType Directory "$env:RUNNER_TEMP/pkg/dist" | Out-Null
+          go build -o "$env:RUNNER_TEMP/pkg/dist/agm-win32-x64.exe" ./cmd/agm
+          (Get-Content "$env:RUNNER_TEMP/pkg/bin/agm.js") -replace 'process.arch}`\)', 'process.arch}${process.platform === "win32" ? ".exe" : ""}`)' | Set-Content "$env:RUNNER_TEMP/pkg/bin/agm.js"
+          (Get-Content "$env:RUNNER_TEMP/pkg/package.json") -replace '"darwin", "linux"', '"darwin", "linux", "win32"' | Set-Content "$env:RUNNER_TEMP/pkg/package.json"
+          Push-Location "$env:RUNNER_TEMP/pkg"; $tgz = npm pack --silent; Pop-Location
+          npm install -g "$env:RUNNER_TEMP/pkg/$tgz" 2>&1 | Select-Object -Last 2
+          $env:USERPROFILE = "$env:RUNNER_TEMP/agw/Ali Ağ"
+          "== shims"; Get-ChildItem (npm prefix -g) -Filter 'agm*' | Select-Object -ExpandProperty Name
+          "== powershell.exe, -ExecutionPolicy Restricted (process scope)"
+          powershell.exe -NoProfile -ExecutionPolicy Restricted -Command '(Get-Command agm).Source; agm version; "exit " + $LASTEXITCODE' 2>&1
+          "== powershell.exe, LocalMachine Restricted, no override"
+          powershell.exe -NoProfile -Command 'Set-ExecutionPolicy -Scope LocalMachine Restricted -Force; Get-ExecutionPolicy -List | Format-Table -AutoSize'
+          powershell.exe -NoProfile -Command '(Get-Command agm).Source; agm version; "exit " + $LASTEXITCODE' 2>&1
+          "== cmd under the same policy"; cmd /c "agm version"
+          "== pwsh under the same policy"; pwsh -NoProfile -Command '(Get-Command agm).Source; Get-ExecutionPolicy; agm version' 2>&1
