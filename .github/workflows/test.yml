@@ -71,3 +71,51 @@ jobs:
             # The daemon leaves on its own after ten minutes without connections; do not wait for that.
             Get-Process agm -ErrorAction SilentlyContinue | Stop-Process -Force
           }
+
+  # Measurement for #112, part 3: prints numbers, is no test, and leaves its daemon to the next step.
+  windows-adapters:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with: {persist-credentials: false}
+      - uses: actions/setup-go@40f1582b2485089dde7abd97c1529aa768e1baff # v5
+        with: {go-version-file: go.mod}
+      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2
+        with: {bun-version: 1.4.5}
+      - name: Measure the adapters
+        run: |
+          $PSNativeCommandUseErrorActionPreference = $true
+          $root = New-Item -ItemType Directory -Path "$env:RUNNER_TEMP/aga"
+          $homeDir = New-Item -ItemType Directory -Path "$root/home"
+          go build -o "$root/agm.exe" ./cmd/agm
+          $env:HOME = $homeDir.FullName
+          $env:USERPROFILE = $homeDir.FullName
+          $env:PATH = "$root;$env:PATH"
+          Remove-Item Env:AGM_SOCKET -ErrorAction SilentlyContinue
+          agm install omp
+          agm install opencode
+          function Show-AgmProcesses {
+            Get-CimInstance Win32_Process -Filter "Name='agm.exe'" | ForEach-Object {
+              $parent = Get-Process -Id $_.ParentProcessId -ErrorAction SilentlyContinue
+              "agm pid $($_.ProcessId), parent pid $($_.ParentProcessId) $(if ($parent) { "alive: $($parent.ProcessName)" } else { "gone" })"
+            }
+          }
+          bun windows-probe/probe.mjs kill "$root/agm.exe"
+          Show-AgmProcesses
+          Get-Process agm -ErrorAction SilentlyContinue | Stop-Process -Force
+          Remove-Item -Recurse -Force "$homeDir/.agent-mesh"
+          bun windows-probe/probe.mjs exit "$root/agm.exe"
+          Show-AgmProcesses
+          bun windows-probe/probe.mjs bodies "$root/agm.exe"
+          Show-AgmProcesses
+      - name: Is the daemon still there once the step is over
+        run: |
+          $PSNativeCommandUseErrorActionPreference = $true
+          $root = "$env:RUNNER_TEMP/aga"
+          $env:HOME = "$root/home"
+          $env:USERPROFILE = "$root/home"
+          $env:PATH = "$root;$env:PATH"
+          Remove-Item Env:AGM_SOCKET -ErrorAction SilentlyContinue
+          $n = @(Get-Process agm -ErrorAction SilentlyContinue).Count
+          "agm processes after the step boundary: $n"
+          if ($n -gt 0) { agm list --all }
