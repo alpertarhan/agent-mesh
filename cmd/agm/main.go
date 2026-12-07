@@ -50,8 +50,6 @@ func runCLI(as string, args []string, out io.Writer) error {
 	switch cmd {
 	case "install", "uninstall":
 		return manage(args, cmd == "install", out)
-	case "help":
-		return writeText(out, usage)
 	case "version":
 		return writeText(out, version+"\n")
 	case "daemon":
