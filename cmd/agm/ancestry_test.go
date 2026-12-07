@@ -25,6 +25,13 @@ func TestParseStat(t *testing.T) {
 	}
 }
 
+// The real table keeps an ordinary parent, which is older than its child.
+func TestProcessTableKeepsTheParent(t *testing.T) {
+	if _, parent, ok := processTable()(os.Getpid()); !ok || parent != os.Getppid() {
+		t.Fatalf("parent of this test = %d, %v; want %d", parent, ok, os.Getppid())
+	}
+}
+
 // A hook started through Scoop's shim, which exits at once, registers the harness above it.
 func TestHarnessPIDSkipsTheShim(t *testing.T) {
 	table := processTable
