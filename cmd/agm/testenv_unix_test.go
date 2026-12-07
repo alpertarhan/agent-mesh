@@ -5,8 +5,6 @@ package main
 import (
 	"bufio"
 	"context"
-	"crypto/sha256"
-	"encoding/binary"
 	"fmt"
 	"io"
 	"net"
@@ -86,10 +84,9 @@ func TestInboxWait(t *testing.T) {
 	lock, err := os.OpenFile(filepath.Join(dir, "wait.lock"), os.O_RDWR|os.O_CREATE, 0o600)
 	requireOK(t, err)
 	defer lock.Close()
-	sum := sha256.Sum256([]byte("receiver"))
 	held := func() { // a waiter holds the session's lock
 		for deadline := time.Now().Add(5 * time.Second); ; time.Sleep(10 * time.Millisecond) {
-			probe := syscall.Flock_t{Type: syscall.F_WRLCK, Start: int64(binary.BigEndian.Uint64(sum[:]) >> 24), Len: 1}
+			probe := syscall.Flock_t{Type: syscall.F_WRLCK} // the whole file: only receiver's waiters lock it here
 			requireOK(t, syscall.FcntlFlock(lock.Fd(), syscall.F_GETLK, &probe))
 			if probe.Type != syscall.F_UNLCK {
 				return
