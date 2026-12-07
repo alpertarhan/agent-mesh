@@ -28,7 +28,7 @@ func connDropped(err error) bool {
 }
 
 // processTable reads every process's parent and executable name in one snapshot.
-func processTable() func(pid int) (string, int, bool) {
+var processTable = func() func(pid int) (string, int, bool) {
 	type proc struct {
 		name   string
 		parent int

@@ -1,6 +1,9 @@
 package main
 
-import "testing"
+import (
+	"os"
+	"testing"
+)
 
 func TestParseStat(t *testing.T) {
 	for _, c := range []struct {
@@ -19,5 +22,25 @@ func TestParseStat(t *testing.T) {
 		if comm != c.comm || ppid != c.ppid || ok != c.ok {
 			t.Errorf("parseStat(%q) = %q, %d, %v; want %q, %d, %v", c.data, comm, ppid, ok, c.comm, c.ppid, c.ok)
 		}
+	}
+}
+
+// A hook started through Scoop's shim, which exits at once, registers the harness above it.
+func TestHarnessPIDSkipsTheShim(t *testing.T) {
+	table := processTable
+	t.Cleanup(func() { processTable = table })
+	processTable = func() func(int) (string, int, bool) {
+		return func(pid int) (string, int, bool) {
+			switch pid {
+			case os.Getppid():
+				return "agm", 4242, true
+			case 4242:
+				return "claude", 1, true
+			}
+			return "", 0, false
+		}
+	}
+	if got := harnessPID(); got != 4242 {
+		t.Fatalf("harnessPID() = %d, want the harness above the shim", got)
 	}
 }

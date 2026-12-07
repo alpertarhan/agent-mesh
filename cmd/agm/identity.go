@@ -46,7 +46,8 @@ func parseStat(data []byte) (string, int, bool) {
 func harnessPID() (pid int) {
 	eachAncestor(func(ancestor int, name string) bool {
 		switch strings.TrimPrefix(name, "-") {
-		case "sh", "bash", "zsh", "dash", "fish", "env", "cmd", "powershell", "pwsh":
+		case "sh", "bash", "zsh", "dash", "fish", "env", "cmd", "powershell", "pwsh",
+			"agm": // Scoop's shim on Windows, which exits once the hook does
 			return false
 		}
 		pid = ancestor
