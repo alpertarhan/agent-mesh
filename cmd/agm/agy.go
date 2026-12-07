@@ -30,7 +30,7 @@ func agyHook(h hookClient, event string, in io.Reader) {
 		return
 	}
 	idle := ev.FullyIdle == nil || *ev.FullyIdle // false while background tasks run
-	p := helloParams{Protocol: 3, Session: ev.Session, Harness: "agy", Name: os.Getenv("AGM_NAME"), PID: h.pid, State: "busy", Intro: !stop}
+	p := helloParams{Protocol: 3, Session: ev.Session, Harness: "agy", Name: os.Getenv("AGM_NAME"), State: "busy", Intro: !stop}
 	if stop {
 		p.State = "idle"
 		if !idle {

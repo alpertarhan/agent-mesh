@@ -29,12 +29,12 @@ func TestGrokHook(t *testing.T) {
 			t.Setenv("GROK_HOOK_EVENT", c.env)
 			var ops []string
 			var out strings.Builder
-			h := hookClient{pid: 41, out: &out, call: func(op string, arg, _ any) error {
+			h := hookClient{out: &out, call: func(op string, arg, _ any) error {
 				ops = append(ops, op)
 				if op == "hello" {
 					p := arg.(helloParams)
 					if p.Protocol != 3 || p.Session != c.id || p.Intro || p.State != c.state ||
-						(c.end && p.Harness != "") || (!c.end && (p.Harness != "grok" || p.PID != 41)) {
+						(c.end && p.Harness != "") || !c.end && p.Harness != "grok" {
 						t.Fatalf("hello: %+v", p)
 					}
 				}

@@ -38,7 +38,7 @@ func TestAgyHook(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			var out strings.Builder
 			var ops []string
-			h := hookClient{pid: 41, bin: "/opt/agm", out: &out, call: func(method string, params, result any) error {
+			h := hookClient{bin: "/opt/agm", out: &out, call: func(method string, params, result any) error {
 				ops = append(ops, method)
 				switch method {
 				case "hello":
@@ -47,7 +47,7 @@ func TestAgyHook(t *testing.T) {
 					if slices.Index(ops, "hello") != len(ops)-1 { // the hello that follows a continuation
 						want = "busy"
 					}
-					if p.Harness != "agy" || p.PID != 41 || p.Intro != (tc.event == "PreInvocation") || p.State != want {
+					if p.Harness != "agy" || p.Intro != (tc.event == "PreInvocation") || p.State != want {
 						t.Fatalf("hello: %+v", p)
 					}
 					*result.(*identity) = identity{Name: "agy-agent", Intro: tc.told}
