@@ -382,9 +382,13 @@ hush.close();
 
 // With no daemon the plugin starts one, once per outage: agm daemon, in its own session and the
 // home directory, with an absolute AGM_SOCKET, unref'd so it never keeps the host alive. A
-// missing agm binary does not crash the host.
-const nobin = vm.runInContext("connectSession", load({ ...env(path.join(dir, "nobin.sock")), spawn }))(client, "oc-nobin", () => {});
-await sleep(50); // the spawn error comes on the next tick
+// missing agm binary does not crash the host: the reconnecting status names it, toasted once.
+const short = { setTimeout: (f, ms) => setTimeout(f, ms === 1000 ? 50 : ms) }; // reconnects wait 50 ms
+const why = "agm · reconnecting; the daemon it started ";
+const nobin = vm.runInContext("connectSession", load({ ...env(path.join(dir, "nobin.sock")), spawn, ...short }))(client, "oc-nobin", (t) => toasts.push(t));
+await until("a missing binary named", () => toasts.at(-1) === why + "could not be run: run agm daemon to see why");
+await sleep(300); // past more retries
+assert.equal(toasts.filter((t) => String(t).startsWith(why)).length, 1, "the cause was toasted more than once");
 nobin.close();
 const report = path.join(dir, "started");
 const fakeAgm = path.join(dir, "fake-agm");
@@ -401,5 +405,22 @@ for (const file of [path.join(dir, "none.sock"), stale]) {
 	assert.ok(!process.getActiveResourcesInfo().includes("ProcessWrap"), "the started daemon keeps the host alive");
 	s.close();
 }
+// An exit status is named the same way, until a good connect clears it.
+const exits = [], said = [];
+let starts = 0;
+const exiting = vm.runInContext("meshSession", load({ ...env(path.join(dir, "exits.sock")), ...short,
+	spawn: () => (starts++, { on(ev, f) { if (ev === "exit") exits.push(f); return this; }, unref() {} }) }))(
+	() => ({ session: "oc-exits" }), { status: (t) => said.push(t), named() {}, take() {} });
+await until("a daemon started", () => starts === 1);
+exits[0]?.(3); // none when the adapter does not listen for how the daemon ended
+await until("the exit status in the status", () => said.at(-1) === why + "exited with status 3: run agm daemon to see why");
+const exitsDaemon = fake(path.join(dir, "exits.sock"));
+await exitsDaemon.up();
+await until("reconnected", () => exitsDaemon.stats.hello >= 1);
+const saidSoFar = said.length;
+exitsDaemon.down();
+await until("the first status of a new outage", () => said.length > saidSoFar);
+assert.equal(said[saidSoFar], "agm · reconnecting", "an old cause was repeated in a new outage");
+exiting.stop();
 bob.close();
 console.log("opencode plugin: ok");

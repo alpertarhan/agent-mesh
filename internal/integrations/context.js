@@ -9,6 +9,7 @@ const SOCKET = path.resolve(process.env.AGM_SOCKET || path.join(os.homedir(), ".
 // What a shell runs: on Windows agm is called through PATH, as bash and PowerShell quote a path differently.
 const SHELL_MESH = process.platform === "win32" ? "agm" : MESH;
 let meshStarted = false; // one daemon start per outage
+let daemonExit; // why a daemon started here is not serving: it could not run, or how it ended
 
 // The daemon's rule for its directory: this user's, and closed to everyone else. A missing
 // one is left to the daemon, which makes it 0700.
@@ -35,7 +36,7 @@ function meshConnect(onClose) {
 		for (const p of pending.values()) p.reject(err);
 		pending.clear();
 	};
-	s.on("connect", () => (meshStarted = false));
+	s.on("connect", () => (meshStarted = false, daemonExit = undefined));
 	s.on("data", (d) => {
 		buf += d;
 		for (let i; (i = buf.indexOf("\n")) >= 0; buf = buf.slice(i + 1)) {
@@ -60,7 +61,8 @@ function meshConnect(onClose) {
 		if (meshStarted || (err.code !== "ENOENT" && err.code !== "ECONNREFUSED")) return;
 		meshStarted = true;
 		try {
-			spawn(MESH, ["daemon"], { cwd: os.homedir(), env: { ...process.env, AGM_SOCKET: SOCKET }, detached: true, stdio: "ignore" }).on("error", () => {}).unref();
+			spawn(MESH, ["daemon"], { cwd: os.homedir(), env: { ...process.env, AGM_SOCKET: SOCKET }, detached: true, stdio: "ignore" })
+				.on("error", () => (daemonExit = "could not be run")).on("exit", (code) => code !== 0 && (daemonExit = code ? "exited with status " + code : "was killed")).unref();
 		} catch {}
 	});
 	s.on("close", () => {
@@ -86,7 +88,8 @@ function meshConnect(onClose) {
 
 // meshSession keeps one agent on the mesh: a live control connection that says hello again
 // when params() changes, a blocking inbox that hands each batch to on.take(msgs, live), and
-// reconnects that back off to 30 s. A daemon of another protocol stops it, and on.status says why.
+// reconnects that back off to 30 s. A daemon of another protocol stops it, and on.status says why;
+// its second argument is true when the text is for the user: a stop, or a daemon it started that is gone.
 function meshSession(params, on) {
 	let control, retry, sent; // sent: the last hello on this connection
 	let wait = 1000, stopped = false;
@@ -111,7 +114,7 @@ function meshSession(params, on) {
 			control = sent = undefined;
 			on.closed?.();
 			if (stopped) return;
-			on.status("agm · reconnecting");
+			on.status("agm · reconnecting" + (daemonExit ? "; the daemon it started " + daemonExit + ": run agm daemon to see why" : ""), !!daemonExit);
 			retry = setTimeout(connect, wait);
 			wait = Math.min(wait * 2, 30_000);
 		}));
