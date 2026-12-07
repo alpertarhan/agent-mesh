@@ -9,9 +9,9 @@ description: Message, ask, or answer other coding agents in sessions connected t
 Other agent sessions on this machine are on the mesh. Address one by name.
 
 ```bash
-__MESH_BIN__ list                    # agents, their harness and state; offline ones only counted
+__MESH_BIN__ list                    # agents, their harness and state
 __MESH_BIN__ send <name> '<text>'    # no answer expected
-__MESH_BIN__ ask <name> '<text>'     # a question; waits for the reply
+__MESH_BIN__ ask <name> '<text>'     # a question
 __MESH_BIN__ reply <name> <id> '<text>'  # answer a question
 __MESH_BIN__ inbox                   # read queued messages
 __MESH_BIN__ whoami                  # your name
