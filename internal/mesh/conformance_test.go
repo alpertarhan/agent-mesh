@@ -675,6 +675,11 @@ func TestHello(t *testing.T) {
 		oldPID := m.d.agents["h"].PID
 		m.d.mu.Unlock()
 		require(t, oldPID == 0, "restart gave the transferred pid back to the earlier agent")
+		connect(t, m.sock).hi("h", "", map[string]any{"pid": parent})
+		m.d.mu.Lock()
+		latePID, halPID := m.d.agents["late"].PID, m.d.agents["h"].PID
+		m.d.mu.Unlock()
+		require(t, latePID == 0 && halPID == parent, "returning session did not take back its pid: late=%d hal=%d", latePID, halPID)
 		hal, _ = bind(t, m.sock, map[string]any{"session": "h"})
 		hal.ok("bye", nil)
 		again, got := bind(t, m.sock, map[string]any{
