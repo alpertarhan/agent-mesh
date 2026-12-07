@@ -24,7 +24,7 @@ jobs:
       # Node that runs TypeScript natively, for the adapter checks (TestAdapterScripts).
       - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
         with: {node-version: 24}
-      - run: make check # gofmt, go vet, go test -race
+      - run: make check
 
   windows:
     runs-on: windows-latest
@@ -45,8 +45,8 @@ jobs:
           $env:AGM_SOCKET = "$root/unused.sock"
           $env:TEMP = $root.FullName
           $env:TMP = $root.FullName
-          go vet ./internal/mesh/... ./internal/integrations/... ./cmd/agm/...
-          go test -race ./internal/mesh/... ./internal/integrations/... ./cmd/agm/...
+          go vet ./...
+          go test -race ./...
           go build -o npm/dist/agm-win32-x64.exe ./cmd/agm
           node npm/bin/agm.js version
       # omp and OpenCode run on Bun: the adapters agm install rendered into a temporary profile
@@ -62,7 +62,6 @@ jobs:
           $env:HOME = $homeDir.FullName
           $env:USERPROFILE = $homeDir.FullName
           $env:PATH = "$root;$env:PATH"
-          Remove-Item Env:AGM_SOCKET -ErrorAction SilentlyContinue
           try {
             agm install omp
             agm install opencode
