@@ -5,18 +5,17 @@ on:
 permissions:
   contents: read
 jobs:
-  # A tag can point at any commit; publish only one whose main-branch run passed on all three OSes.
+  # A tag can point at any commit; publish only one whose test.yml push run on main passed (all three OSes).
   verify:
     runs-on: ubuntu-latest
     permissions:
-      checks: read
+      actions: read
     steps:
       - env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          ok=$(gh api "repos/$GITHUB_REPOSITORY/commits/$GITHUB_SHA/check-runs?per_page=100" \
-            --jq '[.check_runs[] | select(.conclusion == "success") | .name | select(. == "test (ubuntu-latest)" or . == "test (macos-latest)" or . == "windows")] | unique | length')
-          [ "$ok" = 3 ] || { echo "no passing test run on all three OSes for $GITHUB_SHA; tag a commit from main after its checks finish" >&2; exit 1; }
+          ok=$(gh api "repos/$GITHUB_REPOSITORY/actions/workflows/test.yml/runs?head_sha=$GITHUB_SHA&event=push&branch=main&status=success" --jq .total_count)
+          [ "$ok" -ge 1 ] || { echo "no passing test.yml run on main for $GITHUB_SHA; tag a commit from main after its checks finish" >&2; exit 1; }
 
   # GitHub release (archives + checksums, with build provenance).
   goreleaser:
