@@ -29,6 +29,7 @@ var (
 const (
 	protocolVersion = 3
 	maxLine         = 65536
+	minQueuedWeight = 512
 	bodyLimit       = 4002 // 4,000 bytes plus the indent of a one-line body
 	keepFor         = 7 * 24 * time.Hour
 	awayAfter       = 12 * time.Hour
@@ -443,7 +444,7 @@ func (d *Daemon) load() error {
 	}
 	for _, a := range d.agents {
 		for _, m := range a.Mail {
-			a.queued += weight(m.Body)
+			a.queued += max(weight(m.Body), minQueuedWeight)
 		}
 		d.total += a.queued
 	}

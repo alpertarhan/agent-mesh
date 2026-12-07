@@ -238,6 +238,7 @@ func (c *client) send(params json.RawMessage) (any, error) {
 	if to == nil {
 		return nil, errUnknownAgent
 	}
+	w = max(w, minQueuedWeight)
 	if to.queued+w > maxQueued || d.total+w > maxTotal {
 		return nil, errMailboxFull
 	}
@@ -390,8 +391,9 @@ func (c *client) ack(params json.RawMessage) (any, error) {
 			delete(h.held, m)
 			delete(d.lease, m)
 		}
-		a.queued -= weight(m.Body)
-		d.total -= weight(m.Body)
+		w := max(weight(m.Body), minQueuedWeight)
+		a.queued -= w
+		d.total -= w
 		return true
 	})
 	return struct{}{}, nil
