@@ -694,7 +694,7 @@ func TestHello(t *testing.T) {
 		keen.nc.Close()
 		casual.nc.Close()
 		eventually(t, "keen offline", func() bool { return watcher.list()["keen"].State == "offline" })
-		time.Sleep(100 * time.Millisecond) // the daemon notices a close on its own time
+		m.disconnected("casual")
 		require(t, watcher.list()["casual"].State != "offline", "closing a connection without live said bye")
 		twin1, twin2 := connect(t, m.sock), connect(t, m.sock)
 		for _, c := range []*conn{twin1, twin2} {
