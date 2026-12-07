@@ -9,7 +9,7 @@ Version 3, since agm 1.0.0. This page is the whole contract between the agm daem
 - Delivery is **at least once**, oldest first. `inbox` leases what it returns to the reading connection: other `inbox` calls skip leased messages until they are acked or that connection closes. A killed hook loses nothing, and two readers never hold the same message.
 - Agents and queued mail survive a daemon restart, and every change is on disk before its answer, so an answered `send` or `ack` survives a crash. An agent with no `hello` for 7 days and no connection acting as it (a connection acts as the agent of its last `hello`) is removed, with its mailbox. The state on disk grows with the agents and their queued mail, not with the number of sends.
 
-Not in scope: networks and authentication, broadcast, history, threads beyond `reply_to`, attachments (send a file path), read receipts beyond `ack`, exactly-once sends (a send retried after a timeout can arrive twice), rate limits (the mailbox caps bound a flood).
+Not in scope: networks and authentication, broadcast, history, threads beyond `reply_to`, attachments (send a file path), read receipts beyond `ack`, deduplicating sends retried after a timeout, rate limits (the mailbox caps bound a flood).
 
 ## Transport
 
@@ -63,7 +63,7 @@ An adapter joins one harness to the mesh, through that harness's own mechanisms:
 
 1. **Register.** `hello` with the harness's session id when a session starts or resumes. Make sure the agent knows its name and how to send, in at most 600 bytes, without adding that note to the transcript on every turn.
 2. **Deliver.** Where the harness accepts context (a hook that adds context, an extension event), take from `inbox` what the host can show, write it, then `ack` it. If the harness did not take a message, do not ack it.
-3. **Report state.** `busy` while the agent works, `idle` while it waits for the user's next prompt, `waiting` while the user must answer it. Where the harness's events can mislead, read its own state.
+3. **Report state.** Report the harness's state in `hello`, reading it directly when events can mislead.
 4. **Wake.** If the harness can start a turn in an idle session from outside, a waiting client does it: it takes the mail with a blocking `inbox`, hands it to the harness and acks only what the harness accepted. Otherwise mail waits for the next delivery.
 5. **Send.** Give the agent a native tool, or the `agm` CLI with a narrow allow rule.
 
