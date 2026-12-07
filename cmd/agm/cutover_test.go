@@ -188,6 +188,7 @@ func writeFixture(t *testing.T, path, body string, mode os.FileMode) {
 	t.Helper()
 	requireOK(t, os.MkdirAll(filepath.Dir(path), 0o700))
 	requireOK(t, os.WriteFile(path, []byte(body), mode))
+	requireOK(t, os.Chmod(path, mode)) // whatever the umask
 }
 
 func TestCutoverDeadlinesAndProtocol(t *testing.T) {
