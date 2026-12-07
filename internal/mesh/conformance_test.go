@@ -1545,6 +1545,18 @@ func TestDamagedStateNeverStartsEmpty(t *testing.T) {
 		{"only a record without a sequence", func(path string) error {
 			return os.WriteFile(path, []byte("{}\n"), 0o600)
 		}, false, false},
+		{"a snapshot without agents", func(path string) error {
+			if filepath.Base(path) != "state.json" {
+				return nil
+			}
+			return os.WriteFile(path, []byte(`{"seq":10}`), 0o600)
+		}, false, true},
+		{"a nonpositive snapshot sequence", func(path string) error {
+			if filepath.Base(path) != "state.json" {
+				return nil
+			}
+			return os.WriteFile(path, []byte(`{"seq":0,"agents":{}}`), 0o600)
+		}, false, true},
 		{"a damaged snapshot beside an intact log", func(path string) error {
 			if filepath.Base(path) != "state.json" {
 				return nil
@@ -1575,6 +1587,9 @@ func TestDamagedStateNeverStartsEmpty(t *testing.T) {
 			if err != nil {
 				if harm.mustStart {
 					t.Fatalf("a torn last line kept the daemon from starting: %v", err)
+				}
+				if harm.snapshot {
+					require(t, strings.Contains(err.Error(), "damaged state.json"), "did not identify damaged snapshot: %v", err)
 				}
 				_, err := os.Stat(m.sock)
 				require(t, errors.Is(err, fs.ErrNotExist), "a refused start left its socket behind: %v", err)
