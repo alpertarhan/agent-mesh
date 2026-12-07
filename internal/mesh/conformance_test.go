@@ -1088,27 +1088,6 @@ func TestInbox(t *testing.T) {
 		})
 		require(t, bodies(target.inbox(nil)) == "answer,"+second, "close did not return the reply lease in order")
 	})
-	t.Run("waiters apart", func(t *testing.T) {
-		rex, sue := peer(t, m.sock, "rex"), peer(t, m.sock, "sue")
-		asked := sue.mail("rex", "question")
-		rex.ack(asked)
-		wait := func(session string, p map[string]any) *conn { // the daemon orders waiters as it handles them
-			c := connect(t, m.sock)
-			c.hi(session, "", nil)
-			c.request("inbox", p)
-			time.Sleep(80 * time.Millisecond)
-			return c
-		}
-		sueWaits := wait("sue", map[string]any{"wait_ms": 5000})
-		replier := wait("rex", map[string]any{"reply_to": asked, "wait_ms": 5000})
-		plain := wait("rex", map[string]any{"wait_ms": 5000}) // replaces no other agent's, and no other reply's, waiter
-		sue.mail("rex", "plain")
-		require(t, bodies(answered(t, plain)) == "plain", "the plain waiter did not get the plain message")
-		sue.ok("send", map[string]any{"to": "rex", "body": "the reply", "reply_to": asked})
-		require(t, bodies(answered(t, replier)) == "the reply", "the waiter for the reply was replaced by a plain one")
-		rex.mail("sue", "for sue")
-		require(t, bodies(answered(t, sueWaits)) == "for sue", "another agent's inbox replaced sue's waiter")
-	})
 	t.Run("two readers", func(t *testing.T) {
 		vera, wade := peer(t, m.sock, "vera"), peer(t, m.sock, "wade")
 		for _, text := range []string{"one", "two"} {
@@ -1171,57 +1150,44 @@ func TestInbox(t *testing.T) {
 	})
 	t.Run("waits", func(t *testing.T) {
 		sam, tina := peer(t, m.sock, "sam"), peer(t, m.sock, "tina")
+		wait := func(session, replyTo string) *conn {
+			c, _ := bind(t, m.sock, map[string]any{"session": session})
+			c.request("inbox", map[string]any{"wait_ms": 5000, "reply_to": replyTo})
+			m.waiting(session, replyTo)
+			return c
+		}
 		sam.fail("inbox", map[string]any{"wait_ms": 3600001}, invalidParams)
 		start := time.Now()
 		got := sam.inbox(map[string]any{"wait_ms": 150})
 		require(t, !got.More && len(got.Messages) == 0 && time.Since(start) >= 120*time.Millisecond, "an empty wait answered %d messages after %v", len(got.Messages), time.Since(start))
 		sam.request("inbox", map[string]any{"wait_ms": 2000})
-		time.Sleep(80 * time.Millisecond)
-		tina.ok("send", map[string]any{"to": "sam", "body": "woke you"})
+		m.waiting("sam", "")
+		wait("tina", "") // another agent's inbox must not replace sam's waiter
+		tina.mail("sam", "woke you")
 		woke := answered(t, sam)
-		require(t, bodies(woke) == "woke you", "a waiting inbox got %q", bodies(woke))
+		require(t, bodies(woke) == "woke you", "another agent's inbox kept sam from waking: got %q", bodies(woke))
 		require(t, len(sam.inbox(map[string]any{"wait_ms": 150}).Messages) == 0, "mail leased to this connection ended a wait")
-		// a blocking inbox without reply_to replaces the agent's earlier one (empty at once); the daemon orders waiters as it handles them, so the first needs a head start
-		pair := func(first, second map[string]any) (*conn, *conn) {
-			var cs []*conn
-			for _, p := range []map[string]any{first, second} {
-				c := connect(t, m.sock)
-				c.hi("sam", "", nil)
-				c.request("inbox", p)
-				if len(cs) == 0 {
-					time.Sleep(80 * time.Millisecond)
-				}
-				cs = append(cs, c)
-			}
-			return cs[0], cs[1]
-		}
-		early, late := pair(map[string]any{"wait_ms": 5000}, map[string]any{"wait_ms": 5000})
+		early, late := wait("sam", ""), wait("sam", "")
 		require(t, len(answered(t, early).Messages) == 0, "the replaced inbox waited for mail")
-		// a reply goes first to a waiter asking for it, though the plain one has waited longer
 		asked := woke.Messages[0].ID
-		replier, plain := pair(map[string]any{"reply_to": asked, "wait_ms": 5000}, map[string]any{"wait_ms": 5000})
+		replier, plain := wait("sam", asked), wait("sam", "")
 		require(t, len(answered(t, late).Messages) == 0, "the latest plain waiter did not replace the earlier one")
-		tina.ok("send", map[string]any{"to": "sam", "body": "the reply", "reply_to": asked})
-		require(t, bodies(answered(t, replier)) == "the reply", "the reply went elsewhere")
-		plain.nc.SetReadDeadline(time.Now().Add(150 * time.Millisecond))
-		_, err := plain.r.ReadBytes('\n')
-		require(t, err != nil, "the plain waiter got the reply")
-		plain.nc.SetReadDeadline(time.Time{})
 		tina.mail("sam", "for the latest")
-		require(t, bodies(answered(t, plain)) == "for the latest", "the latest waiter did not get the plain message")
-		sam.inbox(map[string]any{"reply_to": asked, "wait_ms": 20})
+		require(t, bodies(answered(t, plain)) == "for the latest", "the exact waiter took the plain message")
 		plain.request("inbox", map[string]any{"wait_ms": 5000})
 		m.waiting("sam", "")
+		tina.ok("send", map[string]any{"to": "sam", "body": "the reply", "reply_to": asked})
+		require(t, bodies(answered(t, replier)) == "the reply", "the reply went elsewhere")
+		sam.inbox(map[string]any{"reply_to": asked, "wait_ms": 20})
 		tina.ok("send", map[string]any{"to": "sam", "body": "late reply", "reply_to": asked})
 		require(t, bodies(answered(t, plain)) == "late reply", "the expired exact waiter swallowed the wake")
 		// a blocking inbox for a reply replaces an earlier one for the same reply
-		same, _ := pair(map[string]any{"reply_to": asked, "wait_ms": 5000}, map[string]any{"reply_to": asked, "wait_ms": 5000})
+		same := wait("sam", asked)
+		wait("sam", asked)
 		require(t, len(answered(t, same).Messages) == 0, "the earlier waiter for the reply was not replaced")
 		// bye on another connection ends the agent's blocking inbox, and its mail stays queued
-		replaced, blocking := pair(map[string]any{"wait_ms": 5000}, map[string]any{"wait_ms": 5000})
-		require(t, len(answered(t, replaced).Messages) == 0, "the replaced inbox waited for mail")
-		quitter := connect(t, m.sock)
-		quitter.hi("sam", "", nil)
+		blocking := wait("sam", "")
+		quitter, _ := bind(t, m.sock, map[string]any{"session": "sam"})
 		quitter.ok("bye", nil)
 		require(t, len(answered(t, blocking).Messages) == 0, "the blocking inbox outlived bye")
 		// an offline agent does not block a reader: a bound inbox with a wait returns at once, and one without takes the mail
