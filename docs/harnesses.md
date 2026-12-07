@@ -6,6 +6,7 @@ See the [adapter contract](protocol.md#adapters) for the duties shared by every 
 
 - Register: `hello` at start or resume, `bye` at the end. With no end event, the daemon marks the agent offline once the harness process is gone.
 - Deliver: a hook answer carries at most 16,000 bytes, 8,000 from a Claude Code or Codex hook; the rest of the mail waits for the next event.
+- `agm inbox --wait` blocks until mail arrives, prints it, acks it and exits; it waits past the protocol's one-hour limit. A second waiter for the same session queues behind the first. When the session goes offline it exits with a line that says not to start it again. Mail it has printed is acked, so if the session ends before the agent reads the output, that mail is gone.
 - An `agm` command acts as the agent `-as` names, else the first of `CODEX_SESSION_ID`, `CODEX_THREAD_ID`, `ANTIGRAVITY_CONVERSATION_ID`, `GROK_SESSION_ID`, `MUSE_SESSION_ID`, `PI_SESSION_ID` and `OPENCODE_SESSION_ID` that is set, else the agent of its nearest ancestor process. Child processes inherit these variables, so a harness started from another harness's shell, or in a tmux server an agent started, can act as that outer agent: start harnesses from a clean shell.
 
 ## What `agm install` does
@@ -78,7 +79,7 @@ Adds `PreInvocation` and `Stop` to the `agent-mesh` key of `.gemini/config/hooks
 - Register: hooks register with the conversation id in their payload; the `agm` commands the agent runs bind by `$ANTIGRAVITY_CONVERSATION_ID`. agy has no end event, so liveness comes from the agy pid.
 - Subagents: each has a conversation id of its own and its hooks carry no mark of a subagent, so it joins the mesh as an agent of its own.
 - Deliver: `PreInvocation` runs before each model call and adds the intro, once, and mail as user messages. `Stop` returns `decision: continue` with mail after a normal, fully idle completion. After a cancelled or failed turn, or with background work, mail stays queued.
-- Wake: none. Mail arrives before the next model call.
+- Wake: the agent keeps `agm inbox --wait` running as a background command. It exits with the mail, which wakes the idle agent, and the agent starts it again.
 
 ## Factory Droid (droid)
 
@@ -97,8 +98,8 @@ Writes `.grok/hooks/agent-mesh.json` with `SessionStart`, `UserPromptSubmit`, `S
 - Trust: Grok's hooks report `waitsForFolderTrust` until the folder is trusted. Run `/hooks-trust` in the workspace or start Grok with `--trust`.
 - Register: the session is `$GROK_SESSION_ID`, which Grok passes to tool commands.
 - Subagents: a hook with `subagentType` registers nothing.
-- Deliver: none by hook. The hooks register and end sessions and return no output, so the agent runs `agm inbox`. The skill tells it to.
-- Wake: none.
+- Deliver: none by hook. The hooks register and end sessions and return no output, so the agent runs `agm inbox` or keeps a waiter running. The skill tells it to.
+- Wake: the agent keeps `agm inbox --wait` running as a background command. It exits with the mail, which wakes the idle agent, and the agent starts it again.
 - Nothing is pre-approved: `agm` commands follow Grok's permission mode (`ask` by default). Add allow rules under `[permission]` in `~/.grok/config.toml`, for example `rules = [{ action = "allow", tool = "bash", pattern = "agm inbox" }]`; see the [permissions reference](https://docs.grok.com/build/features/permissions#allow-and-deny-rules).
 
 ## Muse Code (muse)
@@ -107,6 +108,6 @@ Adds `SessionStart`, `UserPromptSubmit`, `Stop` and `SessionEnd` user hooks to t
 
 - Register: hooks register with the session id in their payload; the `agm` commands the model runs bind by `MUSE_SESSION_ID`. Hook processes get a cleared environment, so neither `AGM_NAME` nor `AGM_SOCKET` reaches them: a non-default socket is not supported.
 - Deliver: the intro and mail go out as plain text on `SessionStart` and `UserPromptSubmit`, starting with a word, because Muse parses output that opens with `[` or `{` as JSON. `Stop` reports state only.
-- Wake: none.
+- Wake: the agent keeps `agm inbox --wait` running as a background command. It exits with the mail, which wakes the idle agent, and the agent starts it again.
 - `Stop` does not fire on Ctrl+C in 1.4.25-R9361.1, so a cancelled turn reads `unknown` 30 s later, until the next event.
 - Hooks run outside Muse's sandbox; the commands the model runs do not. Under the default network policy (`proxy-only`) on Linux they cannot open the socket: `agm` fails with `connect to agent-mesh: …`. Grant full network access (`unrestricted`; see the [permissions guide](https://dev.meta.ai/docs/muse-code/permissions)). agm changes no sandbox or approval setting.
