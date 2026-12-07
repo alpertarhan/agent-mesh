@@ -25,18 +25,14 @@ func TestEditEventsKeepsOtherHosts(t *testing.T) {
 		map[string]any{"hooks": []any{map[string]any{"type": "command", "command": foreign}}},
 		map[string]any{"hooks": []any{map[string]any{"type": "http", "command": "/opt/agm hook claude"}}},
 	}}, false)
-	hooks := func() map[string][]struct {
+	type group struct {
 		Hooks []struct {
 			Command string
 			Timeout int
 		}
-	} {
-		var h map[string][]struct {
-			Hooks []struct {
-				Command string
-				Timeout int
-			}
-		}
+	}
+	hooks := func() map[string][]group {
+		var h map[string][]group
 		requireOK(t, json.Unmarshal(doc["hooks"], &h))
 		return h
 	}
@@ -47,14 +43,7 @@ func TestEditEventsKeepsOtherHosts(t *testing.T) {
 		if add && (len(h["SessionEnd"]) != 1 || h["SessionEnd"][0].Hooks[0].Timeout != 3 || len(h["Stop"]) != 3 || h["Stop"][2].Hooks[0].Timeout != 30) {
 			t.Fatalf("install timeouts: %+v", h)
 		}
-		if !slices.ContainsFunc(h["Stop"], func(g struct {
-			Hooks []struct {
-				Command string
-				Timeout int
-			}
-		}) bool {
-			return g.Hooks[0].Command == foreign
-		}) {
+		if !slices.ContainsFunc(h["Stop"], func(g group) bool { return g.Hooks[0].Command == foreign }) {
 			t.Fatalf("add=%v removed another host's hook: %+v", add, h)
 		}
 		if !add && (len(h) != 1 || len(h["Stop"]) != 2) {
