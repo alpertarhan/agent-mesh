@@ -83,6 +83,11 @@ func manage(names []string, add bool, out io.Writer) error {
 			status = "removed"
 		}
 		_, err = fmt.Fprintf(out, "%s: %s\n", name, status)
+		if err == nil && add && runtime.GOOS == "windows" && (name == "opencode" || name == "claude") {
+			if _, missing := exec.LookPath("pwsh"); missing != nil { // both fall back to Windows PowerShell 5.1
+				_, err = fmt.Fprintf(out, "%s: install PowerShell 7 (pwsh): Windows PowerShell 5.1 drops double quotes from agm's arguments\n", name)
+			}
+		}
 		result = errors.Join(result, err)
 	}
 	return result
