@@ -17,7 +17,6 @@ const STATES = {
 function connectSession(client, sessionID, toast, info) {
 	// Tools run in the shared server process, so the CLI cannot find its session by ancestry.
 	const cli = `${SHELL_MESH} -as ${sessionID}`;
-	let closed = false;
 	let runs = 0; // ended runs
 	let runEnded;
 	let warned; // the last warning toasted on this connection: each text goes out once
@@ -64,7 +63,7 @@ function connectSession(client, sessionID, toast, info) {
 		},
 		observe(info) {
 			const idle = info?.time?.idle;
-			if (closed || info?.id !== sessionID || !Number.isFinite(idle) || (lastIdle !== undefined && idle <= lastIdle)) return;
+			if (info?.id !== sessionID || !Number.isFinite(idle) || (lastIdle !== undefined && idle <= lastIdle)) return;
 			lastIdle = idle;
 			// A run the user interrupted must not restart: its batch waits for the next run.
 			if (!["succeeded", "failed"].includes(info.outcome)) return;
@@ -72,7 +71,6 @@ function connectSession(client, sessionID, toast, info) {
 			runEnded?.();
 		},
 		close() {
-			closed = true;
 			runEnded?.();
 			session.stop();
 		},
