@@ -59,7 +59,7 @@ func (i *installer) claudeInstall(home, bin string, add bool) error {
 		delete(events, "PreToolUse")
 	}
 	var removed []string
-	err := i.editSettings(path, add, true, func(doc jsonConfig) (bool, error) {
+	err := i.editSettings(path, add, func(doc jsonConfig) (bool, error) {
 		changed, err := editEvents(doc, "hooks", "claude", bin, add, true, events)
 		if err != nil {
 			return false, err

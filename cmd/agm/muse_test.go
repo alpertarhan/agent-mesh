@@ -146,8 +146,8 @@ func TestMuseInstaller(t *testing.T) {
 	skipHarness(t)
 	home := t.TempDir()
 	path := filepath.Join(home, ".config", "muse", "settings.json")
-	if err := new(installer).museInstall(home, "/opt/agm", true); err == nil {
-		t.Fatal("install created settings before Muse did")
+	if err := new(installer).museInstall(home, "/opt/agm", true); err == nil || !strings.Contains(err.Error(), "start Muse before installing") {
+		t.Fatalf("install created settings before Muse did: %v", err)
 	}
 	requireOK(t, new(installer).museInstall(home, "", false))
 	if _, err := os.Lstat(path); !os.IsNotExist(err) {

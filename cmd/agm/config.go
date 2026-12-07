@@ -54,8 +54,8 @@ func setField(doc jsonConfig, key string, value any, empty bool) {
 
 var errDropConfig = errors.New("remove empty config")
 
-func (i *installer) editSettings(path string, add, create bool, edit func(jsonConfig) (bool, error)) error {
-	write, err := i.planSettings(path, add, create, edit)
+func (i *installer) editSettings(path string, add bool, edit func(jsonConfig) (bool, error)) error {
+	write, err := i.planSettings(path, add, edit)
 	if err != nil {
 		return err
 	}
@@ -64,7 +64,7 @@ func (i *installer) editSettings(path string, add, create bool, edit func(jsonCo
 
 func noConfigWrite() error { return nil }
 
-func (i *installer) planSettings(path string, add, create bool, edit func(jsonConfig) (bool, error)) (func() error, error) {
+func (i *installer) planSettings(path string, add bool, edit func(jsonConfig) (bool, error)) (func() error, error) {
 	prev, mode, err := readConfig(path)
 	if err != nil {
 		return nil, err
@@ -73,9 +73,6 @@ func (i *installer) planSettings(path string, add, create bool, edit func(jsonCo
 	if prev == nil {
 		if !add {
 			return noConfigWrite, nil
-		}
-		if !create {
-			return nil, &os.PathError{Op: "open", Path: path, Err: os.ErrNotExist}
 		}
 	} else if len(bytes.TrimSpace(prev)) > 0 && (json.Unmarshal(prev, &doc) != nil || doc == nil) {
 		return nil, fmt.Errorf("%s is not a plain JSON object (no comments or trailing commas); agm left it unchanged", path)
