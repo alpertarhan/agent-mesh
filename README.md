@@ -46,7 +46,7 @@ agm inbox                                 # queued mail
 
 `ask` waits up to 100 s for the reply; a later reply arrives as a message. A message arrives in the receiving agent as `agm message <id> from <name>:` followed by the indented text.
 
-`agm uninstall` removes every integration and the skill and leaves the rest of your configuration; then delete the binary.
+`agm uninstall` removes every integration and the skill and leaves the rest of your configuration, including the files and folders install created, now empty; then delete the binary.
 
 ## Harnesses
 

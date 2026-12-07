@@ -14,12 +14,12 @@ See the [adapter contract](protocol.md#adapters) for the duties shared by every 
 
 - The skill ([skill.md](../internal/integrations/skill.md)) is installed with every harness that reads it: as `~/.agents/skills/agent-mesh/SKILL.md` with pi, omp, OpenCode, Codex, crush and Grok Build, and as `~/.claude/skills/agent-mesh/SKILL.md` with Claude Code. Uninstalling named harnesses keeps the shared skill, since another harness may still use it; `agm uninstall claude` removes Claude's copy.
 - A file agm owns carries `MESH_INTEGRATION_ID=<target>`. Install overwrites it and uninstall deletes it. A file at that path without the marker is left alone and reported as foreign.
-- A shared config is edited in place, `crushrc` and `.grok/AGENTS.md` included. agm recognizes its own entries by content, so a moved binary updates them instead of duplicating them; other entries are kept. A JSON config that is not plain JSON (comments, for example), or a symlinked one, is refused, not rewritten.
+- A shared config is edited in place, `crushrc` and `.grok/AGENTS.md` included. agm recognizes its own entries by content, so a moved binary updates them instead of duplicating them; other entries are kept. JSON is rewritten as two-space JSON with sorted top-level keys; a nested value keeps its tokens and order, and a top-level key that appears twice keeps its last value. A JSON config that is not plain JSON (comments, for example), or a symlinked one, is refused, not rewritten. Outside Windows, `agm install` refuses an agm path that contains whitespace or shell metacharacters.
 - Install writes to the default paths below, not to overridden ones such as `XDG_CONFIG_HOME`.
 
 All paths are under `$HOME`. `<bin>` is the absolute path of the agm that ran `install`. Hooks and pre-approvals name it: a bare `agm` found on `PATH` still runs, but is not pre-approved.
 
-On Windows the paths are under `%USERPROFILE%`, and `agm install` sets up omp, OpenCode, Claude Code and the skill. pi is refused, since it runs on Node, which cannot connect to a Unix socket there; the other harnesses are refused as not supported yet. Bash and PowerShell quote a path differently, so hooks, the skill and the adapters' hints run `agm` by name, and nothing is pre-approved. Install therefore refuses unless the `agm` on `PATH` is the one that ran it or prints the same version; it must also be on the `PATH` the harness starts with. See the [Windows install instructions](../README.md#install).
+On Windows the paths are under `%USERPROFILE%`, and `agm install` sets up omp, OpenCode, Claude Code and the skill. pi is refused, since it runs on Node, which cannot connect to a Unix socket there; the other harnesses are refused as not supported yet. Bash and PowerShell quote a path differently, so hooks, the skill and the adapters' hints run `agm` by name, and nothing is pre-approved. Install therefore refuses unless the `agm` on `PATH` is the one that ran it or prints the same version; it must also be on the `PATH` the harness starts with. In `cmd.exe` a bare `agm` finds an `agm.cmd` or `agm.exe` in the current directory before `PATH`; PowerShell and Git Bash search only `PATH`. See the [Windows install instructions](../README.md#install).
 
 ## pi and omp
 
@@ -37,7 +37,7 @@ Installs `.pi/agent/extensions/agent-mesh.ts` or `.omp/agent/extensions/agent-me
 
 Installs `.config/opencode/agent-mesh/tui.js` and adds `"./agent-mesh"` to `plugins` in `.config/opencode/cli.json`. It needs OpenCode v2. Nothing is pre-approved.
 
-- Register: the root session selected in the TUI. Switching sessions disconnects the old one; its mail stays queued until a TUI selects it again, for at most 7 days.
+- Register: the root session selected in the TUI. Switching sessions disconnects the old one; its mail stays queued until a TUI selects it again.
 - Deliver and Wake: `session.synthetic` with `delivery: "steer"`, through the client OpenCode gives the plugin, steers a busy session and starts an idle one. A failed call is retried in order while the session stays selected.
 - Send: the CLI. Shell commands run in OpenCode's shared server, so the CLI cannot infer the session from its ancestry; it binds by `$OPENCODE_SESSION_ID`, which the shell tool sets. On OpenCode 2.0.18 and older every command starts with `agm -as <session id>`, as the plugin tells the agent.
 - The plugin talks only to the server hosting its TUI, the background service or a `--standalone` one, and never starts another.
