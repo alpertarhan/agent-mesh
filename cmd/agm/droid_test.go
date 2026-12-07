@@ -2,6 +2,7 @@ package main
 
 import (
 	"encoding/json"
+	"errors"
 	"os"
 	"path/filepath"
 	"slices"
@@ -19,10 +20,15 @@ func TestDroidHook(t *testing.T) {
 		{"start", `{"session_id":"d-1","hook_event_name":"SessionStart"}`, "idle", []string{"hello", "inbox", "ack"}, true, true},
 		{"compact", `{"session_id":"d-1","hook_event_name":"SessionStart","source":"compact"}`, "", []string{"hello", "inbox", "ack"}, true, true},
 		{"prompt", `{"session_id":"d-1","hook_event_name":"UserPromptSubmit"}`, "busy", []string{"hello", "inbox", "ack"}, false, true},
-		{"stop", `{"session_id":"d-1","hook_event_name":"Stop"}`, "idle", []string{"hello"}, false, false},
-		{"permission", `{"session_id":"d-1","hook_event_name":"Notification","notification_type":"permission_prompt"}`, "waiting", []string{"hello"}, false, false},
-		{"stopped turn", `{"session_id":"d-1","hook_event_name":"Notification","notification_type":"idle_prompt"}`, "idle", []string{"hello"}, false, false},
-		{"other notice", `{"session_id":"d-1","hook_event_name":"Notification"}`, "", []string{"hello"}, false, false},
+		{"stop", `{"session_id":"d-1","hook_event_name":"Stop"}`, "idle", []string{"hello", "hello"}, false, false},
+		{"permission", `{"session_id":"d-1","hook_event_name":"Notification","notification_type":"permission_prompt"}`, "waiting", []string{"hello", "hello"}, false, false},
+		{"stopped turn", `{"session_id":"d-1","hook_event_name":"Notification","notification_type":"idle_prompt"}`, "idle", []string{"hello", "hello"}, false, false},
+		{"other notice", `{"session_id":"d-1","hook_event_name":"Notification"}`, "", []string{"hello", "hello"}, false, false},
+		// A Task subagent: only its SessionStart names the parent, and none of its hooks registers.
+		{"subagent start", `{"session_id":"kid","hook_event_name":"SessionStart","calling_session_id":"d-1"}`, "", nil, false, false},
+		{"subagent stop", `{"session_id":"kid","hook_event_name":"Stop"}`, "", []string{"hello"}, false, false},
+		{"subagent notice", `{"session_id":"kid","hook_event_name":"Notification","notification_type":"permission_prompt"}`, "", []string{"hello"}, false, false},
+		{"subagent end", `{"session_id":"kid","hook_event_name":"SessionEnd"}`, "", []string{"hello"}, false, false},
 		{"end", `{"session_id":"d-1","hook_event_name":"SessionEnd"}`, "", []string{"hello", "bye"}, false, false},
 		{"no id", `{"hook_event_name":"SessionStart"}`, "", nil, false, false},
 		{"unknown event", `{"session_id":"d-1","hook_event_name":"PreToolUse"}`, "", nil, false, false},
@@ -37,6 +43,12 @@ func TestDroidHook(t *testing.T) {
 					p := arg.(helloParams)
 					if len(tc.ops) == 0 {
 						t.Fatal("unexpected hello")
+					}
+					if p.Harness == "" && p.State == "" && !p.Intro && p.PID == 0 && (p.Session == "kid" || p.Session == "d-1") {
+						if p.Session == "kid" {
+							return errors.New("unknown_agent")
+						}
+						return nil // a bind: the session is known
 					}
 					end := tc.ops[len(tc.ops)-1] == "bye"
 					if p.Protocol != 3 || p.Session != "d-1" || p.State != tc.state || p.Intro != tc.delivers ||

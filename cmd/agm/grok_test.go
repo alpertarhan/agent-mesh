@@ -10,9 +10,11 @@ import (
 
 func TestGrokHook(t *testing.T) {
 	for _, c := range []struct {
-		event, env, id, state string
-		end                   bool
+		event, env, id, state, child string
+		end                          bool
 	}{
+		{event: "UserPromptSubmit", id: "kid", child: "explore"},
+		{event: "SessionEnd", id: "kid", child: "explore", end: true},
 		{event: "SessionStart", env: "session_start", id: "a", state: "idle"},
 		{env: "session_start", id: "b", state: "idle"},
 		{event: "UserPromptSubmit", id: "a", state: "busy"},
@@ -22,7 +24,7 @@ func TestGrokHook(t *testing.T) {
 		{event: "session_end", id: "b", end: true},
 		{env: "session_end", id: "c", end: true},
 	} {
-		t.Run(c.event+"/"+c.env, func(t *testing.T) {
+		t.Run(c.event+"/"+c.env+"/"+c.child, func(t *testing.T) {
 			t.Setenv("GROK_SESSION_ID", c.id)
 			t.Setenv("GROK_HOOK_EVENT", c.env)
 			var ops []string
@@ -40,13 +42,15 @@ func TestGrokHook(t *testing.T) {
 			}}
 			in := ""
 			if c.event != "" {
-				in = `{"hookEventName":"` + c.event + `","sessionId":"` + c.id + `","cwd":"/same"}
+				in = `{"hookEventName":"` + c.event + `","sessionId":"` + c.id + `","subagentType":"` + c.child + `","cwd":"/same"}
 `
 				t.Setenv("GROK_SESSION_ID", "wrong-env")
 			}
 			grokHook(h, strings.NewReader(in))
 			want := []string{"hello"}
-			if c.end {
+			if c.child != "" {
+				want = nil // a subagent neither registers nor takes the pid
+			} else if c.end {
 				want = append(want, "bye")
 			}
 			if out.Len() != 0 || !slices.Equal(ops, want) {

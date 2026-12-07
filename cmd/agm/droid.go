@@ -15,6 +15,12 @@ var droidEvents = eventSpecs{
 
 func droidHook(h hookClient, in io.Reader) {
 	ev := readHook(in)
+	if ev.Caller != "" {
+		return // a Task subagent: not an agent of its own
+	}
+	if (ev.Event == "Stop" || ev.Event == "Notification") && h.call("hello", helloParams{Protocol: 3, Session: ev.Session}, new(identity)) != nil {
+		return // only a subagent's SessionStart marks it, so its later hooks find no agent
+	}
 	me, mail, ok := h.register(ev, "droid", droidEvents)
 	if !ok || !mail {
 		return
