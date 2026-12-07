@@ -6,6 +6,7 @@ import (
 	"io"
 	"maps"
 	"os"
+	"runtime"
 	"slices"
 	"strings"
 	"time"
@@ -137,6 +138,9 @@ func (ev hookEvent) isMeshCommand(bin string) bool {
 func introText(name, bin string) string {
 	head := "You are " + name + " on agm. " + peerMailNote
 	const verbs = " with list, send NAME 'message', ask NAME 'question', reply NAME ID '<answer>', or inbox.\n"
+	if runtime.GOOS == "windows" { // PowerShell and Git Bash quote a path differently
+		bin = "agm"
+	}
 	text := head + "Run " + bin + verbs
 	if len(text) > 600 {
 		return head + "Run agm from PATH" + verbs
@@ -155,7 +159,7 @@ func messageText(m message, bin string) string {
 	}
 	text := head + ":\n  " + strings.ReplaceAll(m.Body, "\n", "\n  ") + "\n"
 	if m.Ask {
-		if checkBin(bin) != nil {
+		if runtime.GOOS == "windows" || checkBin(bin) != nil {
 			bin = "agm"
 		}
 		text += fmt.Sprintf("To reply: %s reply %s %s '<answer>'\n", bin, m.From, m.ID)

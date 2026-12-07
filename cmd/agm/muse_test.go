@@ -5,6 +5,7 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"runtime"
 	"slices"
 	"strings"
 	"testing"
@@ -202,6 +203,9 @@ func TestMuseInstaller(t *testing.T) {
 }
 
 func TestIntroKeepsLongExecutablePath(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("the intro names agm, not the executable's path, on Windows")
+	}
 	bin := "/" + strings.Repeat("x", 195) + "/agm"
 	if intro := introText(strings.Repeat("x", 32), bin); len(intro) > 600 || strings.Count(intro, bin) != 1 {
 		t.Fatalf("intro must show 200-byte executable path once within 600 bytes: %q", intro)

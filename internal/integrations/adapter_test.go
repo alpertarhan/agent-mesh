@@ -112,12 +112,14 @@ func TestRenderForTheShell(t *testing.T) {
 			t.Fatalf("%s: the binary is not a quoted string", name)
 		}
 	}
-	skill := Find("skill").Render(bin)
+	skill, claude := Find("skill").Render(bin), Find("claude-skill").Render(bin)
 	if runtime.GOOS == "windows" {
-		if strings.Contains(skill, bin) || !strings.Contains(skill, "\nagm list ") || !strings.Contains(skill, windowsQuoteTo) {
-			t.Fatalf("skill on Windows:\n%s", skill)
+		for _, doc := range []string{skill, claude} {
+			if strings.Contains(doc, bin) || !strings.Contains(doc, "\nagm list ") || !strings.Contains(doc, windowsQuoteTo) {
+				t.Fatalf("skill on Windows:\n%s", doc)
+			}
 		}
-	} else if !strings.Contains(skill, "\n"+bin+" list ") {
+	} else if !strings.Contains(skill, "\n"+bin+" list ") || !strings.Contains(claude, "\n"+bin+" list ") || !strings.Contains(claude, windowsQuoteFrom+"\n") {
 		t.Fatalf("skill:\n%s", skill)
 	}
 }
