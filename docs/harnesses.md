@@ -49,6 +49,7 @@ Edits `.claude/settings.json`: hooks `SessionStart`, `UserPromptSubmit`, `PreToo
 
 - Before use, accept Claude's [workspace trust](https://code.claude.com/docs/en/hooks#workspace-trust) dialog for the folder; settings-file hooks wait for it in interactive sessions.
 - Deliver: `SessionStart`, `UserPromptSubmit` and `PostToolUse` add mail as `additionalContext`, acked once the hook has written its output. `Notification`, `PermissionRequest` and a sync `Stop` report state only; idle mail comes from the waiter below.
+- Subagents and in-process teammates: their hooks carry `agent_id` and report state but take no mail, which waits for the main agent's next hook.
 - Wake: the `--wait` `Stop` hook blocks until mail arrives, prints it to stderr and exits 2, which wakes Claude. It exits after 55 minutes, when a newer waiter replaces it, or when the session ends.
 - Windows: the hooks run `agm hook claude` by name, and there is no `PreToolUse` hook. Claude Code runs the agent's shell commands in its PowerShell tool, on by default for claude.ai and Console accounts: `pwsh`, else Windows PowerShell 5.1. Its Bash tool runs Git Bash, for POSIX scripts and where the PowerShell tool is off; without Git Bash there is no Bash tool. The skill and the hooks' hints write bare `agm`, and the skill gives each shell's quoting rule: in Git Bash `MSYS_NO_PATHCONV=1` goes in front, or path-like text is rewritten (`/review done` arrives as `C:/Program Files/Git/review done`). `agm install claude` says so when `pwsh` is missing, since Windows PowerShell 5.1 drops double quotes from a native command's arguments.
 
@@ -58,6 +59,7 @@ Writes `.codex/rules/agent-mesh.rules`, a `prefix_rule` that allows `<bin>` with
 
 - Trust the hooks: after `agm install codex`, and after any upgrade that changes them, approve them in `/hooks`. Until then no hook runs, so sessions are not registered or cleaned up.
 - Register: hooks register with the session id in their payload. The `agm` commands the agent runs bind by `$CODEX_SESSION_ID`, or `$CODEX_THREAD_ID` when only that is set, because Codex runs hooks and shell commands under a shared app-server process.
+- Subagents: their hooks carry `agent_id` and report state but take no mail, which waits for the main agent's next hook.
 - Deliver: `SessionStart`, `UserPromptSubmit` and `PostToolUse` add mail as context; `PreToolUse`, `PermissionRequest`, `Stop` and `Interrupt` report state only.
 - Wake: the `Stop` hook starts a waiter that submits queued mail with [`turn/start`](https://developers.openai.com/codex/app-server#start-a-turn) through `$CODEX_HOME/app-server-control/app-server-control.sock` (default `~/.codex`), for a thread already loaded in the app-server. It does not reopen threads or steer, and it exits after 55 minutes. On a refusal or a lost connection it leaves the mail queued and the next hook delivers it.
 
@@ -83,6 +85,7 @@ Adds `PreInvocation` and `Stop` to the `agent-mesh` key of `.gemini/config/hooks
 Adds `SessionStart`, `UserPromptSubmit`, `Stop`, `Notification` and `SessionEnd` to `.factory/hooks.json` (`<bin> hook droid`). Nothing is pre-approved.
 
 - Register: hooks register with the `session_id` in their input.
+- Subagents: a Task subagent's `SessionStart` names its parent in `calling_session_id`, and none of its hooks registers.
 - Deliver: `SessionStart` and `UserPromptSubmit` return the intro and mail as `hookSpecificOutput.additionalContext`. `Stop` and `Notification` report state and leave mail queued.
 - Wake: none. An idle session is not interrupted before the next prompt.
 - Within one settings directory [`hooks.json` takes precedence per event](https://docs.factory.com/harness/hooks#how-sources-combine), so `agm install droid` is refused while `.factory/settings.json` defines handlers for these events: move them into `hooks.json` or remove them.
@@ -93,6 +96,7 @@ Writes `.grok/hooks/agent-mesh.json` with `SessionStart`, `UserPromptSubmit`, `S
 
 - Trust: Grok's hooks report `waitsForFolderTrust` until the folder is trusted. Run `/hooks-trust` in the workspace or start Grok with `--trust`.
 - Register: the session is `$GROK_SESSION_ID`, which Grok passes to tool commands.
+- Subagents: a hook with `subagentType` registers nothing.
 - Deliver: none by hook. The hooks register and end sessions and return no output, so the agent runs `agm inbox`. The skill tells it to.
 - Wake: none.
 - Nothing is pre-approved: `agm` commands follow Grok's permission mode (`ask` by default). Add allow rules under `[permission]` in `~/.grok/config.toml`, for example `rules = [{ action = "allow", tool = "bash", pattern = "agm inbox" }]`; see the [permissions reference](https://docs.grok.com/build/features/permissions#allow-and-deny-rules).
