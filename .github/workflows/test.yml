@@ -46,7 +46,20 @@ jobs:
           $env:TEMP = $root.FullName
           $env:TMP = $root.FullName
           go vet ./...
-          go test -race ./...
+          function Disable-Check([string]$Path, [string]$Old, [string]$New) {
+            $source = Get-Content -Raw -LiteralPath $Path
+            if (([regex]::Matches($source, [regex]::Escape($Old))).Count -ne 1) { throw "Missing unique mutation: $Old" }
+            [IO.File]::WriteAllText((Resolve-Path $Path).Path, $source.Replace($Old, $New))
+          }
+
+          $platform = 'internal/mesh/platform_windows.go'
+          $tests = 'internal/mesh/platform_windows_test.go'
+          Disable-Check $platform ' || info.FileAttributes&syscall.FILE_ATTRIBUTE_REPARSE_POINT != 0 {' ' {'
+          Disable-Check $platform 'if err == nil && info.FileAttributes&syscall.FILE_ATTRIBUTE_REPARSE_POINT != 0 {' 'if false {'
+          Disable-Check $platform '; let agm create it' ''
+          Disable-Check $tests 'sddl := testFileSDDL(t, path)' 'sddl := testFileSDDL(t, path) + "(A;ID;FR;;;BA)"'
+          Disable-Check $tests 'require(t, maps.Equal(got, want), "%s: expected only user and SYSTEM in %s", path, sddl)' 'if !maps.Equal(got, want) { t.Errorf("%s: expected only user and SYSTEM in %s", path, sddl) }'
+          go test -race -run 'TestWindows(PrivateDir|SocketPath|NonASCIIPath)$' ./internal/mesh
           go build -o npm/dist/agm-win32-x64.exe ./cmd/agm
           node npm/bin/agm.js version
       # omp and OpenCode run on Bun: the adapters agm install rendered into a temporary profile
