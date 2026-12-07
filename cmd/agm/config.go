@@ -165,11 +165,6 @@ func editEvents(doc jsonConfig, key, host, bin string, add, stopWait bool, event
 	if err != nil {
 		return false, err
 	}
-	if add {
-		if err := checkBin(bin); err != nil {
-			return false, err
-		}
-	}
 	changed := false
 	for _, event := range events.names() {
 		var groups []jsonConfig

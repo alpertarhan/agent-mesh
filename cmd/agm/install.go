@@ -31,9 +31,14 @@ func manage(names []string, add bool, out io.Writer) error {
 	if err != nil {
 		return err
 	}
-	if add && runtime.GOOS == "windows" {
-		if err := checkPath(bin); err != nil {
+	if add {
+		if err := checkBin(bin); err != nil {
 			return err
+		}
+		if runtime.GOOS == "windows" {
+			if err := checkPath(bin); err != nil {
+				return err
+			}
 		}
 	}
 	i := new(installer)

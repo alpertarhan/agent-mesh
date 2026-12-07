@@ -126,9 +126,6 @@ func TestCrushRC(t *testing.T) {
 	if raw != want {
 		t.Fatalf("install: %q", raw)
 	}
-	if new(installer).crushInstall(home, "/opt/a;gm", true) == nil || readFixture(t, rc) != want {
-		t.Fatal("installed an unsafe executable")
-	}
 	requireOK(t, new(installer).crushInstall(home, "/new/agm", false))
 	if raw := readFixture(t, rc); raw != orig {
 		t.Fatalf("uninstall: %q", raw)

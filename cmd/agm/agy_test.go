@@ -98,9 +98,6 @@ func TestAgyInstaller(t *testing.T) {
 	writeFixture(t, hooks, `{"lint":{"PostToolUse":[]}}`, 0o640)
 	const user = `{"trustedWorkspaces":["/w"],"permissions":{"allow":["command(git)","` + userRule + `"]}}`
 	writeFixture(t, settings, user, 0o640)
-	if err := new(installer).agyInstall(home, "/opt/a;gm", true); err == nil || readFixture(t, settings) != user {
-		t.Fatalf("unsafe executable installed: %v", err)
-	}
 	for _, bin := range []string{"/opt/agm", "/opt/agm"} {
 		requireOK(t, new(installer).agyInstall(home, bin, true))
 	}

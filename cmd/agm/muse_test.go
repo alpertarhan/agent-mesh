@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"io"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"runtime"
 	"slices"
@@ -161,8 +162,14 @@ func TestMuseInstaller(t *testing.T) {
 	}
 	const original = `{"schema_version":1,"model":"user-model","hooks":null}`
 	writeFixture(t, path, original, 0o600)
-	if err := new(installer).museInstall(home, "/opt/a;gm", true); err == nil || readFixture(t, path) != original {
-		t.Fatalf("unsafe executable installed: %v", err)
+	unsafe := filepath.Join(t.TempDir(), "a;gm") // manage refuses it for every harness
+	test, err := os.Executable()
+	requireOK(t, err)
+	writeFixture(t, unsafe, readFixture(t, test), 0o755)
+	cmd := exec.Command(unsafe, "install", "muse")
+	cmd.Env = append(os.Environ(), "AGM_TEST_CLI="+filepath.Join(home, "pid"), "HOME="+home, "USERPROFILE="+home)
+	if out, err := cmd.CombinedOutput(); err == nil || !strings.Contains(string(out), "shell metacharacters") || readFixture(t, path) != original {
+		t.Fatalf("unsafe executable installed: %v %s", err, out)
 	}
 	for _, bin := range []string{"/opt/agm", "/opt/agm", "/other/agm"} {
 		requireOK(t, new(installer).museInstall(home, bin, true))
