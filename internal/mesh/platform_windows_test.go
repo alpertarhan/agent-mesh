@@ -4,6 +4,7 @@ import (
 	"bufio"
 	"errors"
 	"io"
+	"maps"
 	"net"
 	"os"
 	"os/exec"
@@ -34,6 +35,19 @@ func testSecurityDescriptor(t *testing.T, value string) uintptr {
 	}
 	t.Cleanup(func() { syscall.LocalFree(syscall.Handle(sd)) })
 	return sd
+}
+
+func testFileSDDL(t *testing.T, path string) string {
+	t.Helper()
+	name, err := syscall.UTF16PtrFromString(path)
+	must(t, err)
+	h, err := syscall.CreateFile(name, readControl, syscall.FILE_SHARE_READ|syscall.FILE_SHARE_WRITE|syscall.FILE_SHARE_DELETE,
+		nil, syscall.OPEN_EXISTING, syscall.FILE_FLAG_BACKUP_SEMANTICS|syscall.FILE_FLAG_OPEN_REPARSE_POINT, 0)
+	must(t, err)
+	defer syscall.CloseHandle(h)
+	sddl, err := objectSDDL(h)
+	must(t, err)
+	return sddl
 }
 
 func TestWindowsPrivateDir(t *testing.T) {
@@ -96,7 +110,13 @@ func TestWindowsPrivateDir(t *testing.T) {
 	link := filepath.Join(root, "junction")
 	out, err := exec.Command("cmd.exe", "/d", "/c", "mklink", "/J", link, good).CombinedOutput()
 	require(t, err == nil, "create test junction: %v: %s", err, out)
-	require(t, CheckPrivateDir(link) != nil, "accepted a junction to a private directory")
+	out, err = exec.Command("icacls.exe", link, "/setowner", "*"+user, "/L").CombinedOutput()
+	require(t, err == nil, "set test junction owner: %v: %s", err, out)
+	out, err = exec.Command("icacls.exe", link, "/inheritancelevel:d", "/L").CombinedOutput()
+	require(t, err == nil, "protect test junction DACL: %v: %s", err, out)
+	sddl := testFileSDDL(t, link)
+	require(t, privateDescriptor(sddl, user), "test junction did not get a private descriptor: %s", sddl)
+	require(t, CheckPrivateDir(link) != nil, "accepted a junction with a private descriptor")
 }
 
 func TestWindowsSocketPath(t *testing.T) {
@@ -118,20 +138,53 @@ func TestWindowsSocketPath(t *testing.T) {
 	} else {
 		require(t, strings.Contains(err.Error(), "107 bytes"), "wrong path-length error: %v", err)
 	}
+
+	link := filepath.Join(dir, "state.lock")
+	must(t, os.Symlink(sock, link))
+	lock, err := lockState(link)
+	if lock != nil {
+		must(t, lock.Close())
+	}
+	require(t, err != nil && strings.Contains(err.Error(), "must not be a reparse point"), "did not reject the lock reparse point: %v", err)
 }
 
 func TestWindowsNonASCIIPath(t *testing.T) {
 	dir := filepath.Join(socketDir(t), "ağ-ü")
 	must(t, EnsurePrivateDir(dir))
+	old := compactAt
+	compactAt = 1
+	t.Cleanup(func() { compactAt = old })
 	path := filepath.Join(dir, "mesh.sock")
 	d, err := Start(path, dir)
 	must(t, err)
 	t.Cleanup(func() { _ = d.Close() })
 
-	connect(t, path).ok("list", nil)
+	peer(t, path, "ada") // force creation of state.json
 	fi, err := os.Lstat(path)
 	must(t, err)
 	require(t, fi.Mode().Type() == os.ModeSocket, "expected %s to be a socket, got %v", path, fi.Mode())
+
+	user, err := currentUserSID()
+	must(t, err)
+	want := map[string]bool{user: true, systemSID: true}
+	checkACL := func(path string) {
+		t.Helper()
+		sddl := testFileSDDL(t, path)
+		_, dacl, _ := strings.Cut(sddl, "D:")
+		_, aces, _ := strings.Cut(dacl, "(")
+		got := map[string]bool{}
+		for _, ace := range strings.Split(strings.TrimSuffix(aces, ")"), ")(") {
+			p := strings.Split(ace, ";")
+			require(t, len(p) == 6 && p[0] == "A" && !strings.Contains(p[1], "IO"), "%s: unexpected ACE in %s", path, sddl)
+			got[canonicalSID(p[5])] = true
+		}
+		require(t, maps.Equal(got, want), "%s: expected only user and SYSTEM in %s", path, sddl)
+	}
+	checkACL(path)
+	must(t, d.Close())
+	for _, name := range []string{"state.lock", "state.log", "state.json"} {
+		checkACL(filepath.Join(dir, name))
+	}
 }
 
 type timeoutOnceConn struct {
