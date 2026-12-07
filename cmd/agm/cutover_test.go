@@ -481,12 +481,17 @@ func standIn(t *testing.T, results map[string]string) <-chan map[string]any {
 			}
 			go func() {
 				defer func() { _ = conn.Close() }()
+				said := false // hello on this connection
 				for r := bufio.NewReader(conn); ; {
 					var req map[string]any
 					if line, err := r.ReadBytes('\n'); err != nil || json.Unmarshal(line, &req) != nil {
 						return
 					}
 					reqs <- req
+					if said = said || req["method"] == "hello"; !said && req["method"] != "list" {
+						_, _ = fmt.Fprintf(conn, `{"jsonrpc":"2.0","id":%v,"error":{"code":1,"message":"not registered"}}`+"\n", req["id"])
+						continue
+					}
 					_, _ = fmt.Fprintf(conn, `{"jsonrpc":"2.0","id":%v,"result":%s}`+"\n", req["id"], cmp.Or(results[req["method"].(string)], "{}"))
 				}
 			}()
