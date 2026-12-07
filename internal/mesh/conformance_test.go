@@ -933,6 +933,26 @@ func TestMailboxCaps(t *testing.T) {
 	eventually(t, "pat removed with its mail", func() bool { _, ok := kim.list()["pat"]; return !ok })
 	fill(kim, "lee", 9, 982) // the removed agent's mail left the total
 	fill(lee, "kim", 4, 992)
+	m.stop()
+	t.Run("short messages", func(t *testing.T) {
+		maxQueued, maxTotal = 512, 1024
+		m := boot(t)
+		peer(t, m.sock, "kim")
+		lee := peer(t, m.sock, "lee")
+		peer(t, m.sock, "pat")
+		one := lee.mail("kim", "x")
+		lee.fail("send", map[string]any{"to": "kim", "body": "x"}, mailboxFull)
+		lee.mail("lee", "x")
+		lee.fail("send", map[string]any{"to": "pat", "body": "x"}, mailboxFull)
+
+		m.stop()
+		m.start()
+		lee, _ = bind(t, m.sock, map[string]any{"session": "lee"})
+		lee.fail("send", map[string]any{"to": "pat", "body": "x"}, mailboxFull)
+		kim, _ := bind(t, m.sock, map[string]any{"session": "kim"})
+		kim.ack(one)
+		lee.mail("pat", "x")
+	})
 }
 
 func TestStateGrowsWithQueuedMailNotWithSends(t *testing.T) {
