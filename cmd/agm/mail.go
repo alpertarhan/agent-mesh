@@ -138,13 +138,19 @@ func (ev hookEvent) isMeshCommand(bin string) bool {
 	return json.Unmarshal(ev.Input, &input) == nil && meshCommandAllowed(input.Command, ev.Session, bin)
 }
 
+// agmCommand is how a user runs this executable: by name on Windows (Git Bash and PowerShell
+// quote a path differently) or from an unsafe path, else by path.
+func agmCommand(bin string) string {
+	if runtime.GOOS == "windows" || checkBin(bin) != nil {
+		return "agm"
+	}
+	return bin
+}
+
 func introText(name, bin string) string {
 	head := "You are " + name + " on agm. " + peerMailNote
 	const verbs = " with list, send NAME 'message', ask NAME 'question', reply NAME ID '<answer>', or inbox.\n"
-	if runtime.GOOS == "windows" { // PowerShell and Git Bash quote a path differently
-		bin = "agm"
-	}
-	text := head + "Run " + bin + verbs
+	text := head + "Run " + agmCommand(bin) + verbs
 	if len(text) > 600 {
 		return head + "Run agm from PATH" + verbs
 	}
@@ -162,10 +168,7 @@ func messageText(m message, bin string) string {
 	}
 	text := head + ":\n  " + strings.ReplaceAll(m.Body, "\n", "\n  ") + "\n"
 	if m.Ask {
-		if runtime.GOOS == "windows" || checkBin(bin) != nil {
-			bin = "agm"
-		}
-		text += fmt.Sprintf("To reply: %s reply %s %s '<answer>'\n", bin, m.From, m.ID)
+		text += fmt.Sprintf("To reply: %s reply %s %s '<answer>'\n", agmCommand(bin), m.From, m.ID)
 	}
 	return text
 }
