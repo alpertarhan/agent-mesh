@@ -22,7 +22,7 @@ var skillDoc string
 
 const (
 	windowsQuoteFrom = "- Quote text with single quotes. Write an apostrophe as `'\"'\"'`."
-	windowsQuoteTo   = "- Quote text with single quotes and leave apostrophes out: bash and PowerShell escape them differently."
+	windowsQuoteTo   = "- Quote text with single quotes. In PowerShell, write an apostrophe as `''`. In Git Bash, write it as `'\"'\"'` and put `MSYS_NO_PATHCONV=1` in front of `agm`, or Git Bash rewrites path-like text such as `/review`."
 )
 
 type Target struct {
@@ -57,7 +57,7 @@ func (t Target) Render(bin string) string {
 	switch t.Name {
 	case "skill", "claude-skill":
 		cmd, doc := bin, skillDoc
-		if runtime.GOOS == "windows" { // the shell may be bash or PowerShell: both find agm on PATH, and they quote differently
+		if runtime.GOOS == "windows" { // the shell may be PowerShell or Git Bash: both find agm on PATH, and they quote differently
 			cmd = "agm"
 			doc = strings.Replace(doc, windowsQuoteFrom, windowsQuoteTo, 1)
 		}
