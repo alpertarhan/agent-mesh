@@ -13,9 +13,11 @@ import (
 
 func TestCodexHook(t *testing.T) {
 	for _, tc := range []struct {
-		event, state string
-		ops          []string
+		event, state, agent string
+		ops                 []string
 	}{
+		{event: "PostToolUse", state: "busy", agent: "child-thread", ops: []string{"hello"}},
+		{event: "UserPromptSubmit", state: "busy", agent: "child-thread", ops: []string{"hello"}},
 		{event: "SessionStart", state: "idle", ops: []string{"hello", "inbox", "ack"}},
 		{event: "UserPromptSubmit", state: "busy", ops: []string{"hello", "inbox", "ack"}},
 		{event: "PostToolUse", state: "busy", ops: []string{"hello", "inbox", "ack"}},
@@ -35,7 +37,7 @@ func TestCodexHook(t *testing.T) {
 				switch op {
 				case "hello":
 					p := params.(helloParams)
-					if p.Session != "hook-thread" || p.State != tc.state ||
+					if p.Session != "hook-thread" || p.State != tc.state || tc.agent != "" && p.Intro ||
 						(tc.event == "SessionEnd" && p.Harness != "") ||
 						(tc.event != "SessionEnd" && p.Harness != "codex") {
 						t.Fatalf("hello: %+v", p)
@@ -64,7 +66,7 @@ func TestCodexHook(t *testing.T) {
 				}
 				return nil
 			}
-			payload := `{"session_id":"hook-thread","hook_event_name":"` + tc.event + `"}`
+			payload := `{"session_id":"hook-thread","hook_event_name":"` + tc.event + `","agent_id":"` + tc.agent + `"}`
 			codexHook(hookClient{call: call, out: &out, bin: "agm"}, strings.NewReader(payload), start)
 			if !slices.Equal(ops, tc.ops) {
 				t.Fatalf("ops = %v, want %v", ops, tc.ops)

@@ -18,10 +18,13 @@ import (
 
 func TestClaudeDelivery(t *testing.T) {
 	for _, tc := range []struct {
-		event, source, notice, state, grok string
-		wait, skip, empty                  bool
+		event, source, notice, state, grok, agent string
+		wait, skip, empty                         bool
 	}{
 		{event: "SessionStart", source: "compact"},
+		{event: "SessionStart", source: "compact", agent: "sub-1"},
+		{event: "PostToolUse", state: "busy", agent: "sub-1"},
+		{event: "UserPromptSubmit", state: "busy", agent: "teammate-1"},
 		{event: "UserPromptSubmit", state: "busy"},
 		{event: "UserPromptSubmit", state: "busy", empty: true},
 		{event: "PostToolUse", state: "busy"},
@@ -36,7 +39,7 @@ func TestClaudeDelivery(t *testing.T) {
 		{event: "Stop", wait: true, skip: true, grok: "GROK_HOOK_NAME"},
 		{event: "UserPromptSubmit", skip: true, grok: "GROK_HOOK_EVENT"},
 	} {
-		t.Run(tc.event+"/"+tc.source, func(t *testing.T) {
+		t.Run(tc.event+"/"+tc.source+"/"+tc.agent, func(t *testing.T) {
 			t.Setenv("GROK_HOOK_EVENT", "")
 			t.Setenv("GROK_HOOK_NAME", "")
 			if tc.skip {
@@ -51,7 +54,7 @@ func TestClaudeDelivery(t *testing.T) {
 				switch op {
 				case "hello":
 					req := p.(helloParams)
-					if req.State != tc.state || req.Session != "c-1" || (req.Harness == "claude") != (tc.event != "SessionEnd") {
+					if req.State != tc.state || req.Session != "c-1" || (req.Harness == "claude") != (tc.event != "SessionEnd") || tc.agent != "" && req.Intro {
 						t.Fatalf("hello = %+v", req)
 					}
 					*result.(*identity) = identity{Name: "claude-agent"}
@@ -77,7 +80,7 @@ func TestClaudeDelivery(t *testing.T) {
 				return nil
 			}
 			payload, _ := json.Marshal(map[string]string{
-				"session_id": "c-1", "hook_event_name": tc.event, "source": tc.source, "notification_type": tc.notice,
+				"session_id": "c-1", "hook_event_name": tc.event, "source": tc.source, "notification_type": tc.notice, "agent_id": tc.agent,
 			})
 			status := claudeHook(h, strings.NewReader(string(payload)), &errOut, tc.wait)
 			if tc.skip {
@@ -86,7 +89,8 @@ func TestClaudeDelivery(t *testing.T) {
 				}
 				return
 			}
-			deliver := tc.wait || tc.event == "SessionStart" || tc.event == "UserPromptSubmit" || tc.event == "PostToolUse"
+			// A subagent's hook leaves the mail queued, unread and unacked, for the main agent's next hook.
+			deliver := tc.agent == "" && (tc.wait || tc.event == "SessionStart" || tc.event == "UserPromptSubmit" || tc.event == "PostToolUse")
 			wantOps := []string{"hello"}
 			if tc.event == "SessionEnd" {
 				wantOps = append(wantOps, "bye")
