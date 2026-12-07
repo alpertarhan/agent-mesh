@@ -154,11 +154,12 @@ func TestWindowsInstallsOnlyWhatRuns(t *testing.T) {
 	t.Setenv("AGM_TEST_CLI", filepath.Join(dir, "pid"))
 	t.Setenv("PATH", dir)
 	var out strings.Builder
-	err = manage([]string{"pi", "codex", "omp"}, true, &out)
+	err = manage([]string{"pi", "codex", "omp", "opencode", "claude"}, true, &out) // no pwsh on this PATH
 	if err == nil || !strings.Contains(err.Error(), "pi: not on Windows: pi runs on Node") || !strings.Contains(err.Error(), "codex: not supported on Windows yet") {
 		t.Fatalf("refusals: %v", err)
 	}
-	if out.String() != "omp: installed\n" {
+	const noPwsh = ": install PowerShell 7 (pwsh): Windows PowerShell 5.1 drops double quotes from agm's arguments\n"
+	if out.String() != "omp: installed\nopencode: installed\nopencode"+noPwsh+"claude: installed\nclaude"+noPwsh {
 		t.Fatalf("output: %q", out.String())
 	}
 	if _, err := os.Stat(filepath.Join(home, ".codex")); !os.IsNotExist(err) {
