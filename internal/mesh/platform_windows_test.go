@@ -66,7 +66,11 @@ func TestWindowsPrivateDir(t *testing.T) {
 			sa := syscall.SecurityAttributes{SecurityDescriptor: testSecurityDescriptor(t, tc.sddl)}
 			sa.Length = uint32(unsafe.Sizeof(sa))
 			must(t, syscall.CreateDirectory(name, &sa))
-			require(t, CheckPrivateDir(path) != nil, "accepted %s directory", tc.name)
+			err = CheckPrivateDir(path)
+			require(t, err != nil, "accepted %s directory", tc.name)
+			if tc.name == "unprotected" {
+				require(t, strings.Contains(err.Error(), "let agm create it"), "missing directory remedy: %v", err)
+			}
 			require(t, EnsurePrivateDir(path) != nil, "create-or-check accepted %s directory", tc.name)
 		})
 	}
