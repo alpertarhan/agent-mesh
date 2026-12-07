@@ -113,7 +113,7 @@ func checkWindowsDir(path, user string) error {
 	}
 	defer syscall.LocalFree(syscall.Handle(uintptr(unsafe.Pointer(text))))
 	if !privateDescriptor(syscall.UTF16ToString(unsafe.Slice(text, n)), user) {
-		return fmt.Errorf("mesh: %s must be owned by this user with a private inheritable access list", path)
+		return fmt.Errorf("mesh: %s must be owned by this user with a private inheritable access list; let agm create it", path)
 	}
 	return nil
 }
