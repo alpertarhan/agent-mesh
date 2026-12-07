@@ -47,7 +47,7 @@ func TestClaudeDelivery(t *testing.T) {
 			var out, errOut strings.Builder
 			var ops []string
 			var acked []string
-			h := hookClient{out: &out, pid: 41, bin: "agm"}
+			h := hookClient{out: &out, bin: "agm"}
 			h.call = func(op string, p, result any) error {
 				ops = append(ops, op)
 				switch op {

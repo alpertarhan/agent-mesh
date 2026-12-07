@@ -71,7 +71,7 @@ func (h hookClient) register(ev hookEvent, harness string, specs eventSpecs) (me
 		}
 	}
 	spec.mail = spec.mail && ev.AgentID == "" // a subagent's hook output reaches the subagent, not this agent
-	p.Harness, p.Name, p.PID = harness, os.Getenv("AGM_NAME"), h.pid
+	p.Harness, p.Name = harness, os.Getenv("AGM_NAME")
 	p.State, p.Intro, p.TTL = spec.state, spec.mail, spec.ttl
 	err := h.call("hello", p, &me)
 	return me, spec.mail, err == nil
@@ -121,7 +121,6 @@ type hookClient struct {
 	call func(method string, params, result any) error
 	out  io.Writer
 	bin  string
-	pid  int
 }
 
 func (h hookClient) intro(me identity, event string) string {

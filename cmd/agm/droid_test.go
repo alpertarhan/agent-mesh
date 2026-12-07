@@ -36,7 +36,7 @@ func TestDroidHook(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			var ops []string
 			var out strings.Builder
-			h := hookClient{pid: 41, bin: "agm", out: &out, call: func(op string, arg, res any) error {
+			h := hookClient{bin: "agm", out: &out, call: func(op string, arg, res any) error {
 				ops = append(ops, op)
 				switch op {
 				case "hello":
@@ -52,7 +52,7 @@ func TestDroidHook(t *testing.T) {
 					}
 					end := tc.ops[len(tc.ops)-1] == "bye"
 					if p.Protocol != 3 || p.Session != "d-1" || p.State != tc.state || p.Intro != tc.delivers ||
-						(end && p.Harness != "") || (!end && (p.Harness != "droid" || p.PID != 41)) {
+						(end && p.Harness != "") || !end && p.Harness != "droid" {
 						t.Fatalf("hello: %+v", p)
 					}
 					*res.(*identity) = identity{Name: "droid-agent", Intro: tc.intro}

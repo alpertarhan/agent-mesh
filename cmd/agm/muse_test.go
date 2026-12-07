@@ -49,7 +49,7 @@ func TestMuseHook(t *testing.T) {
 						if p.Harness != "" || p.Intro || p.PID != 0 {
 							t.Fatalf("end must bind without updating the session: %+v", p)
 						}
-					} else if p.Harness != "muse" || p.Name != "" || p.PID != 41 || (tc.state == "busy") != (p.TTL == 30) ||
+					} else if p.Harness != "muse" || p.Name != "" || (tc.state == "busy") != (p.TTL == 30) ||
 						p.Intro != slices.Contains(tc.ops, "inbox") {
 						t.Fatalf("register: %+v", p)
 					}
@@ -63,7 +63,7 @@ func TestMuseHook(t *testing.T) {
 				}
 				return nil
 			}
-			h := hookClient{call: call, out: &out, pid: 41, bin: "/opt/agm"}
+			h := hookClient{call: call, out: &out, bin: "/opt/agm"}
 			payload, _ := json.Marshal(map[string]string{"hook_event_name": tc.event, "session_id": "m-1", "source": tc.source})
 			museHook(h, strings.NewReader(string(payload)))
 			if !slices.Equal(ops, tc.ops) {
