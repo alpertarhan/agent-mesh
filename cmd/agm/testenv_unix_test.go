@@ -71,10 +71,10 @@ func TestInboxWait(t *testing.T) {
 	}
 	bin, err := os.Executable()
 	requireOK(t, err)
-	waiter := func() func() string {
+	waiter := func(session string) func() string {
 		ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 		t.Cleanup(cancel)
-		cmd := exec.CommandContext(ctx, bin, "-as", "receiver", "inbox", "--wait")
+		cmd := exec.CommandContext(ctx, bin, "-as", session, "inbox", "--wait")
 		cmd.Env = append(os.Environ(), "AGM_TEST_CLI="+filepath.Join(dir, "pid"))
 		var out strings.Builder
 		cmd.Stdout, cmd.Stderr = &out, &out
@@ -96,9 +96,14 @@ func TestInboxWait(t *testing.T) {
 			}
 		}
 	}
-	first := waiter()
+	first := waiter("receiver")
 	held()
-	second := waiter() // queues behind the first instead of ending it
+	second := waiter("receiver") // queues behind the first instead of ending it
+	other := waiter("peer")      // another session does not queue behind them
+	requireOK(t, c.call("send", map[string]string{"to": "peer", "body": "mine"}, nil))
+	if out := other(); !strings.Contains(out, "from peer:\n  mine\n") {
+		t.Fatalf("another session's waiter: %q", out)
+	}
 	requireOK(t, c.call("send", map[string]string{"to": "receiver", "body": "one"}, nil))
 	if out := first(); !strings.Contains(out, "from peer:\n  one\n") || !strings.HasSuffix(out, " inbox --wait running as a background command; it ends when mail arrives, which wakes you, so start it again after you read its output.\n") {
 		t.Fatalf("first waiter: %q", out)
@@ -108,7 +113,7 @@ func TestInboxWait(t *testing.T) {
 	if out := second(); !strings.Contains(out, "from peer:\n  two\n") {
 		t.Fatalf("second waiter: %q", out)
 	}
-	third := waiter()
+	third := waiter("receiver")
 	held()
 	requireOK(t, c.call("hello", helloParams{Protocol: 3, Session: "receiver"}, nil))
 	requireOK(t, c.call("bye", nil, nil))
