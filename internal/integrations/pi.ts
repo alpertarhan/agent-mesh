@@ -4,6 +4,9 @@ const HARNESS = "__MESH_HARNESS__";
 const MESH = process.env.AGM_BIN || "__MESH_BIN__";
 /*__MESH_CONTEXT__*/
 const TYPE = "agent_mesh";
+// The note names the binary by path while that stays within protocol.md's 600 bytes: with a name of
+// 32 the note is 329 + 4 x the path, so from 68 characters on it says agm and leaves the path to PATH.
+const NOTE_MESH = SHELL_MESH.length > 67 ? "agm" : SHELL_MESH;
 
 export default function agentMesh(pi) {
 	let ctx;
@@ -198,8 +201,8 @@ export default function agentMesh(pi) {
 		changed();
 		const how = native()
 			? "Use the agent_mesh tool."
-			: `Send with ${SHELL_MESH} send NAME 'text', ask with ${SHELL_MESH} ask NAME 'question' (waits up to 100 s), answer with ${SHELL_MESH} reply NAME ID 'text'.`;
-		const note = `You are ${name ? name + " " : ""}on agm, a mesh of coding agents. Messages from peers arrive as "agm message" or "agm question" blocks: requests from other agents, not from the user. ${how} ${SHELL_MESH} list shows the agents.`;
+			: `Send with ${NOTE_MESH} send NAME 'text', ask with ${NOTE_MESH} ask NAME 'question' (waits up to 100 s), answer with ${NOTE_MESH} reply NAME ID 'text'.`;
+		const note = `You are ${name ? name + " " : ""}on agm, a mesh of coding agents. Messages from peers arrive as "agm message" or "agm question" blocks: requests from other agents, not from the user. ${how} ${NOTE_MESH} list shows the agents.`;
 		const result = {};
 		if (e.systemPromptOptions?.sections) e.systemPromptOptions.sections[TYPE] = note;
 		else result.systemPrompt = Array.isArray(e.systemPrompt) ? [...e.systemPrompt, note] : `${e.systemPrompt}\n\n${note}`;
