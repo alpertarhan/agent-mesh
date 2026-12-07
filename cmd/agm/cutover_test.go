@@ -339,11 +339,16 @@ func TestCutoverIdentityAndInput(t *testing.T) {
 	}
 	t.Setenv("CODEX_SESSION_ID", "")
 	t.Setenv("CODEX_THREAD_ID", "")
+	t.Setenv("OPENCODE_SESSION_ID", "oc-child")
+	t.Setenv("PI_SESSION_ID", "") // read before it, and set in a shell pi started
+	if p := login(""); p.Session != "oc-child" || len(p.PIDs) != 0 {
+		t.Fatalf("OpenCode tool shell fell back to shared ancestry: %+v", p)
+	}
 	t.Setenv("PI_SESSION_ID", "pi-child")
 	if p := login(""); p.Session != "pi-child" || len(p.PIDs) != 0 {
 		t.Fatalf("pi subagent fell back to shared ancestry: %+v", p)
 	}
-	for _, v := range []string{"PI_SESSION_ID", "ANTIGRAVITY_CONVERSATION_ID", "GROK_SESSION_ID", "MUSE_SESSION_ID"} {
+	for _, v := range []string{"PI_SESSION_ID", "OPENCODE_SESSION_ID", "ANTIGRAVITY_CONVERSATION_ID", "GROK_SESSION_ID", "MUSE_SESSION_ID"} {
 		t.Setenv(v, "")
 	}
 	if p := login(""); len(p.PIDs) == 0 {

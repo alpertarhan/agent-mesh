@@ -12,7 +12,7 @@ import (
 func login(as string) helloParams {
 	// CODEX_THREAD_ID can be a subagent not registered by the shared app-server.
 	p := helloParams{Protocol: 3, Session: cmp.Or(as, os.Getenv("CODEX_SESSION_ID"), os.Getenv("CODEX_THREAD_ID"),
-		os.Getenv("ANTIGRAVITY_CONVERSATION_ID"), os.Getenv("GROK_SESSION_ID"), os.Getenv("MUSE_SESSION_ID"), os.Getenv("PI_SESSION_ID"))}
+		os.Getenv("ANTIGRAVITY_CONVERSATION_ID"), os.Getenv("GROK_SESSION_ID"), os.Getenv("MUSE_SESSION_ID"), os.Getenv("PI_SESSION_ID"), os.Getenv("OPENCODE_SESSION_ID"))}
 	if p.Session == "" {
 		eachAncestor(func(pid int, _ string) bool { p.PIDs = append(p.PIDs, pid); return false })
 	}

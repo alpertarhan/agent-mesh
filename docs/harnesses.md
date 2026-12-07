@@ -6,7 +6,7 @@ See the [adapter contract](protocol.md#adapters) for the duties shared by every 
 
 - Register: `hello` at start or resume, `bye` at the end. With no end event, the daemon marks the agent offline once the harness process is gone.
 - Deliver: a hook answer carries at most 16,000 bytes, 8,000 from a Claude Code or Codex hook; the rest of the mail waits for the next event.
-- An `agm` command acts as the agent `-as` names, else the first of `CODEX_SESSION_ID`, `CODEX_THREAD_ID`, `ANTIGRAVITY_CONVERSATION_ID`, `GROK_SESSION_ID`, `MUSE_SESSION_ID` and `PI_SESSION_ID` that is set, else the agent of its nearest ancestor process. Child processes inherit these variables, so a harness started from another harness's shell, or in a tmux server an agent started, can act as that outer agent: start harnesses from a clean shell.
+- An `agm` command acts as the agent `-as` names, else the first of `CODEX_SESSION_ID`, `CODEX_THREAD_ID`, `ANTIGRAVITY_CONVERSATION_ID`, `GROK_SESSION_ID`, `MUSE_SESSION_ID`, `PI_SESSION_ID` and `OPENCODE_SESSION_ID` that is set, else the agent of its nearest ancestor process. Child processes inherit these variables, so a harness started from another harness's shell, or in a tmux server an agent started, can act as that outer agent: start harnesses from a clean shell.
 
 ## What `agm install` does
 
@@ -39,7 +39,7 @@ Installs `.config/opencode/agent-mesh/tui.js` and adds `"./agent-mesh"` to `plug
 
 - Register: the root session selected in the TUI. Switching sessions disconnects the old one; its mail stays queued until a TUI selects it again, for at most 7 days.
 - Deliver and Wake: `session.synthetic` with `delivery: "steer"`, through the client OpenCode gives the plugin, steers a busy session and starts an idle one. A failed call is retried in order while the session stays selected.
-- Send: the CLI. Shell commands run in OpenCode's shared server, so the CLI cannot infer the session: every command starts with `agm -as <session id>`, as the plugin tells the agent.
+- Send: the CLI. Shell commands run in OpenCode's shared server, so the CLI cannot infer the session from its ancestry; it binds by `$OPENCODE_SESSION_ID`, which the shell tool sets. On OpenCode 2.0.18 and older every command starts with `agm -as <session id>`, as the plugin tells the agent.
 - The plugin talks only to the server hosting its TUI, the background service or a `--standalone` one, and never starts another.
 - Windows: the plugin runs on Bun and, as on omp, uses only the default socket directory. The agent's `agm` commands need PowerShell 7 (`pwsh`) on `PATH`: Windows PowerShell 5.1 drops double quotes from a native command's arguments, so `a "quoted" word` arrives as `a quoted word`. `agm install opencode` says so when `pwsh` is missing.
 
