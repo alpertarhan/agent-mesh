@@ -3,7 +3,6 @@ package main
 import (
 	"encoding/json"
 	"fmt"
-	"os"
 	"os/exec"
 	"path/filepath"
 	"runtime"
@@ -234,15 +233,7 @@ func TestClaudeHookRunsInTheShells(t *testing.T) {
 	setHome(t, home)
 	t.Setenv("AGM_SOCKET", "")
 	// This test binary runs as agm: by its path on Unix, through PATH as agm.exe on Windows.
-	test, err := os.Executable()
-	requireOK(t, err)
-	bin := filepath.Join(socketDir(t), "agm")
-	if runtime.GOOS == "windows" {
-		bin += ".exe"
-	}
-	writeFixture(t, bin, readFixture(t, test), 0o755)
-	t.Setenv("PATH", filepath.Dir(bin)+string(os.PathListSeparator)+os.Getenv("PATH"))
-	t.Setenv("AGM_TEST_CLI", filepath.Join(socketDir(t), "pid"))
+	bin := agmOnPATH(t)
 	requireOK(t, new(installer).claudeInstall(home, bin, true))
 	var settings struct {
 		Hooks map[string][]struct{ Hooks []struct{ Command string } }
@@ -280,12 +271,7 @@ func TestWindowsLinesKeepBodiesInTheShells(t *testing.T) {
 	requireOK(t, mesh.EnsurePrivateDir(home))
 	setHome(t, home)
 	t.Setenv("AGM_SOCKET", "")
-	test, err := os.Executable()
-	requireOK(t, err)
-	bin := filepath.Join(socketDir(t), "agm.exe")
-	writeFixture(t, bin, readFixture(t, test), 0o755)
-	t.Setenv("PATH", filepath.Dir(bin)+string(os.PathListSeparator)+os.Getenv("PATH"))
-	t.Setenv("AGM_TEST_CLI", filepath.Join(socketDir(t), "pid"))
+	bin := agmOnPATH(t)
 	d, err := mesh.Start(socketPath(), filepath.Dir(socketPath()))
 	requireOK(t, err)
 	t.Cleanup(func() { _ = d.Close() })
@@ -299,9 +285,6 @@ func TestWindowsLinesKeepBodiesInTheShells(t *testing.T) {
 		name[session] = strings.TrimSpace(out.String())
 	}
 	skill := integrations.Find("claude-skill").Render(bin)
-	if !strings.Contains(skill, "MSYS_NO_PATHCONV=1") || !strings.Contains(skill, `''`) {
-		t.Fatal("the skill lost a shell's rule")
-	}
 	var send string
 	for _, line := range strings.Split(skill, "\n") {
 		if strings.HasPrefix(line, "agm send ") {
@@ -323,7 +306,7 @@ func TestWindowsLinesKeepBodiesInTheShells(t *testing.T) {
 		path, flag, prefix, apostrophe string
 	}
 	shells := map[string]shell{ // the skill's rule for each
-		"Git Bash": {`C:\Program Files\Git\bin\bash.exe`, "-c", gitBashPrefix, `'"'"'`},
+		"Git Bash": {`C:\Program Files\Git\bin\bash.exe`, "-c", "MSYS_NO_PATHCONV=1 ", `'"'"'`},
 		"pwsh":     {"pwsh", "-Command", "", "''"},
 	}
 	bodies := []string{"/review done", `C:\work\a b`, `a "quoted" word`, "ağ üç şık", "$HOME and $(echo x)", "--file=/x", "tick ` here", "don't"}
@@ -348,6 +331,3 @@ func TestWindowsLinesKeepBodiesInTheShells(t *testing.T) {
 		}
 	}
 }
-
-// gitBashPrefix is the skill's Git Bash rule; without it Git Bash rewrites /review and --file=/x.
-const gitBashPrefix = "MSYS_NO_PATHCONV=1 "

@@ -118,13 +118,7 @@ func TestCheckPath(t *testing.T) {
 	t.Setenv("PATH", same)
 	requireOK(t, checkPath(filepath.Join(same, "agm"+exe)))
 	// Another file passes when it prints this version: a copy of this binary run as agm.
-	test, err := os.Executable()
-	requireOK(t, err)
-	b := readFixture(t, test)
-	copied := t.TempDir()
-	writeFixture(t, filepath.Join(copied, "agm"+exe), b, 0o755)
-	t.Setenv("AGM_TEST_CLI", filepath.Join(copied, "pid"))
-	t.Setenv("PATH", copied)
+	agmOnPATH(t)
 	requireOK(t, checkPath(testBin))
 	// An agm of another version is refused, naming both.
 	other := t.TempDir()
@@ -146,15 +140,10 @@ func TestWindowsInstallsOnlyWhatRuns(t *testing.T) {
 	}
 	home := socketDir(t)
 	setHome(t, home)
-	test, err := os.Executable()
-	requireOK(t, err)
-	b := readFixture(t, test)
-	dir := t.TempDir()
-	writeFixture(t, filepath.Join(dir, "agm.exe"), b, 0o755)
-	t.Setenv("AGM_TEST_CLI", filepath.Join(dir, "pid"))
-	t.Setenv("PATH", dir)
+	t.Setenv("PATH", filepath.Dir(agmOnPATH(t)))
+	test, _ := os.Executable()
 	var out strings.Builder
-	err = manage([]string{"pi", "codex", "omp", "opencode", "claude"}, true, &out) // no pwsh on this PATH
+	err := manage([]string{"pi", "codex", "omp", "opencode", "claude"}, true, &out) // no pwsh on this PATH
 	if err == nil || !strings.Contains(err.Error(), "pi: not on Windows: pi runs on Node") || !strings.Contains(err.Error(), "codex: not supported on Windows yet") {
 		t.Fatalf("refusals: %v", err)
 	}

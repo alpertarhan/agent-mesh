@@ -129,6 +129,21 @@ func socketDir(t *testing.T) string {
 	return private
 }
 
+// agmOnPATH copies this test binary onto PATH as agm: by its path on Unix, as agm.exe on Windows.
+func agmOnPATH(t *testing.T) string {
+	t.Helper()
+	test, err := os.Executable()
+	requireOK(t, err)
+	bin := filepath.Join(socketDir(t), "agm")
+	if runtime.GOOS == "windows" {
+		bin += ".exe"
+	}
+	writeFixture(t, bin, readFixture(t, test), 0o755)
+	t.Setenv("PATH", filepath.Dir(bin)+string(os.PathListSeparator)+os.Getenv("PATH"))
+	t.Setenv("AGM_TEST_CLI", filepath.Join(filepath.Dir(bin), "pid"))
+	return bin
+}
+
 // setHome points os.UserHomeDir at dir: HOME on Unix, USERPROFILE on Windows.
 func setHome(t *testing.T, dir string) {
 	t.Helper()
