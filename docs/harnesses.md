@@ -1,12 +1,11 @@
 # Harnesses
 
-An adapter joins one harness to the mesh through the harness's own mechanisms, in five duties ([the protocol](protocol.md#adapters) defines them): Register, Deliver, Report state, Wake and Send.
+See the [adapter contract](protocol.md#adapters) for the duties shared by every harness.
 
 ## What every adapter does
 
 - Register: `hello` at start or resume, `bye` at the end. With no end event, the daemon marks the agent offline once the harness process is gone.
 - Deliver: a hook answer carries at most 16,000 bytes, 8,000 from a Claude Code or Codex hook; the rest of the mail waits for the next event.
-- A session name comes from the session name where the harness has one, else `AGM_NAME`, else the harness: `claude`, then `claude-2`.
 - An `agm` command acts as the agent `-as` names, else the first of `CODEX_SESSION_ID`, `CODEX_THREAD_ID`, `ANTIGRAVITY_CONVERSATION_ID`, `GROK_SESSION_ID`, `MUSE_SESSION_ID` and `PI_SESSION_ID` that is set, else the agent of its nearest ancestor process. Child processes inherit these variables, so a harness started from another harness's shell, or in a tmux server an agent started, can act as that outer agent: start harnesses from a clean shell.
 
 ## What `agm install` does
@@ -15,12 +14,12 @@ An adapter joins one harness to the mesh through the harness's own mechanisms, i
 
 - The skill ([skill.md](../internal/integrations/skill.md)) is installed with every harness that reads it: as `~/.agents/skills/agent-mesh/SKILL.md` with pi, omp, OpenCode, Codex, crush and Grok Build, and as `~/.claude/skills/agent-mesh/SKILL.md` with Claude Code. Uninstalling named harnesses keeps the shared skill, since another harness may still use it; `agm uninstall claude` removes Claude's copy.
 - A file agm owns carries `MESH_INTEGRATION_ID=<target>`. Install overwrites it and uninstall deletes it. A file at that path without the marker is left alone and reported as foreign.
-- A shared config is edited in place, `crushrc` and `.grok/AGENTS.md` included. agm recognizes its own entries by content, so a moved binary updates them instead of duplicating them; other entries are kept. A JSON config that is not plain JSON (comments, for example), or a symlinked one, is refused, not rewritten. After upgrading agm, run `agm install` again: it updates its own entries and leaves the rest.
+- A shared config is edited in place, `crushrc` and `.grok/AGENTS.md` included. agm recognizes its own entries by content, so a moved binary updates them instead of duplicating them; other entries are kept. A JSON config that is not plain JSON (comments, for example), or a symlinked one, is refused, not rewritten.
 - Install writes to the default paths below, not to overridden ones such as `XDG_CONFIG_HOME`.
 
 All paths are under `$HOME`. `<bin>` is the absolute path of the agm that ran `install`. Hooks and pre-approvals name it: a bare `agm` found on `PATH` still runs, but is not pre-approved.
 
-On Windows the paths are under `%USERPROFILE%`, and `agm install` sets up omp, OpenCode, Claude Code and the skill. pi is refused, since it runs on Node, which cannot connect to a Unix socket there; the other harnesses are refused as not supported yet. Bash and PowerShell quote a path differently, so hooks, the skill and the adapters' hints run `agm` by name, and nothing is pre-approved. Install therefore refuses unless the `agm` on `PATH` is the one that ran it or prints the same version; it must also be on the `PATH` the harness starts with. Prefer Scoop or the release zip over npm: in Windows PowerShell 5.1, npm's `agm.ps1` does not run under the default execution policy, so with npm set `Set-ExecutionPolicy -Scope CurrentUser RemoteSigned` or use PowerShell 7 (`pwsh`).
+On Windows the paths are under `%USERPROFILE%`, and `agm install` sets up omp, OpenCode, Claude Code and the skill. pi is refused, since it runs on Node, which cannot connect to a Unix socket there; the other harnesses are refused as not supported yet. Bash and PowerShell quote a path differently, so hooks, the skill and the adapters' hints run `agm` by name, and nothing is pre-approved. Install therefore refuses unless the `agm` on `PATH` is the one that ran it or prints the same version; it must also be on the `PATH` the harness starts with. See the [Windows install instructions](../README.md#install).
 
 ## pi and omp
 
@@ -49,10 +48,9 @@ Installs `.config/opencode/agent-mesh/tui.js` and adds `"./agent-mesh"` to `plug
 Edits `.claude/settings.json`: hooks `SessionStart`, `UserPromptSubmit`, `PreToolUse` (matcher `Bash`), `PostToolUse`, `Stop`, `Notification`, `PermissionRequest` and `SessionEnd` (`<bin> hook claude`, timeout 30 s, 3 s for `SessionEnd`), and a second `Stop` hook with `--wait` and `asyncRewake` (timeout 3600 s). The `PreToolUse` hook allows, with no prompt, a Bash call that starts with `<bin>` and one of `list`, `send`, `ask`, `reply`, `inbox` and `whoami`. Install and uninstall remove the `permissions.allow` entries that earlier versions wrote and name each one on stderr. Other `agm` commands follow Claude's normal permissions.
 
 - Before use, accept Claude's [workspace trust](https://code.claude.com/docs/en/hooks#workspace-trust) dialog for the folder; settings-file hooks wait for it in interactive sessions.
-- Register: hooks register with the session id in their payload.
 - Deliver: `SessionStart`, `UserPromptSubmit` and `PostToolUse` add mail as `additionalContext`, acked once the hook has written its output. `Notification`, `PermissionRequest` and a sync `Stop` report state only; idle mail comes from the waiter below.
 - Wake: the `--wait` `Stop` hook blocks until mail arrives, prints it to stderr and exits 2, which wakes Claude. It exits after 55 minutes, when a newer waiter replaces it, or when the session ends.
-- Windows: the hooks run `agm hook claude` by name, and there is no `PreToolUse` hook. Claude Code runs the agent's shell commands in its PowerShell tool, on by default for claude.ai and Console accounts: `pwsh`, else Windows PowerShell 5.1. Its Bash tool runs Git Bash, for POSIX scripts and where the PowerShell tool is off; without Git Bash there is no Bash tool. The skill and the hooks' hints write bare `agm`, and the skill gives each shell's quoting rule: in Git Bash `MSYS_NO_PATHCONV=1` goes in front, or path-like text is rewritten (`/review done` arrives as `C:/Program Files/Git/review done`). `agm install claude` says so when `pwsh` is missing, since Windows PowerShell 5.1 drops double quotes from a native command's arguments. A turn runs a hook for each tool call, so install agm with Scoop or the release zip rather than npm. On a GitHub Windows runner one call took, from Git Bash, 49 ms through `agm.exe`, 52.5 to 62.6 ms through Scoop's shim and 238 ms through npm's wrapper; from PowerShell, 11 ms, 8.8 to 23.6 ms and 83 ms.
+- Windows: the hooks run `agm hook claude` by name, and there is no `PreToolUse` hook. Claude Code runs the agent's shell commands in its PowerShell tool, on by default for claude.ai and Console accounts: `pwsh`, else Windows PowerShell 5.1. Its Bash tool runs Git Bash, for POSIX scripts and where the PowerShell tool is off; without Git Bash there is no Bash tool. The skill and the hooks' hints write bare `agm`, and the skill gives each shell's quoting rule: in Git Bash `MSYS_NO_PATHCONV=1` goes in front, or path-like text is rewritten (`/review done` arrives as `C:/Program Files/Git/review done`). `agm install claude` says so when `pwsh` is missing, since Windows PowerShell 5.1 drops double quotes from a native command's arguments.
 
 ## Codex
 

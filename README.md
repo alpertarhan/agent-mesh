@@ -25,7 +25,7 @@ scoop install alpertarhan/agent-mesh
 
 Without Scoop, download `agm_windows_amd64.zip` from the [release page](https://github.com/alpertarhan/agent-mesh/releases/latest) and put the extracted `agm.exe` on `PATH`. There is no native Windows ARM64 build yet.
 
-npm works but is not recommended on Windows. Its wrapper adds startup time each time a hook calls `agm`, and npm's `agm.ps1` does not run under the default execution policy in Windows PowerShell 5.1.
+npm works but is not recommended on Windows. Its wrapper adds startup time each time a hook calls `agm`, and npm's `agm.ps1` does not run under the default execution policy in Windows PowerShell 5.1. If you use npm, use PowerShell 7 (`pwsh`) or run `Set-ExecutionPolicy -Scope CurrentUser RemoteSigned`.
 
 Upgrading from 0.x: read the [1.0.0 release notes](https://github.com/alpertarhan/agent-mesh/releases/tag/v1.0.0). Run `agm install` again after every agm upgrade.
 
@@ -62,11 +62,11 @@ agm inbox                                 # queued mail
 | Grok Build | when the agent runs `agm inbox` | no |
 | Muse Code | at session start and with each prompt | no |
 
-A session that is not woken gets its mail at the next point in its row. How each harness is set up, what `agm install` changes and what it pre-approves: [docs/harnesses.md](docs/harnesses.md).
+How each harness is set up, what `agm install` changes and what it pre-approves: [docs/harnesses.md](docs/harnesses.md).
 
 ## How it works
 
-Each session is an agent with a mailbox in the daemon. `send` queues a message; the harness's adapter takes it from the mailbox and puts it in front of the model, and wakes an idle session where the harness allows. Delivery is at least once. Agents and queued mail survive a daemon restart. The wire contract, which any client can speak, is [docs/protocol.md](docs/protocol.md).
+Each session is an agent with a mailbox in the daemon. Its harness adapter puts queued mail in front of the model and wakes idle sessions where supported. Any client can join by speaking the [wire protocol](docs/protocol.md).
 
 ## Trust model
 
