@@ -42,7 +42,7 @@ func (i *installer) grokInstall(home, bin string, add bool) error {
 		return err
 	}
 	path := filepath.Join(dir, "hooks", "agent-mesh.json")
-	err = i.editSettings(path, add, true, func(doc jsonConfig) (bool, error) {
+	err = i.editSettings(path, add, func(doc jsonConfig) (bool, error) {
 		changed, err := editEvents(doc, "hooks", "grok", bin, add, false, grokEvents)
 		if err == nil && changed && !add && len(doc) == 0 {
 			return false, errDropConfig

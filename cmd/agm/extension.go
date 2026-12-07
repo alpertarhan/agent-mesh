@@ -41,7 +41,7 @@ func (i *installer) installExtension(home, bin, name string, add bool) error {
 
 func (i *installer) opencodeInstall(home, bin string, add bool) error {
 	path := filepath.Join(home, ".config", "opencode", "cli.json")
-	write, err := i.planSettings(path, add, true, func(doc jsonConfig) (bool, error) {
+	write, err := i.planSettings(path, add, func(doc jsonConfig) (bool, error) {
 		return editList(doc, "", "plugins", add, func(entry string) bool { return entry == "./agent-mesh" }, "./agent-mesh")
 	})
 	if err != nil {

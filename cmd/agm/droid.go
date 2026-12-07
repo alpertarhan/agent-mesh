@@ -33,7 +33,7 @@ func droidHook(h hookClient, in io.Reader) {
 // the same event in settings.json, and an empty array clears it.
 func (i *installer) droidInstall(home, bin string, add bool) error {
 	dir := filepath.Join(home, ".factory")
-	return i.editSettings(filepath.Join(dir, "hooks.json"), add, true, func(doc jsonConfig) (bool, error) {
+	return i.editSettings(filepath.Join(dir, "hooks.json"), add, func(doc jsonConfig) (bool, error) {
 		path := filepath.Join(dir, "settings.json")
 		data, err := os.ReadFile(path)
 		var settings struct{ Hooks map[string][]json.RawMessage }
