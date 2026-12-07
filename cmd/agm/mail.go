@@ -21,6 +21,7 @@ type hookEvent struct {
 	Notice  string          `json:"notification_type"`
 	Tool    string          `json:"tool_name"`
 	Input   json.RawMessage `json:"tool_input"`
+	AgentID string          `json:"agent_id"` // Claude Code and Codex: the hook fired in a subagent or in-process teammate
 }
 
 func readHook(in io.Reader) hookEvent {
@@ -68,6 +69,7 @@ func (h hookClient) register(ev hookEvent, harness string, specs eventSpecs) (me
 			spec.state = "idle"
 		}
 	}
+	spec.mail = spec.mail && ev.AgentID == "" // a subagent's hook output reaches the subagent, not this agent
 	p.Harness, p.Name, p.PID = harness, os.Getenv("AGM_NAME"), h.pid
 	p.State, p.Intro, p.TTL = spec.state, spec.mail, spec.ttl
 	err := h.call("hello", p, &me)
