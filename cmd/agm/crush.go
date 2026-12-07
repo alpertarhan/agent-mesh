@@ -63,11 +63,6 @@ func meshCommandAllowed(cmd, self, bin string) bool {
 }
 
 func (i *installer) crushInstall(home, bin string, add bool) error {
-	if add {
-		if err := checkBin(bin); err != nil {
-			return err
-		}
-	}
 	path := filepath.Join(home, ".config", "crush", "crushrc")
 	prev, mode, err := readConfig(path)
 	if err != nil {

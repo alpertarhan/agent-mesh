@@ -10,11 +10,6 @@ import (
 
 func (i *installer) installExtension(home, bin, name string, add bool) error {
 	t := integrations.Find(name)
-	if add {
-		if err := checkBin(bin); err != nil {
-			return err
-		}
-	}
 	path := filepath.Join(home, t.Path)
 	var data []byte
 	if add {

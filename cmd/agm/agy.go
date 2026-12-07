@@ -72,11 +72,6 @@ func agyHook(h hookClient, event string, in io.Reader) {
 }
 
 func (i *installer) agyInstall(home, bin string, add bool) error {
-	if add {
-		if err := checkBin(bin); err != nil {
-			return err
-		}
-	}
 	hooks := filepath.Join(home, ".gemini", "config", "hooks.json")
 	writeHooks, err := i.planSettings(hooks, add, func(doc jsonConfig) (bool, error) {
 		_, had := doc["agent-mesh"]
