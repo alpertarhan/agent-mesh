@@ -40,7 +40,7 @@ func (i *installer) droidInstall(home, bin string, add bool) error {
 		if err == nil {
 			err = json.Unmarshal(data, &settings)
 		}
-		if err != nil && !os.IsNotExist(err) {
+		if err != nil && add && !os.IsNotExist(err) { // uninstall needs only hooks.json
 			return false, fmt.Errorf("%s: %w", path, err)
 		}
 		var cleared []string

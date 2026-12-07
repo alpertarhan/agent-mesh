@@ -129,4 +129,9 @@ func TestDroidInstaller(t *testing.T) {
 	if err := new(installer).droidInstall(home, "/opt/agm", false); err != nil || strings.Contains(readFixture(t, path), "Stop") || !strings.Contains(readFixture(t, path), "hooksDisabled") {
 		t.Fatalf("an absent event came back: %v %s", err, readFixture(t, path))
 	}
+	requireOK(t, new(installer).droidInstall(home, "/opt/agm", true))
+	writeFixture(t, dir+"/settings.json", "{ // mine }", 0o600)
+	if err := new(installer).droidInstall(home, "/opt/agm", false); err != nil || strings.Contains(readFixture(t, path), "hook droid") {
+		t.Fatalf("an unparsable settings.json kept our hooks: %v", err)
+	}
 }
