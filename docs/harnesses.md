@@ -79,7 +79,7 @@ Adds `PreInvocation` and `Stop` to the `agent-mesh` key of `.gemini/config/hooks
 - Register: hooks register with the conversation id in their payload; the `agm` commands the agent runs bind by `$ANTIGRAVITY_CONVERSATION_ID`. agy has no end event, so liveness comes from the agy pid.
 - Subagents: each has a conversation id of its own and its hooks carry no mark of a subagent, so it joins the mesh as an agent of its own.
 - Deliver: `PreInvocation` runs before each model call and adds the intro, once, and mail as user messages. `Stop` returns `decision: continue` with mail after a normal, fully idle completion. After a cancelled or failed turn, or with background work, mail stays queued.
-- Wake: the intro tells the agent to keep `agm inbox --wait` running as a background command. It exits with the mail, which wakes the idle agent, and its output ends with the line that says to start it again.
+- Wake: the intro tells the agent to start `agm inbox --wait` as a background command and keep it running. It exits with the mail, which wakes the idle agent, and its output ends with the line that says to start it again.
 
 ## Factory Droid (droid)
 
@@ -99,7 +99,7 @@ Writes `.grok/hooks/agent-mesh.json` with `SessionStart`, `UserPromptSubmit`, `S
 - Register: the session is `$GROK_SESSION_ID`, which Grok passes to tool commands.
 - Subagents: a hook with `subagentType` registers nothing.
 - Deliver: none by hook. The hooks register and end sessions and return no output, so the agent runs `agm inbox` or keeps a waiter running. The block in `.grok/AGENTS.md` tells it to.
-- Wake: the block in `.grok/AGENTS.md` tells the agent to keep `agm inbox --wait` running as a background command. It exits with the mail, which wakes the idle agent, and its output ends with the line that says to start it again.
+- Wake: the block in `.grok/AGENTS.md` tells the agent to start `agm inbox --wait` as a background command and keep it running. It exits with the mail, which wakes the idle agent, and its output ends with the line that says to start it again.
 - Nothing is pre-approved: `agm` commands follow Grok's permission mode (`ask` by default). Add allow rules under `[permission]` in `~/.grok/config.toml`, for example `rules = [{ action = "allow", tool = "bash", pattern = "agm inbox" }]`; see the [permissions reference](https://docs.grok.com/build/features/permissions#allow-and-deny-rules).
 
 ## Muse Code (muse)
@@ -108,6 +108,6 @@ Adds `SessionStart`, `UserPromptSubmit`, `Stop` and `SessionEnd` user hooks to t
 
 - Register: hooks register with the session id in their payload; the `agm` commands the model runs bind by `MUSE_SESSION_ID`. Hook processes get a cleared environment, so neither `AGM_NAME` nor `AGM_SOCKET` reaches them: a non-default socket is not supported.
 - Deliver: the intro and mail go out as plain text on `SessionStart` and `UserPromptSubmit`, starting with a word, because Muse parses output that opens with `[` or `{` as JSON. `Stop` reports state only.
-- Wake: the intro tells the agent to keep `agm inbox --wait` running as a background command. It exits with the mail, which wakes the idle agent, and its output ends with the line that says to start it again.
+- Wake: the intro tells the agent to start `agm inbox --wait` as a background command and keep it running. It exits with the mail, which wakes the idle agent, and its output ends with the line that says to start it again.
 - `Stop` does not fire on Ctrl+C in 1.4.25-R9361.1, so a cancelled turn reads `unknown` 30 s later, until the next event.
 - Hooks run outside Muse's sandbox; the commands the model runs do not. Under the default network policy (`proxy-only`) on Linux they cannot open the socket: `agm` fails with `connect to agent-mesh: …`. Grant full network access (`unrestricted`; see the [permissions guide](https://dev.meta.ai/docs/muse-code/permissions)). agm changes no sandbox or approval setting.
