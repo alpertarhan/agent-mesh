@@ -165,7 +165,7 @@ func introText(name, bin string, wake bool) string {
 }
 
 func waitHint(agm string) string {
-	return "agm: keep " + agm + " inbox --wait running as a background command; it ends when mail arrives, which wakes you, so start it again after you read its output.\n"
+	return "agm: start " + agm + " inbox --wait as a background command now and keep it running; it ends when mail arrives, which wakes you, so start it again after you read its output.\n"
 }
 
 func messageText(m message, bin string) string {

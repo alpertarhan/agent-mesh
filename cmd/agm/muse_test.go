@@ -72,7 +72,7 @@ func TestMuseHook(t *testing.T) {
 			s := out.String()
 			wantIntro := tc.intro || tc.event == "SessionStart"
 			if strings.HasPrefix(s, "{") || strings.HasPrefix(s, "[") || strings.Contains(s, introName) != wantIntro ||
-				strings.Contains(s, "keep /opt/agm inbox --wait running") != wantIntro {
+				strings.Contains(s, "start /opt/agm inbox --wait as a background command now") != wantIntro {
 				t.Fatalf("invalid Muse output %q", s)
 			}
 			if slices.Contains(tc.ops, "ack") {
@@ -209,7 +209,7 @@ func TestIntroKeepsLongExecutablePath(t *testing.T) {
 	if intro := introText(strings.Repeat("x", 32), bin, false); len(intro) > 600 || strings.Count(intro, bin) != 1 {
 		t.Fatalf("intro must show 200-byte executable path once within 600 bytes: %q", intro)
 	}
-	if intro := introText(strings.Repeat("x", 32), bin, true); len(intro) > 600 || !strings.Contains(intro, "agm: keep agm inbox --wait running") {
+	if intro := introText(strings.Repeat("x", 32), bin, true); len(intro) > 600 || !strings.Contains(intro, "agm: start agm inbox --wait as a background command now") {
 		t.Fatalf("intro with the waiter must stay within 600 bytes: %q", intro)
 	}
 }

@@ -105,7 +105,7 @@ func TestInboxWait(t *testing.T) {
 		t.Fatalf("another session's waiter: %q", out)
 	}
 	requireOK(t, c.call("send", map[string]string{"to": "receiver", "body": "one"}, nil))
-	if out := first(); !strings.Contains(out, "from peer:\n  one\n") || !strings.HasSuffix(out, " inbox --wait running as a background command; it ends when mail arrives, which wakes you, so start it again after you read its output.\n") {
+	if out := first(); !strings.Contains(out, "from peer:\n  one\n") || !strings.HasSuffix(out, " inbox --wait as a background command now and keep it running; it ends when mail arrives, which wakes you, so start it again after you read its output.\n") {
 		t.Fatalf("first waiter: %q", out)
 	}
 	held()
