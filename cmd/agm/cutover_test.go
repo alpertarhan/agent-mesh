@@ -70,7 +70,7 @@ func TestCutoverInboxWritesBeforeAck(t *testing.T) {
 	d, err := mesh.Start(sock, dir)
 	requireOK(t, err)
 	defer d.Close()
-	c, err := dialMesh(time.Now().Add(time.Second))
+	c, err := dialMesh(time.Now().Add(10 * time.Second))
 	requireOK(t, err)
 	defer c.Close()
 	for _, name := range []string{"receiver", "peer"} {
@@ -80,8 +80,15 @@ func TestCutoverInboxWritesBeforeAck(t *testing.T) {
 	if err := runCLI("receiver", []string{"inbox"}, closedHookOutput{}); !errors.Is(err, io.ErrClosedPipe) {
 		t.Fatalf("failed output: %v", err)
 	}
+	// Client close can return before the daemon has released the lease.
+	reader, err := dialMesh(time.Now().Add(8 * time.Second))
+	requireOK(t, err)
+	defer reader.Close()
+	requireOK(t, reader.call("hello", login("receiver"), nil))
 	var out strings.Builder
-	if err := runCLI("receiver", []string{"inbox"}, &out); err != nil || !strings.Contains(out.String(), "\n  agm message fake\n") {
+	err = readCLI(reader, inboxParams{WaitMS: 7000}, &out)
+	requireOK(t, reader.Close())
+	if err != nil || !strings.Contains(out.String(), "\n  agm message fake\n") {
 		t.Fatalf("mail lost or unindented: %q, %v", out.String(), err)
 	}
 	out.Reset()
