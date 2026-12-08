@@ -32,10 +32,7 @@ func agyHook(h hookClient, event string, in io.Reader) {
 	idle := ev.FullyIdle == nil || *ev.FullyIdle // false while background tasks run
 	p := helloParams{Protocol: 3, Session: ev.Session, Harness: "agy", Name: os.Getenv("AGM_NAME"), State: "busy", Intro: !stop}
 	if stop {
-		p.State = "idle"
-		if !idle {
-			p.State = ""
-		}
+		p.State = "idle" // a running waiter keeps fullyIdle false, but the agent waits
 	}
 	var me identity
 	// Mail is taken only at a genuine completion: not a cancel, an error, a limit or our own continuation.

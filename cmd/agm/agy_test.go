@@ -33,7 +33,7 @@ func TestAgyHook(t *testing.T) {
 		{name: "stop closed output", state: "idle", event: "Stop", in: `{"conversationId":"a"}`, mail: mail, badWrite: true, ops: []string{"hello", "inbox"}},
 		{name: "cancelled", state: "idle", event: "Stop", in: `{"conversationId":"a","terminationReason":"USER_CANCELED"}`, mail: mail, out: `{"decision":"allow"}`, ops: []string{"hello"}},
 		{name: "continuation", state: "idle", event: "Stop", in: `{"conversationId":"a","continuationActive":true}`, mail: mail, out: `{"decision":"allow"}`, ops: []string{"hello"}},
-		{name: "background tasks", event: "Stop", in: `{"conversationId":"a","fullyIdle":false}`, mail: mail, out: `{"decision":"allow"}`, ops: []string{"hello"}},
+		{name: "background tasks", state: "idle", event: "Stop", in: `{"conversationId":"a","fullyIdle":false}`, mail: mail, out: `{"decision":"allow"}`, ops: []string{"hello"}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			var out strings.Builder
