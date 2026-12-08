@@ -23,7 +23,7 @@ scoop bucket add alpertarhan https://github.com/alpertarhan/scoop-bucket
 scoop install alpertarhan/agent-mesh
 ```
 
-Without Scoop, download `agm_windows_amd64.zip` from the [release page](https://github.com/alpertarhan/agent-mesh/releases/latest) and put the extracted `agm.exe` on `PATH`. There is no native Windows ARM64 build yet.
+Without Scoop, download `agm_windows_amd64.zip` from the [release page](https://github.com/alpertarhan/agent-mesh/releases/latest) and put the extracted `agm.exe` on `PATH`. There is no native Windows ARM64 build; Windows 11 on Arm runs the x64 build under emulation, and the npm package selects that build.
 
 npm works but is not recommended on Windows. Its wrapper adds startup time each time a hook calls `agm`, and npm's `agm.ps1` does not run under the default execution policy in Windows PowerShell 5.1. If you use npm, use PowerShell 7 (`pwsh`) or run `Set-ExecutionPolicy -Scope CurrentUser RemoteSigned`. With npm, Claude Code's hooks register npm's launcher instead of Claude Code, so the agent shows offline and its agm commands find no agent: use Scoop or the zip for Claude Code.
 

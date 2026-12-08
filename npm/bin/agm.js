@@ -8,7 +8,8 @@ const { chmodSync } = require("node:fs");
 const path = require("node:path");
 
 const ext = process.platform === "win32" ? ".exe" : "";
-const bin = path.join(__dirname, "..", "dist", `agm-${process.platform}-${process.arch}${ext}`);
+// Windows 11 on Arm runs x64 code under emulation.
+const bin = path.join(__dirname, "..", "dist", `agm-${process.platform}-${ext && process.arch === "arm64" ? "x64" : process.arch}${ext}`);
 try {
 	chmodSync(bin, 0o755);
 } catch {}
