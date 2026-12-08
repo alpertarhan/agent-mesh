@@ -83,7 +83,7 @@ func TestCutoverInboxWritesBeforeAck(t *testing.T) {
 	// Client close can return before the daemon has released the lease.
 	reader, err := dialMesh(time.Now().Add(8 * time.Second))
 	requireOK(t, err)
-	defer reader.Close()
+	defer func() { _ = reader.Close() }()
 	requireOK(t, reader.call("hello", login("receiver"), nil))
 	var out strings.Builder
 	err = readCLI(reader, inboxParams{WaitMS: 7000}, &out)
