@@ -69,7 +69,7 @@ Writes `.codex/rules/agent-mesh.rules`, a `prefix_rule` that allows `<bin>` with
 Adds `PreToolUse`, `TurnStart`, `TurnEnd` and `Interrupt` hooks to `.config/crush/crushrc` (`<bin> hook crush`). `PreToolUse` approves, with no prompt, a Bash call that starts with `<bin>` and one of `list`, `send`, `ask`, `reply`, `inbox` and `whoami`. Anything more falls back to crush's own prompt.
 
 - Deliver: `PreToolUse` adds mail as `context` on the next tool call, and the first such call also carries the intro.
-- Wake: none. An idle crush takes its mail at its next tool call.
+- Wake: the intro, which arrives with the first tool call, tells the agent to start `agm inbox --wait` as a background command and keep it running. It exits with the mail, which wakes the idle agent, and its output ends with the line that says to start it again.
 - One crush process can switch sessions; the CLI then picks the session that registered last.
 
 ## Antigravity CLI (agy)
