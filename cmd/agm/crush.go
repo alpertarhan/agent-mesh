@@ -21,7 +21,7 @@ func crushHook(h hookClient, in io.Reader) {
 	if !ok || !mail {
 		return
 	}
-	text, ids := h.mail(h.intro(me, ev.Event, false), 16_000, 0)
+	text, ids := h.mail(h.intro(me, ev.Event, true), 16_000, 0)
 	r := map[string]string{"decision": "none"}
 	if ev.Tool == "bash" && ev.isMeshCommand(h.bin) {
 		r["decision"] = "allow"

@@ -74,6 +74,7 @@ func TestCrushHook(t *testing.T) {
 		var r struct{ Decision, Context string }
 		if err := json.Unmarshal([]byte(out.String()), &r); err != nil || r.Decision != c.decision ||
 			strings.Contains(r.Context, "You are crush-"+c.id) != c.wantIntro ||
+			strings.Contains(r.Context, "agm: start /opt/agm inbox --wait as a background command now") != c.wantIntro ||
 			strings.Contains(r.Context, "show this mail") != c.wantMail {
 			t.Fatalf("%s %s: %v, %q", c.id, c.event, err, out.String())
 		}
