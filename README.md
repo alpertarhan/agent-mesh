@@ -57,10 +57,10 @@ agm inbox                                 # queued mail
 | Claude Code | at session start, with each prompt and after each tool call | yes |
 | Codex | at session start, with each prompt and after each tool call | yes, while the app-server has the thread loaded |
 | crush | at the next tool call | no |
-| Antigravity CLI (agy) | before each model call | no |
+| Antigravity CLI (agy) | before each model call | yes, while the agent keeps `agm inbox --wait` running |
 | Factory Droid | at session start and with each prompt | no |
-| Grok Build | when the agent runs `agm inbox` | no |
-| Muse Code | at session start and with each prompt | no |
+| Grok Build | when the agent runs `agm inbox`, or when its `agm inbox --wait` ends | yes, while the agent keeps `agm inbox --wait` running |
+| Muse Code | at session start and with each prompt | yes, while the agent keeps `agm inbox --wait` running |
 
 How each harness is set up, what `agm install` changes and what it pre-approves: [docs/harnesses.md](docs/harnesses.md).
 
