@@ -28,11 +28,12 @@ func claudeHook(h hookClient, in io.Reader, errOut io.Writer, wait bool) int {
 		}
 		return 0
 	}
-	me, mail, ok := h.register(ev, "claude", claudeEvents)
-	if !ok {
-		return 0
-	}
 	if wait && ev.Event == "Stop" {
+		// The sync Stop reports idle. A late waiter must not undo SessionEnd.
+		p := helloParams{Protocol: 3, Session: ev.Session}
+		if ev.Session == "" || ev.AgentID != "" || h.call("hello", p, new(identity)) != nil {
+			return 0
+		}
 		text, ids := h.mail("", 8000, int(hookWait.Milliseconds()))
 		if len(ids) == 0 {
 			return 0
@@ -43,7 +44,8 @@ func claudeHook(h hookClient, in io.Reader, errOut io.Writer, wait bool) int {
 		}
 		return 0
 	}
-	if !mail {
+	me, mail, ok := h.register(ev, "claude", claudeEvents)
+	if !ok || !mail {
 		return 0
 	}
 	text, ids := h.mail(h.intro(me, ev.Event, false), 8000, 0)
