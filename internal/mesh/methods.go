@@ -12,7 +12,7 @@ import (
 )
 
 var ops = map[string]func(*client, json.RawMessage) (any, error){
-	"hello": (*client).hello, "send": (*client).send, "inbox": (*client).inbox,
+	"hello": (*client).hello, "rename": (*client).rename, "send": (*client).send, "inbox": (*client).inbox,
 	"ack": (*client).ack, "list": (*client).list, "bye": (*client).bye,
 }
 
@@ -109,8 +109,8 @@ func (c *client) hello(params json.RawMessage) (any, error) {
 			n = *a
 		}
 		n.Harness = *p.Harness
-		if p.Name != "" || n.Name == "" {
-			n.Name = d.freeName(p.Name, *p.Harness, a)
+		if !n.Pinned && (p.Name != "" || n.Name == "") {
+			d.assignName(&n, normalizeName(p.Name))
 		}
 		if n.Offline || p.State != "" && p.State != n.State {
 			n.Since = t
@@ -191,11 +191,30 @@ func normalizeName(s string) string {
 	return strings.TrimRight(s[:min(len(s), 32)], "-")
 }
 
-// freeName turns the wish, or else the harness, into a name no other agent holds.
-func (d *Daemon) freeName(wish, harness string, self *agent) string {
-	base := normalizeName(wish)
+func (c *client) rename(params json.RawMessage) (any, error) {
+	var p struct{ Name string }
+	if parse(params, &p) != nil {
+		return nil, errInvalid
+	}
+	base := normalizeName(p.Name)
 	if base == "" {
-		base = normalizeName(harness)
+		return nil, errInvalid
+	}
+	n := *c.agent
+	c.d.assignName(&n, base)
+	if !n.Pinned || n.Name != c.agent.Name {
+		n.Pinned = true
+		if err := c.d.saveLocked(record{Agent: &n}); err != nil {
+			return nil, err
+		}
+		*c.agent = n
+	}
+	return map[string]string{"name": n.Name}, nil
+}
+
+func (d *Daemon) assignName(a *agent, base string) {
+	if base == "" {
+		base = normalizeName(a.Harness)
 	}
 	if base == "" { // a harness of hyphens only
 		base = "agent"
@@ -206,8 +225,12 @@ func (d *Daemon) freeName(wish, harness string, self *agent) string {
 			suf := "-" + strconv.Itoa(i)
 			name = strings.TrimRight(base[:min(len(base), 32-len(suf))], "-") + suf
 		}
-		if o := d.byName(name); o == nil || o == self {
-			return name
+		if name == a.Name {
+			return
+		}
+		if d.byName(name) == nil {
+			a.Name, a.Intro = name, false
+			return
 		}
 	}
 }
