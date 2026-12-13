@@ -33,15 +33,16 @@ func TestClaudeDelivery(t *testing.T) {
 		{event: "Notification", notice: "agent_needs_input", state: "waiting"},
 		{event: "Stop", state: "idle"},
 		{event: "SessionEnd"},
-		{event: "Stop", state: "idle", wait: true},
-		{event: "Stop", state: "idle", wait: true, empty: true},
+		{event: "Stop", wait: true},
+		{event: "Stop", wait: true, empty: true},
+		{event: "Stop", wait: true, agent: "sub-1", skip: true},
 		{event: "Stop", wait: true, skip: true, grok: "GROK_HOOK_NAME"},
 		{event: "UserPromptSubmit", skip: true, grok: "GROK_HOOK_EVENT"},
 	} {
 		t.Run(tc.event+"/"+tc.source+"/"+tc.agent, func(t *testing.T) {
 			t.Setenv("GROK_HOOK_EVENT", "")
 			t.Setenv("GROK_HOOK_NAME", "")
-			if tc.skip {
+			if tc.grok != "" {
 				t.Setenv(tc.grok, tc.event)
 			}
 			var out, errOut strings.Builder
@@ -53,7 +54,11 @@ func TestClaudeDelivery(t *testing.T) {
 				switch op {
 				case "hello":
 					req := p.(helloParams)
-					if req.State != tc.state || req.Session != "c-1" || (req.Harness == "claude") != (tc.event != "SessionEnd") || tc.agent != "" && req.Intro {
+					harness := "claude"
+					if tc.event == "SessionEnd" || tc.wait {
+						harness = ""
+					}
+					if req.State != tc.state || req.Session != "c-1" || req.Harness != harness || tc.agent != "" && req.Intro {
 						t.Fatalf("hello = %+v", req)
 					}
 					*result.(*identity) = identity{Name: "claude-agent"}
@@ -84,7 +89,7 @@ func TestClaudeDelivery(t *testing.T) {
 			status := claudeHook(h, strings.NewReader(string(payload)), &errOut, tc.wait)
 			if tc.skip {
 				if len(ops) != 0 || out.Len()+errOut.Len()+status != 0 {
-					t.Fatalf("Claude handled Grok hook: %v, %d", ops, status)
+					t.Fatalf("Claude handled an unrelated hook: %v, %d", ops, status)
 				}
 				return
 			}

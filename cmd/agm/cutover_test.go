@@ -526,17 +526,27 @@ func TestHookAndAskRequests(t *testing.T) {
 	reqs := standIn(t, map[string]string{"inbox": `{"messages":[{"id":"0123456789abcdef","from":"peer","body":"hi"}]}`})
 	stdin := os.Stdin
 	t.Cleanup(func() { os.Stdin = stdin })
-	r, w, err := os.Pipe()
-	requireOK(t, err)
-	os.Stdin = r
-	_, _ = io.WriteString(w, `{"session_id":"s","hook_event_name":"Stop"}`)
-	_ = w.Close()
-	if status := runHook([]string{"claude", "--wait"}); status != 2 {
+	stop := func(args ...string) int {
+		r, w, err := os.Pipe()
+		requireOK(t, err)
+		defer func() { _ = r.Close() }()
+		os.Stdin = r
+		_, _ = io.WriteString(w, `{"session_id":"s","hook_event_name":"Stop"}`)
+		_ = w.Close()
+		return runHook(args)
+	}
+	if status := stop("claude"); status != 0 {
+		t.Fatalf("Claude Stop returned %d", status)
+	}
+	if hello := (<-reqs)["params"].(map[string]any); hello["pid"] != float64(harnessPID()) || hello["pid"] == nil {
+		t.Fatalf("Stop hello %v: want the harness pid", hello)
+	}
+	if status := stop("claude", "--wait"); status != 2 {
 		t.Fatalf("the Claude Stop waiter did not wait for mail: status %d", status)
 	}
 	hello, inbox := (<-reqs)["params"].(map[string]any), (<-reqs)["params"].(map[string]any)
-	if hello["pid"] != float64(harnessPID()) || hello["pid"] == nil || inbox["wait_ms"] != float64(hookWait.Milliseconds()) {
-		t.Fatalf("hello %v, inbox %v: want the harness pid and a 55 min wait", hello, inbox)
+	if hello["session"] != "s" || hello["harness"] != nil || hello["pid"] != nil || inbox["wait_ms"] != float64(hookWait.Milliseconds()) {
+		t.Fatalf("hello %v, inbox %v: want a bind and a 55 min wait", hello, inbox)
 	}
 
 	reqs = standIn(t, map[string]string{"send": `{"id":"0123456789abcdef"}`, "inbox": `{"messages":[]}`})
