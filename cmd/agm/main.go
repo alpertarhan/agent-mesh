@@ -102,7 +102,7 @@ func runCLI(as string, args []string, out io.Writer) error {
 		params = map[string]any{"name": args[0]}
 	case "send", "ask", "reply":
 		n := 1
-		if cmd == "reply" && len(args) > 0 && !mesh.ValidReplyID(args[0]) {
+		if cmd == "reply" && len(args) >= 3 && !mesh.ValidReplyID(args[0]) {
 			n = 2 // older adapters include the sender name before the ID
 		}
 		if slices.ContainsFunc(args[:min(n, len(args))], func(s string) bool { return strings.HasPrefix(s, "-") }) {
@@ -110,6 +110,9 @@ func runCLI(as string, args []string, out io.Writer) error {
 		}
 		if len(args) <= n || n == 2 && args[1] == "" {
 			return errors.New("missing recipient, reply id or message; run agm -help")
+		}
+		if cmd == "reply" && !mesh.ValidReplyID(args[n-1]) {
+			return errors.New("reply IDs must be 32 lowercase hex digits; for older mail, verify the sender's current name and use send")
 		}
 		body := strings.Join(args[n:], " ")
 		if strings.TrimSpace(body) == "" {

@@ -388,6 +388,8 @@ func TestCutoverIdentityAndInput(t *testing.T) {
 		{[]string{"send", "peer", " \t"}, "must not be blank"},
 		{[]string{"send", "-h"}, "flags go before the command"},
 		{[]string{"ask", "-no-wait", "bob", "q"}, "flags go before the command"},
+		{[]string{"reply", "0123456789abcdef", "answer"}, "reply IDs must be 32 lowercase hex digits"},
+		{[]string{"reply", "bob", "0123456789abcdef", "answer"}, "reply IDs must be 32 lowercase hex digits"},
 		{[]string{"reply", "bob", "-h", "a"}, "flags go before the command"},
 		{[]string{"reply", "bob", "", "a"}, "missing recipient, reply id or message"},
 		{[]string{"inbox", "--x"}, "usage: agm inbox [--wait]"},
