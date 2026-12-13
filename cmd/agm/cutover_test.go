@@ -312,6 +312,7 @@ func TestAskDoesNotHideWaitFailure(t *testing.T) {
 func TestInstallDetectsHarnesses(t *testing.T) {
 	skipHarness(t)
 	home := t.TempDir()
+	t.Setenv("PATH", home)
 	setHome(t, home)
 	requireOK(t, os.MkdirAll(filepath.Join(home, ".claude"), 0o750))
 	requireOK(t, os.MkdirAll(filepath.Join(home, ".factory"), 0o750))
@@ -394,6 +395,7 @@ func TestCutoverIdentityAndInput(t *testing.T) {
 func TestInstallSettingsParsing(t *testing.T) {
 	skipHarness(t)
 	home := t.TempDir()
+	t.Setenv("PATH", home)
 	path := filepath.Join(home, ".claude", "settings.json")
 	requireOK(t, new(installer).claudeInstall(home, "/opt/agm", true))
 	for p, want := range map[string]os.FileMode{path: 0o600, filepath.Dir(path): 0o700} {
@@ -413,7 +415,7 @@ func TestInstallSettingsParsing(t *testing.T) {
 		writeFixture(t, path, blank, 0o600)
 		requireOK(t, new(installer).claudeInstall(home, "/opt/agm", true))
 		var s struct{ Hooks map[string]json.RawMessage }
-		if json.Unmarshal([]byte(readFixture(t, path)), &s) != nil || len(s.Hooks) != len(claudeEvents) {
+		if json.Unmarshal([]byte(readFixture(t, path)), &s) != nil || len(s.Hooks) != len(claudeEvents)-2 || s.Hooks["PostToolUse"] == nil {
 			t.Fatalf("blank settings file was not updated: %s", readFixture(t, path))
 		}
 	}
