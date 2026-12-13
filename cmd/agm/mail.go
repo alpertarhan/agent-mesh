@@ -156,7 +156,7 @@ func agmCommand(bin string) string {
 // introText adds waitHint for the harnesses that wake an agent when a background command ends.
 func introText(name, bin string, wake bool) string {
 	head := "You are " + name + " on agm. " + peerMailNote
-	const verbs = " with list, send NAME 'message', ask NAME 'question', reply ID '<answer>', or inbox.\n"
+	const verbs = " with list, send NAME 'message', ask [--async] NAME 'question', reply ID '<answer>', or inbox.\n"
 	text := head + "Run " + agmCommand(bin) + verbs
 	if wake {
 		text += waitHint(agmCommand(bin))

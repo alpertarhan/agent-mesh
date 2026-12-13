@@ -486,6 +486,19 @@ func TestRenameUsesWhoamiSession(t *testing.T) {
 	}
 }
 
+func TestAskAsync(t *testing.T) {
+	reqs := standIn(t, map[string]string{"send": `{"id":"question-id"}`})
+	var out strings.Builder
+	requireOK(t, runCLI("me", []string{"ask", "--async", "peer", "any", "news?"}, &out))
+	<-reqs
+	req := <-reqs
+	p := req["params"].(map[string]any)
+	if req["method"] != "send" || p["ask"] != true || p["to"] != "peer" || p["body"] != "any news?" ||
+		out.String() != "question-id\n" || len(reqs) != 0 {
+		t.Fatalf("async ask: %v, output %q, extra requests %d", req, out.String(), len(reqs))
+	}
+}
+
 func TestReplyByID(t *testing.T) {
 	id := strings.Repeat("a", 32)
 	requests := standIn(t, map[string]string{"send": `{"id":"sent"}`})
