@@ -138,7 +138,14 @@ func (c *meshClient) call(method string, params, out any) error {
 			return fmt.Errorf("%s's mailbox is full", to)
 		case 5:
 			return fmt.Errorf("the daemon speaks protocol %d, not 3: run agm install, then restart this session", r.Error.Data.Protocol)
+		case -32601:
+			if method == "rename" {
+				return errors.New("the running daemon does not support rename; restart it with the updated agm")
+			}
 		case -32602:
+			if method == "rename" {
+				return errors.New("name must contain a letter a-z or a digit")
+			}
 			if method == "hello" { // neither a session nor an ancestor to bind by
 				return errors.New("no agent matches this session; agm list shows who is on the mesh")
 			}

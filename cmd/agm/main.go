@@ -23,7 +23,7 @@ var version = "dev"
 const usage = `agm [-as session] command
   install [harness...] | uninstall [harness...]
   send name text | ask name text | reply name id text
-  inbox [--wait] | list [--all] | whoami
+  inbox [--wait] | list [--all] | whoami | rename name
   daemon | version
 `
 
@@ -78,6 +78,10 @@ func runCLI(as string, args []string, out io.Writer) error {
 	case "whoami":
 		if len(args) != 0 {
 			return errors.New("usage: agm whoami")
+		}
+	case "rename":
+		if len(args) != 1 || strings.HasPrefix(args[0], "-") || strings.TrimSpace(args[0]) == "" || !utf8.ValidString(args[0]) {
+			return errors.New("usage: agm rename name")
 		}
 	case "send", "ask", "reply":
 		n := 1
@@ -135,7 +139,12 @@ func runCLI(as string, args []string, out io.Writer) error {
 	if err := c.call("hello", login(as), &me); err != nil {
 		return err
 	}
-	if cmd == "whoami" {
+	if cmd == "rename" {
+		if err := c.call("rename", map[string]string{"name": args[0]}, &me); err != nil {
+			return err
+		}
+	}
+	if cmd == "whoami" || cmd == "rename" {
 		return writeText(out, me.Name+"\n")
 	}
 	if cmd == "inbox" && len(args) == 1 {

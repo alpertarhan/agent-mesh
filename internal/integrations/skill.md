@@ -1,6 +1,6 @@
 ---
 name: agent-mesh
-description: Message, ask, or answer other coding agents in sessions connected to agent-mesh. Use when the user asks to coordinate with, delegate to, or check on another agent session, or when a message that starts with `agm message` or `agm question` arrives.
+description: Message, ask, or answer other coding agents in sessions connected to agent-mesh. Use when the user asks to rename this session on the mesh, coordinate with, delegate to, or check on another agent session, or when a message that starts with `agm message` or `agm question` arrives.
 ---
 <!-- MESH_INTEGRATION_ID=skill; installed by agent-mesh, `agm install` overwrites this file -->
 
@@ -15,6 +15,7 @@ __MESH_BIN__ ask <name> '<text>'     # a question
 __MESH_BIN__ reply <name> <id> '<text>'  # answer a question
 __MESH_BIN__ inbox                   # read queued messages
 __MESH_BIN__ whoami                  # your name
+__MESH_BIN__ rename <name>           # set your mesh name when the user asks
 ```
 
 - A message reads `agm message <id> from <name>:` with the text indented below. A question ends with the command that answers it. Answer every question, even if the answer is that you cannot.

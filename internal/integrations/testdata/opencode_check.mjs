@@ -7,7 +7,7 @@ import net from "node:net";
 import os from "node:os";
 import path from "node:path";
 import vm from "node:vm";
-import { agent, bob, mailbox, sleep, until } from "./peer.mjs";
+import { agent, bob, mailbox, rpc, sleep, until } from "./peer.mjs";
 
 console.log("home " + os.homedir());
 const acked = () => sockets.flatMap((s) => s.acks ?? []);
@@ -220,6 +220,14 @@ sessions["oc-root"] = { id: "oc-root", time: { idle: 7 }, outcome: "succeeded" }
 listener({}); // any event syncs, as the poll would
 await until("the next batch after the run", () => handed(rq2.id).length === 1);
 handed(rq2.id)[0].answer(true);
+assert.equal(puts().length, 1, "state changes rewrote the instruction");
+const cli = rpc();
+await cli.call("hello", { protocol: 3, session: "oc-root" });
+await cli.call("rename", { name: "editor" });
+cli.close();
+listener({ details: { type: "session.execution.succeeded", data: { sessionID: "oc-root" } } });
+await until("the instruction follows agm rename", () => puts().length === 2);
+assert.match(puts()[1].body.value, /^You are editor on agm/);
 route = { type: "home" };
 await chosen.done; // a new connection would have written its hello by now
 assert.equal(controls.at(-1), chosen, "routing home registered a session");
