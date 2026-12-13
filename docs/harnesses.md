@@ -56,7 +56,7 @@ Edits `.claude/settings.json`: hooks `SessionStart`, `UserPromptSubmit`, `PreToo
 
 ## Codex
 
-Writes `.codex/rules/agent-mesh.rules`, a `prefix_rule` that allows `<bin>` with `list`, `send`, `ask`, `reply`, `inbox` or `whoami` outside the Codex sandbox, which blocks the socket. Adds `SessionStart`, `UserPromptSubmit`, `PreToolUse`, `PostToolUse`, `PermissionRequest`, `Stop`, `Interrupt` and `SessionEnd` to `.codex/hooks.json` (`<bin> hook codex`).
+Writes `.codex/rules/agent-mesh.rules`, a `prefix_rule` that allows `<bin>` with `list`, `send`, `ask`, `reply`, `inbox` or `whoami` outside the Codex sandbox, which blocks the socket. Adds `SessionStart`, `UserPromptSubmit`, `PreToolUse`, `PostToolUse`, `PermissionRequest`, `Stop`, `Interrupt` and `SessionEnd` to `.codex/hooks.json` (`<bin> hook codex`, timeout 30 s, 3 s for `Interrupt` and `SessionEnd`).
 
 - Trust the hooks: after `agm install codex`, and after any upgrade that changes them, approve them in `/hooks`. Until then no hook runs, so sessions are not registered or cleaned up.
 - Register: hooks register with the session id in their payload. The `agm` commands the agent runs bind by `$CODEX_SESSION_ID`, or `$CODEX_THREAD_ID` when only that is set, because Codex runs hooks and shell commands under a shared app-server process.
