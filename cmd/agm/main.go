@@ -23,7 +23,7 @@ var version = "dev"
 const usage = `agm [-as session] command
   install [harness...] | uninstall [harness...]
   send name text | ask [--async] name text | reply id text
-  inbox [--wait] | list [--all] | whoami | rename name
+  inbox [--wait] | list [--all] [--pending] | whoami | rename name
   daemon | version
 `
 
@@ -70,10 +70,18 @@ func runCLI(as string, args []string, out io.Writer) error {
 		args = args[1:]
 	}
 	var send map[string]any
+	var all, pending bool
 	switch cmd {
 	case "list":
-		if len(args) > 1 || len(args) == 1 && args[0] != "--all" {
-			return errors.New("usage: agm list [--all]")
+		for _, arg := range args {
+			switch {
+			case arg == "--all" && !all:
+				all = true
+			case arg == "--pending" && !pending:
+				pending = true
+			default:
+				return errors.New("usage: agm list [--all] [--pending]")
+			}
 		}
 	case "inbox":
 		if len(args) > 1 || len(args) == 1 && args[0] != "--wait" {
@@ -121,18 +129,29 @@ func runCLI(as string, args []string, out io.Writer) error {
 	defer c.Close()
 	if cmd == "list" {
 		var r struct {
-			Agents []struct{ Name, Harness, State string }
+			Agents []struct {
+				Name, Harness, State string
+				Pending              *int
+			}
 		}
 		if err := c.call("list", nil, &r); err != nil {
 			return err
 		}
 		offline := 0
 		for _, a := range r.Agents {
-			if a.State == "offline" && len(args) == 0 {
+			if a.State == "offline" && !all {
 				offline++
 				continue
 			}
-			if _, err := fmt.Fprintln(out, a.Name, a.Harness, a.State); err != nil {
+			if pending {
+				if a.Pending == nil {
+					return errors.New("the running daemon does not report pending counts")
+				}
+				_, err = fmt.Fprintln(out, a.Name, a.Harness, a.State, *a.Pending)
+			} else {
+				_, err = fmt.Fprintln(out, a.Name, a.Harness, a.State)
+			}
+			if err != nil {
 				return err
 			}
 		}

@@ -275,6 +275,7 @@ func (c *conn) ack(ids ...string) {
 
 type agentState struct {
 	Name, Harness, State string
+	Pending              int
 	Since                time.Time
 }
 
@@ -1059,6 +1060,18 @@ func (m *mesh) waiting(session, replyTo string) {
 			return w.client.agent.Session == session && w.replyTo == replyTo
 		})
 	})
+}
+
+func TestPending(t *testing.T) {
+	m := boot(t)
+	from, to := peer(t, m.sock, "from"), peer(t, m.sock, "to")
+	id := from.mail("to", "one")
+	to.inbox(nil)
+	from.mail("to", "two")
+	require(t, from.list()["to"].Pending == 2, "list dropped leased mail before ack")
+	to.ack(id)
+	to.ok("bye", nil)
+	require(t, from.list()["to"].Pending == 1, "list lost offline mail or counted an ack")
 }
 
 func TestInbox(t *testing.T) {

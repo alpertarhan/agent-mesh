@@ -518,6 +518,8 @@ func TestListHidesOffline(t *testing.T) {
 	const two = `{"agents":[{"name":"a","harness":"pi","state":"offline"},{"name":"b","harness":"claude","state":"idle"},{"name":"c","harness":"pi","state":"offline"}]}`
 	for _, tc := range []struct{ agents, flag, want string }{
 		{two, "", "b claude idle\n2 offline (agm list --all)\n"},
+		{`{"agents":[{"name":"a","harness":"pi","state":"idle","pending":0}]}`, "--pending", "a pi idle 0\n"},
+		{`{"agents":[{"name":"a","harness":"pi","state":"offline","pending":2}]}`, "--pending --all", "a pi offline 2\n"},
 		{two, "--all", "a pi offline\nb claude idle\nc pi offline\n"},
 		{`{"agents":[{"name":"b","harness":"claude","state":"idle"}]}`, "", "b claude idle\n"},
 	} {
@@ -528,7 +530,7 @@ func TestListHidesOffline(t *testing.T) {
 			t.Errorf("list %s: %q, want %q", tc.flag, out.String(), tc.want)
 		}
 	}
-	for _, args := range [][]string{{"list", "--al"}, {"list", "--all", "x"}} {
+	for _, args := range [][]string{{"list", "--al"}, {"list", "--all", "x"}, {"list", "--pending", "--pending"}} {
 		if runCLI("", args, io.Discard) == nil {
 			t.Errorf("%v accepted", args)
 		}
