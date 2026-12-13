@@ -68,7 +68,7 @@ type agent struct {
 	TTL       int64     `json:"ttl,omitempty"`
 	Offline   bool      `json:"offline,omitempty"`
 	Intro     bool      `json:"intro,omitempty"`
-	Pinned    bool      `json:"pinned,omitempty"`
+	AutoName  string    `json:"auto_name,omitempty"` // name to restore while manually pinned
 	Route     string    `json:"route,omitempty"`
 	Mail      []*msg    `json:"mail,omitempty"`
 	queued    int       // bytes in Mail, counted as in send
