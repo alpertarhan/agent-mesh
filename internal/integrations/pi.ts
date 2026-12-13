@@ -22,7 +22,7 @@ export default function agentMesh(pi) {
 	const persisted = new Set(); // reached message_end; acked at turn_end, again after a reconnect
 	let dropped = []; // steers pi set aside at agent_end: a retry may still persist them
 
-	const wish = () => pi.getSessionName() || process.env.AGM_NAME || undefined;
+	const wish = () => (ctx.sessionManager.titleSource !== "auto" && pi.getSessionName()) || process.env.AGM_NAME || undefined;
 	const footer = (t) => {
 		try {
 			ctx?.ui?.setStatus?.("agm", t);

@@ -7,6 +7,7 @@ See the [adapter contract](protocol.md#adapters) for the duties shared by every 
 - Register: `hello` at start or resume, `bye` at the end. With no end event, the daemon marks the agent offline once the harness process is gone.
 - Deliver: a hook answer carries at most 16,000 bytes, 8,000 from a Claude Code or Codex hook; the rest of the mail waits for the next event.
 - `agm inbox --wait` blocks until mail arrives, prints it, acks it and exits; it waits past the protocol's one-hour limit. A second waiter for the same session queues behind the first. When the session goes offline it exits with a line that says not to start it again. Mail it has printed is acked, so if the session ends before the agent reads the output, that mail is gone.
+- `agm rename NAME` changes only the mesh name of the session `agm whoami` identifies, not its title in the harness. Like `whoami`, it fails if the command cannot bind. It is not pre-approved.
 - An `agm` command acts as the agent `-as` names, else the first of `CODEX_SESSION_ID`, `CODEX_THREAD_ID`, `ANTIGRAVITY_CONVERSATION_ID`, `GROK_SESSION_ID`, `MUSE_SESSION_ID`, `PI_SESSION_ID` and `OPENCODE_SESSION_ID` that is set, else the agent of its nearest ancestor process. Child processes inherit these variables, so a harness started from another harness's shell, or in a tmux server an agent started, can act as that outer agent: start harnesses from a clean shell.
 
 ## What `agm install` does
@@ -26,7 +27,7 @@ On Windows the paths are under `%USERPROFILE%`, and `agm install` sets up omp, O
 
 Installs `.pi/agent/extensions/agent-mesh.ts` or `.omp/agent/extensions/agent-mesh.ts`: one extension for both. No shared config is edited, and nothing is pre-approved.
 
-- Register: on `session_start` with the harness pid, and on omp also on `session_switch`, since `/new`, `/fork` and `/resume` end a session with no `session_shutdown`; on `session_shutdown` it closes its connections, which marks the agent offline. It starts the daemon if the socket is missing, and refuses one in a directory that is not this user's or that others can reach. The name is the session name (`/name`) and follows a rename; else `AGM_NAME`.
+- Register: on `session_start` with the harness pid, and on omp also on `session_switch`, since `/new`, `/fork` and `/resume` end a session with no `session_shutdown`; on `session_shutdown` it closes its connections, which marks the agent offline. It starts the daemon if the socket is missing, and refuses one in a directory that is not this user's or that others can reach. The session name takes precedence over `AGM_NAME`. On omp, titles marked `auto` are ignored.
 - Sessions without a UI do not join the mesh: print and JSON mode (`-p`), and the subagents an extension makes in-process, which both harnesses bind with no UI. They do not register, get no introduction or mail, and the `agent_mesh` tool there says so and points to the CLI, which acts as the session that did join. Interactive and RPC sessions join. An RPC process that a joined agent started directly is a delegate and does not join; a subagent in a terminal pane, or one a server starts, is a session with a UI of its own and joins.
 - Deliver: mail is pushed as a custom message, acked after the host's `message_end` and a completed turn. A steer the run ends without, such as one cleared with Esc, is shown again on the next turn.
 - Wake: starts a turn in an idle session; a busy session gets a steer.
@@ -50,6 +51,7 @@ Installs `.config/opencode/agent-mesh/tui.js` and adds `"./agent-mesh"` to `plug
 
 Edits `.claude/settings.json`: the hooks above plus `SessionStart`, `UserPromptSubmit`, `PreToolUse` (matcher `Bash`), `Stop`, `Notification`, `PermissionRequest` and `SessionEnd` (`<bin> hook claude`, timeout 30 s, 3 s for `SessionEnd`), and a second `Stop` hook with `--wait` and `asyncRewake` (timeout 3600 s). The `PreToolUse` hook allows, with no prompt, a Bash call that starts with `<bin>` and one of `list`, `send`, `ask`, `reply`, `inbox` and `whoami`. Install and uninstall remove the `permissions.allow` entries that earlier versions wrote and name each one on stderr. Other `agm` commands follow Claude's normal permissions.
 
+- Name: unless `AGM_NAME` is set, `SessionStart` and `UserPromptSubmit` pick up the [custom `session_title`](https://code.claude.com/docs/en/hooks#sessionstart-input), not the generated title.
 - Before use, accept Claude's [workspace trust](https://code.claude.com/docs/en/hooks#workspace-trust) dialog for the folder; settings-file hooks wait for it in interactive sessions.
 - Deliver: `SessionStart`, `UserPromptSubmit` and the post-tool hook add mail as `additionalContext`, acked once the hook has written its output. `PostToolBatch` runs once after all parallel tools finish, `PostToolUse` once per tool.
 - State: `Notification`, `PermissionRequest` and a sync `Stop` report state only. `Interrupt` marks the agent idle on Esc without starting a new waiter.
@@ -89,6 +91,7 @@ Adds `PreInvocation` and `Stop` to the `agent-mesh` key of `.gemini/config/hooks
 Adds `SessionStart`, `UserPromptSubmit`, `Stop`, `Notification` and `SessionEnd` to `.factory/hooks.json` (`<bin> hook droid`). Nothing is pre-approved.
 
 - Register: hooks register with the `session_id` in their input.
+- Name: unless `AGM_NAME` is set, `UserPromptSubmit` picks up the [manually set `session_title`](https://docs.factory.com/harness/hooks#hook-input).
 - Subagents: a Task subagent's `SessionStart` names its parent in `calling_session_id`, and none of its hooks registers.
 - Deliver: `SessionStart` and `UserPromptSubmit` return the intro and mail as `hookSpecificOutput.additionalContext`. `Stop` and `Notification` report state and leave mail queued.
 - Wake: none. An idle session is not interrupted before the next prompt.

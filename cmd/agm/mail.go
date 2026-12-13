@@ -16,6 +16,7 @@ const hookWait = 55 * time.Minute
 
 type hookEvent struct {
 	Session string          `json:"session_id"`
+	Title   string          `json:"session_title"`
 	Event   string          `json:"hook_event_name"`
 	Source  string          `json:"source"`
 	Notice  string          `json:"notification_type"`
@@ -39,6 +40,7 @@ type eventSpec struct {
 	state      string
 	matcher    string
 	mail       bool
+	title      bool // session_title excludes generated titles on this event
 	removeOnly bool
 	ttl        int
 }
@@ -73,6 +75,9 @@ func (h hookClient) register(ev hookEvent, harness string, specs eventSpecs) (me
 	}
 	spec.mail = spec.mail && ev.AgentID == "" // a subagent's hook output reaches the subagent, not this agent
 	p.Harness, p.Name = harness, os.Getenv("AGM_NAME")
+	if spec.title && ev.AgentID == "" && p.Name == "" {
+		p.Name = strings.TrimSpace(ev.Title)
+	}
 	p.State, p.Intro, p.TTL = spec.state, spec.mail, spec.ttl
 	err := h.call("hello", p, &me)
 	return me, spec.mail, err == nil

@@ -16,7 +16,7 @@ import (
 )
 
 var claudeEvents = eventSpecs{
-	"SessionStart": {state: "idle", mail: true}, "UserPromptSubmit": {state: "busy", mail: true},
+	"SessionStart": {state: "idle", mail: true, title: true}, "UserPromptSubmit": {state: "busy", mail: true, title: true},
 	"PreToolUse":  {matcher: "Bash"},
 	"PostToolUse": {state: "busy", mail: true}, "PostToolBatch": {state: "busy", mail: true},
 	"PermissionRequest": {state: "waiting"}, "Notification": {},

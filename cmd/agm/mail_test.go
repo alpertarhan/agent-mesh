@@ -6,6 +6,34 @@ import (
 	"testing"
 )
 
+func TestHookSessionTitle(t *testing.T) {
+	for _, tc := range []struct {
+		harness, event, agent, env, want string
+		specs                            eventSpecs
+	}{
+		{"claude", "SessionStart", "", "", "API Team", claudeEvents},
+		{"claude", "UserPromptSubmit", "", "", "API Team", claudeEvents},
+		{"claude", "UserPromptSubmit", "child", "", "", claudeEvents},
+		{"claude", "PostToolBatch", "", "", "", claudeEvents},
+		{"droid", "UserPromptSubmit", "", "", "API Team", droidEvents},
+		{"droid", "UserPromptSubmit", "", "fixed", "fixed", droidEvents},
+		{"droid", "SessionStart", "", "", "", droidEvents},
+		{"codex", "UserPromptSubmit", "", "", "", codexEvents},
+	} {
+		t.Setenv("AGM_NAME", tc.env)
+		ev := readHook(strings.NewReader(`{"session_id":"s","session_title":"API Team"}`))
+		ev.Event, ev.AgentID = tc.event, tc.agent
+		var sent helloParams
+		h := hookClient{call: func(_ string, params, _ any) error {
+			sent = params.(helloParams)
+			return nil
+		}}
+		if _, _, ok := h.register(ev, tc.harness, tc.specs); !ok || sent.Name != tc.want {
+			t.Errorf("%s %s: name %q, want %q", tc.harness, tc.event, sent.Name, tc.want)
+		}
+	}
+}
+
 func TestBatchTextBudget(t *testing.T) {
 	m := message{ID: "0123456789abcdef", From: "bob", Body: "hello"}
 	l := len(messageText(m, "/opt/agm"))
