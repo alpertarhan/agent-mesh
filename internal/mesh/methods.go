@@ -142,7 +142,7 @@ func validPID(n int) bool { return n >= 1 && n <= 1<<31-1 }
 // Hook and CLI processes import mesh without serving.
 var (
 	harnessName = sync.OnceValue(func() *regexp.Regexp { return regexp.MustCompile("^[a-z0-9-]{1,32}$") })
-	messageID   = sync.OnceValue(func() *regexp.Regexp { return regexp.MustCompile("^[0-9a-f]{16}$") })
+	messageID   = sync.OnceValue(func() *regexp.Regexp { return regexp.MustCompile("^([0-9a-f]{16}){1,2}$") })
 	nonName     = sync.OnceValue(func() *regexp.Regexp { return regexp.MustCompile("[^a-z0-9]+") })
 )
 
@@ -245,14 +245,30 @@ func cleanBody(s string) bool {
 	})
 }
 
+// ValidReplyID excludes old 16-digit IDs: they have no return address.
+func ValidReplyID(id string) bool {
+	return len(id) == 32 && messageID().MatchString(id)
+}
+
+func (d *Daemon) byRoute(route string) *agent {
+	for _, a := range d.agents {
+		if a.Route == route {
+			return a
+		}
+	}
+	return nil
+}
+
 func (c *client) send(params json.RawMessage) (any, error) {
 	var p struct {
 		To, Body string
 		ReplyTo  string `json:"reply_to"`
 		Ask      bool
 	}
-	// reply_to is shown in the header unindented: only a real id may go there
-	if parse(params, &p) != nil || p.To == "" || p.Body == "" || !cleanBody(p.Body) || p.ReplyTo != "" && !messageID().MatchString(p.ReplyTo) {
+	if parse(params, &p) != nil || p.Body == "" || !cleanBody(p.Body) || p.To == "" && p.ReplyTo == "" {
+		return nil, errInvalid
+	}
+	if p.ReplyTo != "" && !ValidReplyID(p.ReplyTo) {
 		return nil, errInvalid
 	}
 	w := weight(p.Body)
@@ -260,7 +276,16 @@ func (c *client) send(params json.RawMessage) (any, error) {
 		return nil, errTooLarge
 	}
 	d := c.d
-	to := d.byName(p.To)
+	var to *agent
+	if p.ReplyTo == "" {
+		to = d.byName(p.To)
+	} else {
+		to = d.byRoute(p.ReplyTo[16:])
+		// A sender may attach its own ID to a follow-up addressed to the same peer.
+		if to == c.agent && p.To != "" {
+			to = d.byName(p.To)
+		}
+	}
 	if to == nil {
 		return nil, errUnknownAgent
 	}
@@ -268,12 +293,24 @@ func (c *client) send(params json.RawMessage) (any, error) {
 	if to.queued+w > maxQueued || d.total+w > maxTotal {
 		return nil, errMailboxFull
 	}
-	m := &msg{ID: newID(), From: c.agent.Name, At: now().UTC(), Body: p.Body, ReplyTo: p.ReplyTo, Ask: p.Ask}
-	to.Mail = append(to.Mail, m)
-	if err := d.saveLocked(record{Session: to.Session, Msg: m}); err != nil {
-		to.Mail = to.Mail[:len(to.Mail)-1]
+	r := record{Session: to.Session}
+	if c.agent.Route == "" {
+		route := randomHex()
+		for d.byRoute(route) != nil {
+			route = randomHex()
+		}
+		c.agent.Route = route
+		r.Agent = c.agent
+	}
+	m := &msg{ID: randomHex() + c.agent.Route, From: c.agent.Name, At: now().UTC(), Body: p.Body, ReplyTo: p.ReplyTo, Ask: p.Ask}
+	r.Msg = m
+	if err := d.saveLocked(r); err != nil {
+		if r.Agent != nil {
+			c.agent.Route = ""
+		}
 		return nil, err
 	}
+	to.Mail = append(to.Mail, m)
 	to.queued += w
 	d.total += w
 	d.wake(to, m.ReplyTo, m)

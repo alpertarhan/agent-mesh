@@ -383,7 +383,7 @@ func closeAllowance() time.Duration {
 	return 3 * time.Second
 }
 
-var idRE = regexp.MustCompile(`^[0-9a-f]{16}$`)
+var idRE = regexp.MustCompile(`^[0-9a-f]{32}$`)
 
 func tree(dir string) string {
 	entries, _ := os.ReadDir(dir)
@@ -894,6 +894,34 @@ func TestSend(t *testing.T) {
 	if len(got.Messages) != 4 || got.Messages[2].Body != "a question" || !got.Messages[2].Ask || got.Messages[0].Ask || got.Messages[3].Body != "a tab\tand\nlines\u200c\u200d" {
 		t.Fatalf("got %+v", got)
 	}
+}
+
+func TestReplyAfterNameReuse(t *testing.T) {
+	m := boot(t)
+	ada, ben := peer(t, m.sock, "ada"), peer(t, m.sock, "ben")
+	id := ada.mail("ben", "before")
+	ben.ack(id)
+	ada.ok("rename", map[string]string{"name": "editor"})
+	peer(t, m.sock, "other").hi("other", "", map[string]any{"name": "ada"})
+	m.stop()
+	m.start()
+	ben, _ = bind(t, m.sock, map[string]any{"session": "ben"})
+	for _, to := range []string{"", "ada"} {
+		ben.ok("send", map[string]string{"to": to, "reply_to": id, "body": "answer"})
+	}
+	ada, _ = bind(t, m.sock, map[string]any{"session": "ada"})
+	got := ada.inbox(map[string]any{"reply_to": id})
+	require(t, bodies(got) == "answer,answer", "original sender got %+v", got)
+	other, _ := bind(t, m.sock, map[string]any{"session": "other"})
+	require(t, len(other.inbox(nil).Messages) == 0, "the new name holder received a reply")
+	m.stop()
+	m.start()
+	ada, _ = bind(t, m.sock, map[string]any{"session": "ada"})
+	ada.ok("send", map[string]string{"reply_to": got.Messages[0].ID, "body": "late"})
+	ben, _ = bind(t, m.sock, map[string]any{"session": "ben"})
+	require(t, bodies(ben.inbox(nil)) == "late", "first send did not persist the return address")
+	ben.fail("send", map[string]string{"to": "ada", "reply_to": strings.Repeat("0", 32), "body": "unknown"}, unknownAgent)
+	ben.fail("send", map[string]string{"to": "ada", "reply_to": "0123456789abcdef", "body": "legacy"}, invalidParams)
 }
 
 func TestMailboxCaps(t *testing.T) {

@@ -178,5 +178,7 @@ async function meshPull(control, session, live, take) {
 // meshRender shows one message as docs/protocol.md specifies; reply(m) is a question's last line.
 function meshRender(m, reply) {
 	const head = `agm ${m.ask ? "question" : "message"} ${m.id} from ${m.from}${m.reply_to ? `, in reply to ${m.reply_to}` : ""}:\n  `;
-	return head + m.body.replaceAll("\n", "\n  ") + "\n" + (m.ask ? reply(m) + "\n" : "");
+	const text = head + m.body.replaceAll("\n", "\n  ") + "\n";
+	if (!m.ask) return text;
+	return text + (m.id.length === 16 ? "Legacy ID: verify the sender's current name before using send." : reply(m)) + "\n";
 }

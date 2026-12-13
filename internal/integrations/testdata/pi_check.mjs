@@ -188,7 +188,7 @@ const q = await send("review?", { ask: true });
 await until("steer", () => shown(q.id).length === 1);
 assert.equal(shown(q.id)[0].o.deliverAs, "steer");
 assert.ok(shown(q.id)[0].m.content.startsWith(`agm question ${q.id} from bob:`));
-assert.ok(shown(q.id)[0].m.content.endsWith(`To reply: agent_mesh action "reply", to "bob", reply_to "${q.id}".\n`));
+assert.ok(shown(q.id)[0].m.content.endsWith(`To reply: agent_mesh action "reply", reply_to "${q.id}".\n`));
 
 // One batch at a time: the next waits until pi has persisted this one.
 const later = await send("later");
@@ -315,7 +315,7 @@ toolActive = false;
 assert.match(h.before_agent_start({ systemPrompt: "SP" }).systemPrompt, /^SP\n\nYou are second-name on agm.* Send with \/override\/agm send NAME 'text'/);
 const cliQuestion = await send("cli?", { ask: true });
 await until("cli question", () => shown(cliQuestion.id).length === 1);
-assert.ok(shown(cliQuestion.id)[0].m.content.endsWith(`To reply: /override/agm reply bob ${cliQuestion.id} '<answer>'\n`));
+assert.ok(shown(cliQuestion.id)[0].m.content.endsWith(`To reply: /override/agm reply ${cliQuestion.id} '<answer>'\n`));
 persist(shown(cliQuestion.id)[0].m);
 await until("cli question acked", () => acked().includes(cliQuestion.id));
 toolActive = true;
@@ -360,7 +360,8 @@ const bobInbox = async () => {
 };
 await invoke({ action: "send", to: "bob", body: "plain" });
 await invoke({ action: "ask", to: "bob", body: "question" });
-await invoke({ action: "reply", to: "bob", body: "answer", reply_to: q.id });
+assert.ok(!tool.parameters.required.includes("to"));
+await invoke({ action: "reply", body: "answer", reply_to: q.id });
 const got = await bobInbox();
 assert.deepEqual(got.map((m) => [m.body, !!m.ask, m.reply_to]), [["plain", false, undefined], ["question", true, undefined], ["answer", false, q.id]]);
 const ans = await bob.call("send", { to: me, body: "the answer", reply_to: got[1].id });
@@ -368,6 +369,7 @@ await until("reply shown", () => shown(ans.id).length === 1);
 assert.equal(shown(ans.id)[0].m.content, `agm message ${ans.id} from bob, in reply to ${got[1].id}:\n  the answer\n`);
 persist(shown(ans.id)[0].m);
 await assert.rejects(invoke({ action: "reply", to: "bob", body: "x" }), /reply_to/);
+await assert.rejects(invoke({ action: "ask", body: "x" }), /to is required/);
 await assert.rejects(invoke({ action: "send", to: "bob", body: "x", reply_to: q.id }), /reply_to/);
 
 // A body over the daemon's line limit is refused at once, in the body rule's words, and the

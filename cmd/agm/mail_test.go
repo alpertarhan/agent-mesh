@@ -34,6 +34,13 @@ func TestHookSessionTitle(t *testing.T) {
 	}
 }
 
+func TestLegacyQuestion(t *testing.T) {
+	text := messageText(message{ID: "0123456789abcdef", From: "old", Body: "question", Ask: true}, "agm")
+	if !strings.Contains(text, "\n  question\nLegacy ID:") || strings.Contains(text, "agm reply") {
+		t.Fatalf("legacy question: %q", text)
+	}
+}
+
 func TestBatchTextBudget(t *testing.T) {
 	m := message{ID: "0123456789abcdef", From: "bob", Body: "hello"}
 	l := len(messageText(m, "/opt/agm"))

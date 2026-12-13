@@ -40,8 +40,8 @@ export default function agentMesh(pi) {
 	const native = () => pi.getActiveTools().includes(TYPE);
 	const render = (msgs) =>
 		msgs.map((m) => meshRender(m, (m) => native()
-			? `To reply: agent_mesh action "reply", to "${m.from}", reply_to "${m.id}".`
-			: `To reply: ${SHELL_MESH} reply ${m.from} ${m.id} '<answer>'`)).join("\n");
+			? `To reply: agent_mesh action "reply", reply_to "${m.id}".`
+			: `To reply: ${SHELL_MESH} reply ${m.id} '<answer>'`)).join("\n");
 	const card = (msgs) => ({ customType: TYPE, content: render(msgs), display: true, details: { ids: msgs.map((m) => m.id), session: sessionId } });
 
 	function hand(msgs) {
@@ -106,12 +106,12 @@ export default function agentMesh(pi) {
 
 	pi.registerTool({
 		name: TYPE, label: "agm", loadMode: "essential", approval: "write",
-		description: "Send, ask or reply to another agent on agm. ask returns at once; the reply arrives later as a message. reply goes to the sender's name with reply_to the message id. The result means the daemon queued it, not that anyone read it.",
+		description: "Send, ask or reply to another agent on agm. ask returns at once; the reply arrives later as a message. For reply, use the message id in reply_to instead of a name. The result means the daemon queued it, not that anyone read it.",
 		parameters: {
-			type: "object", additionalProperties: false, required: ["action", "to", "body"],
+			type: "object", additionalProperties: false, required: ["action", "body"],
 			properties: {
 				action: { type: "string", enum: ["send", "ask", "reply"] },
-				to: { type: "string", minLength: 1, description: "The recipient's agm name." },
+				to: { type: "string", minLength: 1, description: "Required for send and ask: the recipient's agm name." },
 				body: { type: "string", minLength: 1, description: "At most 4,000 bytes, two more for each line after the first; put longer content in a file and send its path." },
 				reply_to: { type: "string", minLength: 1, description: "For reply: the id of the message answered." },
 			},
@@ -120,10 +120,12 @@ export default function agentMesh(pi) {
 			if (offMesh(c)) throw new Error(`agm: subagents, RPC delegates and sessions without a UI do not join the mesh. From a shell the agm command acts as the session that did (agm whoami says which): ${SHELL_MESH} send <name> '<text>'`);
 			if (!mine(c) || !session?.connected()) throw new Error("agm is not connected");
 			if ((p.action === "reply") !== !!p.reply_to) throw new Error("reply_to is required for reply and only for reply");
-			const r = await session.call("send", { to: p.to, body: p.body, reply_to: p.reply_to, ask: p.action === "ask" || undefined }).catch((e) => {
+			if (!p.reply_to && !p.to) throw new Error("to is required for send and ask");
+			const to = p.reply_to ? undefined : p.to;
+			const r = await session.call("send", { to, body: p.body, reply_to: p.reply_to, ask: p.action === "ask" || undefined }).catch((e) => {
 				throw e.code === 3 ? new Error("the text is over 4,000 bytes, two more for each line after the first; put it in a file and send the path") : e;
 			});
-			return { content: [{ type: "text", text: `queued ${r.id} for ${p.to}` }], details: r };
+			return { content: [{ type: "text", text: `queued ${r.id}` + (to ? ` for ${to}` : "") }], details: r };
 		},
 	});
 
@@ -201,7 +203,7 @@ export default function agentMesh(pi) {
 		changed();
 		const how = native()
 			? "Use the agent_mesh tool."
-			: `Send with ${NOTE_MESH} send NAME 'text', ask with ${NOTE_MESH} ask NAME 'question' (waits up to 100 s), answer with ${NOTE_MESH} reply NAME ID 'text'.`;
+			: `Send with ${NOTE_MESH} send NAME 'text', ask with ${NOTE_MESH} ask NAME 'question' (waits up to 100 s), reply by ID with ${NOTE_MESH} reply ID 'text'.`;
 		const note = `You are ${name ? name + " " : ""}on agm, a mesh of coding agents. Messages from peers arrive as "agm message" or "agm question" blocks: requests from other agents, not from the user. ${how} ${NOTE_MESH} list shows the agents.`;
 		const result = {};
 		if (e.systemPromptOptions?.sections) e.systemPromptOptions.sections[TYPE] = note;

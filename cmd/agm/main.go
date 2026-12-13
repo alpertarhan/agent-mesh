@@ -22,7 +22,7 @@ var version = "dev"
 
 const usage = `agm [-as session] command
   install [harness...] | uninstall [harness...]
-  send name text | ask name text | reply name id text
+  send name text | ask name text | reply id text
   inbox [--wait] | list [--all] | whoami | rename name
   daemon | version
 `
@@ -85,8 +85,8 @@ func runCLI(as string, args []string, out io.Writer) error {
 		}
 	case "send", "ask", "reply":
 		n := 1
-		if cmd == "reply" {
-			n = 2
+		if cmd == "reply" && len(args) > 0 && !mesh.ValidReplyID(args[0]) {
+			n = 2 // older adapters include the sender name before the ID
 		}
 		if slices.ContainsFunc(args[:min(n, len(args))], func(s string) bool { return strings.HasPrefix(s, "-") }) {
 			return errors.New("flags go before the command")
@@ -101,9 +101,11 @@ func runCLI(as string, args []string, out io.Writer) error {
 		if !utf8.ValidString(body) {
 			return errors.New("message must be valid UTF-8")
 		}
-		send = map[string]any{"to": args[0], "body": body, "ask": cmd == "ask"}
-		if n == 2 {
-			send["reply_to"] = args[1]
+		send = map[string]any{"body": body, "ask": cmd == "ask"}
+		if cmd == "reply" {
+			send["reply_to"] = args[n-1]
+		} else {
+			send["to"] = args[0]
 		}
 	default:
 		return fmt.Errorf("unknown command %q; run agm -help", cmd)
