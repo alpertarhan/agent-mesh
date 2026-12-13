@@ -91,14 +91,19 @@ function meshConnect(onClose) {
 // reconnects that back off to 30 s. A daemon of another protocol stops it, and on.status says why;
 // its second argument is true when the text is for the user: a stop, or a daemon it started that is gone.
 function meshSession(params, on) {
-	let control, retry, sent; // sent: the last hello on this connection
+	let control, retry, sent, name; // sent: the last hello on this connection
 	let wait = 1000, stopped = false;
 	const hello = (c, first) => {
 		const p = { protocol: 3, ...params(), live: true };
 		const key = JSON.stringify(p);
 		if (key === sent) return Promise.resolve();
 		sent = key;
-		return c.call("hello", p).then((r) => void on.named(r.name, first), (e) => {
+		return c.call("hello", p).then((r) => {
+			if (first || name !== r.name) {
+				name = r.name;
+				on.named(name, first);
+			}
+		}, (e) => {
 			sent = undefined;
 			throw e;
 		});

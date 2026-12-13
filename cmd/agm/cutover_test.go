@@ -379,6 +379,11 @@ func TestCutoverIdentityAndInput(t *testing.T) {
 		args []string
 		want string
 	}{
+		{[]string{"rename"}, "usage: agm rename"},
+		{[]string{"rename", "old", "new"}, "usage: agm rename"},
+		{[]string{"rename", "-as"}, "usage: agm rename"},
+		{[]string{"rename", " "}, "usage: agm rename"},
+		{[]string{"rename", "\xff"}, "usage: agm rename"},
 		{[]string{"send", "peer", "\xff"}, "UTF-8"},
 		{[]string{"send", "peer", " \t"}, "must not be blank"},
 		{[]string{"send", "-h"}, "flags go before the command"},
@@ -464,6 +469,20 @@ func TestCallRedialsWhenTheDaemonClosedTheFirstConnection(t *testing.T) {
 	requireOK(t, c.call("list", nil, nil))
 	if err := c.call("list", nil, nil); err == nil || errors.Is(err, os.ErrDeadlineExceeded) {
 		t.Fatalf("a request after the first was sent again on a new connection: %v", err)
+	}
+}
+
+func TestRenameUsesWhoamiSession(t *testing.T) {
+	t.Setenv("CODEX_SESSION_ID", "caller")
+	requests := standIn(t, map[string]string{"hello": `{"name":"old"}`, "rename": `{"name":"db-2"}`})
+	for _, as := range []string{"", "explicit"} {
+		var out strings.Builder
+		requireOK(t, runCLI(as, []string{"rename", "DB"}, &out))
+		hello, rename := <-requests, <-requests
+		if hello["method"] != "hello" || hello["params"].(map[string]any)["session"] != cmp.Or(as, "caller") ||
+			rename["method"] != "rename" || rename["params"].(map[string]any)["name"] != "DB" || out.String() != "db-2\n" {
+			t.Fatalf("requests: %v, %v; output: %q", hello, rename, out.String())
+		}
 	}
 }
 
