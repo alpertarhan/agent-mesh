@@ -333,7 +333,7 @@ for (const [n, cli] of [[68, "agm"], [67, "/" + "x".repeat(62) + "/agm"]]) {
 	h2.session_start({}, farCtx);
 	const note = h2.before_agent_start({ systemPrompt: "SP" }).systemPrompt;
 	h2.session_shutdown({}, farCtx);
-	assert.match(note, new RegExp("Send with " + cli + " send NAME 'text', ask with " + cli + " ask NAME 'question'.* " + cli + " list shows the agents\\.$"));
+	assert.match(note, new RegExp("Send with " + cli + " send NAME 'text', ask with " + cli + " ask \\[--async\\] NAME 'question'.* " + cli + " list shows the agents\\.$"));
 	assert.ok(Buffer.byteLength(note) - "SP\n\n".length + 33 <= 600, "with a name of 32 the note is over 600 bytes");
 }
 [process.env.AGM_BIN, process.env.AGM_SOCKET] = [bin, sock];
