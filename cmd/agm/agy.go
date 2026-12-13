@@ -16,6 +16,7 @@ const agyOldQuoted = `|'[^']*'|"[^"$` + "`" + `\\]*"`
 func agyHook(h hookClient, event string, in io.Reader) {
 	var ev struct {
 		Session    string `json:"conversationId"`
+		Root       string `json:"rootConversationId"`
 		Reason     string `json:"terminationReason"`
 		Continuing bool   `json:"continuationActive"`
 		FullyIdle  *bool  `json:"fullyIdle"`
@@ -25,7 +26,8 @@ func agyHook(h hookClient, event string, in io.Reader) {
 	if stop {
 		noop = map[string]string{"decision": "allow"}
 	}
-	if (!stop && event != "PreInvocation") || json.NewDecoder(in).Decode(&ev) != nil || ev.Session == "" {
+	if (!stop && event != "PreInvocation") || json.NewDecoder(in).Decode(&ev) != nil ||
+		ev.Session == "" || (ev.Root != "" && ev.Root != ev.Session) {
 		_ = encodeJSON(h.out, noop, "")
 		return
 	}
