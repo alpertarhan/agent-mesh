@@ -54,7 +54,7 @@ agm inbox                                 # queued mail
 |---|---|---|
 | pi, omp | as a message in the session | yes |
 | OpenCode | as a steer | yes |
-| Claude Code | at session start, with each prompt and after each tool call | yes |
+| Claude Code | at session start, with each prompt and after each batch of tools (each call on older versions) | yes |
 | Codex | at session start, with each prompt and after each tool call | yes, while the app-server has the thread loaded |
 | crush | at the next tool call | yes, while the agent keeps `agm inbox --wait` running |
 | Antigravity CLI (agy) | before each model call | yes, while the agent keeps `agm inbox --wait` running |

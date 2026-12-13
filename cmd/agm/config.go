@@ -195,7 +195,8 @@ func editEvents(doc jsonConfig, key, host, bin string, add, stopWait bool, event
 			}
 			kept = append(kept, g)
 		}
-		if add {
+		install := add && !events[event].removeOnly
+		if install {
 			timeout := 30
 			if event == "SessionEnd" || (host == "codex" && event == "Interrupt") {
 				timeout = 3
@@ -212,7 +213,7 @@ func editEvents(doc jsonConfig, key, host, bin string, add, stopWait bool, event
 			setField(group, "matcher", events[event].matcher, events[event].matcher == "")
 			kept = append(kept, group)
 		}
-		if add || had {
+		if install || had {
 			changed = true
 			setField(hooks, event, kept, len(kept) == 0)
 		}

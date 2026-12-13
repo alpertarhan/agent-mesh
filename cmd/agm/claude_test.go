@@ -3,6 +3,7 @@ package main
 import (
 	"encoding/json"
 	"fmt"
+	"os"
 	"os/exec"
 	"path/filepath"
 	"runtime"
@@ -27,11 +28,14 @@ func TestClaudeDelivery(t *testing.T) {
 		{event: "UserPromptSubmit", state: "busy"},
 		{event: "UserPromptSubmit", state: "busy", empty: true},
 		{event: "PostToolUse", state: "busy"},
+		{event: "PostToolBatch", state: "busy"},
+		{event: "PostToolBatch", state: "busy", agent: "sub-1"},
 		{event: "PermissionRequest", state: "waiting"},
 		{event: "Notification", notice: "elicitation_dialog", state: "waiting"},
 		{event: "Notification", notice: "elicitation_url_dialog", state: "waiting"},
 		{event: "Notification", notice: "agent_needs_input", state: "waiting"},
 		{event: "Stop", state: "idle"},
+		{event: "Interrupt", source: "user", state: "idle"},
 		{event: "SessionEnd"},
 		{event: "Stop", wait: true},
 		{event: "Stop", wait: true, empty: true},
@@ -94,7 +98,7 @@ func TestClaudeDelivery(t *testing.T) {
 				return
 			}
 			// A subagent's hook leaves the mail queued, unread and unacked, for the main agent's next hook.
-			deliver := tc.agent == "" && (tc.wait || tc.event == "SessionStart" || tc.event == "UserPromptSubmit" || tc.event == "PostToolUse")
+			deliver := tc.agent == "" && (tc.wait || tc.event == "SessionStart" || tc.event == "UserPromptSubmit" || tc.event == "PostToolUse" || tc.event == "PostToolBatch")
 			wantOps := []string{"hello"}
 			if tc.event == "SessionEnd" {
 				wantOps = append(wantOps, "bye")
@@ -160,6 +164,8 @@ func TestClaudeWriteFailure(t *testing.T) {
 func TestClaudeInstaller(t *testing.T) {
 	skipHarness(t)
 	home := t.TempDir()
+	t.Setenv("PATH", home)
+	writeFixture(t, filepath.Join(home, "claude"), "#!/bin/sh\necho '2.1.335 (Claude Code)'\n", 0o700)
 	path := filepath.Join(home, ".claude", "settings.json")
 	const original = `{"hooks":{"SessionStart":[{"matcher":"x","hooks":[{"type":"command","command":"/old/agm hook claude"},{"type":"command","command":"foreign-hook && check"},{"type":"command","command":"/usr/bin/other hook claude"}]}]},"permissions":{"allow":["Bash(ls:*)","Bash(agm *)","Bash(/old/agm:*)","Bash(agm restart *)","Bash(agm watch)","Bash(agm send *)","Bash(agm whoami)","Bash(agm resolve)","fish(agm list)","Bash(other list)","Bash(agm unknown)","Bash(agm list x)","Bash(agm listx"]},"theme":"auto"}`
 	writeFixture(t, path, original, 0o600)
@@ -168,7 +174,7 @@ func TestClaudeInstaller(t *testing.T) {
 		requireOK(t, new(installer).claudeInstall(home, bin, true))
 	}
 	installed := readFixture(t, path)
-	for _, want := range []string{`"PermissionRequest"`, `"asyncRewake": true`, "/new/agm hook claude --wait", `"matcher": "Bash"`,
+	for _, want := range []string{`"PermissionRequest"`, `"Interrupt"`, `"asyncRewake": true`, "/new/agm hook claude --wait", `"matcher": "Bash"`,
 		"Bash(agm restart *)", "foreign-hook && check"} {
 		if !strings.Contains(installed, want) {
 			t.Errorf("missing %q", want)
@@ -194,6 +200,35 @@ func TestClaudeInstaller(t *testing.T) {
 	writeFixture(t, path, `{"permissions":{"allow":["Bash(agm list)"]}}`, 0o600)
 	if err := new(installer).claudeInstall(home, "", false); err != nil || strings.Contains(readFixture(t, path), "agm list") {
 		t.Fatalf("uninstall kept a legacy rule: %v", err)
+	}
+}
+
+func TestClaudeHookVersions(t *testing.T) {
+	home := t.TempDir()
+	t.Setenv("PATH", home)
+	path := filepath.Join(home, ".claude", "settings.json")
+	for _, tc := range []struct {
+		version          string
+		batch, interrupt bool
+	}{
+		{"2.1.117", false, false},
+		{"2.1.118", true, false},
+		{"2.1.334", true, false},
+		{"2.1.335", true, true},
+		{"2.2.0", true, true},
+		{"unknown", false, false},
+	} {
+		if runtime.GOOS == "windows" {
+			writeFixture(t, filepath.Join(home, "claude.cmd"), "@if \"%1\"==\"--version\" echo "+tc.version+"\r\n", 0o700)
+		} else {
+			writeFixture(t, filepath.Join(home, "claude"), "#!/bin/sh\n[ \"$1\" = --version ] && echo '"+tc.version+" (Claude Code)'\n", 0o700)
+		}
+		requireOK(t, new(installer).claudeInstall(home, testBin, true))
+		installed := readFixture(t, path)
+		if strings.Contains(installed, `"PostToolBatch"`) != tc.batch || strings.Contains(installed, `"PostToolUse"`) == tc.batch ||
+			strings.Contains(installed, `"Interrupt"`) != tc.interrupt {
+			t.Errorf("wrong hooks on %s: %s", tc.version, installed)
+		}
 	}
 }
 
@@ -239,7 +274,10 @@ func TestClaudeHookRunsInTheShells(t *testing.T) {
 	t.Setenv("AGM_SOCKET", "")
 	// This test binary runs as agm: by its path on Unix, through PATH as agm.exe on Windows.
 	bin := agmOnPATH(t)
+	path := os.Getenv("PATH")
+	t.Setenv("PATH", filepath.Dir(bin))
 	requireOK(t, new(installer).claudeInstall(home, bin, true))
+	t.Setenv("PATH", path)
 	var settings struct {
 		Hooks map[string][]struct{ Hooks []struct{ Command string } }
 	}

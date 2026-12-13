@@ -1,20 +1,26 @@
 package main
 
 import (
+	"context"
 	"fmt"
 	"io"
 	"maps"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"runtime"
 	"slices"
+	"strconv"
 	"strings"
+	"time"
 )
 
 var claudeEvents = eventSpecs{
 	"SessionStart": {state: "idle", mail: true}, "UserPromptSubmit": {state: "busy", mail: true},
-	"PreToolUse": {matcher: "Bash"}, "PostToolUse": {state: "busy", mail: true},
-	"PermissionRequest": {state: "waiting"}, "Notification": {}, "Stop": {state: "idle"}, "SessionEnd": {},
+	"PreToolUse":  {matcher: "Bash"},
+	"PostToolUse": {state: "busy", mail: true}, "PostToolBatch": {state: "busy", mail: true},
+	"PermissionRequest": {state: "waiting"}, "Notification": {},
+	"Stop": {state: "idle"}, "Interrupt": {state: "idle"}, "SessionEnd": {},
 }
 
 func claudeHook(h hookClient, in io.Reader, errOut io.Writer, wait bool) int {
@@ -53,12 +59,48 @@ func claudeHook(h hookClient, in io.Reader, errOut io.Writer, wait bool) int {
 	return 0
 }
 
+// An unknown version keeps the old hooks: older Claude versions can reject
+// all of settings.json for a single unknown event.
+func claudeVersion() []int {
+	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
+	defer cancel()
+	cmd := exec.CommandContext(ctx, "claude", "--version")
+	cmd.WaitDelay = time.Second
+	out, err := cmd.Output()
+	if err != nil {
+		return nil
+	}
+	version, _, _ := strings.Cut(strings.TrimSpace(string(out)), " ")
+	parts := strings.Split(version, ".")
+	var v [3]int
+	if len(parts) != len(v) {
+		return nil
+	}
+	for i, part := range parts {
+		v[i], err = strconv.Atoi(part)
+		if err != nil || v[i] < 0 {
+			return nil
+		}
+	}
+	return v[:]
+}
+
 func (i *installer) claudeInstall(home, bin string, add bool) error {
 	path := filepath.Join(home, ".claude", "settings.json")
-	events := claudeEvents
+	events := maps.Clone(claudeEvents)
 	if runtime.GOOS == "windows" { // PreToolUse only pre-approves agm commands, which Windows does not do
-		events = maps.Clone(claudeEvents)
 		delete(events, "PreToolUse")
+	}
+	if add {
+		v := claudeVersion()
+		if slices.Compare(v, []int{2, 1, 335}) < 0 {
+			events["Interrupt"] = eventSpec{removeOnly: true}
+		}
+		if slices.Compare(v, []int{2, 1, 118}) < 0 {
+			events["PostToolBatch"] = eventSpec{removeOnly: true}
+		} else {
+			events["PostToolUse"] = eventSpec{removeOnly: true}
+		}
 	}
 	var removed []string
 	err := i.editSettings(path, add, func(doc jsonConfig) (bool, error) {
