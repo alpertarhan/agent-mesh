@@ -31,18 +31,24 @@ Not in scope: networks and authentication, broadcast, history, threads beyond `r
 - `intro: true` returns `intro` true on the first such `hello` after registration or a name change, so a stateless hook can introduce the current name once.
 - `live: true` ties the agent to this connection: closing it counts as `bye` for each agent it tied, unless another live connection still holds that agent.
 
-**rename** `{name}` → `{name}`. Pins the bound agent's name across registrations and daemon restarts. Uses the same normalisation and collision suffixes as `hello`, but an empty normalised name is invalid (-32602). Returns the assigned name. The old name is free for reuse; queued messages keep their original `from`.
+**rename** `{name}` or `{auto: true}` → `{name}`. A name pins the bound agent's mesh name across registrations and daemon restarts. `auto` removes the pin and restores the latest name requested by `hello` while pinned, or the name before the pin. Uses the same normalisation and collision suffixes as `hello`, but an empty normalised name is invalid (-32602). Returns the assigned name. The old name is free for reuse; queued messages keep their original `from`.
 
-**send** `{to, body, reply_to?, ask?}` → `{id}`. `to` is a name, matched exactly (not normalised). `body` is not empty and is valid UTF-8 without control, format or separator characters (Unicode Cc, Cf, Zl, Zp) other than newline, tab and the joiners U+200C and U+200D, and weighs at most 4,002. A body weighs its bytes plus two per line, the indent it gets when shown (a final newline starts an empty last line), so one line of 4,000 bytes fits. Other sizes below count this weight, but mailbox caps charge at least 512 bytes per message. `reply_to` is a message id (ids are 16 lowercase hex digits), and `ask: true` marks a question that expects a reply. Longer content goes in a file; send its path.
+**send** `{to?, body, reply_to?, ask?}` → `{id}`. For new mail, set `to` to a name, matched exactly (not normalised). For a reply, set `reply_to` to the id of the message received and omit `to`. Set `ask: true` for a question.
 
-**inbox** `{max_bytes?, reply_to?, wait_ms?}` → `{messages, more}`. Returns and leases the oldest unleased messages whose summed weights fit in `max_bytes` (4,000 to 30,000; 0 or absent means 16,000). The first message is returned even when it alone weighs more. `reply_to`, a message id like in `send`, returns only replies to that id. `wait_ms` (at most 3,600,000; 0 or absent returns at once) blocks until a message is available; at the deadline the list is empty. While the agent is offline, a call with `wait_ms` returns at once with no messages. `more` is true when messages remain that are not leased to another connection and match `reply_to`. A message is `{id, from, at, body, reply_to?, ask?}`: `from` is the sender's name, `at` RFC 3339 UTC.
+- New ids are 32 lowercase hex digits. Treat them as opaque: each includes a return address shared by the sender's messages, not its session id. Replies reach the original sender even after `ack`, a name change or a daemon restart. If that session expired, the daemon returns `unknown_agent` rather than trying the name.
+- For older clients that supply both fields, `reply_to` takes precedence. A sender referencing its own outgoing id in a follow-up still addresses it by `to`.
+- Old 16-digit ids have no return address. They still work for `inbox` and `ack`, but `send` rejects them in `reply_to` (-32602).
+
+`body` is not empty and is valid UTF-8 without control, format or separator characters (Unicode Cc, Cf, Zl, Zp) other than newline, tab and the joiners U+200C and U+200D, and weighs at most 4,002. A body weighs its bytes plus two per line, the indent it gets when shown (a final newline starts an empty last line), so one line of 4,000 bytes fits. Other sizes below count this weight, but mailbox caps charge at least 512 bytes per message. Longer content goes in a file; send its path.
+
+**inbox** `{max_bytes?, reply_to?, wait_ms?}` → `{messages, more}`. Returns and leases the oldest unleased messages whose summed weights fit in `max_bytes` (4,000 to 30,000; 0 or absent means 16,000). The first message is returned even when it alone weighs more. `reply_to` filters for replies to that id. `wait_ms` (at most 3,600,000; 0 or absent returns at once) blocks until a message is available; at the deadline the list is empty. While the agent is offline, a call with `wait_ms` returns at once with no messages. `more` is true when messages remain that are not leased to another connection and match `reply_to`. A message is `{id, from, at, body, reply_to?, ask?}`: `from` is the sender's name, `at` RFC 3339 UTC.
 - A new message goes first to a blocking `inbox` waiting for a reply to it.
 - A blocking `inbox` replaces the agent's earlier one with the same `reply_to`, or with none when it has none; the earlier one returns at once, before its wait ends, with `{messages: [], more: false}`.
 - A reader may use fewer messages than it got: it acks what it used, and closing the connection returns the rest.
 
 **ack** `{ids}` → `{}`. Removes those messages from the agent's mailbox, whichever connection leased them. Unknown ids are ignored; an `ids` member that is not a string gives -32602 and removes nothing.
 
-**list** → `{agents: [{name, harness, state, since}]}`, sorted by `name`. `state` adds `offline`: after `bye`, once its `pid` no longer runs, or after 12 hours without `hello` and without an open connection. `since` is when a `hello` last changed the agent's state or brought it back online, or a `bye` took it offline, RFC 3339 UTC; states the daemon derives on read (`offline` once the `pid` is gone or after 12 hours, `unknown`) do not move it.
+**list** → `{agents: [{name, harness, state, since, pending}]}`, sorted by `name`. `pending` counts messages in the mailbox, including leased messages until `ack`. `state` adds `offline`: after `bye`, once its `pid` no longer runs, or after 12 hours without `hello` and without an open connection. `since` is when a `hello` last changed the agent's state or brought it back online, or a `bye` took it offline, RFC 3339 UTC; states the daemon derives on read (`offline` once the `pid` is gone or after 12 hours, `unknown`) do not move it.
 
 **bye** → `{}`. Marks the agent offline; a blocking `inbox` of the agent returns at once with no messages. Its mail stays queued.
 
@@ -53,7 +59,7 @@ Malformed requests get the JSON-RPC codes (-32700, -32600, -32601, -32602). agm'
 | Code | Message | When |
 |---|---|---|
 | 1 | not_registered | no `hello` on this connection |
-| 2 | unknown_agent | `to`, `session` or `pids` matches no agent |
+| 2 | unknown_agent | `to`, the return address in `reply_to`, `session` or `pids` matches no agent |
 | 3 | too_large | a body over its limit, or a line over 64 KiB (answered with `id` null) |
 | 4 | mailbox_full | the recipient's queued weights would pass 8 MiB, or all mailboxes together 64 MiB |
 | 5 | protocol | the daemon speaks another version; `data.protocol` says which |
@@ -75,4 +81,4 @@ agm message <id> from <name>:
   <body>
 ```
 
-A question reads `agm question <id> from <name>:` and ends with one line saying how to reply, with the sender's name and the id; a reply adds `, in reply to <reply_to>` before the colon. Every body line is indented by two spaces, so a body cannot pass as another message.
+A question reads `agm question <id> from <name>:` and ends with one line saying how to reply by id (for old ids, verify the name before using `send`); a reply adds `, in reply to <reply_to>` before the colon. Every body line is indented by two spaces, so a body cannot pass as another message.

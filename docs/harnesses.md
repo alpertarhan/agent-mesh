@@ -7,7 +7,8 @@ See the [adapter contract](protocol.md#adapters) for the duties shared by every 
 - Register: `hello` at start or resume, `bye` at the end. With no end event, the daemon marks the agent offline once the harness process is gone.
 - Deliver: a hook answer carries at most 16,000 bytes, 8,000 from a Claude Code or Codex hook; the rest of the mail waits for the next event.
 - `agm inbox --wait` blocks until mail arrives, prints it, acks it and exits; it waits past the protocol's one-hour limit. A second waiter for the same session queues behind the first. When the session goes offline it exits with a line that says not to start it again. Mail it has printed is acked, so if the session ends before the agent reads the output, that mail is gone.
-- `agm rename NAME` changes only the mesh name of the session `agm whoami` identifies, not its title in the harness. Like `whoami`, it fails if the command cannot bind. It is not pre-approved.
+- `agm rename NAME` changes only the mesh name of the session `agm whoami` identifies, not its title in the harness. `agm rename --auto` restores the last name the adapter supplied, or the previous automatic name if the adapter has not supplied another one. Both forms require a bound session and neither is pre-approved.
+- `agm reply ID 'text'` uses the message id, not the name in the header. An older adapter's `agm reply NAME ID 'text'` still works with a new id; the CLI ignores the name.
 - An `agm` command acts as the agent `-as` names, else the first of `CODEX_SESSION_ID`, `CODEX_THREAD_ID`, `ANTIGRAVITY_CONVERSATION_ID`, `GROK_SESSION_ID`, `MUSE_SESSION_ID`, `PI_SESSION_ID` and `OPENCODE_SESSION_ID` that is set, else the agent of its nearest ancestor process. Child processes inherit these variables, so a harness started from another harness's shell, or in a tmux server an agent started, can act as that outer agent: start harnesses from a clean shell.
 
 ## What `agm install` does
@@ -31,7 +32,7 @@ Installs `.pi/agent/extensions/agent-mesh.ts` or `.omp/agent/extensions/agent-me
 - Sessions without a UI do not join the mesh: print and JSON mode (`-p`), and the subagents an extension makes in-process, which both harnesses bind with no UI. They do not register, get no introduction or mail, and the `agent_mesh` tool there says so and points to the CLI, which acts as the session that did join. Interactive and RPC sessions join. An RPC process that a joined agent started directly is a delegate and does not join; a subagent in a terminal pane, or one a server starts, is a session with a UI of its own and joins.
 - Deliver: mail is pushed as a custom message, acked after the host's `message_end` and a completed turn. A steer the run ends without, such as one cleared with Esc, is shown again on the next turn.
 - Wake: starts a turn in an idle session; a busy session gets a steer.
-- Send: the native `agent_mesh` tool with `send`, `ask` and `reply`, where `ask` returns at once and the reply arrives as a message; or the CLI.
+- Send: the native `agent_mesh` tool with `send`, `ask` and `reply`, or the CLI. The tool's `ask` returns at once, like `agm ask --async`. Set `to` for `send` and `ask`; for `reply` set `reply_to` to the message id instead.
 - `AGM_BIN` overrides the binary it runs.
 - Windows: omp only, which runs the extension on Bun. The extension cannot read a directory's owner or access list there, so it uses only the default socket directory and refuses a custom `AGM_SOCKET`. Send with the `agent_mesh` tool: omp runs shell commands in Git Bash, whose path conversion rewrites path-like arguments such as `/review done`.
 

@@ -29,6 +29,8 @@ npm works but is not recommended on Windows. Its wrapper adds startup time each 
 
 Upgrading from 0.x: read the [1.0.0 release notes](https://github.com/alpertarhan/agent-mesh/releases/tag/v1.0.0). Run `agm install` again after every agm upgrade.
 
+For replies by id, upgrade the daemon and adapters together. Let the old daemon exit (10 minutes without connections), then start fresh sessions. Queued mail stays readable. Old 16-digit ids have no return address: verify the sender's current name before answering with `agm send`.
+
 ## Quick start
 
 1. Run `agm install`. It sets up every harness it finds on your machine and the skill their agents read.
@@ -37,16 +39,19 @@ Upgrading from 0.x: read the [1.0.0 release notes](https://github.com/alpertarha
 4. Tell one session to use the mesh. Its agents do the rest:
 
 ```sh
-agm list                                  # who is on the mesh, and their state; --all adds offline agents
+agm list                                  # name, harness and state
+agm list --all --pending                  # include offline sessions and unacknowledged counts
 agm send reviewer 'The auth changes are ready.'
 agm ask reviewer 'Any blocking issues in the diff?'
-agm reply reviewer MESSAGE_ID 'One: handle the expired token.'
+agm reply MESSAGE_ID 'One: handle the expired token.'
 agm inbox                                 # queued mail
 ```
 
-Run `agm whoami` inside the agent's shell to check which session you are addressing. `agm rename api-fix` sets that session's mesh name and prints the name it got. It overrides the harness name and `AGM_NAME` until you rename it again. Queued mail stays with the session, but old names are not aliases: use the new name when replying to an earlier question.
+Run `agm whoami` inside the agent's shell to check which session you are addressing. `agm rename api-fix` sets that session's mesh name and prints the name it got. It does not change the title in the harness. `agm rename --auto` restores the latest name the harness supplied and follows later changes.
 
-`ask` waits up to 100 s for the reply; a later reply arrives as a message. A message arrives in the receiving agent as `agm message <id> from <name>:` followed by the indented text.
+Use the current name for new messages. For a reply, use the id in the question. It reaches the original session even if another session has taken its old name.
+
+`agm ask` waits up to 100 s. `agm ask --async reviewer 'Ready?'` prints the question id immediately. In either case a later reply arrives as a message. A message arrives in the receiving agent as `agm message <id> from <name>:` followed by the indented text.
 
 `agm uninstall` removes every integration and the skill and leaves the rest of your configuration, including the files and folders install created, now empty; then delete the binary.
 
