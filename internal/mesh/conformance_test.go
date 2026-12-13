@@ -545,10 +545,11 @@ func TestTransport(t *testing.T) {
 	t.Run("needs hello", func(t *testing.T) {
 		c := connect(t, m.sock)
 		for method, params := range map[string]any{
-			"send":  map[string]any{"to": "a", "body": "x"},
-			"inbox": nil,
-			"ack":   map[string]any{"ids": []string{"x"}},
-			"bye":   nil,
+			"rename": map[string]any{"name": "new"},
+			"send":   map[string]any{"to": "a", "body": "x"},
+			"inbox":  nil,
+			"ack":    map[string]any{"ids": []string{"x"}},
+			"bye":    nil,
 		} {
 			c.fail(method, params, notRegistered)
 		}
@@ -720,6 +721,33 @@ func TestHello(t *testing.T) {
 		m.start()
 		require(t, !connect(t, m.sock).hi("nia", "", ask).Intro, "a restart reintroduced the agent")
 	})
+}
+
+func TestRename(t *testing.T) {
+	m := boot(t)
+	a, b := peer(t, m.sock, "ada"), peer(t, m.sock, "backend")
+	a.hi("ada", "busy", map[string]any{"intro": true})
+	b.mail("ada", "before")
+	c, _ := bind(t, m.sock, map[string]any{"session": "ada"})
+	for _, name := range []any{nil, 1, "", " \t", "!!!"} {
+		c.fail("rename", map[string]any{"name": name}, invalidParams)
+	}
+	var got identity
+	must(t, json.Unmarshal(c.ok("rename", map[string]any{"name": "BackEnd", "session": "backend"}), &got))
+	require(t, got.Name == "backend-2" && b.list()[got.Name].State == "busy", "renamed: %+v", got)
+	b.fail("send", map[string]any{"to": "ada", "body": "old"}, unknownAgent)
+	b.mail(got.Name, "after")
+	require(t, bodies(a.inbox(nil)) == "before,after", "renaming lost mail or changed the session")
+	m.stop()
+	m.start()
+	a = connect(t, m.sock)
+	for _, intro := range []bool{true, false} {
+		id := a.hi("ada", "idle", map[string]any{"name": "native", "intro": true})
+		require(t, id.Name == got.Name && id.Intro == intro, "after restart: %+v", id)
+	}
+	a.ok("rename", map[string]any{"name": "New Role"})
+	_, id := bind(t, m.sock, map[string]any{"session": "ada"})
+	require(t, id.Name == "new-role", "second rename: %+v", id)
 }
 
 func TestStateOverTime(t *testing.T) {
@@ -1339,6 +1367,7 @@ func TestJournalFailuresLeaveDurableMail(t *testing.T) {
 			ada.fail("ack", map[string]any{"ids": []string{kept}}, -32603),
 			ada.fail("hello", map[string]any{"protocol": 3, "session": "ada", "harness": "pi", "name": "renamed"}, -32603),
 			ada.fail("hello", map[string]any{"protocol": 3, "session": "ada", "harness": "pi", "pid": pid}, -32603),
+			ada.fail("rename", map[string]any{"name": "new"}, -32603),
 			ben.fail("bye", nil, -32603),
 		} {
 			require(t, strings.HasPrefix(e.Message, "internal error: write ") && strings.Contains(e.Message, "state.log:"), "journal write cause missing: %q", e.Message)
