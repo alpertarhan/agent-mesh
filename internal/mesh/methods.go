@@ -471,10 +471,11 @@ func (c *client) list(params json.RawMessage) (any, error) {
 		Harness string    `json:"harness"`
 		State   string    `json:"state"`
 		Since   time.Time `json:"since"`
+		Pending int       `json:"pending"`
 	}
 	out := make([]status, 0, len(c.d.agents))
 	for _, a := range c.d.agents {
-		out = append(out, status{a.Name, a.Harness, c.d.state(a), a.Since.UTC()})
+		out = append(out, status{a.Name, a.Harness, c.d.state(a), a.Since.UTC(), len(a.Mail)})
 	}
 	slices.SortFunc(out, func(a, b status) int { return strings.Compare(a.Name, b.Name) })
 	return map[string]any{"agents": out}, nil
