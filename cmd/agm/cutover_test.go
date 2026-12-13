@@ -356,10 +356,13 @@ func TestCutoverIdentityAndInput(t *testing.T) {
 	if login("").Session != "root" || login("explicit").Session != "explicit" {
 		t.Fatal("Codex tool shell did not use the root session")
 	}
-	t.Setenv("CODEX_SESSION_ID", "")
-	t.Setenv("CODEX_THREAD_ID", "")
+	for _, v := range []string{
+		"CODEX_SESSION_ID", "CODEX_THREAD_ID", "ANTIGRAVITY_CONVERSATION_ID",
+		"GROK_SESSION_ID", "MUSE_SESSION_ID", "PI_SESSION_ID",
+	} {
+		t.Setenv(v, "")
+	}
 	t.Setenv("OPENCODE_SESSION_ID", "oc-child")
-	t.Setenv("PI_SESSION_ID", "") // read before it, and set in a shell pi started
 	if p := login(""); p.Session != "oc-child" || len(p.PIDs) != 0 {
 		t.Fatalf("OpenCode tool shell fell back to shared ancestry: %+v", p)
 	}
@@ -367,9 +370,8 @@ func TestCutoverIdentityAndInput(t *testing.T) {
 	if p := login(""); p.Session != "pi-child" || len(p.PIDs) != 0 {
 		t.Fatalf("pi subagent fell back to shared ancestry: %+v", p)
 	}
-	for _, v := range []string{"PI_SESSION_ID", "OPENCODE_SESSION_ID", "ANTIGRAVITY_CONVERSATION_ID", "GROK_SESSION_ID", "MUSE_SESSION_ID"} {
-		t.Setenv(v, "")
-	}
+	t.Setenv("PI_SESSION_ID", "")
+	t.Setenv("OPENCODE_SESSION_ID", "")
 	if p := login(""); len(p.PIDs) == 0 {
 		t.Fatal("a plain shell sent no ancestry, so it can never bind")
 	}
