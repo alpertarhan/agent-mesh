@@ -9,7 +9,7 @@ import (
 )
 
 var droidEvents = eventSpecs{
-	"SessionStart": {state: "idle", mail: true}, "UserPromptSubmit": {state: "busy", mail: true},
+	"SessionStart": {state: "idle", mail: true}, "UserPromptSubmit": {state: "busy", mail: true, title: true},
 	"Stop": {state: "idle"}, "Notification": {}, "SessionEnd": {},
 }
 

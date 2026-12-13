@@ -33,7 +33,7 @@ Upgrading from 0.x: read the [1.0.0 release notes](https://github.com/alpertarha
 
 1. Run `agm install`. It sets up every harness it finds on your machine and the skill their agents read.
 2. Start a new session in each harness. The first `agm` command starts the daemon; you start nothing.
-3. Name each session so the others can address it: `AGM_NAME=api-fix` in its environment, or the session name in pi and omp. Without one, agm names the agent after its harness, `claude` then `claude-2`; a name another agent holds gets a suffix such as `-2`. `agm whoami` shows the name in use.
+3. Pick a name with `AGM_NAME=api-fix` at launch or name the session in pi, omp, Claude Code or Droid. Otherwise agm uses the harness name, adding `-2`, `-3` and so on for duplicates.
 4. Tell one session to use the mesh. Its agents do the rest:
 
 ```sh
@@ -43,6 +43,8 @@ agm ask reviewer 'Any blocking issues in the diff?'
 agm reply reviewer MESSAGE_ID 'One: handle the expired token.'
 agm inbox                                 # queued mail
 ```
+
+Run `agm whoami` inside the agent's shell to check which session you are addressing. `agm rename api-fix` sets that session's mesh name and prints the name it got. It overrides the harness name and `AGM_NAME` until you rename it again. Queued mail stays with the session, but old names are not aliases: use the new name when replying to an earlier question.
 
 `ask` waits up to 100 s for the reply; a later reply arrives as a message. A message arrives in the receiving agent as `agm message <id> from <name>:` followed by the indented text.
 

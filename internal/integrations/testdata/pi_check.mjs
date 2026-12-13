@@ -533,8 +533,15 @@ ctx.isIdle = () => true;
 // omp: the name subscription is removed on shutdown; then nothing is delivered and mail stays queued.
 const listeners = new Set();
 ctx.sessionManager.onSessionNameChanged = (fn) => (listeners.add(fn), () => listeners.delete(fn));
+ctx.sessionManager.titleSource = "auto";
+sessionName = "Generated from first prompt";
 await start("omp-1");
+assert.equal(hellos().at(-1).params.name, undefined, "an automatic title became a mesh name");
 assert.equal(listeners.size, 1);
+ctx.sessionManager.titleSource = "user";
+sessionName = "User Choice";
+for (const notify of listeners) notify();
+await until("manual omp title", () => statuses.at(-1) === "agm · user-choice");
 
 // omp switches sessions inside one process (/new, /fork, /resume) with session_switch and no
 // shutdown: the old session's persisted mail is acked and its leases return, and the tool
