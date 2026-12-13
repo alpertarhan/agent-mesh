@@ -109,8 +109,19 @@ func (c *client) hello(params json.RawMessage) (any, error) {
 			n = *a
 		}
 		n.Harness = *p.Harness
-		if !n.Pinned && (p.Name != "" || n.Name == "") {
-			d.assignName(&n, normalizeName(p.Name))
+		if p.Name != "" || n.Name == "" {
+			base := normalizeName(p.Name)
+			if base == "" {
+				base = normalizeName(n.Harness)
+			}
+			if base == "" { // a harness of hyphens only
+				base = "agent"
+			}
+			if n.AutoName == "" {
+				d.assignName(&n, base)
+			} else {
+				n.AutoName = base
+			}
 		}
 		if n.Offline || p.State != "" && p.State != n.State {
 			n.Since = t
@@ -192,18 +203,30 @@ func normalizeName(s string) string {
 }
 
 func (c *client) rename(params json.RawMessage) (any, error) {
-	var p struct{ Name string }
-	if parse(params, &p) != nil {
-		return nil, errInvalid
+	var p struct {
+		Name string
+		Auto bool
 	}
-	base := normalizeName(p.Name)
-	if base == "" {
+	if parse(params, &p) != nil || p.Auto && p.Name != "" {
 		return nil, errInvalid
 	}
 	n := *c.agent
-	c.d.assignName(&n, base)
-	if !n.Pinned || n.Name != c.agent.Name {
-		n.Pinned = true
+	if p.Auto {
+		if n.AutoName != "" {
+			c.d.assignName(&n, n.AutoName)
+			n.AutoName = ""
+		}
+	} else {
+		base := normalizeName(p.Name)
+		if base == "" {
+			return nil, errInvalid
+		}
+		if n.AutoName == "" {
+			n.AutoName = n.Name
+		}
+		c.d.assignName(&n, base)
+	}
+	if n.AutoName != c.agent.AutoName || n.Name != c.agent.Name {
 		if err := c.d.saveLocked(record{Agent: &n}); err != nil {
 			return nil, err
 		}
@@ -213,12 +236,6 @@ func (c *client) rename(params json.RawMessage) (any, error) {
 }
 
 func (d *Daemon) assignName(a *agent, base string) {
-	if base == "" {
-		base = normalizeName(a.Harness)
-	}
-	if base == "" { // a harness of hyphens only
-		base = "agent"
-	}
 	for i := 1; ; i++ {
 		name := base
 		if i > 1 {

@@ -486,6 +486,17 @@ func TestRenameUsesWhoamiSession(t *testing.T) {
 	}
 }
 
+func TestRenameAuto(t *testing.T) {
+	reqs := standIn(t, map[string]string{"rename": `{"name":"native"}`})
+	var out strings.Builder
+	requireOK(t, runCLI("my-session", []string{"rename", "--auto"}, &out))
+	<-reqs
+	p := (<-reqs)["params"].(map[string]any)
+	if p["auto"] != true || p["name"] != nil || out.String() != "native\n" {
+		t.Fatalf("auto: %v, got %q", p, out.String())
+	}
+}
+
 func TestAskAsync(t *testing.T) {
 	reqs := standIn(t, map[string]string{"send": `{"id":"question-id"}`})
 	var out strings.Builder

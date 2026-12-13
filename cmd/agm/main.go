@@ -23,7 +23,7 @@ var version = "dev"
 const usage = `agm [-as session] command
   install [harness...] | uninstall [harness...]
   send name text | ask [--async] name text | reply id text
-  inbox [--wait] | list [--all] [--pending] | whoami | rename name
+  inbox [--wait] | list [--all] [--pending] | whoami | rename (name|--auto)
   daemon | version
 `
 
@@ -69,7 +69,7 @@ func runCLI(as string, args []string, out io.Writer) error {
 	if async {
 		args = args[1:]
 	}
-	var send map[string]any
+	var params map[string]any
 	var all, pending bool
 	switch cmd {
 	case "list":
@@ -92,9 +92,14 @@ func runCLI(as string, args []string, out io.Writer) error {
 			return errors.New("usage: agm whoami")
 		}
 	case "rename":
-		if len(args) != 1 || strings.HasPrefix(args[0], "-") || strings.TrimSpace(args[0]) == "" || !utf8.ValidString(args[0]) {
-			return errors.New("usage: agm rename name")
+		if len(args) == 1 && args[0] == "--auto" {
+			params = map[string]any{"auto": true}
+			break
 		}
+		if len(args) != 1 || strings.HasPrefix(args[0], "-") || strings.TrimSpace(args[0]) == "" || !utf8.ValidString(args[0]) {
+			return errors.New("usage: agm rename (name|--auto)")
+		}
+		params = map[string]any{"name": args[0]}
 	case "send", "ask", "reply":
 		n := 1
 		if cmd == "reply" && len(args) > 0 && !mesh.ValidReplyID(args[0]) {
@@ -113,11 +118,11 @@ func runCLI(as string, args []string, out io.Writer) error {
 		if !utf8.ValidString(body) {
 			return errors.New("message must be valid UTF-8")
 		}
-		send = map[string]any{"body": body, "ask": cmd == "ask"}
+		params = map[string]any{"body": body, "ask": cmd == "ask"}
 		if cmd == "reply" {
-			send["reply_to"] = args[n-1]
+			params["reply_to"] = args[n-1]
 		} else {
-			send["to"] = args[0]
+			params["to"] = args[0]
 		}
 	default:
 		return fmt.Errorf("unknown command %q; run agm -help", cmd)
@@ -165,7 +170,7 @@ func runCLI(as string, args []string, out io.Writer) error {
 		return err
 	}
 	if cmd == "rename" {
-		if err := c.call("rename", map[string]string{"name": args[0]}, &me); err != nil {
+		if err := c.call("rename", params, &me); err != nil {
 			return err
 		}
 	}
@@ -184,7 +189,7 @@ func runCLI(as string, args []string, out io.Writer) error {
 		return readCLI(c, inboxParams{}, out)
 	}
 	var sent struct{ ID string }
-	if err := c.call("send", send, &sent); err != nil {
+	if err := c.call("send", params, &sent); err != nil {
 		return err
 	}
 	if cmd != "ask" || async {

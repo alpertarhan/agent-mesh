@@ -751,6 +751,26 @@ func TestRename(t *testing.T) {
 	require(t, id.Name == "new-role", "second rename: %+v", id)
 }
 
+func TestRenameAuto(t *testing.T) {
+	m := boot(t)
+	a := peer(t, m.sock, "ada")
+	a.fail("rename", map[string]any{"auto": true, "name": "other"}, invalidParams)
+	a.ok("rename", map[string]string{"name": "fixed"})
+	a.ok("rename", map[string]bool{"auto": true})
+	require(t, a.hi("ada", "", nil).Name == "ada", "auto lost the previous name")
+	a.ok("rename", map[string]string{"name": "fixed"})
+	a.hi("ada", "", map[string]any{"name": "API Review"})
+	a.ok("rename", map[string]string{"name": "other"})
+	m.stop()
+	m.start()
+	peer(t, m.sock, "api-review")
+	a, _ = bind(t, m.sock, map[string]any{"session": "ada"})
+	var r identity
+	must(t, json.Unmarshal(a.ok("rename", map[string]bool{"auto": true}), &r))
+	require(t, r.Name == "api-review-2", "auto restored %q", r.Name)
+	require(t, a.hi("ada", "", map[string]any{"name": "next"}).Name == "next", "auto left the name pinned")
+}
+
 func TestStateOverTime(t *testing.T) {
 	k := freeze(t)
 	m := boot(t)
