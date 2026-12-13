@@ -65,12 +65,8 @@ func runCLI(as string, args []string, out io.Writer) error {
 		defer context.AfterFunc(ctx, func() { _ = d.Close() })()
 		return d.Wait()
 	}
-	async := cmd == "ask" && len(args) > 0 && args[0] == "--async"
-	if async {
-		args = args[1:]
-	}
 	var params map[string]any
-	var all, pending bool
+	var all, pending, async bool
 	switch cmd {
 	case "list":
 		for _, arg := range args {
@@ -101,6 +97,10 @@ func runCLI(as string, args []string, out io.Writer) error {
 		}
 		params = map[string]any{"name": args[0]}
 	case "send", "ask", "reply":
+		if cmd == "ask" && len(args) > 0 && args[0] == "--async" {
+			async = true
+			args = args[1:]
+		}
 		n := 1
 		if cmd == "reply" && len(args) >= 3 && !mesh.ValidReplyID(args[0]) {
 			n = 2 // older adapters include the sender name before the ID
