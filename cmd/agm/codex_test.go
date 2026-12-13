@@ -169,9 +169,18 @@ func TestCodexInstall(t *testing.T) {
 		t.Fatalf("invalid execpolicy: %v, %s", err, raw)
 	}
 	requireOK(t, new(installer).codexInstall(home, "/new/agm", true))
-	if b, err := os.ReadFile(hooks); err != nil || strings.Contains(string(b), "/opt/agm") ||
-		strings.Count(string(b), `"command": "/new/agm hook codex"`) != 8 {
-		t.Fatalf("stale or duplicate hooks: %v, %s", err, b)
+	installed := readFixture(t, hooks)
+	if strings.Contains(installed, "/opt/agm") || strings.Count(installed, `"command": "/new/agm hook codex"`) != 8 {
+		t.Fatalf("stale or duplicate hooks: %s", installed)
+	}
+	var cfg struct {
+		Hooks map[string][]struct{ Hooks []struct{ Timeout int } }
+	}
+	requireOK(t, json.Unmarshal([]byte(installed), &cfg))
+	for event, want := range map[string]int{"Interrupt": 3, "SessionEnd": 3, "Stop": 30} {
+		if got := cfg.Hooks[event][0].Hooks[0].Timeout; got != want {
+			t.Errorf("%s timeout = %d, want %d", event, got, want)
+		}
 	}
 	requireOK(t, new(installer).codexInstall(home, "/new/agm", false))
 	if _, err := os.Stat(rule); !os.IsNotExist(err) || strings.Contains(readFixture(t, hooks), "hook codex") {

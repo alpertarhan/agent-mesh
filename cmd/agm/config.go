@@ -197,7 +197,7 @@ func editEvents(doc jsonConfig, key, host, bin string, add, stopWait bool, event
 		}
 		if add {
 			timeout := 30
-			if event == "SessionEnd" {
+			if event == "SessionEnd" || (host == "codex" && event == "Interrupt") {
 				timeout = 3
 			}
 			cmd := agmCommand(bin) + " hook " + host
