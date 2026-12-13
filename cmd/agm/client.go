@@ -128,6 +128,9 @@ func (c *meshClient) call(method string, params, out any) error {
 		to, _ := p["to"].(string)
 		switch r.Error.Code {
 		case 2:
+			if p["reply_to"] != nil {
+				return errors.New("the original sender is no longer on the mesh")
+			}
 			if to != "" {
 				return fmt.Errorf("no agent named %q; agm list shows who is on the mesh", to)
 			}
@@ -135,6 +138,9 @@ func (c *meshClient) call(method string, params, out any) error {
 		case 3:
 			return errors.New("the text is over 4,000 bytes, counting two more for each line after the first; put it in a file and send the path")
 		case 4:
+			if to == "" {
+				return errors.New("the recipient's mailbox is full")
+			}
 			return fmt.Errorf("%s's mailbox is full", to)
 		case 5:
 			return fmt.Errorf("the daemon speaks protocol %d, not 3: run agm install, then restart this session", r.Error.Data.Protocol)
@@ -149,7 +155,7 @@ func (c *meshClient) call(method string, params, out any) error {
 			if method == "hello" { // neither a session nor an ancestor to bind by
 				return errors.New("no agent matches this session; agm list shows who is on the mesh")
 			}
-			return errors.New("text must be non-blank UTF-8 without control, format, or line and paragraph separator characters except tabs and newlines; reply IDs must be 16 lowercase hex digits")
+			return errors.New("text must be non-blank UTF-8 without control, format, or line and paragraph separator characters except tabs and newlines; reply IDs must be 32 lowercase hex digits")
 		}
 		return fmt.Errorf("%s: %s", method, r.Error.Message)
 	}

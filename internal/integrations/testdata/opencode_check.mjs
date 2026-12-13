@@ -93,7 +93,7 @@ await until("synthetic", () => synthetic().length === 1);
 const first = synthetic()[0];
 assert.equal(first.body.id, `msg_agentmesh${q.id}`);
 assert.deepEqual([first.body.sessionID, first.body.delivery], ["oc-1", "steer"]);
-assert.equal(first.body.text, `agm question ${q.id} from bob:\n  review?\nTo reply: /nonexistent/agm -as oc-1 reply bob ${q.id} '<answer>'\n`);
+assert.equal(first.body.text, `agm question ${q.id} from bob:\n  review?\nTo reply: /nonexistent/agm -as oc-1 reply ${q.id} '<answer>'\n`);
 first.answer(false);
 await until("retry", () => synthetic().length === 2);
 assert.equal(synthetic()[1].body.id, first.body.id);

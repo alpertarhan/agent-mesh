@@ -113,7 +113,7 @@ func TestCutoverInboxWritesBeforeAck(t *testing.T) {
 	out.Reset()
 	requireOK(t, runCLI("receiver", []string{"whoami"}, &out))
 	requireOK(t, runCLI("receiver", []string{"send", "peer", "hi"}, &out))
-	if id, ok := strings.CutPrefix(out.String(), "receiver\n"); !ok || len(id) != 17 {
+	if id, ok := strings.CutPrefix(out.String(), "receiver\n"); !ok || len(id) != 33 {
 		t.Fatalf("whoami and send: %q", out.String())
 	}
 	out.Reset()
@@ -229,7 +229,7 @@ func TestCutoverDeadlinesAndProtocol(t *testing.T) {
 		{`{"jsonrpc":"2.0","id":1,"error":{"code":3}}` + "\n", "the text is over 4,000 bytes, counting two more for each line after the first; put it in a file and send the path"},
 		{`{"jsonrpc":"2.0","id":null,"error":{"code":3}}` + "\n", "the text is over 4,000 bytes, counting two more for each line after the first; put it in a file and send the path"},
 		{`{"jsonrpc":"2.0","id":1,"error":{"code":4}}` + "\n", "bob's mailbox is full"},
-		{`{"jsonrpc":"2.0","id":1,"error":{"code":-32602}}` + "\n", "reply IDs must be 16 lowercase hex digits"},
+		{`{"jsonrpc":"2.0","id":1,"error":{"code":-32602}}` + "\n", "reply IDs must be 32 lowercase hex digits"},
 	} {
 		client, server := net.Pipe()
 		go func() {
@@ -482,6 +482,21 @@ func TestRenameUsesWhoamiSession(t *testing.T) {
 		if hello["method"] != "hello" || hello["params"].(map[string]any)["session"] != cmp.Or(as, "caller") ||
 			rename["method"] != "rename" || rename["params"].(map[string]any)["name"] != "DB" || out.String() != "db-2\n" {
 			t.Fatalf("requests: %v, %v; output: %q", hello, rename, out.String())
+		}
+	}
+}
+
+func TestReplyByID(t *testing.T) {
+	id := strings.Repeat("a", 32)
+	requests := standIn(t, map[string]string{"send": `{"id":"sent"}`})
+	for _, args := range [][]string{{"reply", id, "two", "words"}, {"reply", "old", id, "two words"}} {
+		var out strings.Builder
+		requireOK(t, runCLI("s", args, &out))
+		<-requests
+		req := <-requests
+		p := req["params"].(map[string]any)
+		if req["method"] != "send" || p["reply_to"] != id || p["to"] != nil || p["body"] != "two words" || out.String() != "sent\n" {
+			t.Fatalf("%v: %v, output %q", args, req, out.String())
 		}
 	}
 }

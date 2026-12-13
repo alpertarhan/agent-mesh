@@ -69,6 +69,7 @@ type agent struct {
 	Offline   bool      `json:"offline,omitempty"`
 	Intro     bool      `json:"intro,omitempty"`
 	Pinned    bool      `json:"pinned,omitempty"`
+	Route     string    `json:"route,omitempty"`
 	Mail      []*msg    `json:"mail,omitempty"`
 	queued    int       // bytes in Mail, counted as in send
 }
@@ -99,6 +100,7 @@ type waiter struct {
 
 // record is one line of state.log, one change: an agent without its mail, a message
 // queued for Session, ids acked by Session, or the session of an agent removed.
+// The first send also records the sender's return address in the same write.
 type record struct {
 	Seq     int64    `json:"seq"`
 	Agent   *agent   `json:"agent,omitempty"`
@@ -533,7 +535,7 @@ func replaceFile(path string, data []byte) error {
 	return err
 }
 
-func newID() string {
+func randomHex() string {
 	var b [8]byte
 	_, _ = rand.Read(b[:])
 	return hex.EncodeToString(b[:])

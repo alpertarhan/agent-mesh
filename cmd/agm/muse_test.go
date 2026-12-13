@@ -76,7 +76,7 @@ func TestMuseHook(t *testing.T) {
 				t.Fatalf("invalid Muse output %q", s)
 			}
 			if slices.Contains(tc.ops, "ack") {
-				for _, want := range []string{"agm question q from peer:", "\n  question\n  second line", "To reply: /opt/agm reply peer q '<answer>'\n", "in reply to q"} {
+				for _, want := range []string{"agm question q from peer:", "\n  question\n  second line", "To reply: /opt/agm reply q '<answer>'\n", "in reply to q"} {
 					if !strings.Contains(s, want) {
 						t.Errorf("output missing %q: %q", want, s)
 					}
@@ -139,7 +139,7 @@ func TestMuseBudgetAndFailedOutput(t *testing.T) {
 }
 
 func TestReplyHintFallsBackToAgm(t *testing.T) {
-	if s := messageText(message{ID: "q", From: "peer", Ask: true}, "/opt/a;gm"); !strings.Contains(s, "To reply: agm reply peer q '<answer>'\n") {
+	if s := messageText(message{ID: "q", From: "peer", Ask: true}, "/opt/a;gm"); !strings.Contains(s, "To reply: agm reply q '<answer>'\n") {
 		t.Fatalf("unsafe path kept in the reply hint: %q", s)
 	}
 }

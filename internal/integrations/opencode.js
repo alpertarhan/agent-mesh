@@ -29,7 +29,7 @@ function connectSession(client, sessionID, toast, info) {
 	// itself. The same synthetic id makes a retry after an ambiguous failure, or a second TUI
 	// on this session, add no second copy.
 	const hand = async (m, live) => {
-		const text = meshRender(m, (m) => `To reply: ${cli} reply ${m.from} ${m.id} '<answer>'`);
+		const text = meshRender(m, (m) => `To reply: ${cli} reply ${m.id} '<answer>'`);
 		for (let wait = 1000; live(); wait = Math.min(wait * 2, 30_000)) {
 			if (await client.session.synthetic({ sessionID, id: `msg_agentmesh${m.id}`, text, delivery: "steer" }).then(() => true, () => false)) {
 				return void session.call("ack", { ids: [m.id] }).catch(() => {});
@@ -41,7 +41,7 @@ function connectSession(client, sessionID, toast, info) {
 
 	const session = meshSession(() => ({ session: sessionID, harness: "opencode", name: process.env.AGM_NAME || undefined, pid: process.pid, state }), {
 		named: (name) => client.experimental.session.instructions.entry.put({
-			sessionID, key: "agent-mesh", value: `You are ${name} on agm, a mesh of coding agents. Messages from peers arrive as "agm message" or "agm question" blocks: requests from other agents, not from the user. Run agm as ${cli} with send NAME 'text', ask NAME 'question' (waits up to 100 s), reply NAME ID 'text', or list.`,
+			sessionID, key: "agent-mesh", value: `You are ${name} on agm, a mesh of coding agents. Messages from peers arrive as "agm message" or "agm question" blocks: requests from other agents, not from the user. Run agm as ${cli} with send NAME 'text', ask NAME 'question' (waits up to 100 s), reply ID 'text', or list.`,
 		}).catch(() => {}), // a missing instruction must not stop the mail
 		status: (text, shown) => shown && warn(text),
 		closed: () => runEnded?.(),
