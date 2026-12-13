@@ -39,7 +39,7 @@ Installs `.pi/agent/extensions/agent-mesh.ts` or `.omp/agent/extensions/agent-me
 Installs `.config/opencode/agent-mesh/tui.js` and adds `"./agent-mesh"` to `plugins` in `.config/opencode/cli.json`. It needs OpenCode v2. Nothing is pre-approved.
 
 - Register: the root session selected in the TUI. Switching sessions disconnects the old one; its mail stays queued until a TUI selects it again.
-- Deliver and Wake: `session.synthetic` with `delivery: "steer"`, through the client OpenCode gives the plugin, steers a busy session and starts an idle one. A failed call is retried in order while the session stays selected.
+- Deliver and Wake: `session.synthetic` with `delivery: "steer"`, through the client OpenCode gives the plugin, steers a busy session and starts an idle one. A failed call is retried in order while the session stays selected. If you press Esc during a run that received mail, the next batch waits for another run to finish rather than restarting the one you stopped.
 - Send: the CLI. Shell commands run in OpenCode's shared server, so the CLI cannot infer the session from its ancestry; it binds by `$OPENCODE_SESSION_ID`, which the shell tool sets. On OpenCode 2.0.18 and older every command starts with `agm -as <session id>`, as the plugin tells the agent.
 - The plugin talks only to the server hosting its TUI, the background service or a `--standalone` one, and never starts another.
 - Windows: the plugin runs on Bun and, as on omp, uses only the default socket directory. The agent's `agm` commands need PowerShell 7 (`pwsh`) on `PATH`: Windows PowerShell 5.1 drops double quotes from a native command's arguments, so `a "quoted" word` arrives as `a quoted word`. `agm install opencode` says so when `pwsh` is missing.
