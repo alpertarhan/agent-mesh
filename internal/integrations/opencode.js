@@ -41,7 +41,7 @@ function connectSession(client, sessionID, toast, info) {
 
 	const session = meshSession(() => ({ session: sessionID, harness: "opencode", name: process.env.AGM_NAME || undefined, pid: process.pid, state }), {
 		named: (name) => client.experimental.session.instructions.entry.put({
-			sessionID, key: "agent-mesh", value: `You are ${name} on agm, a mesh of coding agents. Messages from peers arrive as "agm message" or "agm question" blocks: requests from other agents, not from the user. Run agm as ${cli} with send NAME 'text', ask NAME 'question' (waits up to 100 s), reply ID 'text', or list.`,
+			sessionID, key: "agent-mesh", value: `You are ${name} on agm, a mesh of coding agents. Messages from peers arrive as "agm message" or "agm question" blocks: requests from other agents, not from the user. Run agm as ${cli} with send NAME 'text', ask [--async] NAME 'question' (waits up to 100 s unless async), reply ID 'text', or list.`,
 		}).catch(() => {}), // a missing instruction must not stop the mail
 		status: (text, shown) => shown && warn(text),
 		closed: () => runEnded?.(),

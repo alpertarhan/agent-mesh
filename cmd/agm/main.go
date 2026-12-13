@@ -22,7 +22,7 @@ var version = "dev"
 
 const usage = `agm [-as session] command
   install [harness...] | uninstall [harness...]
-  send name text | ask name text | reply id text
+  send name text | ask [--async] name text | reply id text
   inbox [--wait] | list [--all] | whoami | rename name
   daemon | version
 `
@@ -64,6 +64,10 @@ func runCLI(as string, args []string, out io.Writer) error {
 		defer stop()
 		defer context.AfterFunc(ctx, func() { _ = d.Close() })()
 		return d.Wait()
+	}
+	async := cmd == "ask" && len(args) > 0 && args[0] == "--async"
+	if async {
+		args = args[1:]
 	}
 	var send map[string]any
 	switch cmd {
@@ -164,7 +168,7 @@ func runCLI(as string, args []string, out io.Writer) error {
 	if err := c.call("send", send, &sent); err != nil {
 		return err
 	}
-	if cmd != "ask" {
+	if cmd != "ask" || async {
 		return writeText(out, sent.ID+"\n")
 	}
 	// Claude Bash can kill the command at 120 s; leave time to print the result.
