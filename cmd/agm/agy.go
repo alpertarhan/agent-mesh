@@ -2,6 +2,8 @@ package main
 
 import (
 	"encoding/json"
+	jsonv2 "encoding/json/v2"
+	"fmt"
 	"io"
 	"os"
 	"path/filepath"
@@ -70,31 +72,62 @@ func agyHook(h hookClient, event string, in io.Reader) {
 	}
 }
 
+type agyHandler struct {
+	Command string `json:"command"`
+	Timeout int    `json:"timeout"`
+	Type    string `json:"type"`
+}
+
+type agyHookSet struct {
+	PreInvocation [1]agyHandler
+	Stop          [1]agyHandler
+}
+
+func agyHooks(bin string) agyHookSet {
+	handler := func(event string) [1]agyHandler {
+		return [1]agyHandler{{Command: bin + " hook agy " + event, Timeout: 10, Type: "command"}}
+	}
+	return agyHookSet{PreInvocation: handler("PreInvocation"), Stop: handler("Stop")}
+}
+
 func (i *installer) agyInstall(home, bin string, add bool) error {
+	// Settings are shared across conversations; only a hook can check a literal -as.
+	rule := func(path string) string { return "command(regex:" + meshCommandPattern(path, "") + ")" }
+	var missingRule string
 	hooks := filepath.Join(home, ".gemini", "config", "hooks.json")
 	writeHooks, err := i.planSettings(hooks, add, func(doc jsonConfig) (bool, error) {
-		_, had := doc["agent-mesh"]
-		if !add {
-			delete(doc, "agent-mesh")
-			return had, nil
+		raw, had := doc["agent-mesh"]
+		if had {
+			var existing agyHookSet
+			err := jsonv2.Unmarshal(raw, &existing, jsonv2.RejectUnknownMembers(true))
+			old, _, _ := strings.Cut(existing.Stop[0].Command, " ")
+			if err != nil || checkBin(old) != nil || existing != agyHooks(old) {
+				return false, fmt.Errorf("%s: agent-mesh contains unrecognized hooks; left unchanged", hooks)
+			}
+			if !ourBinary(old, bin) {
+				missingRule = rule(old)
+			}
 		}
-		handler := func(event string) []map[string]any {
-			return []map[string]any{{"type": "command", "command": bin + " hook agy " + event, "timeout": 10}}
-		}
-		setField(doc, "agent-mesh", map[string]any{"PreInvocation": handler("PreInvocation"), "Stop": handler("Stop")}, false)
-		return true, nil
+		setField(doc, "agent-mesh", agyHooks(bin), !add)
+		return add || had, nil
 	})
 	if err != nil {
 		return err
 	}
 	settings := filepath.Join(home, ".gemini", "antigravity-cli", "settings.json")
 	writeSettings, err := i.planSettings(settings, add, func(doc jsonConfig) (bool, error) {
-		// Settings are shared across conversations; only a hook can check a literal -as.
-		rule := "command(regex:" + meshCommandPattern(bin, "") + ")"
-		return editList(doc, "permissions", "allow", add, agyOurRule, rule)
+		return editList(doc, "permissions", "allow", add, func(existing string) bool {
+			if existing == missingRule {
+				missingRule = ""
+			}
+			return agyOurRule(existing)
+		}, rule(bin))
 	})
 	if err != nil {
 		return err
+	}
+	if missingRule != "" {
+		return fmt.Errorf("%s: agent-mesh hooks have no matching rule in %s; left unchanged", hooks, settings)
 	}
 	if err := writeHooks(); err != nil {
 		return err

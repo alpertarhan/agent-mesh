@@ -82,6 +82,8 @@ Adds `PreToolUse`, `TurnStart`, `TurnEnd` and `Interrupt` hooks to `.config/crus
 
 Adds `PreInvocation` and `Stop` to the `agent-mesh` key of `.gemini/config/hooks.json` (`<bin> hook agy <event>`, timeout 10 s), and one anchored `permissions.allow` regex to `.gemini/antigravity-cli/settings.json`. The rule allows a single command that starts with `<bin>` and one of `list`, `send`, `ask`, `reply`, `inbox` and `whoami`, with arguments that are bare words or quoted strings (a single-quoted argument may not contain a backslash); chaining, pipes, redirects and substitutions never match.
 
+Install and uninstall leave both files unchanged and report a conflict if the `agent-mesh` entry does not match agm's own pair of hooks. If you moved a binary with a custom filename, agm also checks for its original allow rule in `settings.json`.
+
 - Register: hooks register with the conversation id in their payload; the `agm` commands the agent runs bind by `$ANTIGRAVITY_CONVERSATION_ID`. agy has no end event, so liveness comes from the agy pid.
 - Subagents: on agy 1.5.22 and later, agm skips subagents when `rootConversationId` differs from `conversationId`. Without `rootConversationId`, each subagent joins separately.
 - Deliver: `PreInvocation` runs before each model call and adds the intro, once, and mail as user messages. `Stop` returns `decision: continue` with mail after a normal, fully idle completion. After a cancelled or failed turn, or with background work, mail stays queued.
