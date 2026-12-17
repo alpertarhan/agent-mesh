@@ -85,6 +85,86 @@ func TestAgyHook(t *testing.T) {
 	}
 }
 
+func TestAgyInstallerPreservesForeignHooks(t *testing.T) {
+	skipHarness(t)
+	home := t.TempDir()
+	hooks := filepath.Join(home, ".gemini", "config", "hooks.json")
+	settings := filepath.Join(home, ".gemini", "antigravity-cli", "settings.json")
+	requireOK(t, new(installer).agyInstall(home, "/old/agm", true))
+	before := readFixture(t, settings)
+
+	const pre = `"PreInvocation":[{"type":"command","command":"/old/agm hook agy PreInvocation","timeout":10}]`
+	const stop = `"Stop":[{"type":"command","command":"/old/agm hook agy Stop","timeout":10}]`
+	const both = pre + "," + stop
+	for name, block := range map[string]string{
+		"null":           "null",
+		"missing event":  "{" + pre + "}",
+		"wrong shape":    "{" + pre + `,"Stop":{}}`,
+		"foreign":        "{" + strings.ReplaceAll(both, "/old/agm", "/bin/other") + "}",
+		"mixed binaries": "{" + strings.Replace(both, "/old/agm", "/new/agm", 1) + "}",
+		"shell prefix":   "{" + strings.ReplaceAll(both, "/old/agm", "/bin/other;/old/agm") + "}",
+		"duplicate":      "{" + pre + "," + both + "}",
+		"extra event":    "{" + both + `,"Custom":[]}`,
+		"extra handler":  "{" + strings.Replace(both, "]", ",{}]", 1) + "}",
+		"extra field":    "{" + strings.Replace(both, "}", `,"custom":true}`, 1) + "}",
+		"wrong event":    "{" + strings.Replace(both, "agy Stop", "agy PreInvocation", 1) + "}",
+		"wrong type":     "{" + strings.Replace(both, `"command"`, `"other"`, 1) + "}",
+		"wrong timeout":  "{" + strings.Replace(both, "10", "20", 1) + "}",
+	} {
+		t.Run(name, func(t *testing.T) {
+			input := `{"agent-mesh":` + block + "}"
+			for _, add := range []bool{true, false} {
+				writeFixture(t, hooks, input, 0o600)
+				writeFixture(t, settings, before, 0o600)
+				err := new(installer).agyInstall(home, "/new/agm", add)
+				if err == nil || !strings.Contains(err.Error(), "agent-mesh") || !strings.Contains(err.Error(), "hooks.json") {
+					t.Errorf("add=%v: expected hook conflict, got %v", add, err)
+				}
+				if readFixture(t, hooks) != input || readFixture(t, settings) != before {
+					t.Errorf("add=%v: changed config on conflict", add)
+				}
+			}
+		})
+	}
+}
+
+func TestAgyInstallerMovedCustomBinary(t *testing.T) {
+	skipHarness(t)
+	const old, moved = "/old/agm-dev", "/new/agm-dev"
+	for name, add := range map[string]bool{"install": true, "uninstall": false} {
+		t.Run(name, func(t *testing.T) {
+			home := t.TempDir()
+			hooks := filepath.Join(home, ".gemini", "config", "hooks.json")
+			settings := filepath.Join(home, ".gemini", "antigravity-cli", "settings.json")
+			requireOK(t, new(installer).agyInstall(home, old, true))
+			before, rules := readFixture(t, hooks), readFixture(t, settings)
+
+			requireOK(t, os.Remove(settings))
+			if err := new(installer).agyInstall(home, moved, add); err == nil || readFixture(t, hooks) != before {
+				t.Fatalf("accepted hooks without settings: %v", err)
+			}
+			if _, err := os.Stat(settings); !os.IsNotExist(err) {
+				t.Fatalf("expected settings to stay absent: %v", err)
+			}
+			near := strings.ReplaceAll(rules, old, old+"-other")
+			writeFixture(t, settings, near, 0o600)
+			err := new(installer).agyInstall(home, moved, add)
+			if err == nil || readFixture(t, hooks) != before || readFixture(t, settings) != near {
+				t.Fatalf("accepted hooks with a different binary's rule: %v", err)
+			}
+
+			writeFixture(t, settings, rules, 0o600)
+			requireOK(t, new(installer).agyInstall(home, moved, add))
+			for _, path := range []string{hooks, settings} {
+				got := readFixture(t, path)
+				if strings.Contains(got, old) || strings.Contains(got, moved) != add {
+					t.Fatalf("%s: %s", path, got)
+				}
+			}
+		})
+	}
+}
+
 func TestAgyInstaller(t *testing.T) {
 	skipHarness(t)
 	home := t.TempDir()
