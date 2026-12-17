@@ -142,6 +142,11 @@ func (c *client) hello(params json.RawMessage) (any, error) {
 		if err := d.saveLocked(record{Agent: &n}); err != nil {
 			return nil, err
 		}
+		replacingPID := a != nil && a.PID > 0 && a.PID != n.PID
+		if replacingPID && !alive(a.PID) {
+			n.waitEpoch++
+			d.endWaiters(func(w *waiter) bool { return w.client.agent == a })
+		}
 		a = d.putAgent(&n)
 	}
 	c.agent = a
@@ -394,13 +399,19 @@ func (c *client) inbox(params json.RawMessage) (any, error) {
 		More     bool   `json:"more"`
 	}
 	empty := batch{Messages: []*msg{}}
-	if p.WaitMs > 0 && d.state(a) == "offline" {
-		return empty, nil
-	}
 	deadline := time.Now().Add(time.Duration(p.WaitMs) * time.Millisecond)
 	var timeout *time.Timer
 	var first *msg
+	epoch := a.waitEpoch
 	for {
+		if p.WaitMs > 0 && (epoch != a.waitEpoch || d.state(a) == "offline") {
+			if first != nil && d.lease[first] == c {
+				delete(d.lease, first)
+				delete(c.held, first)
+				d.wake(a, first.ReplyTo, nil)
+			}
+			return empty, nil
+		}
 		got := empty
 		total := 0
 		if first != nil {
@@ -537,6 +548,7 @@ func (d *Daemon) offlineLocked(a *agent) error {
 		a.Offline, a.Since = was, since
 		return err
 	}
+	a.waitEpoch++
 	d.endWaiters(func(w *waiter) bool { return w.client.agent == a })
 	return nil
 }

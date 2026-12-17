@@ -771,6 +771,58 @@ func TestRenameAuto(t *testing.T) {
 	require(t, a.hi("ada", "", map[string]any{"name": "next"}).Name == "next", "auto left the name pinned")
 }
 
+func holdPID(t *testing.T) *exec.Cmd {
+	t.Helper()
+	exe, err := os.Executable()
+	must(t, err)
+	sleep := exec.Command(exe) // #nosec G204 -- Run this test binary in its process fixture role.
+	sleep.Env = append(os.Environ(), "AGM_TEST_HOLD_PID=1")
+	must(t, sleep.Start())
+	t.Cleanup(func() {
+		if sleep.ProcessState == nil {
+			_ = sleep.Process.Kill()
+			_ = sleep.Wait()
+		}
+	})
+	return sleep
+}
+
+func TestWaitersAfterPIDHandoff(t *testing.T) {
+	m := boot(t)
+	sleep := holdPID(t)
+	target := peer(t, m.sock, "target")
+	peer(t, m.sock, "sender")
+	target.hi("target", "idle", map[string]any{"pid": os.Getpid()})
+	asked := target.mail("sender", "question")
+	plain, _ := bind(t, m.sock, map[string]any{"session": "target"})
+	plain.request("inbox", map[string]any{"wait_ms": 5000})
+	m.waiting("target", "")
+	target.hi("target", "idle", map[string]any{"pid": sleep.Process.Pid})
+	m.waiting("target", "") // changing a live pid must not end the wait
+	target.request("inbox", map[string]any{"wait_ms": 5000, "reply_to": asked})
+	m.waiting("target", asked)
+	must(t, sleep.Process.Kill())
+	var exit *exec.ExitError
+	require(t, errors.As(sleep.Wait(), &exit) && exit.ExitCode() == testKilledExitCode, "provider was not killed")
+	func() {
+		// Replace the dead pid before the reply waiter can reacquire mu.
+		d := m.d
+		d.mu.Lock()
+		defer d.mu.Unlock()
+		from := &client{d: d, agent: d.agents["sender"]}
+		_, err := from.send(json.RawMessage(fmt.Sprintf(`{"body":"answer","reply_to":%q}`, asked)))
+		must(t, err)
+		current := &client{d: d}
+		params := fmt.Sprintf(`{"protocol":3,"session":"target","harness":"pi","pid":%d}`, os.Getpid())
+		_, err = current.hello(json.RawMessage(params))
+		must(t, err)
+		require(t, len(d.waiters) == 0, "the old pid still had a parked waiter after hello")
+	}()
+	require(t, len(answered(t, target).Messages) == 0, "the old pid's waiter took the reply")
+	require(t, len(answered(t, plain).Messages) == 0, "the old pid's plain waiter survived the handoff")
+	require(t, bodies(target.inbox(nil)) == "answer", "the old pid's waiter kept the reply lease")
+}
+
 func TestStateOverTime(t *testing.T) {
 	k := freeze(t)
 	m := boot(t)
@@ -811,24 +863,19 @@ func TestStateOverTime(t *testing.T) {
 		k.Advance(time.Minute)
 		eventually(t, "fay offline after 12 hours", func() bool { return watcher.list()["fay"].State == "offline" })
 		require(t, watcher.list()["watcher"].State != "offline", "an agent with an open connection went offline")
-		exe, err := os.Executable()
-		must(t, err)
-		sleep := exec.Command(exe) // #nosec G204 -- Run this test binary in its process fixture role.
-		sleep.Env = append(os.Environ(), "AGM_TEST_HOLD_PID=1")
-		must(t, sleep.Start())
-		t.Cleanup(func() {
-			if sleep.ProcessState == nil {
-				_ = sleep.Process.Kill()
-				_ = sleep.Wait()
-			}
-		})
+		sleep := holdPID(t)
 		vic := peer(t, m.sock, "vic")
 		vic.hi("vic", "idle", map[string]any{"pid": sleep.Process.Pid})
+		vic.request("inbox", map[string]any{"wait_ms": 5000})
+		m.waiting("vic", "")
 		alen := peer(t, m.sock, "alen")
 		alen.hi("alen", "idle", map[string]any{"pid": os.Getpid()})
 		must(t, sleep.Process.Kill())
 		sleep.Wait()
 		eventually(t, "vic offline once its pid is gone", func() bool { return watcher.list()["vic"].State == "offline" })
+		watcher.mail("vic", "after exit")
+		require(t, len(answered(t, vic).Messages) == 0, "a waiter took mail after its pid exited")
+		require(t, bodies(vic.inbox(nil)) == "after exit", "mail sent after pid exit did not stay queued")
 		require(t, watcher.list()["alen"].State != "offline", "an agent whose pid runs went offline")
 		alen.ok("bye", nil)
 		got := watcher.list()["alen"]
@@ -1092,6 +1139,51 @@ func TestPending(t *testing.T) {
 	to.ack(id)
 	to.ok("bye", nil)
 	require(t, from.list()["to"].Pending == 1, "list lost offline mail or counted an ack")
+}
+
+func TestByeAfterWake(t *testing.T) {
+	for _, kind := range []string{"plain", "exact", "rejoin"} {
+		t.Run(kind, func(t *testing.T) {
+			m := boot(t)
+			target := peer(t, m.sock, "target")
+			peer(t, m.sock, "sender")
+			var replyTo string
+			if kind == "exact" {
+				replyTo = target.mail("sender", "question")
+			}
+			target.request("inbox", map[string]any{"wait_ms": 5000, "reply_to": replyTo})
+			m.waiting("target", replyTo)
+			func() {
+				// Finish bye before the woken inbox can reacquire mu.
+				d := m.d
+				d.mu.Lock()
+				defer d.mu.Unlock()
+				from := &client{d: d, agent: d.agents["sender"]}
+				other := &client{d: d, agent: d.agents["target"], held: map[*msg]*agent{}}
+				_, err := from.send(json.RawMessage(fmt.Sprintf(`{"to":"target","body":"answer","reply_to":%q}`, replyTo)))
+				must(t, err)
+				if kind != "exact" {
+					_, err = other.inbox(nil)
+					must(t, err)
+				}
+				_, err = other.bye(nil)
+				must(t, err)
+				if kind == "rejoin" {
+					_, err = other.hello(json.RawMessage(`{"protocol":3,"session":"target","harness":"pi","state":"idle"}`))
+					must(t, err)
+					_, err = from.send(json.RawMessage(`{"to":"target","body":"new mail"}`))
+					must(t, err)
+				}
+			}()
+			require(t, len(answered(t, target).Messages) == 0, "a woken inbox took mail after bye")
+			if kind == "rejoin" {
+				require(t, bodies(target.inbox(nil)) == "new mail", "mail sent after rejoining did not stay queued")
+			}
+			if kind == "exact" {
+				require(t, bodies(target.inbox(nil)) == "answer", "a woken inbox kept its reply lease after bye")
+			}
+		})
+	}
 }
 
 func TestInbox(t *testing.T) {
