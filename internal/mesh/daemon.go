@@ -72,6 +72,7 @@ type agent struct {
 	Route     string    `json:"route,omitempty"`
 	Mail      []*msg    `json:"mail,omitempty"`
 	queued    int       // bytes in Mail, counted as in send
+	waitEpoch uint64    // invalidates woken inboxes across bye or replacement of a dead pid
 }
 
 type msg struct {
