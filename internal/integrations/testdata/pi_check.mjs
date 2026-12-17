@@ -11,6 +11,7 @@ const until = (what, fn) => untilFor(what, fn, 3000);
 
 // The adapter's requests, read off its socket writes.
 const requests = [];
+let onInbox; // returns true if the fixture answered instead of the daemon
 const sockets = new Set(); // the extension's connections, gone before the daemon's mailbox is read
 const write = net.Socket.prototype.write;
 net.Socket.prototype.write = function (chunk, ...rest) {
@@ -19,6 +20,7 @@ net.Socket.prototype.write = function (chunk, ...rest) {
 		const sent = chunk.split("\n").filter(Boolean).map((l) => JSON.parse(l));
 		for (const r of sent) if (r.method === "hello" && r.params.harness) this.agm = r.params.session;
 		requests.push(...sent);
+		if (sent[0].method === "inbox" && onInbox?.(this, sent[0].id)) return true;
 	}
 	if (typeof chunk === "string" && chunk.includes('"live":true') && !this.peer) controls.push(this);
 	if (park && typeof chunk === "string" && chunk.includes('"method":"ack"') && !this.peer) return parked.push([this, chunk]);
@@ -78,6 +80,12 @@ ext(host);
 let me = "tester";
 const send = (body, extra) => bob.call("send", { to: me, body, ...extra });
 const shown = (id) => sent.filter((x) => x.m.details.ids.includes(id));
+const drop = async () => {
+	const n = hellos().length;
+	controls.at(-1).destroy();
+	await until("reconnected", () => hellos().length > n);
+	await sleep(200);
+};
 const persist = (m) => {
 	h.message_end({ message: m }, ctx);
 	h.turn_end({});
@@ -152,15 +160,30 @@ if (process.argv[3] === "compaction") {
 	const offered = held.length;
 	const r = await send("held across a drop");
 	await until("r held", () => held.length === offered + 1);
-	const hellosBeforeDrop = hellos().length;
-	controls.at(-1).destroy();
-	await until("reconnected", () => hellos().length > hellosBeforeDrop);
-	await sleep(50);
+	const queued = await send("behind held mail across a drop");
+	await drop();
 	assert.equal(held.length, offered + 1, "a replay offered held mail again");
 	held.at(-1).deliver();
 	assert.equal(shown(r.id).length, 1);
 	persist(sent.at(-1).m);
 	await until("r acked", () => acked().includes(r.id));
+	await until("queued mail offered after release", () => held.length === offered + 2);
+	held.at(-1).deliver();
+	assert.equal(shown(queued.id).length, 1);
+	persist(shown(queued.id)[0].m);
+
+	// If the host refuses the release, the queued suffix must wait for both to replay.
+	const refused = await send("refused after a drop");
+	await until("held before refusal", () => held.length === offered + 3);
+	const suffix = await send("behind refused mail");
+	await drop();
+	gate = undefined;
+	refuse = true;
+	held.at(-1).deliver();
+	h.turn_end({}, ctx);
+	await until("mail after refusal", () => shown(suffix.id).length);
+	assert.deepEqual(shown(suffix.id)[0].m.details.ids, [refused.id, suffix.id], "new mail overtook refused mail");
+	persist(shown(suffix.id)[0].m);
 	h.session_shutdown({}, ctx);
 	bob.close();
 	console.log("pi compaction gate: ok");
@@ -206,6 +229,9 @@ ctx.isIdle = () => true;
 h.agent_settled({ aborted: true }, ctx);
 await until("idle after settled", async () => (await agent(me)).state === "idle");
 assert.equal(shown(q.id).length, 1, "an aborted run was restarted");
+await drop();
+assert.equal(shown(q.id).length, 1, "a replay restarted an aborted steer");
+assert.equal(shown(later.id).length, 0, "new mail in a replay woke an aborted turn");
 const next = h.before_agent_start({ systemPrompt: "SP" });
 assert.ok(next.message.details.ids.includes(q.id), "the dropped steer did not join the next turn");
 h.agent_settled({ aborted: false }, ctx);
@@ -428,13 +454,19 @@ h.turn_end({});
 h.agent_settled({ aborted: false }, ctx);
 assert.ok(!acked().includes(m7.id), "an old session's message_end acked mail");
 assert.equal(shown(m7.id).length, 1, "an old session's agent_end dropped mail");
-persist(shown(m7.id)[0].m);
+h.message_end({ message: shown(m7.id)[0].m }, ctx);
+h.turn_end({}, old);
+assert.ok(!acked().includes(m7.id), "an old session's turn_end acked mail");
+h.turn_end({}, ctx);
 await until("m7 acked", () => acked().includes(m7.id));
 ctx.isIdle = () => false;
 const m8 = await bob.call("send", { to: pi3, body: "settled by the old session" });
 await until("m8", () => shown(m8.id).length === 1);
 h.agent_end({}, ctx);
 ctx.isIdle = () => true;
+assert.equal(h.before_agent_start({ systemPrompt: "SP" }, old)?.message, undefined, "an old turn took the current session's steer");
+h.session_shutdown({}, old);
+assert.equal(statuses.at(-1), "agm · " + pi3, "an old shutdown stopped the new session");
 h.agent_settled({ aborted: false }, old);
 assert.equal(shown(m8.id).length, 1, "an old session's settle handed mail");
 h.agent_settled({ aborted: false }, ctx);
@@ -448,12 +480,6 @@ await until("dz acked", () => acked().includes(dz.id));
 
 // After a drop the daemon hands the unacked mail out again: mail pi still holds is not shown twice,
 // and mail pi persisted before the drop is acked at once, and once.
-const drop = async () => {
-	const n = hellos().length;
-	controls.at(-1).destroy();
-	await until("reconnected", () => hellos().length > n);
-	await sleep(200);
-};
 const r1 = await send("held across a drop");
 await until("r1 shown", () => shown(r1.id).length === 1);
 await drop();
@@ -478,6 +504,26 @@ assert.equal(acked().filter((id) => id === r2.id).length, 1, "an acked id was ac
 assert.ok(requests.filter((r) => r.method === "ack").every((r) => r.params.ids.length), "an ack carried no ids");
 persist(shown(r3.id)[0].m);
 await until("r3 acked", () => acked().includes(r3.id));
+
+// A control ack can finish while the reconnect's inbox answer is still in flight.
+ctx.isIdle = () => false;
+const late = await send("steer before a delayed replay");
+await until("late steer", () => shown(late.id).length === 1);
+h.agent_end({}, ctx);
+ctx.isIdle = () => true;
+h.agent_settled({ aborted: true }, ctx);
+const fresh = await send("fresh mail with delayed replay");
+onInbox = (s) => { heldOut.add(s); };
+await drop();
+await until("replay held back", () => detained.length);
+onInbox = undefined;
+persist(h.before_agent_start({ systemPrompt: "SP" }, ctx).message);
+await invoke({ action: "send", to: "bob", body: "after the ack" });
+assert.equal((await agent(me)).pending, 1);
+releaseAnswers(detained[0][0]);
+await until("fresh mail delivered", () => shown(fresh.id).length);
+assert.equal(shown(late.id).length, 1, "a delayed replay duplicated an acked steer");
+persist(shown(fresh.id)[0].m);
 
 // An answer that reaches a session already switched away from is dropped: it names neither the
 // status line nor the note after the old session.
@@ -564,16 +610,38 @@ ctx.isIdle = () => true;
 const g2 = await bob.call("send", { to: omp2, body: "after the switch" });
 await until("g2 shown", () => shown(g2.id).length === 1);
 assert.equal(shown(g2.id)[0].o.triggerTurn, true);
+
+// One inbox can hold more small messages than fit in a 65,536-byte ack.
+const ids = Array.from({ length: 2000 }, (_, i) => i.toString(16).padStart(32, "0"));
+onInbox = (s, id) => {
+	onInbox = undefined;
+	const messages = ids.map((id) => ({ id, from: "bob", body: "x" }));
+	const reply = { jsonrpc: "2.0", id, result: { messages } };
+	queueMicrotask(() => s.emit("data", JSON.stringify(reply) + "\n"));
+	return true;
+};
 persist(shown(g2.id)[0].m);
 await until("g2 acked", () => acked().includes(g2.id));
-await invoke({ action: "send", to: "bob", body: "after the switch, by tool" });
+await invoke({ action: "send", to: "bob", body: "after the switch, by tool" }); // also waits for the preceding ack
+await until("large batch", () => shown(ids[0]).length === 1);
+const beforeLarge = requests.length;
+park = true; // leave both chunks outstanding for the shutdown retry
+persist(shown(ids[0])[0].m);
+park = false;
+const chunks = requests.slice(beforeLarge).filter((r) => r.method === "ack");
+assert.ok(chunks.every((r) => Buffer.byteLength(JSON.stringify(r)) <= 65536), "oversized ack");
+assert.deepEqual(chunks.map((r) => r.params.ids.length), [1024, 976]);
+assert.deepEqual(chunks.flatMap((r) => r.params.ids), ids);
+
 ctx.isIdle = () => false;
 // Mail pi persisted without a turn_end is acked at shutdown.
 const f = await bob.call("send", { to: omp2, body: "quit before turn_end" });
 await until("f shown", () => shown(f.id).length === 1);
 h.message_end({ message: sent.at(-1).m }, ctx);
+const beforeShutdown = acked().length;
 h.session_shutdown({}, ctx);
 await until("f acked at shutdown", () => acked().includes(f.id));
+assert.deepEqual(acked().slice(beforeShutdown), [...ids, f.id]);
 assert.equal(listeners.size, 0);
 assert.equal(statuses.at(-1), undefined);
 await bob.call("send", { to: omp2, body: "after shutdown" }).catch(() => {});
