@@ -261,8 +261,11 @@ func printBatch(c *meshClient, r inboxResult, out io.Writer, wait bool) error {
 	if err := writeText(out, text); err != nil {
 		return err
 	}
-	if len(ids) > 0 {
-		return c.call("ack", ackParams{IDs: ids}, nil)
+	// Small messages can fit in one inbox response but exceed the daemon's 64 KiB request limit.
+	for chunk := range slices.Chunk(ids, 1024) {
+		if err := c.call("ack", ackParams{IDs: chunk}, nil); err != nil {
+			return err
+		}
 	}
 	return nil
 }

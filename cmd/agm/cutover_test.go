@@ -136,6 +136,49 @@ func TestCutoverInboxWritesBeforeAck(t *testing.T) {
 	}
 }
 
+func TestInboxChunksAcks(t *testing.T) {
+	batch := inboxResult{Messages: make([]message, 2000)}
+	for i := range batch.Messages {
+		batch.Messages[i] = message{ID: fmt.Sprintf("%032x", i), From: "peer", Body: "ok"}
+	}
+	data, err := json.Marshal(batch)
+	requireOK(t, err)
+	reqs := standIn(t, map[string]string{"inbox": string(data)})
+	var out strings.Builder
+	requireOK(t, runCLI("receiver", []string{"inbox"}, &out))
+	if n := strings.Count(out.String(), "\n  ok\n"); n != len(batch.Messages) {
+		t.Fatalf("printed %d messages", n)
+	}
+	acked := 0
+	for len(reqs) > 0 {
+		req := <-reqs
+		if req["method"] != "ack" {
+			continue
+		}
+		ids := req["params"].(map[string]any)["ids"].([]any)
+		if len(ids) != min(1024, len(batch.Messages)-acked) {
+			line, err := json.Marshal(req)
+			requireOK(t, err)
+			t.Fatalf("after %d IDs, ack sent %d IDs in %d bytes", acked, len(ids), len(line))
+		}
+		for _, id := range ids {
+			if id != batch.Messages[acked].ID {
+				t.Fatalf("ack ID %d: got %v, want %s", acked, id, batch.Messages[acked].ID)
+			}
+			acked++
+		}
+	}
+	if acked != len(batch.Messages) {
+		t.Fatalf("acked %d messages", acked)
+	}
+
+	reqs = standIn(t, map[string]string{"inbox": string(data), "ack": "malformed"})
+	err = runCLI("receiver", []string{"inbox"}, io.Discard)
+	if err == nil || !strings.Contains(err.Error(), "not an agent-mesh daemon") || len(reqs) != 3 {
+		t.Fatalf("expected hello, inbox and one failed ack, got %d requests: %v", len(reqs), err)
+	}
+}
+
 func socketDir(t *testing.T) string {
 	t.Helper()
 	dir, err := os.MkdirTemp(tempRoot, "agm")

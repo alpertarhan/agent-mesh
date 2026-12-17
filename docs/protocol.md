@@ -46,7 +46,7 @@ Not in scope: networks and authentication, broadcast, history, threads beyond `r
 - A blocking `inbox` replaces the agent's earlier one with the same `reply_to`, or with none when it has none; the earlier one returns at once, before its wait ends, with `{messages: [], more: false}`.
 - A reader may use fewer messages than it got: it acks what it used, and closing the connection returns the rest.
 
-**ack** `{ids}` → `{}`. Removes those messages from the agent's mailbox, whichever connection leased them. Unknown ids are ignored; an `ids` member that is not a string gives -32602 and removes nothing.
+**ack** `{ids}` → `{}`. Removes those messages from the agent's mailbox, whichever connection leased them. Unknown ids are ignored; an `ids` member that is not a string gives -32602 and removes nothing. A single `inbox` response can carry more ids than fit in one 65,536-byte request. Split large acknowledgements across requests (agm sends at most 1,024 ids per `ack`).
 
 **list** → `{agents: [{name, harness, state, since, pending}]}`, sorted by `name`. `pending` counts messages in the mailbox, including leased messages until `ack`. `state` adds `offline`: after `bye`, once its `pid` no longer runs, or after 12 hours without `hello` and without an open connection. `since` is when a `hello` last changed the agent's state or brought it back online, or a `bye` took it offline, RFC 3339 UTC; states the daemon derives on read (`offline` once the `pid` is gone or after 12 hours, `unknown`) do not move it.
 
