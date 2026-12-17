@@ -18,7 +18,7 @@ func codexHook(h hookClient, in io.Reader, start func(string) error) {
 	if !ok {
 		return
 	}
-	if ev.Event == "Stop" {
+	if ev.Event == "Stop" && ev.AgentID == "" {
 		_ = start(ev.Session)
 		return
 	}

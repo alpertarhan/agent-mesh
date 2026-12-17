@@ -24,6 +24,7 @@ func TestCodexHook(t *testing.T) {
 		{event: "PostToolUse", state: "busy", ops: []string{"hello", "inbox"}}, // no mail
 		{event: "PermissionRequest", state: "waiting", ops: []string{"hello"}},
 		{event: "Stop", state: "idle", ops: []string{"hello", "start"}},
+		{event: "Stop", state: "idle", agent: "child-thread", ops: []string{"hello"}},
 		{event: "SessionEnd", ops: []string{"hello", "bye"}},
 	} {
 		t.Run(tc.event, func(t *testing.T) {
