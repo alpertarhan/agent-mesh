@@ -123,7 +123,7 @@ function meshSession(params, on) {
 			retry = setTimeout(connect, wait);
 			wait = Math.min(wait * 2, 30_000);
 		}));
-		const live = () => !stopped && control === c;
+		const live = () => !stopped && control === c && !c.resetting;
 		hello(c, true).then(() => {
 			wait = 1000;
 			if (live()) return meshPull(c, params().session, live, on.take);
@@ -143,7 +143,11 @@ function meshSession(params, on) {
 			const c = control;
 			if (c) hello(c).catch(() => c.close());
 		},
-		reset: () => control?.close(), // the daemon hands the unacked mail out again
+		reset() {
+			if (!control || control.resetting) return;
+			control.resetting = true; // stop delivery now; the close callback owns the reconnect
+			control.close();
+		},
 		// last(c) may write a final request; the connection closes once it is answered.
 		stop(last) {
 			stopped = true;

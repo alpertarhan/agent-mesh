@@ -20,7 +20,8 @@ export default function agentMesh(pi) {
 	const gated = new Set(); // ids a compaction coordinator holds
 	const held = new Map(); // id → message handed to pi, not yet persisted
 	const persisted = new Set(); // reached message_end; acked at turn_end, again after a reconnect
-	let dropped = []; // steers pi set aside at agent_end: a retry may still persist them
+	const ackedSinceTake = new Set(); // the inbox answer in flight can predate a successful ack
+	const dropped = new Map(); // steers pi set aside at agent_end: a retry may still persist them
 
 	const wish = () => (ctx.sessionManager.titleSource !== "auto" && pi.getSessionName()) || process.env.AGM_NAME || undefined;
 	const footer = (t) => {
@@ -30,13 +31,21 @@ export default function agentMesh(pi) {
 	};
 	// agent_end can precede a retry or a recovery, so the host's own idle signal decides.
 	const current = () => (promptDepth ? "waiting" : ctx.isIdle() ? "idle" : "busy");
-	const ack = () => {
+	const ack = (c = session) => {
+		if (!persisted.size) return;
 		const ids = [...persisted];
-		if (ids.length) session?.call("ack", { ids }).then(() => ids.forEach((id) => persisted.delete(id)), () => {});
+		const calls = [];
+		// A full inbox of short messages can exceed the 65,536-byte request limit.
+		for (let i = 0; i < ids.length; i += 1024) {
+			const chunk = ids.slice(i, i + 1024);
+			calls.push(c.call("ack", { ids: chunk }).then(() => {
+				if (session !== c) return;
+				for (const id of chunk) if (persisted.delete(id)) ackedSinceTake.add(id);
+			}));
+		}
+		return Promise.allSettled(calls);
 	};
-	const nextBatch = () => {
-		if (!gated.size && !held.size && !dropped.length) batchDone?.();
-	};
+	const pending = () => gated.size || held.size || dropped.size;
 	const native = () => pi.getActiveTools().includes(TYPE);
 	const render = (msgs) =>
 		msgs.map((m) => meshRender(m, (m) => native()
@@ -57,8 +66,6 @@ export default function agentMesh(pi) {
 	// An optional compaction coordinator (smart-compact) may hold mail until compaction ends.
 	function deliver(msgs) {
 		const g = gen;
-		msgs = msgs.filter((m) => !gated.has(m.id) && !held.has(m.id) && !persisted.has(m.id)); // replays after a reconnect
-		if (!msgs.length) return nextBatch();
 		if (typeof pi.events?.emit !== "function") return hand(msgs);
 		const ungate = () => msgs.forEach((m) => gated.delete(m.id));
 		msgs.forEach((m) => gated.add(m.id));
@@ -78,18 +85,31 @@ export default function agentMesh(pi) {
 		if (!request.deferred) request.deliver();
 	}
 
+	// A reconnect can return both the pending batch and newer mail.
+	async function take(msgs, live) {
+		msgs = msgs.filter(({ id }) => !gated.has(id) && !held.has(id) && !dropped.has(id)
+			&& !persisted.has(id) && !ackedSinceTake.has(id));
+		ackedSinceTake.clear();
+		if (pending()) await new Promise((r) => (batchDone = r));
+		if (!live() || !msgs.length) return;
+		return new Promise((r) => {
+			batchDone = r;
+			deliver(msgs);
+		});
+	}
+
 	function stop() {
 		gen++;
 		stopNameWatch?.();
 		stopNameWatch = undefined;
-		const ids = [...persisted];
-		session?.stop((c) => ids.length && c.call("ack", { ids }));
+		session?.stop(ack);
 		session = sessionId = name = undefined;
 		batchDone?.();
 		gated.clear();
 		held.clear();
 		persisted.clear();
-		dropped = [];
+		ackedSinceTake.clear();
+		dropped.clear();
 		promptDepth = 0;
 	}
 
@@ -146,10 +166,7 @@ export default function agentMesh(pi) {
 			},
 			status: footer,
 			closed: () => batchDone?.(),
-			take: (msgs) => new Promise((r) => {
-				batchDone = r;
-				deliver(msgs);
-			}),
+			take,
 		});
 		stopNameWatch = c.sessionManager.onSessionNameChanged?.(changed);
 	};
@@ -157,7 +174,8 @@ export default function agentMesh(pi) {
 	// omp switches sessions inside one process, with no shutdown: /new, /fork and /resume.
 	pi.on("session_switch", (_e, c) => start(c));
 	pi.on("session_info_changed", changed);
-	pi.on("session_shutdown", () => {
+	pi.on("session_shutdown", (_e, c) => {
+		if (!mine(c)) return;
 		stop();
 		footer(undefined);
 	});
@@ -171,35 +189,34 @@ export default function agentMesh(pi) {
 		const d = e?.message?.customType === TYPE && e.message.details;
 		if (!mine(c) || d?.session !== sessionId) return;
 		for (const id of d.ids) {
-			const n = dropped.length;
-			dropped = dropped.filter((m) => m.id !== id); // a retry run persisted a steer kept past agent_end
-			if (held.delete(id) || dropped.length < n) persisted.add(id);
+			if (held.delete(id) || dropped.delete(id)) persisted.add(id);
 		}
 	});
-	pi.on("turn_end", () => {
+	pi.on("turn_end", (_e, c) => {
+		if (!mine(c)) return;
 		ack();
-		nextBatch();
+		if (!pending()) batchDone?.();
 	});
 	// Esc empties pi's steer queue before agent_end, but an error keeps it for the retry run;
 	// either way mail still held is set aside until the run settles.
 	pi.on("agent_end", (_e, c) => {
 		if (!mine(c)) return;
-		dropped.push(...held.values());
+		for (const [id, m] of held) dropped.set(id, m);
 		held.clear();
 		changed();
 	});
 	pi.on("agent_settled", (e, c) => {
 		if (!mine(c)) return;
 		changed();
-		if (e.aborted || current() !== "idle" || !dropped.length) return; // an abort must not restart work
-		const msgs = dropped;
-		dropped = [];
+		if (e.aborted || current() !== "idle" || !dropped.size) return; // an abort must not restart work
+		const msgs = [...dropped.values()];
+		dropped.clear();
 		hand(msgs);
 	});
 
 	// The note lives in the system prompt, not the transcript, so compaction cannot lose it.
-	pi.on("before_agent_start", (e) => {
-		if (!sessionId) return;
+	pi.on("before_agent_start", (e, c) => {
+		if (!mine(c)) return;
 		changed();
 		const how = native()
 			? "Use the agent_mesh tool."
@@ -208,10 +225,10 @@ export default function agentMesh(pi) {
 		const result = {};
 		if (e.systemPromptOptions?.sections) e.systemPromptOptions.sections[TYPE] = note;
 		else result.systemPrompt = Array.isArray(e.systemPrompt) ? [...e.systemPrompt, note] : `${e.systemPrompt}\n\n${note}`;
-		if (dropped.length) {
-			for (const m of dropped) held.set(m.id, m);
-			result.message = card(dropped);
-			dropped = [];
+		if (dropped.size) {
+			for (const [id, m] of dropped) held.set(id, m);
+			result.message = card([...dropped.values()]);
+			dropped.clear();
 		}
 		return result;
 	});
