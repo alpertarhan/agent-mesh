@@ -463,11 +463,18 @@ func (c *client) inbox(params json.RawMessage) (any, error) {
 }
 
 func (c *client) ack(params json.RawMessage) (any, error) {
-	var p struct{ IDs []string }
+	var p struct{ IDs []*string }
 	if parse(params, &p) != nil {
 		return nil, errInvalid
 	}
-	d, a, want := c.d, c.agent, idSet(p.IDs)
+	want := make(map[string]bool, len(p.IDs))
+	for _, id := range p.IDs {
+		if id == nil {
+			return nil, errInvalid
+		}
+		want[*id] = true
+	}
+	d, a := c.d, c.agent
 	var ids []string
 	for _, m := range a.Mail {
 		if want[m.ID] {
