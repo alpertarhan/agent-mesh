@@ -1211,6 +1211,7 @@ func TestInbox(t *testing.T) {
 		olga, paul := peer(t, m.sock, "olga"), peer(t, m.sock, "paul")
 		first, second := paul.mail("olga", "first"), paul.mail("olga", "second")
 		forPaul := olga.mail("paul", "for paul")
+		olga.fail("ack", map[string]any{"ids": []any{first, nil}}, invalidParams)
 		require(t, bodies(olga.inbox(nil)) == "first,second", "the first read did not get both messages in order")
 		twin := connect(t, m.sock)
 		twin.hi("olga", "", nil)
