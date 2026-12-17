@@ -30,6 +30,11 @@ func (c *client) call(method string, params json.RawMessage) (any, error) {
 	}
 	seq := d.seq
 	defer d.compactLocked(seq)
+	d.expireLocked()
+	return op(c, params)
+}
+
+func (d *Daemon) expireLocked() {
 	t := now()
 	for s, a := range d.agents {
 		if t.Sub(a.LastHello) > keepFor && !d.connected(a) && d.saveLocked(record{Gone: s}) == nil {
@@ -43,7 +48,6 @@ func (c *client) call(method string, params json.RawMessage) (any, error) {
 			}
 		}
 	}
-	return op(c, params)
 }
 
 // parse decodes params strictly by type; absent or null params leave v zero.
@@ -255,6 +259,8 @@ func (d *Daemon) assignName(a *agent, base string) {
 // weight is a body's size as delivered: two spaces of indent per line.
 func weight(body string) int { return len(body) + 2*strings.Count(body, "\n") + 2 }
 
+func queueCharge(w int) int { return max(w, minQueuedWeight) }
+
 func cleanBody(s string) bool {
 	return !strings.ContainsFunc(s, func(r rune) bool {
 		return r != '\n' && r != '\t' && unicode.IsControl(r) || unicode.Is(unicode.Cf, r) && r != 0x200c && r != 0x200d ||
@@ -306,8 +312,8 @@ func (c *client) send(params json.RawMessage) (any, error) {
 	if to == nil {
 		return nil, errUnknownAgent
 	}
-	w = max(w, minQueuedWeight)
-	if to.queued+w > maxQueued || d.total+w > maxTotal {
+	charge := queueCharge(w)
+	if to.queued+charge > maxQueued || d.total+charge > maxTotal {
 		return nil, errMailboxFull
 	}
 	r := record{Session: to.Session}
@@ -328,8 +334,8 @@ func (c *client) send(params json.RawMessage) (any, error) {
 		return nil, err
 	}
 	to.Mail = append(to.Mail, m)
-	to.queued += w
-	d.total += w
+	to.queued += charge
+	d.total += charge
 	d.wake(to, m.ReplyTo, m)
 	return map[string]string{"id": m.ID}, nil
 }
@@ -471,9 +477,9 @@ func (c *client) ack(params json.RawMessage) (any, error) {
 			delete(h.held, m)
 			delete(d.lease, m)
 		}
-		w := max(weight(m.Body), minQueuedWeight)
-		a.queued -= w
-		d.total -= w
+		charge := queueCharge(weight(m.Body))
+		a.queued -= charge
+		d.total -= charge
 		return true
 	})
 	return struct{}{}, nil

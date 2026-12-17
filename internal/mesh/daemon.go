@@ -447,7 +447,7 @@ func (d *Daemon) load() error {
 	}
 	for _, a := range d.agents {
 		for _, m := range a.Mail {
-			a.queued += max(weight(m.Body), minQueuedWeight)
+			a.queued += queueCharge(weight(m.Body))
 		}
 		d.total += a.queued
 	}
