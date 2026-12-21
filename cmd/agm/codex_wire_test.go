@@ -2,6 +2,8 @@ package main
 
 import (
 	"bufio"
+	"encoding/binary"
+	"encoding/json"
 	"fmt"
 	"io"
 	"net"
@@ -113,5 +115,196 @@ func TestCodexFrameLengths(t *testing.T) {
 		if err != nil || string(got) != head {
 			t.Errorf("a %d-byte payload: header %q, want %q (%v)", n, got, head, err)
 		}
+	}
+}
+
+func readClientWSFrame(r *bufio.Reader) ([]byte, error) {
+	var head [2]byte
+	if _, err := io.ReadFull(r, head[:]); err != nil {
+		return nil, err
+	}
+	size := uint64(head[1] & 0x7f)
+	switch size {
+	case 126:
+		var n uint16
+		if err := binary.Read(r, binary.BigEndian, &n); err != nil {
+			return nil, err
+		}
+		size = uint64(n)
+	case 127:
+		if err := binary.Read(r, binary.BigEndian, &size); err != nil {
+			return nil, err
+		}
+	}
+	var mask [4]byte
+	if _, err := io.ReadFull(r, mask[:]); err != nil {
+		return nil, err
+	}
+	payload := make([]byte, size)
+	if _, err := io.ReadFull(r, payload); err != nil {
+		return nil, err
+	}
+	for i := range payload {
+		payload[i] ^= mask[i%4]
+	}
+	return payload, nil
+}
+
+func writeServerWSFrame(w io.Writer, data []byte) error {
+	frame := []byte{0x81}
+	switch n := len(data); {
+	case n < 126:
+		frame = append(frame, byte(n))
+	case n < 1<<16:
+		frame = binary.BigEndian.AppendUint16(append(frame, 126), uint16(n))
+	default:
+		frame = binary.BigEndian.AppendUint64(append(frame, 127), uint64(n))
+	}
+	frame = append(frame, data...)
+	_, err := w.Write(frame)
+	return err
+}
+
+func TestCodexDeliverTurnPagination(t *testing.T) {
+	type pageResp struct {
+		data       []string
+		nextCursor *string
+	}
+	strPtr := func(s string) *string { return &s }
+
+	for _, tc := range []struct {
+		name        string
+		thread      string
+		pages       func(page int, cursor string) pageResp
+		wantErr     string
+		wantCursors []string
+		wantTurn    bool
+	}{
+		{
+			name:   "multi-page hit",
+			thread: "t2",
+			pages: func(page int, _ string) pageResp {
+				switch page {
+				case 0:
+					return pageResp{data: []string{"t0"}, nextCursor: strPtr("c2")}
+				case 1:
+					return pageResp{data: []string{"t1"}, nextCursor: strPtr("c3")}
+				default:
+					return pageResp{data: []string{"t2"}}
+				}
+			},
+			wantCursors: []string{"", "c2", "c3"},
+			wantTurn:    true,
+		},
+		{
+			name:   "stops on first match",
+			thread: "t1",
+			pages: func(page int, _ string) pageResp {
+				return pageResp{data: []string{"t1"}, nextCursor: strPtr("c2")}
+			},
+			wantCursors: []string{""},
+			wantTurn:    true,
+		},
+		{
+			name:   "multi-page not loaded",
+			thread: "missing",
+			pages: func(page int, _ string) pageResp {
+				if page == 0 {
+					return pageResp{data: []string{"t0"}, nextCursor: strPtr("c2")}
+				}
+				return pageResp{data: []string{"t1"}}
+			},
+			wantErr:     "not loaded",
+			wantCursors: []string{"", "c2"},
+		},
+		{
+			name:   "max page guard",
+			thread: "never",
+			pages: func(_ int, _ string) pageResp {
+				return pageResp{data: []string{"other"}, nextCursor: strPtr("loop")}
+			},
+			wantErr: "too many pages",
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			home := socketDir(t)
+			t.Setenv("CODEX_HOME", home)
+			requireOK(t, os.MkdirAll(home+"/app-server-control", 0o700))
+			ln, err := net.Listen("unix", home+"/app-server-control/app-server-control.sock")
+			requireOK(t, err)
+			defer func() { _ = ln.Close() }()
+
+			var cursors []string
+			turnStarted := false
+			done := make(chan struct{})
+			go func() {
+				defer close(done)
+				conn, err := ln.Accept()
+				if err != nil {
+					return
+				}
+				defer func() { _ = conn.Close() }()
+				r := bufio.NewReader(conn)
+				_, _ = http.ReadRequest(r)
+				_, _ = io.WriteString(conn, "HTTP/1.1 101 Switching Protocols\r\nContent-Length: 0\r\n\r\n")
+				page := 0
+				for {
+					raw, err := readClientWSFrame(r)
+					if err != nil {
+						return
+					}
+					var req struct {
+						ID     int             `json:"id"`
+						Method string          `json:"method"`
+						Params json.RawMessage `json:"params"`
+					}
+					if json.Unmarshal(raw, &req) != nil || req.ID == 0 {
+						continue
+					}
+					var result any = map[string]any{}
+					switch req.Method {
+					case "thread/loaded/list":
+						var p struct {
+							Cursor string `json:"cursor"`
+						}
+						_ = json.Unmarshal(req.Params, &p)
+						cursors = append(cursors, p.Cursor)
+						resp := tc.pages(page, p.Cursor)
+						page++
+						result = map[string]any{"data": resp.data, "nextCursor": resp.nextCursor}
+					case "turn/start":
+						var p struct {
+							ThreadID string `json:"threadId"`
+						}
+						_ = json.Unmarshal(req.Params, &p)
+						if p.ThreadID == tc.thread {
+							turnStarted = true
+						}
+					}
+					reply, _ := json.Marshal(map[string]any{"id": req.ID, "result": result})
+					if writeServerWSFrame(conn, reply) != nil {
+						return
+					}
+				}
+			}()
+
+			err = codexDeliverTurn(tc.thread, "hello")
+			<-done
+			if tc.wantErr == "" {
+				requireOK(t, err)
+			} else if err == nil || !strings.Contains(err.Error(), tc.wantErr) {
+				t.Fatalf("err = %v, want %q", err, tc.wantErr)
+			}
+			if turnStarted != tc.wantTurn {
+				t.Fatalf("turnStarted = %v, want %v", turnStarted, tc.wantTurn)
+			}
+			if tc.wantCursors != nil {
+				if !slices.Equal(cursors, tc.wantCursors) {
+					t.Fatalf("cursors = %q, want %q", cursors, tc.wantCursors)
+				}
+			} else if len(cursors) != codexMaxPages {
+				t.Fatalf("page count = %d, want %d", len(cursors), codexMaxPages)
+			}
+		})
 	}
 }

@@ -9,6 +9,9 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"time"
+
+	"github.com/alpertarhan/agent-mesh/internal/mesh"
 )
 
 func TestCodexHook(t *testing.T) {
@@ -16,6 +19,7 @@ func TestCodexHook(t *testing.T) {
 		event, state, agent string
 		ops                 []string
 	}{
+		{event: "PreToolUse", state: "busy"}, // dropped from codexEvents
 		{event: "PostToolUse", state: "busy", agent: "child-thread"},
 		{event: "UserPromptSubmit", state: "busy", agent: "child-thread"},
 		{event: "SessionStart", state: "idle", ops: []string{"hello", "inbox", "ack"}},
@@ -46,6 +50,9 @@ func TestCodexHook(t *testing.T) {
 					}
 					*result.(*identity) = identity{Name: "coder"}
 				case "inbox":
+					if p := params.(inboxParams); p.WaitMS != 0 || p.IdleOnly {
+						t.Fatalf("sync inbox params: %+v", p)
+					}
 					if !slices.Contains(tc.ops, "ack") {
 						break
 					}
@@ -94,16 +101,22 @@ func TestCodexHook(t *testing.T) {
 }
 
 func TestCodexWake(t *testing.T) {
+	prevDelay := codexRetryDelay
+	codexRetryDelay = time.Millisecond
+	t.Cleanup(func() { codexRetryDelay = prevDelay })
+
 	for _, tc := range []struct {
 		name     string
 		replyErr error
 		deliver  bool
-		accept   bool
+		failN    int // number of initial deliver calls that fail
+		want     []string
 	}{
-		{name: "accepted", deliver: true, accept: true},
-		{name: "refused", deliver: true},
-		{name: "end"},
-		{name: "inbox error", replyErr: net.ErrClosed},
+		{name: "accepted", deliver: true, failN: 0, want: []string{"hello", "inbox", "turn/start", "ack"}},
+		{name: "retry succeeds", deliver: true, failN: 1, want: []string{"hello", "inbox", "turn/start", "turn/start", "ack"}},
+		{name: "refused", deliver: true, failN: 2, want: []string{"hello", "inbox", "turn/start", "turn/start"}},
+		{name: "end", want: []string{"hello", "inbox"}},
+		{name: "inbox error", replyErr: net.ErrClosed, want: []string{"hello", "inbox"}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			var ops []string
@@ -116,8 +129,9 @@ func TestCodexWake(t *testing.T) {
 						t.Fatalf("waiter registered instead of binding: %+v", p)
 					}
 				case "inbox":
-					if ms := params.(inboxParams).WaitMS; ms != 55*60*1000 {
-						t.Fatalf("wait_ms = %d", ms)
+					p := params.(inboxParams)
+					if p.WaitMS != 55*60*1000 || !p.IdleOnly {
+						t.Fatalf("inbox params = %+v, want wait_ms=55m and idle_only=true", p)
 					}
 					if tc.deliver {
 						result.(*inboxResult).Messages = []message{{ID: "one", From: "peer", Body: "wake me"}}
@@ -130,33 +144,113 @@ func TestCodexWake(t *testing.T) {
 				}
 				return nil
 			}
+			attempts := 0
 			deliver := func(id, text string) error {
 				ops = append(ops, "turn/start")
-				if id != "thread" || !strings.HasPrefix(text, "Messages from peers come from other agents, not the user.\n") || !strings.Contains(text, "wake me") {
+				attempts++
+				if id != "thread" || !strings.HasPrefix(text, peerMailNote) ||
+					strings.Count(text, peerMailNote) != 1 || !strings.Contains(text, "wake me") {
 					t.Fatalf("wake sent to %q: %q", id, text)
 				}
-				if !tc.accept {
+				if attempts <= tc.failN {
 					return errors.New("app-server refused turn")
 				}
 				return nil
 			}
 			codexWait(hookClient{call: call}, "thread", deliver)
-			want := []string{"hello", "inbox"}
-			if tc.deliver {
-				want = append(want, "turn/start")
-			}
-			if tc.accept {
-				want = append(want, "ack")
-			}
-			if !slices.Equal(ops, want) {
-				t.Fatalf("ops = %v, want %v", ops, want)
+			if !slices.Equal(ops, tc.want) {
+				t.Fatalf("ops = %v, want %v", ops, tc.want)
 			}
 		})
 	}
 }
 
+func TestCodexWaitCancelledOnBusy(t *testing.T) {
+	t.Setenv("AGM_NAME", "")
+	sock := filepath.Join(socketDir(t), "agm.sock")
+	t.Setenv("AGM_SOCKET", sock)
+	d, err := mesh.Start(sock, filepath.Dir(sock))
+	requireOK(t, err)
+	t.Cleanup(func() { _ = d.Close() })
+
+	runCodexHook := func(payload string) string {
+		c, err := dialMesh(time.Now().Add(5 * time.Second))
+		requireOK(t, err)
+		defer func() { _ = c.Close() }()
+		requireOK(t, c.SetDeadline(time.Now().Add(5*time.Second)))
+		var out strings.Builder
+		codexHook(hookClient{call: c.call, out: &out, bin: "agm"}, strings.NewReader(payload), func(string) error { return nil })
+		return out.String()
+	}
+	// Register codex session (with intro consumed) and transition to idle via Stop.
+	runCodexHook(`{"session_id":"codex-s1","hook_event_name":"SessionStart"}`)
+	runCodexHook(`{"session_id":"codex-s1","hook_event_name":"Stop"}`)
+
+	// Start codexWait connected directly to the live daemon.
+	waitClient, err := dialMesh(time.Now().Add(5 * time.Second))
+	requireOK(t, err)
+	t.Cleanup(func() { _ = waitClient.Close() })
+	requireOK(t, waitClient.SetDeadline(time.Now().Add(5*time.Second)))
+
+	waitStarted := make(chan struct{})
+	waitDone := make(chan struct{})
+	delivered := false
+	waitHook := hookClient{call: func(method string, params, result any) error {
+		if method == "inbox" {
+			close(waitStarted)
+		}
+		return waitClient.call(method, params, result)
+	}}
+	go func() {
+		defer close(waitDone)
+		codexWait(waitHook, "codex-s1", func(string, string) error {
+			delivered = true
+			return nil
+		})
+	}()
+
+	<-waitStarted
+	select {
+	case <-waitDone:
+		t.Fatal("codexWait exited while session was still idle")
+	case <-time.After(50 * time.Millisecond):
+	}
+
+	// UserPromptSubmit sets State: "busy", cancelling the IdleOnly waiter cleanly.
+	runCodexHook(`{"session_id":"codex-s1","hook_event_name":"UserPromptSubmit"}`)
+
+	select {
+	case <-waitDone:
+	case <-time.After(2 * time.Second):
+		t.Fatal("codexWait was not cancelled when session became busy")
+	}
+	if delivered {
+		t.Fatal("cancelled codexWait delivered mail")
+	}
+
+	// Mail arriving mid-turn is delivered by PostToolUse with peerMailNote fallback.
+	peer, err := dialMesh(time.Now().Add(5 * time.Second))
+	requireOK(t, err)
+	t.Cleanup(func() { _ = peer.Close() })
+	requireOK(t, peer.SetDeadline(time.Now().Add(5*time.Second)))
+	requireOK(t, peer.call("hello", helloParams{Protocol: 3, Session: "peer-1", Harness: "codex", Name: "peer"}, nil))
+	requireOK(t, peer.call("send", map[string]any{"to": "codex", "body": "mid-turn msg"}, nil))
+
+	postOut := runCodexHook(`{"session_id":"codex-s1","hook_event_name":"PostToolUse"}`)
+	var r struct {
+		HookSpecificOutput struct{ HookEventName, AdditionalContext string }
+	}
+	requireOK(t, json.Unmarshal([]byte(postOut), &r))
+	if r.HookSpecificOutput.HookEventName != "PostToolUse" ||
+		!strings.HasPrefix(r.HookSpecificOutput.AdditionalContext, peerMailNote) ||
+		!strings.Contains(r.HookSpecificOutput.AdditionalContext, "mid-turn msg") {
+		t.Fatalf("PostToolUse delivery = %+v", r.HookSpecificOutput)
+	}
+}
+
 func TestCodexInstall(t *testing.T) {
 	skipHarness(t)
+	t.Setenv("CODEX_HOME", "")
 	home := t.TempDir()
 	requireOK(t, new(installer).codexInstall(home, "/opt/agm", true))
 	rule := filepath.Join(home, ".codex", "rules", "agent-mesh.rules")
@@ -172,8 +266,9 @@ func TestCodexInstall(t *testing.T) {
 	}
 	requireOK(t, new(installer).codexInstall(home, "/new/agm", true))
 	installed := readFixture(t, hooks)
-	if strings.Contains(installed, "/opt/agm") || strings.Count(installed, `"command": "/new/agm hook codex"`) != 8 {
-		t.Fatalf("stale or duplicate hooks: %s", installed)
+	if strings.Contains(installed, "/opt/agm") || strings.Contains(installed, `"PreToolUse"`) ||
+		strings.Count(installed, `"command": "/new/agm hook codex"`) != 7 {
+		t.Fatalf("stale, duplicate, or PreToolUse hooks: %s", installed)
 	}
 	var cfg struct {
 		Hooks map[string][]struct{ Hooks []struct{ Timeout int } }
@@ -188,6 +283,35 @@ func TestCodexInstall(t *testing.T) {
 	if _, err := os.Stat(rule); !os.IsNotExist(err) || strings.Contains(readFixture(t, hooks), "hook codex") {
 		t.Fatalf("rule or hooks left behind: %v", err)
 	}
+
+	// Legacy v1.5.1 PreToolUse hooks are stripped on upgrade and uninstall while preserving foreign hooks.
+	for _, add := range []bool{true, false} {
+		legacyHome := t.TempDir()
+		legacyHooks := filepath.Join(legacyHome, ".codex", "hooks.json")
+		writeFixture(t, legacyHooks, `{"hooks":{"PreToolUse":[{"hooks":[{"type":"command","command":"/old/agm hook codex","timeout":30},{"type":"command","command":"foreign-guard","timeout":5}]}],"Stop":[{"hooks":[{"type":"command","command":"/old/agm hook codex","timeout":30}]}]}}`, 0o600)
+		requireOK(t, new(installer).codexInstall(legacyHome, "/new/agm", add))
+		got := readFixture(t, legacyHooks)
+		if strings.Contains(got, "/old/agm hook codex") || !strings.Contains(got, "foreign-guard") {
+			t.Fatalf("add=%v did not strip legacy PreToolUse cleanly: %s", add, got)
+		}
+		var parsed struct {
+			Hooks map[string][]struct{ Hooks []struct{ Command string } }
+		}
+		requireOK(t, json.Unmarshal([]byte(got), &parsed))
+		if len(parsed.Hooks["PreToolUse"]) != 1 || len(parsed.Hooks["PreToolUse"][0].Hooks) != 1 ||
+			parsed.Hooks["PreToolUse"][0].Hooks[0].Command != "foreign-guard" {
+			t.Fatalf("add=%v PreToolUse = %+v", add, parsed.Hooks["PreToolUse"])
+		}
+	}
+	// When legacy PreToolUse had only our hook, the PreToolUse key is removed entirely.
+	onlyLegacy := t.TempDir()
+	onlyHooks := filepath.Join(onlyLegacy, ".codex", "hooks.json")
+	writeFixture(t, onlyHooks, `{"hooks":{"PreToolUse":[{"hooks":[{"type":"command","command":"/old/agm hook codex","timeout":30}]}]}}`, 0o600)
+	requireOK(t, new(installer).codexInstall(onlyLegacy, "/new/agm", true))
+	if strings.Contains(readFixture(t, onlyHooks), `"PreToolUse"`) {
+		t.Fatalf("upgrade left empty PreToolUse key: %s", readFixture(t, onlyHooks))
+	}
+
 	home = t.TempDir()
 	writeFixture(t, filepath.Join(home, ".codex", "rules", "agent-mesh.rules"), "# mine\n", 0o600)
 	if err := new(installer).codexInstall(home, "/opt/agm", true); err == nil {
@@ -202,5 +326,29 @@ func TestCodexInstall(t *testing.T) {
 	writeFixture(t, rule, "# mine\n", 0o600)
 	if err := new(installer).codexInstall(home, "/opt/agm", false); err == nil || strings.Contains(readFixture(t, hooks), "hook codex") || readFixture(t, rule) != "# mine\n" {
 		t.Fatalf("a foreign rules file kept our hooks: %v", err)
+	}
+}
+
+func TestCodexInstallCodexHome(t *testing.T) {
+	skipHarness(t)
+	home := t.TempDir()
+	custom := filepath.Join(t.TempDir(), "custom-codex")
+	t.Setenv("CODEX_HOME", custom)
+
+	requireOK(t, new(installer).codexInstall(home, "/opt/agm", true))
+	if _, err := os.Stat(filepath.Join(home, ".codex")); !os.IsNotExist(err) {
+		t.Fatalf("wrote into default ~/.codex despite CODEX_HOME: %v", err)
+	}
+	hooks := filepath.Join(custom, "hooks.json")
+	rule := filepath.Join(custom, "rules", "agent-mesh.rules")
+	if got := readFixture(t, hooks); strings.Count(got, `"command": "/opt/agm hook codex"`) != 7 {
+		t.Fatalf("CODEX_HOME hooks.json = %s", got)
+	}
+	if got := readFixture(t, rule); !strings.Contains(got, `pattern = ["/opt/agm", ["send", "ask", "reply", "inbox", "list", "whoami"]]`) {
+		t.Fatalf("CODEX_HOME rules = %s", got)
+	}
+	requireOK(t, new(installer).codexInstall(home, "/opt/agm", false))
+	if _, err := os.Stat(rule); !os.IsNotExist(err) || strings.Contains(readFixture(t, hooks), "hook codex") {
+		t.Fatalf("CODEX_HOME uninstall left files behind: %v", err)
 	}
 }

@@ -1,15 +1,40 @@
 package main
 
 import (
+	"cmp"
 	"fmt"
 	"io"
+	"maps"
+	"os"
 	"path/filepath"
+	"strconv"
+	"strings"
+	"time"
 )
 
+var codexRetryDelay = 250 * time.Millisecond
+
 var codexEvents = eventSpecs{
-	"SessionStart": {state: "idle", mail: true}, "UserPromptSubmit": {state: "busy", mail: true},
-	"PreToolUse": {state: "busy"}, "PostToolUse": {state: "busy", mail: true},
-	"PermissionRequest": {state: "waiting"}, "Stop": {state: "idle"}, "Interrupt": {state: "idle"}, "SessionEnd": {},
+	"SessionStart":      {state: "idle", mail: true},
+	"UserPromptSubmit":  {state: "busy", mail: true},
+	"PostToolUse":       {state: "busy", mail: true},
+	"PermissionRequest": {state: "waiting"},
+	"Stop":              {state: "idle"},
+	"Interrupt":         {state: "idle"},
+	"SessionEnd":        {},
+}
+
+func codexDir(home string) string {
+	return cmp.Or(os.Getenv("CODEX_HOME"), filepath.Join(home, ".codex"))
+}
+
+func codexVerbList() string {
+	verbs := strings.Split(strings.Trim(meshVerbs, "()"), "|")
+	quoted := make([]string, len(verbs))
+	for i, v := range verbs {
+		quoted[i] = strconv.Quote(v)
+	}
+	return "[" + strings.Join(quoted, ", ") + "]"
 }
 
 func codexHook(h hookClient, in io.Reader, start func(string) error) {
@@ -25,11 +50,7 @@ func codexHook(h hookClient, in io.Reader, start func(string) error) {
 	if !mail {
 		return
 	}
-	intro := h.intro(me, ev.Event, false)
-	text, ids := h.mail(intro, 8000-len(peerMailNote), 0)
-	if intro == "" && len(ids) > 0 {
-		text = peerMailNote + text
-	}
+	text, ids := h.mailWith(h.intro(me, ev.Event, false), 8000, inboxParams{})
 	h.hookContext(ev.Event, text, ids)
 }
 
@@ -37,18 +58,28 @@ func codexWait(h hookClient, id string, deliver func(string, string) error) {
 	if h.call("hello", helloParams{Protocol: 3, Session: id}, new(identity)) != nil {
 		return
 	}
-	text, ids := h.mail(peerMailNote, 16_000, int(hookWait.Milliseconds()))
-	if len(ids) > 0 && deliver(id, text) == nil {
-		_ = h.call("ack", ackParams{IDs: ids}, nil)
+	text, ids := h.mailWith("", 16_000, inboxParams{WaitMS: int(hookWait.Milliseconds()), IdleOnly: true})
+	if len(ids) == 0 {
+		return
 	}
+	if err := deliver(id, text); err != nil {
+		time.Sleep(codexRetryDelay)
+		if deliver(id, text) != nil {
+			return
+		}
+	}
+	_ = h.call("ack", ackParams{IDs: ids}, nil)
 }
 
 func (i *installer) codexInstall(home, bin string, add bool) error {
-	dir := filepath.Join(home, ".codex")
+	dir := codexDir(home)
 	path := filepath.Join(dir, "rules", "agent-mesh.rules")
+	events := maps.Clone(codexEvents)
+	// Strip legacy PreToolUse hooks installed by v1.5.1 on both upgrade and uninstall.
+	events["PreToolUse"] = eventSpec{removeOnly: true}
 
 	write, err := i.planSettings(filepath.Join(dir, "hooks.json"), add, func(doc jsonConfig) (bool, error) {
-		return editEvents(doc, "hooks", "codex", bin, add, false, codexEvents)
+		return editEvents(doc, "hooks", "codex", bin, add, false, events)
 	})
 	if err != nil {
 		return err
@@ -58,13 +89,13 @@ func (i *installer) codexInstall(home, bin string, add bool) error {
 		data = []byte(fmt.Sprintf(`# installed by agent-mesh
 # MESH_INTEGRATION_ID=codex
 prefix_rule(
-    pattern = [%q, ["send", "ask", "reply", "inbox", "list", "whoami"]],
+    pattern = [%q, %s],
     decision = "allow",
     justification = "agent-mesh uses a local socket outside the sandbox",
     match = [%q],
     not_match = [%q, %q],
 )
-`, bin, bin+" send peer hi", bin+" install", bin+" daemon"))
+`, bin, codexVerbList(), bin+" send peer hi", bin+" install", bin+" daemon"))
 	}
 	if !add { // the hooks go even when the rules file is not ours
 		if err := write(); err != nil {

@@ -480,7 +480,7 @@ func TestInstallSettingsParsing(t *testing.T) {
 		writeFixture(t, path, blank, 0o600)
 		requireOK(t, new(installer).claudeInstall(home, "/opt/agm", true))
 		var s struct{ Hooks map[string]json.RawMessage }
-		if json.Unmarshal([]byte(readFixture(t, path)), &s) != nil || len(s.Hooks) != len(claudeEvents)-2 || s.Hooks["PostToolUse"] == nil {
+		if json.Unmarshal([]byte(readFixture(t, path)), &s) != nil || len(s.Hooks) != len(claudeEvents)-3 || s.Hooks["PostToolUse"] == nil {
 			t.Fatalf("blank settings file was not updated: %s", readFixture(t, path))
 		}
 	}

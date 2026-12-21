@@ -20,7 +20,11 @@ var claudeEvents = eventSpecs{
 	"PreToolUse":  {matcher: "Bash"},
 	"PostToolUse": {state: "busy", mail: true}, "PostToolBatch": {state: "busy", mail: true},
 	"PermissionRequest": {state: "waiting"}, "Notification": {},
-	"Stop": {state: "idle"}, "Interrupt": {state: "idle"}, "SessionEnd": {},
+	"Stop": {state: "idle"}, "StopFailure": {state: "idle"}, "Interrupt": {state: "idle"}, "SessionEnd": {},
+}
+
+func claudeAtLeast(v []int, major, minor, patch int) bool {
+	return len(v) > 0 && slices.Compare(v, []int{major, minor, patch}) >= 0
 }
 
 func claudeHook(h hookClient, in io.Reader, errOut io.Writer, wait bool) int {
@@ -40,7 +44,7 @@ func claudeHook(h hookClient, in io.Reader, errOut io.Writer, wait bool) int {
 		if ev.Session == "" || ev.AgentID != "" || h.call("hello", p, new(identity)) != nil {
 			return 0
 		}
-		text, ids := h.mail("", 8000, int(hookWait.Milliseconds()))
+		text, ids := h.mailWith("", 8000, inboxParams{WaitMS: int(hookWait.Milliseconds()), IdleOnly: true})
 		if len(ids) == 0 {
 			return 0
 		}
@@ -54,7 +58,7 @@ func claudeHook(h hookClient, in io.Reader, errOut io.Writer, wait bool) int {
 	if !ok || !mail {
 		return 0
 	}
-	text, ids := h.mail(h.intro(me, ev.Event, false), 8000, 0)
+	text, ids := h.mailWith(h.intro(me, ev.Event, false), 8000, inboxParams{})
 	h.hookContext(ev.Event, text, ids)
 	return 0
 }
@@ -91,20 +95,38 @@ func (i *installer) claudeInstall(home, bin string, add bool) error {
 	if runtime.GOOS == "windows" { // PreToolUse only pre-approves agm commands, which Windows does not do
 		delete(events, "PreToolUse")
 	}
+	stopWait := !add // uninstall always strips any existing --wait handler
 	if add {
 		v := claudeVersion()
-		if slices.Compare(v, []int{2, 1, 335}) < 0 {
-			events["Interrupt"] = eventSpec{removeOnly: true}
+		stopWait = claudeAtLeast(v, 2, 1, 69)
+		if !claudeAtLeast(v, 2, 1, 78) {
+			events["StopFailure"] = eventSpec{removeOnly: true}
 		}
-		if slices.Compare(v, []int{2, 1, 118}) < 0 {
+		if runtime.GOOS != "windows" && claudeAtLeast(v, 2, 1, 85) {
+			pre := events["PreToolUse"]
+			pre.ifCond = fmt.Sprintf("Bash(%s *)", agmCommand(bin))
+			events["PreToolUse"] = pre
+		}
+		if !claudeAtLeast(v, 2, 1, 118) {
 			events["PostToolBatch"] = eventSpec{removeOnly: true}
 		} else {
 			events["PostToolUse"] = eventSpec{removeOnly: true}
 		}
+		if !claudeAtLeast(v, 2, 1, 335) {
+			events["Interrupt"] = eventSpec{removeOnly: true}
+		}
 	}
 	var removed []string
 	err := i.editSettings(path, add, func(doc jsonConfig) (bool, error) {
-		changed, err := editEvents(doc, "hooks", "claude", bin, add, true, events)
+		stripped := false
+		if add && !stopWait {
+			var err error
+			stripped, err = editEvents(doc, "hooks", "claude", bin, false, true, eventSpecs{"Stop": {}})
+			if err != nil {
+				return false, err
+			}
+		}
+		changed, err := editEvents(doc, "hooks", "claude", bin, add, stopWait, events)
 		if err != nil {
 			return false, err
 		}
@@ -115,7 +137,7 @@ func (i *installer) claudeInstall(home, bin string, add bool) error {
 			removed = append(removed, rule)
 			return true
 		}, "")
-		return changed || edited, err
+		return stripped || changed || edited, err
 	})
 	if err == nil {
 		for _, rule := range removed {

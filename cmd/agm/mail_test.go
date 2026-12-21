@@ -67,8 +67,8 @@ func TestHookBudgets(t *testing.T) {
 		limit       int
 		run         func(hookClient)
 	}{
-		{"claude", "", 8000, func(h hookClient) { claudeHook(h, strings.NewReader(prompt), io.Discard, false) }},
-		{"claude waiter", "", 8000, func(h hookClient) {
+		{"claude", peerMailNote, 8000, func(h hookClient) { claudeHook(h, strings.NewReader(prompt), io.Discard, false) }},
+		{"claude waiter", peerMailNote, 8000, func(h hookClient) {
 			claudeHook(h, strings.NewReader(`{"session_id":"s","hook_event_name":"Stop"}`), io.Discard, true)
 		}},
 		{"muse", peerMailNote, 16_000, func(h hookClient) { museHook(h, strings.NewReader(prompt)) }},

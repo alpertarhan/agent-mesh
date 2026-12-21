@@ -36,6 +36,8 @@ func TestClaudeDelivery(t *testing.T) {
 		{event: "Notification", notice: "agent_needs_input", state: "waiting"},
 		{event: "Stop", state: "idle"},
 		{event: "Stop", state: "idle", agent: "sub-1", skip: true},
+		{event: "StopFailure", state: "idle"},
+		{event: "StopFailure", state: "idle", agent: "sub-1", skip: true},
 		{event: "Interrupt", source: "user", state: "idle"},
 		{event: "SessionEnd"},
 		{event: "SessionEnd", agent: "sub-1", skip: true},
@@ -69,9 +71,9 @@ func TestClaudeDelivery(t *testing.T) {
 					}
 					*result.(*identity) = identity{Name: "claude-agent"}
 				case "inbox":
-					ms := p.(inboxParams).WaitMS
-					if (tc.wait && ms != 55*60*1000) || (!tc.wait && ms != 0) {
-						t.Fatalf("wait_ms = %d", ms)
+					req := p.(inboxParams)
+					if (tc.wait && (req.WaitMS != 55*60*1000 || !req.IdleOnly)) || (!tc.wait && (req.WaitMS != 0 || req.IdleOnly)) {
+						t.Fatalf("inbox params = %+v (wait=%v)", req, tc.wait)
 					}
 					if !tc.empty {
 						body := strings.Repeat("<", 3800)
@@ -137,6 +139,7 @@ func TestClaudeDelivery(t *testing.T) {
 			}
 			if len(ctx) > 8000 || len(acked) != 2 || !slices.Equal(acked, []string{"one", "two"}) ||
 				!strings.Contains(ctx, "more mail") || !strings.Contains(ctx, ", in reply to rq:") || strings.Contains(ctx, "agm message three") ||
+				strings.Count(ctx, peerMailNote) != 1 ||
 				strings.Contains(ctx, "claude-agent") != (tc.event == "SessionStart") {
 				t.Fatalf("rendered %d bytes and acked %v, expected exactly two messages within the cap", len(ctx), acked)
 			}
@@ -176,8 +179,8 @@ func TestClaudeInstaller(t *testing.T) {
 		requireOK(t, new(installer).claudeInstall(home, bin, true))
 	}
 	installed := readFixture(t, path)
-	for _, want := range []string{`"PermissionRequest"`, `"Interrupt"`, `"asyncRewake": true`, "/new/agm hook claude --wait", `"matcher": "Bash"`,
-		"Bash(agm restart *)", "foreign-hook && check"} {
+	for _, want := range []string{`"PermissionRequest"`, `"StopFailure"`, `"Interrupt"`, `"asyncRewake": true`, "/new/agm hook claude --wait",
+		`"matcher": "Bash"`, `"if": "Bash(/new/agm *)"`, "Bash(agm restart *)", "foreign-hook && check"} {
 		if !strings.Contains(installed, want) {
 			t.Errorf("missing %q", want)
 		}
@@ -194,7 +197,7 @@ func TestClaudeInstaller(t *testing.T) {
 			t.Errorf("uninstall removed %q", want)
 		}
 	}
-	for _, removed := range []string{"PermissionRequest", "asyncRewake", "agm send", "agm whoami", "agm resolve", "agm hook claude"} {
+	for _, removed := range []string{"PermissionRequest", "StopFailure", "asyncRewake", `"if":`, "agm send", "agm whoami", "agm resolve", "agm hook claude"} {
 		if strings.Contains(got, removed) {
 			t.Errorf("uninstall left %q", removed)
 		}
@@ -209,28 +212,221 @@ func TestClaudeHookVersions(t *testing.T) {
 	home := t.TempDir()
 	t.Setenv("PATH", home)
 	path := filepath.Join(home, ".claude", "settings.json")
-	for _, tc := range []struct {
-		version          string
-		batch, interrupt bool
-	}{
-		{"2.1.117", false, false},
-		{"2.1.118", true, false},
-		{"2.1.334", true, false},
-		{"2.1.335", true, true},
-		{"2.2.0", true, true},
-		{"unknown", false, false},
-	} {
+	writeFixture(t, path, `{"hooks":{"Stop":[{"hooks":[{"type":"command","command":"foreign-stop"}]}]}}`, 0o600)
+
+	setVersion := func(ver string) {
+		claudeBin := filepath.Join(home, "claude")
 		if runtime.GOOS == "windows" {
-			writeFixture(t, filepath.Join(home, "claude.cmd"), "@if \"%1\"==\"--version\" echo "+tc.version+"\r\n", 0o700)
+			claudeBin = filepath.Join(home, "claude.cmd")
+		}
+		if ver == "" {
+			_ = os.Remove(claudeBin)
+			return
+		}
+		if runtime.GOOS == "windows" {
+			writeFixture(t, claudeBin, "@if \"%1\"==\"--version\" echo "+ver+"\r\n", 0o700)
 		} else {
-			writeFixture(t, filepath.Join(home, "claude"), "#!/bin/sh\n[ \"$1\" = --version ] && echo '"+tc.version+" (Claude Code)'\n", 0o700)
+			writeFixture(t, claudeBin, "#!/bin/sh\n[ \"$1\" = --version ] && echo '"+ver+" (Claude Code)'\n", 0o700)
 		}
+	}
+
+	type hookEntry struct {
+		Type        string `json:"type"`
+		Command     string `json:"command"`
+		If          string `json:"if"`
+		Timeout     int    `json:"timeout"`
+		AsyncRewake bool   `json:"asyncRewake"`
+	}
+	type settingsDoc struct {
+		Hooks map[string][]struct {
+			Matcher string      `json:"matcher"`
+			Hooks   []hookEntry `json:"hooks"`
+		} `json:"hooks"`
+	}
+
+	for _, tc := range []struct {
+		version                                       string
+		rewake, stopFailure, ifCond, batch, interrupt bool
+	}{
+		{"", false, false, false, false, false}, // claude missing from PATH -> nil version
+		{"unknown", false, false, false, false, false},
+		{"2.1.68", false, false, false, false, false},
+		{"2.1.69", true, false, false, false, false},
+		{"2.1.77", true, false, false, false, false},
+		{"2.1.78", true, true, false, false, false},
+		{"2.1.84", true, true, false, false, false},
+		{"2.1.85", true, true, true, false, false},
+		{"2.1.117", true, true, true, false, false},
+		{"2.1.118", true, true, true, true, false},
+		{"2.1.334", true, true, true, true, false},
+		{"2.1.335", true, true, true, true, true},
+		{"2.2.0", true, true, true, true, true},
+		// Downgrade strips each gated feature cleanly, including --wait on < 2.1.69 and nil.
+		{"2.1.84", true, true, false, false, false},
+		{"2.1.77", true, false, false, false, false},
+		{"2.1.68", false, false, false, false, false},
+		{"", false, false, false, false, false},
+	} {
+		setVersion(tc.version)
 		requireOK(t, new(installer).claudeInstall(home, testBin, true))
-		installed := readFixture(t, path)
-		if strings.Contains(installed, `"PostToolBatch"`) != tc.batch || strings.Contains(installed, `"PostToolUse"`) == tc.batch ||
-			strings.Contains(installed, `"Interrupt"`) != tc.interrupt {
-			t.Errorf("wrong hooks on %s: %s", tc.version, installed)
+		raw := readFixture(t, path)
+		var cfg settingsDoc
+		requireOK(t, json.Unmarshal([]byte(raw), &cfg))
+
+		// Foreign Stop hook must survive every upgrade and downgrade.
+		if !strings.Contains(raw, `"foreign-stop"`) {
+			t.Fatalf("version %q removed foreign Stop hook: %s", tc.version, raw)
 		}
+		_, hasBatch := cfg.Hooks["PostToolBatch"]
+		_, hasPost := cfg.Hooks["PostToolUse"]
+		_, hasInterrupt := cfg.Hooks["Interrupt"]
+		_, hasStopFailure := cfg.Hooks["StopFailure"]
+		if hasBatch != tc.batch || hasPost == tc.batch || hasInterrupt != tc.interrupt || hasStopFailure != tc.stopFailure {
+			t.Errorf("version %q events: batch=%v post=%v interrupt=%v stopFailure=%v, want batch=%v interrupt=%v stopFailure=%v",
+				tc.version, hasBatch, hasPost, hasInterrupt, hasStopFailure, tc.batch, tc.interrupt, tc.stopFailure)
+		}
+
+		// Verify Stop sync + asyncRewake (--wait) handler count and fields.
+		hasRewake, hasWaitCmd := false, false
+		for _, g := range cfg.Hooks["Stop"] {
+			for _, h := range g.Hooks {
+				if h.AsyncRewake {
+					hasRewake = true
+					if h.Timeout != 3600 {
+						t.Errorf("version %q asyncRewake timeout = %d, want 3600", tc.version, h.Timeout)
+					}
+				}
+				if strings.HasSuffix(h.Command, " --wait") {
+					hasWaitCmd = true
+				}
+			}
+		}
+		if hasRewake != tc.rewake || hasWaitCmd != tc.rewake {
+			t.Errorf("version %q Stop --wait: rewake=%v waitCmd=%v, want %v (raw=%s)", tc.version, hasRewake, hasWaitCmd, tc.rewake, raw)
+		}
+
+		// Verify PreToolUse "if" condition on Unix.
+		if runtime.GOOS != "windows" {
+			pre := cfg.Hooks["PreToolUse"]
+			if len(pre) != 1 || len(pre[0].Hooks) != 1 {
+				t.Fatalf("version %q PreToolUse = %+v", tc.version, pre)
+			}
+			wantIf := ""
+			if tc.ifCond {
+				wantIf = fmt.Sprintf("Bash(%s *)", agmCommand(testBin))
+			}
+			if pre[0].Hooks[0].If != wantIf {
+				t.Errorf("version %q PreToolUse if = %q, want %q", tc.version, pre[0].Hooks[0].If, wantIf)
+			}
+		}
+	}
+
+	// Install on 2.1.335, then remove claude from PATH and uninstall: everything including --wait, StopFailure, and "if" goes.
+	setVersion("2.1.335")
+	requireOK(t, new(installer).claudeInstall(home, testBin, true))
+	setVersion("")
+	requireOK(t, new(installer).claudeInstall(home, testBin, false))
+	after := readFixture(t, path)
+	for _, removed := range []string{"asyncRewake", "--wait", "StopFailure", "PostToolBatch", "Interrupt", `"if":`, "hook claude"} {
+		if strings.Contains(after, removed) {
+			t.Errorf("uninstall with missing claude left %q: %s", removed, after)
+		}
+	}
+	if !strings.Contains(after, `"foreign-stop"`) {
+		t.Fatalf("uninstall removed foreign Stop hook: %s", after)
+	}
+
+	// Unsafe path falls back via agmCommand(bin) to "Bash(agm *)" in "if".
+	if runtime.GOOS != "windows" {
+		setVersion("2.1.85")
+		spaceHome := t.TempDir()
+		requireOK(t, new(installer).claudeInstall(spaceHome, "/opt/my agm", true))
+		var cfg settingsDoc
+		requireOK(t, json.Unmarshal([]byte(readFixture(t, filepath.Join(spaceHome, ".claude", "settings.json"))), &cfg))
+		if got := cfg.Hooks["PreToolUse"][0].Hooks[0].If; got != "Bash(agm *)" {
+			t.Fatalf("unsafe-path PreToolUse if = %q, want %q", got, "Bash(agm *)")
+		}
+	}
+}
+
+func TestClaudeWaitCancelledOnBusy(t *testing.T) {
+	t.Setenv("AGM_NAME", "")
+	t.Setenv("GROK_HOOK_NAME", "")
+	t.Setenv("GROK_HOOK_EVENT", "")
+	sock := filepath.Join(socketDir(t), "agm.sock")
+	t.Setenv("AGM_SOCKET", sock)
+	d, err := mesh.Start(sock, filepath.Dir(sock))
+	requireOK(t, err)
+	t.Cleanup(func() { _ = d.Close() })
+
+	runClaudeHook := func(payload string) string {
+		c, err := dialMesh(time.Now().Add(5 * time.Second))
+		requireOK(t, err)
+		defer func() { _ = c.Close() }()
+		requireOK(t, c.SetDeadline(time.Now().Add(5*time.Second)))
+		var out, errOut strings.Builder
+		claudeHook(hookClient{call: c.call, out: &out, bin: "agm"}, strings.NewReader(payload), &errOut, false)
+		return out.String()
+	}
+	// Register session (consuming intro) and transition to idle via Stop.
+	runClaudeHook(`{"session_id":"claude-s1","hook_event_name":"SessionStart"}`)
+	runClaudeHook(`{"session_id":"claude-s1","hook_event_name":"Stop"}`)
+
+	// Start Stop --wait connected directly to the live daemon.
+	waitClient, err := dialMesh(time.Now().Add(5 * time.Second))
+	requireOK(t, err)
+	t.Cleanup(func() { _ = waitClient.Close() })
+	requireOK(t, waitClient.SetDeadline(time.Now().Add(5*time.Second)))
+
+	waitStarted := make(chan struct{})
+	waitDone := make(chan int, 1)
+	var waitOut, waitErr strings.Builder
+	waitHook := hookClient{out: &waitOut, bin: "agm", call: func(method string, params, result any) error {
+		if method == "inbox" {
+			close(waitStarted)
+		}
+		return waitClient.call(method, params, result)
+	}}
+	go func() {
+		waitDone <- claudeHook(waitHook, strings.NewReader(`{"session_id":"claude-s1","hook_event_name":"Stop"}`), &waitErr, true)
+	}()
+
+	<-waitStarted
+	select {
+	case st := <-waitDone:
+		t.Fatalf("claude Stop --wait exited with %d while session was idle", st)
+	case <-time.After(50 * time.Millisecond):
+	}
+
+	// UserPromptSubmit sets State: "busy", cancelling the IdleOnly waiter cleanly.
+	runClaudeHook(`{"session_id":"claude-s1","hook_event_name":"UserPromptSubmit"}`)
+
+	select {
+	case st := <-waitDone:
+		if st != 0 || waitErr.Len() != 0 {
+			t.Fatalf("cancelled Stop --wait returned status %d, stderr %q", st, waitErr.String())
+		}
+	case <-time.After(2 * time.Second):
+		t.Fatal("claude Stop --wait was not cancelled when session became busy")
+	}
+
+	// Mail arriving mid-turn is delivered by PostToolUse with peerMailNote fallback.
+	peer, err := dialMesh(time.Now().Add(5 * time.Second))
+	requireOK(t, err)
+	t.Cleanup(func() { _ = peer.Close() })
+	requireOK(t, peer.SetDeadline(time.Now().Add(5*time.Second)))
+	requireOK(t, peer.call("hello", helloParams{Protocol: 3, Session: "peer-1", Harness: "claude", Name: "peer"}, nil))
+	requireOK(t, peer.call("send", map[string]any{"to": "claude", "body": "mid-turn msg"}, nil))
+
+	postOut := runClaudeHook(`{"session_id":"claude-s1","hook_event_name":"PostToolUse"}`)
+	var r struct {
+		HookSpecificOutput struct{ HookEventName, AdditionalContext string }
+	}
+	requireOK(t, json.Unmarshal([]byte(postOut), &r))
+	if r.HookSpecificOutput.HookEventName != "PostToolUse" ||
+		!strings.HasPrefix(r.HookSpecificOutput.AdditionalContext, peerMailNote) ||
+		!strings.Contains(r.HookSpecificOutput.AdditionalContext, "mid-turn msg") {
+		t.Fatalf("PostToolUse delivery = %+v", r.HookSpecificOutput)
 	}
 }
 

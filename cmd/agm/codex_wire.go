@@ -2,7 +2,6 @@ package main
 
 import (
 	"bufio"
-	"cmp"
 	"crypto/rand"
 	"encoding/base64"
 	"encoding/binary"
@@ -22,13 +21,13 @@ import (
 const (
 	codexIOTimeout  = 20 * time.Second
 	codexMaxMessage = 16 << 20
+	codexMaxPages   = 100
 )
 
 // A lost response may replay accepted mail later; never ack without acceptance.
 func codexDeliverTurn(thread, text string) error {
 	userHome, _ := os.UserHomeDir()
-	home := cmp.Or(os.Getenv("CODEX_HOME"), filepath.Join(userHome, ".codex"))
-	sock := filepath.Join(home, "app-server-control", "app-server-control.sock")
+	sock := filepath.Join(codexDir(userHome), "app-server-control", "app-server-control.sock")
 	conn, err := net.DialTimeout("unix", sock, 2*time.Second)
 	if err != nil {
 		return fmt.Errorf("codex app-server unavailable: %w", err)
@@ -47,15 +46,36 @@ func codexDeliverTurn(thread, text string) error {
 	if err := w.write(0x1, []byte(`{"method":"initialized"}`)); err != nil {
 		return err
 	}
-	var loaded struct{ Data []string }
-	if err := w.call("thread/loaded/list", map[string]any{}, &loaded); err != nil {
+	if err := w.threadLoaded(thread); err != nil {
 		return err
-	}
-	if !slices.Contains(loaded.Data, thread) {
-		return errors.New("codex thread not loaded")
 	}
 	input := []map[string]string{{"type": "text", "text": text}}
 	return w.call("turn/start", map[string]any{"threadId": thread, "input": input}, nil)
+}
+
+func (w *codexWire) threadLoaded(thread string) error {
+	cursor := ""
+	for range codexMaxPages {
+		params := map[string]any{}
+		if cursor != "" {
+			params["cursor"] = cursor
+		}
+		var loaded struct {
+			Data       []string `json:"data"`
+			NextCursor string   `json:"nextCursor"`
+		}
+		if err := w.call("thread/loaded/list", params, &loaded); err != nil {
+			return err
+		}
+		if slices.Contains(loaded.Data, thread) {
+			return nil
+		}
+		if loaded.NextCursor == "" {
+			return errors.New("codex thread not loaded")
+		}
+		cursor = loaded.NextCursor
+	}
+	return errors.New("codex thread/loaded/list: too many pages")
 }
 
 type codexWire struct {
