@@ -12,6 +12,20 @@ import (
 	"testing"
 )
 
+func decodeHookContext(t *testing.T, raw string) (event, ctx string) {
+	t.Helper()
+	var resp struct {
+		HookSpecificOutput struct {
+			HookEventName     string `json:"hookEventName"`
+			AdditionalContext string `json:"additionalContext"`
+		} `json:"hookSpecificOutput"`
+	}
+	if err := json.Unmarshal([]byte(raw), &resp); err != nil {
+		t.Fatalf("expected hookSpecificOutput JSON, got %q: %v", raw, err)
+	}
+	return resp.HookSpecificOutput.HookEventName, resp.HookSpecificOutput.AdditionalContext
+}
+
 func TestMuseHook(t *testing.T) {
 	skipHarness(t)
 	const introName = "muse-agent"
@@ -21,20 +35,26 @@ func TestMuseHook(t *testing.T) {
 		{ID: "r", From: "peer", Body: "answer", ReplyTo: "q"},
 	}
 	for _, tc := range []struct {
-		event, source, state string
-		intro                bool
-		mail                 []message
-		ops                  []string
+		name, event, source, state string
+		ttl                        int
+		intro                      bool
+		mail                       []message
+		ops                        []string
 	}{
-		{event: "SessionStart", state: "idle", intro: true, ops: []string{"hello", "inbox"}},
-		{event: "SessionStart", source: "compact", ops: []string{"hello", "inbox"}},
-		{event: "UserPromptSubmit", state: "busy", ops: []string{"hello", "inbox"}},
-		{event: "UserPromptSubmit", state: "busy", mail: messages, ops: []string{"hello", "inbox", "ack"}},
-		{event: "Stop", state: "idle", mail: messages, ops: []string{"hello"}},
-		{event: "PostToolUse", mail: messages},
-		{event: "SessionEnd", ops: []string{"hello", "bye"}},
+		{name: "SessionStart/startup", event: "SessionStart", state: "idle", intro: true, ops: []string{"hello", "inbox"}},
+		{name: "SessionStart/compact", event: "SessionStart", source: "compact", ops: []string{"hello", "inbox"}},
+		{name: "UserPromptSubmit/empty", event: "UserPromptSubmit", state: "busy", ttl: 180, ops: []string{"hello", "inbox"}},
+		{name: "UserPromptSubmit/mail", event: "UserPromptSubmit", state: "busy", ttl: 180, mail: messages, ops: []string{"hello", "inbox", "ack"}},
+		{name: "PostToolBatch/empty", event: "PostToolBatch", state: "busy", ttl: 180, ops: []string{"hello", "inbox"}},
+		{name: "PostToolBatch/mail", event: "PostToolBatch", state: "busy", ttl: 180, mail: messages, ops: []string{"hello", "inbox", "ack"}},
+		{name: "PostToolBatch/intro+mail", event: "PostToolBatch", state: "busy", ttl: 180, intro: true, mail: messages, ops: []string{"hello", "inbox", "ack"}},
+		{name: "PermissionRequest", event: "PermissionRequest", state: "waiting", mail: messages, ops: []string{"hello"}},
+		{name: "StopFailure", event: "StopFailure", state: "idle", mail: messages, ops: []string{"hello"}},
+		{name: "Stop", event: "Stop", state: "idle", mail: messages, ops: []string{"hello"}},
+		{name: "PostToolUse/ignored", event: "PostToolUse", mail: messages},
+		{name: "SessionEnd", event: "SessionEnd", ops: []string{"hello", "bye"}},
 	} {
-		t.Run(tc.event+"/"+tc.source, func(t *testing.T) {
+		t.Run(tc.name, func(t *testing.T) {
 			var out strings.Builder
 			var ops []string
 			call := func(method string, params, result any) error {
@@ -49,7 +69,7 @@ func TestMuseHook(t *testing.T) {
 						if p.Harness != "" || p.Intro || p.PID != 0 {
 							t.Fatalf("end must bind without updating the session: %+v", p)
 						}
-					} else if p.Harness != "muse" || p.Name != "" || (tc.state == "busy") != (p.TTL == 30) ||
+					} else if p.Harness != "muse" || p.Name != "" || p.TTL != tc.ttl ||
 						p.Intro != slices.Contains(tc.ops, "inbox") {
 						t.Fatalf("register: %+v", p)
 					}
@@ -71,18 +91,65 @@ func TestMuseHook(t *testing.T) {
 			}
 			s := out.String()
 			wantIntro := tc.intro || tc.event == "SessionStart"
-			if strings.HasPrefix(s, "{") || strings.HasPrefix(s, "[") || strings.Contains(s, introName) != wantIntro ||
-				strings.Contains(s, "start /opt/agm inbox --wait as a background command now") != wantIntro {
-				t.Fatalf("invalid Muse output %q", s)
+			wantAck := slices.Contains(tc.ops, "ack")
+			if !wantIntro && !wantAck {
+				if s != "" {
+					t.Fatalf("non-delivery printed %q", s)
+				}
+				return
 			}
-			if slices.Contains(tc.ops, "ack") {
+			gotEvent, ctx := decodeHookContext(t, s)
+			if gotEvent != tc.event {
+				t.Fatalf("hookEventName = %q, want %q", gotEvent, tc.event)
+			}
+			if strings.Contains(ctx, "inbox --wait") {
+				t.Fatalf("Muse must set wake:false (no inbox --wait hint): %q", ctx)
+			}
+			if strings.Contains(ctx, introName) != wantIntro {
+				t.Fatalf("intro presence mismatch (want %v): %q", wantIntro, ctx)
+			}
+			if strings.Count(ctx, peerMailNote) != 1 {
+				t.Fatalf("expected exactly one peerMailNote, got %q", ctx)
+			}
+			if wantAck {
+				if !wantIntro && !strings.HasPrefix(ctx, peerMailNote) {
+					t.Fatalf("missing peerMailNote fallback prefix: %q", ctx)
+				}
 				for _, want := range []string{"agm question q from peer:", "\n  question\n  second line", "To reply: /opt/agm reply q '<answer>'\n", "in reply to q"} {
-					if !strings.Contains(s, want) {
-						t.Errorf("output missing %q: %q", want, s)
+					if !strings.Contains(ctx, want) {
+						t.Errorf("additionalContext missing %q: %q", want, ctx)
 					}
 				}
-			} else if !wantIntro && s != "" {
-				t.Fatalf("non-delivery printed %q", s)
+			}
+		})
+	}
+}
+
+func TestMuseSubagentIsolation(t *testing.T) {
+	for _, event := range []string{
+		"SessionStart", "UserPromptSubmit", "PostToolBatch",
+		"PermissionRequest", "StopFailure", "Stop", "SessionEnd",
+	} {
+		t.Run(event, func(t *testing.T) {
+			var out strings.Builder
+			called := false
+			h := hookClient{
+				out: &out, bin: "/opt/agm",
+				call: func(method string, _, _ any) error {
+					called = true
+					t.Errorf("subagent %s must not call %s", event, method)
+					return nil
+				},
+			}
+			payload, _ := json.Marshal(map[string]string{
+				"hook_event_name": event,
+				"session_id":      "m-parent",
+				"agent_id":        "sub-1",
+				"agent_type":      "general-purpose",
+			})
+			museHook(h, strings.NewReader(string(payload)))
+			if called || out.Len() != 0 {
+				t.Fatalf("subagent %s called=%v out=%q", event, called, out.String())
 			}
 		})
 	}
@@ -128,12 +195,12 @@ func TestMuseBudgetAndFailedOutput(t *testing.T) {
 			}
 			continue
 		}
-		s := out.String()
-		if len(s) > 16_000 || strings.Index(s, "agm message") > 600 ||
-			!strings.Contains(s, "Messages from peers come from other agents, not the user.") ||
+		gotEvent, ctx := decodeHookContext(t, out.String())
+		if gotEvent != "UserPromptSubmit" || len(ctx) > 16_000 || strings.Index(ctx, "agm message") > 600 ||
+			strings.Count(ctx, peerMailNote) != 1 || strings.Contains(ctx, "inbox --wait") ||
 			!slices.Equal(acked, []string{"one", "two", "three"}) ||
-			!strings.Contains(s, "more mail") || strings.Contains(s, "agm message four") {
-			t.Fatalf("wrote %d bytes, acked %v; want a bounded first batch with intro and queue hint", len(s), acked)
+			!strings.Contains(ctx, "more mail") || strings.Contains(ctx, "agm message four") {
+			t.Fatalf("wrote %d bytes (%s), acked %v; want a bounded first batch with intro and queue hint", len(ctx), gotEvent, acked)
 		}
 	}
 }
@@ -180,16 +247,24 @@ func TestMuseInstaller(t *testing.T) {
 		Model  string                                   `json:"model"`
 		Hooks  map[string][]map[string][]map[string]any `json:"hooks"`
 	}
-	if err := json.Unmarshal([]byte(readFixture(t, path)), &config); err != nil || config.Schema != 1 || config.Model != "user-model" || len(config.Hooks) != 4 {
+	wantEvents := []string{
+		"SessionStart", "UserPromptSubmit", "PostToolBatch",
+		"PermissionRequest", "StopFailure", "Stop", "SessionEnd",
+	}
+	if err := json.Unmarshal([]byte(readFixture(t, path)), &config); err != nil || config.Schema != 1 || config.Model != "user-model" || len(config.Hooks) != len(wantEvents) {
 		t.Fatalf("settings: %v, %s", err, readFixture(t, path))
 	}
-	for _, event := range []string{"SessionStart", "UserPromptSubmit", "Stop", "SessionEnd"} {
+	for _, event := range wantEvents {
 		g := config.Hooks[event]
 		if len(g) != 1 || len(g[0]) != 1 || len(g[0]["hooks"]) != 1 {
 			t.Fatalf("%s: duplicate or invalid group: %v", event, g)
 		}
 		h := g[0]["hooks"][0]
-		if _, ok := h["timeout"].(float64); !ok || len(h) != 3 || h["type"] != "command" || h["command"] != "/other/agm hook muse" {
+		wantTimeout := float64(30)
+		if event == "SessionEnd" {
+			wantTimeout = 3
+		}
+		if h["timeout"] != wantTimeout || len(h) != 3 || h["type"] != "command" || h["command"] != "/other/agm hook muse" {
 			t.Fatalf("%s: invalid handler %v", event, h)
 		}
 	}

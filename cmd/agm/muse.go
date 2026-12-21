@@ -7,9 +7,13 @@ import (
 )
 
 var museEvents = eventSpecs{
-	"SessionStart":     {state: "idle", mail: true},
-	"UserPromptSubmit": {state: "busy", mail: true, ttl: 30}, // cancelling a turn sends no Stop
-	"Stop":             {state: "idle"}, "SessionEnd": {},
+	"SessionStart":      {state: "idle", mail: true},
+	"UserPromptSubmit":  {state: "busy", mail: true, ttl: 180}, // cancelling a turn sends no sync Stop
+	"PostToolBatch":     {state: "busy", mail: true, ttl: 180},
+	"PermissionRequest": {state: "waiting"},
+	"StopFailure":       {state: "idle"},
+	"Stop":              {state: "idle"},
+	"SessionEnd":        {},
 }
 
 func museHook(h hookClient, in io.Reader) {
@@ -18,10 +22,10 @@ func museHook(h hookClient, in io.Reader) {
 	if !ok || !mail {
 		return
 	}
-	text, ids := h.mail(h.intro(me, ev.Event, true), 16_000, 0)
-	if writeText(h.out, text) == nil && len(ids) > 0 {
-		_ = h.call("ack", ackParams{IDs: ids}, nil)
-	}
+	// Muse 1.5+ wakes quiet background commands every 5 min with no opt-out, so wake is false.
+	// PostToolBatch silently ignores plain text stdout; JSON additionalContext works on all three.
+	text, ids := h.mailWith(h.intro(me, ev.Event, false), 16_000, inboxParams{})
+	h.hookContext(ev.Event, text, ids)
 }
 
 func (i *installer) museInstall(home, bin string, add bool) error {

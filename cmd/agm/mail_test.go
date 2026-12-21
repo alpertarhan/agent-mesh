@@ -71,7 +71,8 @@ func TestHookBudgets(t *testing.T) {
 		{"claude waiter", "", 8000, func(h hookClient) {
 			claudeHook(h, strings.NewReader(`{"session_id":"s","hook_event_name":"Stop"}`), io.Discard, true)
 		}},
-		{"muse", "", 16_000, func(h hookClient) { museHook(h, strings.NewReader(prompt)) }},
+		{"muse", peerMailNote, 16_000, func(h hookClient) { museHook(h, strings.NewReader(prompt)) }},
+		{"zcode", peerMailNote, 8000, func(h hookClient) { zcodeHook(h, strings.NewReader(prompt)) }},
 		{"crush", peerMailNote, 16_000, func(h hookClient) {
 			crushHook(h, strings.NewReader(`{"session_id":"s","hook_event_name":"PreToolUse","tool_name":"bash","tool_input":{"command":"make"}}`))
 		}},

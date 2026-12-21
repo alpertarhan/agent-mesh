@@ -740,7 +740,7 @@ func TestDaemonStartsDetached(t *testing.T) {
 }
 
 func TestAgyAndMuseTargetsHaveSkill(t *testing.T) {
-	for _, name := range []string{"agy", "muse"} {
+	for _, name := range []string{"agy", "muse", "zcode"} {
 		if got := integrations.Find(name).Skill; got != "skill" {
 			t.Errorf("%s target Skill = %q, want %q", name, got, "skill")
 		}

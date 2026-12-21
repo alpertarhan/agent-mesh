@@ -62,6 +62,8 @@ func runHook(args []string) int {
 		grokHook(h, os.Stdin)
 	case "muse":
 		museHook(h, os.Stdin)
+	case "zcode":
+		zcodeHook(h, os.Stdin)
 	case "agy":
 		event := ""
 		if len(args) == 1 {

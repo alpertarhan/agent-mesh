@@ -44,7 +44,8 @@ func manage(names []string, add bool, out io.Writer) error {
 	i := new(installer)
 	edit := map[string]func(string, string, bool) error{
 		"opencode": i.opencodeInstall, "claude": i.claudeInstall, "codex": i.codexInstall,
-		"crush": i.crushInstall, "grok": i.grokInstall, "droid": i.droidInstall, "agy": i.agyInstall, "muse": i.museInstall,
+		"crush": i.crushInstall, "grok": i.grokInstall, "droid": i.droidInstall,
+		"agy": i.agyInstall, "muse": i.museInstall, "zcode": i.zcodeInstall,
 	}
 	all := len(names) == 0
 	if all {
