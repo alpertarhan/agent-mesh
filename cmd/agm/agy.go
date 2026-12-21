@@ -10,10 +10,25 @@ import (
 	"strings"
 )
 
-const agyAtom = "[-A-Za-z0-9_./:=,+@%^!~]+" + meshQuoted
+const (
+	agyAtom    = "[-A-Za-z0-9_./:=,+@%^!~]+" + meshQuoted
+	agyBusyTTL = 300
+)
 
 // agyOldQuoted is meshQuoted as rules up to 1.0.2 wrote it; fish could escape its single quotes.
 const agyOldQuoted = `|'[^']*'|"[^"$` + "`" + `\\]*"`
+
+type agySystemMessage struct {
+	SystemMessage string `json:"systemMessage"`
+}
+
+type agyStep struct {
+	SystemMessage agySystemMessage `json:"systemMessage"`
+}
+
+func agySystemStep(text string) agyStep {
+	return agyStep{SystemMessage: agySystemMessage{SystemMessage: text}}
+}
 
 func agyHook(h hookClient, event string, in io.Reader) {
 	var ev struct {
@@ -23,32 +38,51 @@ func agyHook(h hookClient, event string, in io.Reader) {
 		Continuing bool   `json:"continuationActive"`
 		FullyIdle  *bool  `json:"fullyIdle"`
 	}
-	stop := event == "Stop"
+	start, pre, stop := event == "SessionStart", event == "PreInvocation", event == "Stop"
 	var noop any = map[string]any{}
 	if stop {
 		noop = map[string]string{"decision": "allow"}
 	}
-	if (!stop && event != "PreInvocation") || json.NewDecoder(in).Decode(&ev) != nil ||
+	if (!start && !pre && !stop) || json.NewDecoder(in).Decode(&ev) != nil ||
 		ev.Session == "" || (ev.Root != "" && ev.Root != ev.Session) {
 		_ = encodeJSON(h.out, noop, "")
 		return
 	}
-	idle := ev.FullyIdle == nil || *ev.FullyIdle // false while background tasks run
-	p := helloParams{Protocol: 3, Session: ev.Session, Harness: "agy", Name: os.Getenv("AGM_NAME"), State: "busy", Intro: !stop}
-	if stop {
-		p.State = "idle" // a running waiter keeps fullyIdle false, but the agent waits
+	p := helloParams{
+		Protocol: 3,
+		Session:  ev.Session,
+		Harness:  "agy",
+		Name:     os.Getenv("AGM_NAME"),
+		State:    "idle", // Stop: a running waiter keeps fullyIdle false, but the agent waits
+		Intro:    !stop,
+	}
+	if pre {
+		p.State, p.TTL = "busy", agyBusyTTL
 	}
 	var me identity
-	// Mail is taken only at a genuine completion: not a cancel, an error, a limit or our own continuation.
-	genuine := !ev.Continuing && (ev.Reason == "" || ev.Reason == "NO_TOOL_CALL") && idle
-	if h.call("hello", p, &me) != nil || stop && !genuine {
+	if h.call("hello", p, &me) != nil {
 		_ = encodeJSON(h.out, noop, "")
 		return
 	}
-	var steps []map[string]string
+	if start {
+		resp := noop
+		if me.Intro {
+			resp = map[string]any{"injectSteps": []agyStep{agySystemStep(introText(me.Name, h.bin, true))}}
+		}
+		_ = encodeJSON(h.out, resp, "")
+		return
+	}
+	idle := ev.FullyIdle == nil || *ev.FullyIdle // false while background tasks run
+	// Mail is taken only at a genuine completion: not a cancel, an error, a limit or our own continuation.
+	genuine := !ev.Continuing && (ev.Reason == "" || ev.Reason == "NO_TOOL_CALL") && idle
+	if stop && !genuine {
+		_ = encodeJSON(h.out, noop, "")
+		return
+	}
+	var steps []agyStep
 	note := peerMailNote
-	if me.Intro {
-		steps = append(steps, map[string]string{"userMessage": introText(me.Name, h.bin, true)})
+	if !stop && me.Intro {
+		steps = append(steps, agySystemStep(introText(me.Name, h.bin, true)))
 		note = ""
 	}
 	text, ids := h.mail(note, 16_000, 0)
@@ -57,7 +91,7 @@ func agyHook(h hookClient, event string, in io.Reader) {
 	case len(ids) > 0 && stop:
 		resp = map[string]string{"decision": "continue", "reason": text}
 	case len(ids) > 0:
-		steps = append(steps, map[string]string{"userMessage": text})
+		steps = append(steps, agySystemStep(text))
 	}
 	if len(steps) > 0 {
 		resp = map[string]any{"injectSteps": steps}
@@ -67,7 +101,7 @@ func agyHook(h hookClient, event string, in io.Reader) {
 	}
 	_ = h.call("ack", ackParams{IDs: ids}, nil)
 	if stop { // continuing keeps the turn active
-		p.State, p.Intro = "busy", false
+		p.State, p.Intro, p.TTL = "busy", false, agyBusyTTL
 		_ = h.call("hello", p, new(identity))
 	}
 }
@@ -79,15 +113,46 @@ type agyHandler struct {
 }
 
 type agyHookSet struct {
-	PreInvocation [1]agyHandler
-	Stop          [1]agyHandler
+	Enabled       *bool         `json:"enabled,omitempty"`
+	SessionStart  [1]agyHandler `json:"SessionStart"`
+	PreInvocation [1]agyHandler `json:"PreInvocation"`
+	Stop          [1]agyHandler `json:"Stop"`
 }
 
 func agyHooks(bin string) agyHookSet {
 	handler := func(event string) [1]agyHandler {
 		return [1]agyHandler{{Command: bin + " hook agy " + event, Timeout: 10, Type: "command"}}
 	}
-	return agyHookSet{PreInvocation: handler("PreInvocation"), Stop: handler("Stop")}
+	return agyHookSet{
+		SessionStart:  handler("SessionStart"),
+		PreInvocation: handler("PreInvocation"),
+		Stop:          handler("Stop"),
+	}
+}
+
+func agyOwnedHooks(raw json.RawMessage) (string, *bool, bool) {
+	var cur agyHookSet
+	if jsonv2.Unmarshal(raw, &cur, jsonv2.RejectUnknownMembers(true)) == nil {
+		old, _, _ := strings.Cut(cur.Stop[0].Command, " ")
+		enabled := cur.Enabled
+		cur.Enabled = nil
+		if checkBin(old) == nil && cur == agyHooks(old) {
+			return old, enabled, true
+		}
+	}
+	var legacy struct {
+		Enabled       *bool         `json:"enabled,omitempty"`
+		PreInvocation [1]agyHandler `json:"PreInvocation"`
+		Stop          [1]agyHandler `json:"Stop"`
+	}
+	if jsonv2.Unmarshal(raw, &legacy, jsonv2.RejectUnknownMembers(true)) == nil {
+		old, _, _ := strings.Cut(legacy.Stop[0].Command, " ")
+		want := agyHooks(old)
+		if checkBin(old) == nil && legacy.PreInvocation == want.PreInvocation && legacy.Stop == want.Stop {
+			return old, legacy.Enabled, true
+		}
+	}
+	return "", nil, false
 }
 
 func (i *installer) agyInstall(home, bin string, add bool) error {
@@ -97,18 +162,20 @@ func (i *installer) agyInstall(home, bin string, add bool) error {
 	hooks := filepath.Join(home, ".gemini", "config", "hooks.json")
 	writeHooks, err := i.planSettings(hooks, add, func(doc jsonConfig) (bool, error) {
 		raw, had := doc["agent-mesh"]
+		var enabled *bool
 		if had {
-			var existing agyHookSet
-			err := jsonv2.Unmarshal(raw, &existing, jsonv2.RejectUnknownMembers(true))
-			old, _, _ := strings.Cut(existing.Stop[0].Command, " ")
-			if err != nil || checkBin(old) != nil || existing != agyHooks(old) {
+			old, prevEnabled, ok := agyOwnedHooks(raw)
+			if !ok {
 				return false, fmt.Errorf("%s: agent-mesh contains unrecognized hooks; left unchanged", hooks)
 			}
+			enabled = prevEnabled
 			if !ourBinary(old, bin) {
 				missingRule = rule(old)
 			}
 		}
-		setField(doc, "agent-mesh", agyHooks(bin), !add)
+		next := agyHooks(bin)
+		next.Enabled = enabled
+		setField(doc, "agent-mesh", next, !add)
 		return add || had, nil
 	})
 	if err != nil {
