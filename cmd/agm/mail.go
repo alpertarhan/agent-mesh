@@ -65,7 +65,7 @@ func (h hookClient) register(ev hookEvent, harness string, specs eventSpecs) (me
 		return me, false, false
 	case "SessionStart":
 		if ev.Source == "compact" {
-			spec.state = ""
+			spec.state, spec.ttl = "", 0
 		}
 	case "Notification":
 		switch ev.Notice {

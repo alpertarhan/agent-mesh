@@ -20,6 +20,7 @@ func TestDroidHook(t *testing.T) {
 		{"start", `{"session_id":"d-1","hook_event_name":"SessionStart"}`, "idle", []string{"hello", "inbox", "ack"}, true, true},
 		{"compact", `{"session_id":"d-1","hook_event_name":"SessionStart","source":"compact"}`, "", []string{"hello", "inbox", "ack"}, true, true},
 		{"prompt", `{"session_id":"d-1","hook_event_name":"UserPromptSubmit"}`, "busy", []string{"hello", "inbox", "ack"}, false, true},
+		{"prompt empty", `{"session_id":"d-1","hook_event_name":"UserPromptSubmit"}`, "busy", []string{"hello", "inbox"}, false, false},
 		{"stop", `{"session_id":"d-1","hook_event_name":"Stop"}`, "idle", []string{"hello", "hello"}, false, false},
 		{"permission", `{"session_id":"d-1","hook_event_name":"Notification","notification_type":"permission_prompt"}`, "waiting", []string{"hello", "hello"}, false, false},
 		{"stopped turn", `{"session_id":"d-1","hook_event_name":"Notification","notification_type":"idle_prompt"}`, "idle", []string{"hello", "hello"}, false, false},
@@ -51,13 +52,16 @@ func TestDroidHook(t *testing.T) {
 						return nil // a bind: the session is known
 					}
 					end := tc.ops[len(tc.ops)-1] == "bye"
-					if p.Protocol != 3 || p.Session != "d-1" || p.State != tc.state || p.Intro != tc.delivers ||
+					wantIntro := tc.delivers || tc.name == "prompt empty"
+					if p.Protocol != 3 || p.Session != "d-1" || p.State != tc.state || p.Intro != wantIntro ||
 						(end && p.Harness != "") || !end && p.Harness != "droid" {
 						t.Fatalf("hello: %+v", p)
 					}
 					*res.(*identity) = identity{Name: "droid-agent", Intro: tc.intro}
 				case "inbox":
-					res.(*inboxResult).Messages = mail
+					if tc.delivers {
+						res.(*inboxResult).Messages = mail
+					}
 				case "ack":
 					if !strings.Contains(out.String(), "how are you?") {
 						t.Fatalf("ack before the mail was written: %q", out.String())
@@ -78,6 +82,12 @@ func TestDroidHook(t *testing.T) {
 			s := r.HookSpecificOutput.AdditionalContext
 			if tc.delivers != strings.Contains(s, "how are you?") || strings.Contains(s, "You are droid-agent") != (tc.delivers && (tc.intro || strings.HasPrefix(tc.name, "start") || tc.name == "compact")) {
 				t.Fatalf("output %q", s)
+			}
+			if tc.delivers && strings.Count(s, peerMailNote) != 1 {
+				t.Fatalf("peerMailNote count in %q = %d, want 1", s, strings.Count(s, peerMailNote))
+			}
+			if !tc.delivers && out.Len() != 0 {
+				t.Fatalf("unexpected output when nothing delivered: %q", out.String())
 			}
 		})
 	}

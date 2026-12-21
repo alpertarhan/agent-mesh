@@ -857,6 +857,27 @@ func TestStateOverTime(t *testing.T) {
 		bind(t, m.sock, map[string]any{"session": "dora"}) // a bind refreshes nothing
 		k.Advance(time.Second)
 		eventually(t, "state unknown after the ttl", func() bool { return dora.list()["dora"].State == "unknown" })
+
+		// Mid-turn compact (omitted state and ttl=0) preserves both busy state and existing TTL.
+		dora.hi("dora", "busy", map[string]any{"ttl": 180})
+		k.Advance(100 * time.Second)
+		dora.hi("dora", "", nil)
+		k.Advance(180 * time.Second)
+		require(t, dora.list()["dora"].State == "busy", "compact hello dropped busy state or shortened ttl")
+		k.Advance(time.Second)
+		require(t, dora.list()["dora"].State == "unknown", "compact hello wiped ttl instead of preserving 180s")
+
+		// Omitted state with explicit ttl updates ttl while preserving state.
+		dora.hi("dora", "", map[string]any{"ttl": 60})
+		k.Advance(60 * time.Second)
+		require(t, dora.list()["dora"].State == "busy", "explicit ttl with omitted state expired early")
+		k.Advance(time.Second)
+		require(t, dora.list()["dora"].State == "unknown", "explicit ttl with omitted state did not take effect")
+
+		// Explicit state with ttl=0 clears the previous TTL.
+		dora.hi("dora", "idle", nil)
+		k.Advance(10 * time.Minute)
+		require(t, dora.list()["dora"].State == "idle", "explicit state with ttl=0 kept old ttl")
 	})
 	t.Run("offline", func(t *testing.T) {
 		watcher, fay := peer(t, m.sock, "watcher"), peer(t, m.sock, "fay")
@@ -1908,52 +1929,343 @@ func TestSharedPIDLiveness(t *testing.T) {
 		got := watcher.list()
 		return got["alpha"].State == "offline" && got["beta"].State == "offline"
 	})
+
+	t.Run("cross-ancestor live pid beats reused offline pid", func(t *testing.T) {
+		m := boot(t)
+		reused := holdPID(t)
+		liveParent := holdPID(t)
+		dead := holdPID(t)
+
+		old := connect(t, m.sock)
+		old.hi("old-reused", "idle", map[string]any{"name": "old-reused", "pid": reused.Process.Pid})
+		old.ok("bye", nil)
+
+		crashed := connect(t, m.sock)
+		crashed.hi("crashed", "busy", map[string]any{"name": "crashed", "pid": dead.Process.Pid})
+		must(t, dead.Process.Kill())
+		_ = dead.Wait()
+
+		parent := connect(t, m.sock)
+		parent.hi("live-parent", "busy", map[string]any{"name": "live-parent", "pid": liveParent.Process.Pid})
+
+		// An offline session on a reused child PID must not shadow a live ancestor harness.
+		_, got := bind(t, m.sock, map[string]any{"pids": []int{reused.Process.Pid, liveParent.Process.Pid}})
+		require(t, got.Session == "live-parent", "offline reused PID shadowed live parent: %+v", got)
+
+		// A dead PID (without bye) also must not shadow a live ancestor harness.
+		_, got = bind(t, m.sock, map[string]any{"pids": []int{dead.Process.Pid, liveParent.Process.Pid}})
+		require(t, got.Session == "live-parent", "dead PID shadowed live parent: %+v", got)
+
+		// When no ancestor is live, bind falls back to the nearest offline match.
+		parent.ok("bye", nil)
+		_, got = bind(t, m.sock, map[string]any{"pids": []int{reused.Process.Pid, liveParent.Process.Pid}})
+		require(t, got.Session == "old-reused", "offline fallback did not pick nearest ancestor: %+v", got)
+	})
+
+	t.Run("snapshot preserves pidSeq monotonicity", func(t *testing.T) {
+		oldCompact := compactAt
+		t.Cleanup(func() { compactAt = oldCompact })
+
+		m := boot(t)
+		p := holdPID(t)
+		shared := p.Process.Pid
+		connect(t, m.sock).hi("snap-a", "idle", map[string]any{"name": "snap-a", "pid": shared})
+		connect(t, m.sock).hi("snap-b", "idle", map[string]any{"name": "snap-b", "pid": shared})
+		// Trigger a single compaction containing both snap-a (PIDSeq 1) and snap-b (PIDSeq 2).
+		m.d.mu.Lock()
+		compactAt = 1
+		m.d.mu.Unlock()
+		peer(t, m.sock, "compact-trigger")
+		m.stop()
+
+		snapInfo, err := os.Stat(filepath.Join(m.dir, "state.json"))
+		require(t, err == nil && snapInfo.Size() > 0, "expected compacted state.json: %v", err)
+		logInfo, err := os.Stat(filepath.Join(m.dir, "state.log"))
+		require(t, err == nil && logInfo.Size() == 0, "expected empty state.log after compaction, got size %d err=%v", logInfo.Size(), err)
+
+		m.start()
+		m.d.mu.Lock()
+		loadedSeq := m.d.pidSeq
+		bSeq := m.d.agents["snap-b"].PIDSeq
+		m.d.mu.Unlock()
+		require(t, loadedSeq >= 2 && loadedSeq == bSeq, "snapshot reload lost pidSeq: pidSeq=%d snap-b=%d", loadedSeq, bSeq)
+
+		for range 16 {
+			_, got := bind(t, m.sock, map[string]any{"pids": []int{shared}})
+			require(t, got.Session == "snap-b", "after snapshot reload, byPID resolved to %+v", got)
+		}
+		connect(t, m.sock).hi("snap-a", "idle", map[string]any{"pid": shared})
+		m.d.mu.Lock()
+		aSeq := m.d.agents["snap-a"].PIDSeq
+		m.d.mu.Unlock()
+		require(t, aSeq > bSeq, "reclaim after snapshot did not advance pidSeq: a=%d b=%d", aSeq, bSeq)
+		for range 16 {
+			_, got := bind(t, m.sock, map[string]any{"pids": []int{shared}})
+			require(t, got.Session == "snap-a", "after reclaim post-snapshot, byPID resolved to %+v", got)
+		}
+	})
+
+	t.Run("equal pidSeq tie-breaker for v1.5.1 upgrade", func(t *testing.T) {
+		t0 := time.Date(2026, 2, 1, 12, 0, 0, 0, time.UTC)
+		older := &agent{Session: "sess-z", PIDSeq: 0, LastHello: t0}
+		newer := &agent{Session: "sess-a", PIDSeq: 0, LastHello: t0.Add(time.Second)}
+		sameTimeA := &agent{Session: "sess-a", PIDSeq: 0, LastHello: t0}
+		sameTimeB := &agent{Session: "sess-b", PIDSeq: 0, LastHello: t0}
+		require(t, betterPIDHolder(newer, older, true, true), "newer LastHello should beat older when PIDSeq ties")
+		require(t, !betterPIDHolder(older, newer, true, true), "older LastHello should not beat newer when PIDSeq ties")
+		require(t, betterPIDHolder(sameTimeB, sameTimeA, true, true), "larger Session should break equal LastHello/PIDSeq tie")
+		require(t, !betterPIDHolder(sameTimeA, sameTimeB, true, true), "smaller Session should not beat larger when LastHello/PIDSeq tie")
+
+		// End-to-end reload from a v1.5.1 snapshot (pid_seq omitted -> 0).
+		m := boot(t)
+		p := holdPID(t)
+		m.stop()
+		nowUTC := time.Now().UTC()
+		v151Snap := snapshot{
+			Seq: 5,
+			Agents: map[string]*agent{
+				"legacy-old": {Session: "legacy-old", Name: "legacy-old", Harness: "pi", PID: p.Process.Pid, State: "idle", Since: nowUTC, LastHello: nowUTC.Add(-time.Minute)},
+				"legacy-new": {Session: "legacy-new", Name: "legacy-new", Harness: "pi", PID: p.Process.Pid, State: "idle", Since: nowUTC, LastHello: nowUTC},
+			},
+		}
+		raw, err := json.Marshal(v151Snap)
+		must(t, err)
+		must(t, os.WriteFile(filepath.Join(m.dir, "state.json"), raw, 0o600))
+		must(t, os.WriteFile(filepath.Join(m.dir, "state.log"), nil, 0o600))
+		m.start()
+		for range 16 {
+			_, got := bind(t, m.sock, map[string]any{"pids": []int{p.Process.Pid}})
+			require(t, got.Session == "legacy-new", "v1.5.1 upgrade LastHello tie-break resolved to %+v", got)
+		}
+
+		// Equal LastHello and PIDSeq=0 breaks ties deterministically by Session.
+		m.stop()
+		v151Snap.Agents["legacy-old"].LastHello = nowUTC
+		raw, err = json.Marshal(v151Snap)
+		must(t, err)
+		must(t, os.WriteFile(filepath.Join(m.dir, "state.json"), raw, 0o600))
+		m.start()
+		for range 16 {
+			_, got := bind(t, m.sock, map[string]any{"pids": []int{p.Process.Pid}})
+			require(t, got.Session == "legacy-old", "v1.5.1 upgrade Session tie-break resolved to %+v, want legacy-old (> legacy-new)", got)
+		}
+	})
 }
 
 func TestWaiterLifecycleIdleOnlyAndOffline(t *testing.T) {
+	waitGrace := func(m *mesh, session string) {
+		m.t.Helper()
+		eventually(m.t, session+" waiting in idle_only grace", func() bool {
+			m.d.mu.Lock()
+			defer m.d.mu.Unlock()
+			return slices.ContainsFunc(m.d.waiters, func(w *waiter) bool {
+				return w.client.agent.Session == session && w.idleOnly && w.waitIdle
+			})
+		})
+	}
+	waitIdleActive := func(m *mesh, session string) {
+		m.t.Helper()
+		eventually(m.t, session+" active idle_only waiter", func() bool {
+			m.d.mu.Lock()
+			defer m.d.mu.Unlock()
+			return slices.ContainsFunc(m.d.waiters, func(w *waiter) bool {
+				return w.client.agent.Session == session && w.idleOnly && !w.waitIdle
+			})
+		})
+	}
+
 	t.Run("idle_only cancelled on busy without touching general waiter", func(t *testing.T) {
+		oldGrace := idleGrace
+		idleGrace = 80 * time.Millisecond
+		t.Cleanup(func() { idleGrace = oldGrace })
+
 		m := boot(t)
 		alice, bob := peer(t, m.sock, "alice"), peer(t, m.sock, "bob")
 
-		// General waiter (meshPull / inbox --wait) stays parked across hello{State:"busy"}.
+		// General waiter (meshPull / inbox --wait) stays parked across hello{State:"busy"} and hello{State:"waiting"}.
 		gen, _ := bind(t, m.sock, map[string]any{"session": "alice"})
 		gen.request("inbox", map[string]any{"wait_ms": 5000})
 		m.waiting("alice", "")
 		alice.hi("alice", "busy", nil)
+		alice.hi("alice", "waiting", nil)
 		bob.mail("alice", "still waiting")
 		got := answered(t, gen)
-		require(t, bodies(got) == "still waiting" && !got.Offline, "general waiter disrupted by busy: %+v", got)
+		require(t, bodies(got) == "still waiting" && !got.Offline, "general waiter disrupted by busy/waiting: %+v", got)
 		gen.ack(got.Messages[0].ID)
 
-		// Idle-only waiter returns immediately if agent is already busy (leaving queued mail untouched).
-		bob.mail("alice", "for busy turn")
-		idleLate, _ := bind(t, m.sock, map[string]any{"session": "alice"})
-		start := time.Now()
-		res := idleLate.inbox(map[string]any{"wait_ms": 5000, "idle_only": true})
-		require(t, len(res.Messages) == 0 && !res.Offline && time.Since(start) < time.Second, "idle_only on busy agent: %+v", res)
-		drained := alice.inbox(nil)
-		require(t, bodies(drained) == "for busy turn", "idle_only stole busy turn mail: %+v", drained)
-		alice.ack(drained.Messages[0].ID)
+		// Idle-only waiter on busy/waiting agent waits out grace without delivering queued mail, then returns empty.
+		for _, st := range []string{"busy", "waiting"} {
+			alice.hi("alice", st, nil)
+			bob.mail("alice", "for "+st+" turn")
+			idleLate, _ := bind(t, m.sock, map[string]any{"session": "alice"})
+			start := time.Now()
+			res := idleLate.inbox(map[string]any{"wait_ms": 5000, "idle_only": true})
+			require(t, len(res.Messages) == 0 && !res.Offline && time.Since(start) >= 50*time.Millisecond && time.Since(start) < time.Second,
+				"idle_only on %s agent: %+v after %v", st, res, time.Since(start))
+			drained := alice.inbox(nil)
+			require(t, bodies(drained) == "for "+st+" turn", "idle_only stole %s turn mail: %+v", st, drained)
+			alice.ack(drained.Messages[0].ID)
+		}
 
-		// When idle, idle_only waiter parks alongside an exact-reply waiter; hello{State:"busy"}
-		// cancels ONLY the idle_only waiter (offline:false) and leaves the reply waiter intact.
-		alice.hi("alice", "idle", nil)
-		asked := alice.mail("bob", "q")
-		replyWaiter, _ := bind(t, m.sock, map[string]any{"session": "alice"})
-		replyWaiter.request("inbox", map[string]any{"wait_ms": 5000, "reply_to": asked})
-		m.waiting("alice", asked)
+		// When idle, idle_only waiter parks alongside an exact-reply waiter; hello{State:"busy"} and
+		// hello{State:"waiting"} cancel ONLY the idle_only waiter (offline:false) and leave the reply waiter intact.
+		for _, trigger := range []string{"busy", "waiting"} {
+			alice.hi("alice", "idle", nil)
+			asked := alice.mail("bob", "q-"+trigger)
+			replyWaiter, _ := bind(t, m.sock, map[string]any{"session": "alice"})
+			replyWaiter.request("inbox", map[string]any{"wait_ms": 5000, "reply_to": asked})
+			m.waiting("alice", asked)
 
-		idleWaiter, _ := bind(t, m.sock, map[string]any{"session": "alice"})
-		idleWaiter.request("inbox", map[string]any{"wait_ms": 5000, "idle_only": true})
-		m.waiting("alice", "")
+			idleWaiter, _ := bind(t, m.sock, map[string]any{"session": "alice"})
+			idleWaiter.request("inbox", map[string]any{"wait_ms": 5000, "idle_only": true})
+			waitIdleActive(m, "alice")
 
-		alice.hi("alice", "busy", nil)
-		idleRes := answered(t, idleWaiter)
-		require(t, len(idleRes.Messages) == 0 && !idleRes.Offline, "idle_only cancel set offline or took mail: %+v", idleRes)
+			alice.hi("alice", trigger, nil)
+			idleRes := answered(t, idleWaiter)
+			require(t, len(idleRes.Messages) == 0 && !idleRes.Offline, "idle_only cancel on %s: %+v", trigger, idleRes)
 
-		bob.ok("send", map[string]any{"to": "alice", "body": "a", "reply_to": asked})
-		replyRes := answered(t, replyWaiter)
-		require(t, bodies(replyRes) == "a" && !replyRes.Offline, "reply waiter affected by busy: %+v", replyRes)
+			bob.ok("send", map[string]any{"to": "alice", "body": "a-" + trigger, "reply_to": asked})
+			replyRes := answered(t, replyWaiter)
+			require(t, bodies(replyRes) == "a-"+trigger && !replyRes.Offline, "reply waiter affected by %s: %+v", trigger, replyRes)
+		}
+	})
+
+	t.Run("idle_only grace handles parallel Stop race", func(t *testing.T) {
+		oldGrace := idleGrace
+		idleGrace = 2 * time.Second
+		t.Cleanup(func() { idleGrace = oldGrace })
+
+		t.Run("already-queued mail delivered once Stop sets idle", func(t *testing.T) {
+			m := boot(t)
+			alice, bob := peer(t, m.sock, "alice"), peer(t, m.sock, "bob")
+			alice.hi("alice", "busy", nil)
+			bob.mail("alice", "queued before stop")
+
+			idleWaiter, _ := bind(t, m.sock, map[string]any{"session": "alice"})
+			idleWaiter.request("inbox", map[string]any{"wait_ms": 5000, "idle_only": true})
+			waitGrace(m, "alice")
+
+			// Must not deliver while still busy, even when additional mail arrives during grace.
+			bob.mail("alice", "queued during grace")
+			time.Sleep(40 * time.Millisecond)
+			m.d.mu.Lock()
+			stillInGrace := slices.ContainsFunc(m.d.waiters, func(w *waiter) bool { return w.client.agent.Session == "alice" && w.waitIdle })
+			m.d.mu.Unlock()
+			require(t, stillInGrace, "grace waiter exited or delivered while agent was still busy")
+
+			alice.hi("alice", "idle", nil)
+			got := answered(t, idleWaiter)
+			require(t, bodies(got) == "queued before stop,queued during grace" && !got.Offline, "grace delivery after idle: %+v", got)
+		})
+
+		t.Run("transitions seamlessly into idle wait for later mail", func(t *testing.T) {
+			old := idleGrace
+			idleGrace = 100 * time.Millisecond
+			t.Cleanup(func() { idleGrace = old })
+
+			m := boot(t)
+			alice, bob := peer(t, m.sock, "alice"), peer(t, m.sock, "bob")
+			alice.hi("alice", "busy", nil)
+
+			idleWaiter, _ := bind(t, m.sock, map[string]any{"session": "alice"})
+			idleWaiter.request("inbox", map[string]any{"wait_ms": 5000, "idle_only": true})
+			waitGrace(m, "alice")
+
+			alice.hi("alice", "idle", nil)
+			waitIdleActive(m, "alice")
+
+			// Must remain parked past the original idleGrace window for the remaining wait_ms.
+			time.Sleep(140 * time.Millisecond)
+			bob.mail("alice", "later mail")
+			got := answered(t, idleWaiter)
+			require(t, bodies(got) == "later mail" && !got.Offline, "transitioned idle waiter got: %+v", got)
+		})
+
+		t.Run("wait_ms caps grace window", func(t *testing.T) {
+			m := boot(t)
+			alice := peer(t, m.sock, "alice")
+			alice.hi("alice", "busy", nil)
+			idleWaiter, _ := bind(t, m.sock, map[string]any{"session": "alice"})
+			start := time.Now()
+			res := idleWaiter.inbox(map[string]any{"wait_ms": 60, "idle_only": true})
+			require(t, len(res.Messages) == 0 && !res.Offline && time.Since(start) < 500*time.Millisecond,
+				"grace ignored wait_ms cap: %+v after %v", res, time.Since(start))
+		})
+
+		t.Run("new busy or waiting hello cancels grace immediately", func(t *testing.T) {
+			for _, trigger := range []string{"busy", "waiting"} {
+				m := boot(t)
+				alice, bob := peer(t, m.sock, "alice"), peer(t, m.sock, "bob")
+				alice.hi("alice", "busy", nil)
+				bob.mail("alice", "keep queued")
+
+				idleWaiter, _ := bind(t, m.sock, map[string]any{"session": "alice"})
+				start := time.Now()
+				idleWaiter.request("inbox", map[string]any{"wait_ms": 5000, "idle_only": true})
+				waitGrace(m, "alice")
+
+				alice.hi("alice", trigger, nil)
+				got := answered(t, idleWaiter)
+				require(t, len(got.Messages) == 0 && !got.Offline && time.Since(start) < 500*time.Millisecond,
+					"grace not cancelled immediately on %s: %+v after %v", trigger, got, time.Since(start))
+				require(t, bodies(alice.inbox(nil)) == "keep queued", "cancelled grace waiter stole mail")
+			}
+		})
+
+		t.Run("offline during grace returns offline true", func(t *testing.T) {
+			// bye cancels grace immediately with offline: true.
+			m := boot(t)
+			alice := peer(t, m.sock, "alice")
+			alice.hi("alice", "busy", nil)
+			idleWaiter, _ := bind(t, m.sock, map[string]any{"session": "alice"})
+			start := time.Now()
+			idleWaiter.request("inbox", map[string]any{"wait_ms": 5000, "idle_only": true})
+			waitGrace(m, "alice")
+			alice.ok("bye", nil)
+			got := answered(t, idleWaiter)
+			require(t, len(got.Messages) == 0 && got.Offline && time.Since(start) < 500*time.Millisecond,
+				"bye during grace: %+v after %v", got, time.Since(start))
+
+			// Dead PID detected when grace expires returns offline: true.
+			old := idleGrace
+			idleGrace = 100 * time.Millisecond
+			t.Cleanup(func() { idleGrace = old })
+			sleep := holdPID(t)
+			vic := peer(t, m.sock, "vic")
+			vic.hi("vic", "busy", map[string]any{"pid": sleep.Process.Pid})
+			vicWait, _ := bind(t, m.sock, map[string]any{"session": "vic"})
+			vicWait.request("inbox", map[string]any{"wait_ms": 5000, "idle_only": true})
+			waitGrace(m, "vic")
+			must(t, sleep.Process.Kill())
+			_ = sleep.Wait()
+			deadRes := answered(t, vicWait)
+			require(t, len(deadRes.Messages) == 0 && deadRes.Offline, "dead pid during grace: %+v", deadRes)
+		})
+
+		t.Run("displaced grace waiter stays cancelled if idle arrives immediately", func(t *testing.T) {
+			m := boot(t)
+			alice, bob := peer(t, m.sock, "alice"), peer(t, m.sock, "bob")
+			alice.hi("alice", "busy", nil)
+			bob.mail("alice", "for winner")
+
+			w1, _ := bind(t, m.sock, map[string]any{"session": "alice"})
+			w1.request("inbox", map[string]any{"wait_ms": 5000, "idle_only": true})
+			waitGrace(m, "alice")
+
+			w2, _ := bind(t, m.sock, map[string]any{"session": "alice"})
+			// Hold mu so w1 cannot reacquire before w2 displaces it and Stop sets idle.
+			m.d.mu.Lock()
+			m.d.endWaiters(func(o *waiter) bool { return o.client.agent.Session == "alice" && o.waitIdle }, false)
+			stopper := &client{d: m.d}
+			_, err := stopper.hello(json.RawMessage(`{"protocol":3,"session":"alice","harness":"pi","state":"idle"}`))
+			must(t, err)
+			m.d.mu.Unlock()
+
+			got1 := answered(t, w1)
+			require(t, len(got1.Messages) == 0 && !got1.Offline, "displaced grace waiter resurrected: %+v", got1)
+			got2 := w2.inbox(map[string]any{"wait_ms": 5000, "idle_only": true})
+			require(t, bodies(got2) == "for winner", "mail lost after displaced grace waiter: %+v", got2)
+		})
 	})
 
 	t.Run("offline flag semantics", func(t *testing.T) {
@@ -2087,4 +2399,36 @@ func TestHelloCoalescing(t *testing.T) {
 	k.Advance(5 * time.Second)
 	ben.hi("ben", "idle", map[string]any{"pid": pid})
 	require(t, seq() == bs1+1, "reclaiming shared pid did not persist immediately")
+
+	// Graceful stop flushes coalesced LastHello so restart preserves the updated heartbeat.
+	t.Run("graceful stop flushes coalesced LastHello", func(t *testing.T) {
+		m := boot(t)
+		c := connect(t, m.sock)
+		t0 := k.Now()
+		c.hi("flush-me", "busy", map[string]any{"name": "flush-me", "ttl": 60})
+		m.d.mu.Lock()
+		seqBefore := m.d.seq
+		m.d.mu.Unlock()
+
+		k.Advance(25 * time.Second) // inside min(5m, 30s) coalesce window
+		c.hi("flush-me", "busy", map[string]any{"ttl": 60})
+		m.d.mu.Lock()
+		seqAfter := m.d.seq
+		m.d.mu.Unlock()
+		require(t, seqAfter == seqBefore, "expected hello at +25s to coalesce")
+
+		m.stop()
+		m.start()
+		m.d.mu.Lock()
+		loaded := m.d.agents["flush-me"].LastHello
+		m.d.mu.Unlock()
+		require(t, loaded.Equal(t0.Add(25*time.Second)), "graceful stop dropped coalesced LastHello: got %v, want %v", loaded, t0.Add(25*time.Second))
+
+		// +50s past the coalesced hello (+75s past t0): still busy because TTL=60s counts from +25s.
+		k.Advance(50 * time.Second)
+		watcher := connect(t, m.sock)
+		require(t, watcher.list()["flush-me"].State == "busy", "TTL expired from stale pre-coalesce LastHello")
+		k.Advance(11 * time.Second)
+		require(t, watcher.list()["flush-me"].State == "unknown", "TTL did not expire after +61s past flushed LastHello")
+	})
 }

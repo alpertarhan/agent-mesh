@@ -59,6 +59,9 @@ var launchDaemon = func() error { return detach("daemon") }
 
 func dialMesh(deadline time.Time) (*meshClient, error) {
 	sock := socketPath()
+	if err := mesh.CheckSocketPath(sock); err != nil {
+		return nil, err
+	}
 	// A missing directory is the daemon's to create; one that exists must be ours, or we
 	// could be talking to another user's daemon.
 	if err := mesh.CheckPrivateDir(filepath.Dir(sock)); err != nil && !errors.Is(err, os.ErrNotExist) {

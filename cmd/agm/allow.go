@@ -2,7 +2,9 @@ package main
 
 import (
 	"regexp"
+	"runtime"
 	"strings"
+	"unicode"
 )
 
 const (
@@ -15,7 +17,7 @@ const (
 
 func meshCommandPattern(bin, self string) string {
 	prefix := ""
-	if self != "" {
+	if self != "" && !strings.ContainsFunc(self, func(r rune) bool { return r == '\\' || unicode.IsControl(r) }) {
 		id := regexp.QuoteMeta("'" + strings.ReplaceAll(self, "'", `'"'"'`) + "'")
 		if bare, _ := regexp.MatchString("^"+meshBare+"+$", self); bare {
 			q := regexp.QuoteMeta(self)
@@ -27,6 +29,9 @@ func meshCommandPattern(bin, self string) string {
 }
 
 func meshCommandAllowed(cmd, self, bin string) bool {
+	if runtime.GOOS == "windows" || checkBin(bin) != nil {
+		return false
+	}
 	ok, _ := regexp.MatchString(meshCommandPattern(bin, self), cmd)
-	return checkBin(bin) == nil && ok
+	return ok
 }

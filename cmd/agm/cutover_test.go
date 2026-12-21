@@ -318,6 +318,10 @@ func TestCutoverDeadlinesAndProtocol(t *testing.T) {
 	if _, err := dialMesh(time.Now().Add(25 * time.Millisecond)); err == nil || launches != 2 {
 		t.Fatalf("a stale socket did not start the daemon: %v, %d launches", err, launches)
 	}
+	t.Setenv("AGM_SOCKET", filepath.Join(socketDir(t), strings.Repeat("x", 120)+".sock"))
+	if _, err := dialMesh(time.Now().Add(time.Second)); err == nil || !strings.Contains(err.Error(), "exceeds") || launches != 2 {
+		t.Fatalf("overlong socket path did not fail early in dialMesh: %v, %d launches", err, launches)
+	}
 }
 
 func TestAskDoesNotHideWaitFailure(t *testing.T) {
@@ -1159,6 +1163,192 @@ func TestWaitCLIOfflineDisplacedAndReconnect(t *testing.T) {
 			t.Fatalf("healthy wait did not reset reconnect budget: err=%v out=%q conns=%d", err, out.String(), connNum.Load())
 		}
 	})
+
+	t.Run("direct unknown_agent from inbox stops with offline notice", func(t *testing.T) {
+		client, server := net.Pipe()
+		go func() {
+			defer server.Close()
+			if _, err := bufio.NewReader(server).ReadBytes('\n'); err != nil {
+				return
+			}
+			_, _ = io.WriteString(server, `{"jsonrpc":"2.0","id":1,"error":{"code":2,"message":"unknown_agent"}}`+"\n")
+		}()
+		var out strings.Builder
+		c := &meshClient{Conn: client, input: bufio.NewReader(client), session: "gone"}
+		err := waitCLI(c, time.Minute, &out)
+		_ = client.Close()
+		if err != nil || out.String() != waitOfflineNotice {
+			t.Fatalf("direct unknown_agent waitCLI: err=%v out=%q", err, out.String())
+		}
+	})
+
+	t.Run("non-code-2 RPC error from inbox returns immediately", func(t *testing.T) {
+		client, server := net.Pipe()
+		go func() {
+			defer server.Close()
+			if _, err := bufio.NewReader(server).ReadBytes('\n'); err != nil {
+				return
+			}
+			_, _ = io.WriteString(server, `{"jsonrpc":"2.0","id":1,"error":{"code":1,"message":"not_registered"}}`+"\n")
+		}()
+		var out strings.Builder
+		c := &meshClient{Conn: client, input: bufio.NewReader(client), session: "s"}
+		err := waitCLI(c, time.Minute, &out)
+		_ = client.Close()
+		if !isRPCError(err, 1) || out.Len() != 0 {
+			t.Fatalf("non-code-2 RPC error waitCLI: err=%v out=%q", err, out.String())
+		}
+	})
+}
+
+func TestClaudeParallelStopWaitRace(t *testing.T) {
+	t.Setenv("AGM_NAME", "")
+	t.Setenv("GROK_HOOK_NAME", "")
+	t.Setenv("GROK_HOOK_EVENT", "")
+	sock := filepath.Join(socketDir(t), "agm.sock")
+	t.Setenv("AGM_SOCKET", sock)
+	d, err := mesh.Start(sock, filepath.Dir(sock))
+	requireOK(t, err)
+	t.Cleanup(func() { _ = d.Close() })
+
+	runSync := func(payload string) {
+		c, err := dialMesh(time.Now().Add(5 * time.Second))
+		requireOK(t, err)
+		defer func() { _ = c.Close() }()
+		requireOK(t, c.SetDeadline(time.Now().Add(5*time.Second)))
+		var out, errOut strings.Builder
+		claudeHook(hookClient{call: c.call, out: &out, bin: "agm"}, strings.NewReader(payload), &errOut, false)
+	}
+	sendMail := func(body string) {
+		c, err := dialMesh(time.Now().Add(5 * time.Second))
+		requireOK(t, err)
+		defer func() { _ = c.Close() }()
+		requireOK(t, c.SetDeadline(time.Now().Add(5*time.Second)))
+		requireOK(t, c.call("hello", helloParams{Protocol: 3, Session: "peer-race", Harness: "claude", Name: "peer"}, nil))
+		requireOK(t, c.call("send", map[string]any{"to": "claude", "body": body}, nil))
+	}
+	startWait := func() (started <-chan struct{}, done <-chan int, errOut *strings.Builder, cleanup func()) {
+		c, err := dialMesh(time.Now().Add(5 * time.Second))
+		requireOK(t, err)
+		requireOK(t, c.SetDeadline(time.Now().Add(10*time.Second)))
+		inboxSent := make(chan struct{})
+		res := make(chan int, 1)
+		var out strings.Builder
+		errBuf := &strings.Builder{}
+		h := hookClient{out: &out, bin: "agm", call: func(method string, params, result any) error {
+			if method == "inbox" {
+				close(inboxSent)
+			}
+			return c.call(method, params, result)
+		}}
+		go func() {
+			res <- claudeHook(h, strings.NewReader(`{"session_id":"claude-race","hook_event_name":"Stop"}`), errBuf, true)
+		}()
+		return inboxSent, res, errBuf, func() { _ = c.Close() }
+	}
+
+	runSync(`{"session_id":"claude-race","hook_event_name":"SessionStart"}`)
+
+	t.Run("already-queued mail wakes Stop --wait after sync Stop", func(t *testing.T) {
+		runSync(`{"session_id":"claude-race","hook_event_name":"UserPromptSubmit"}`)
+		sendMail("queued before stop")
+
+		started, done, errBuf, closeConn := startWait()
+		defer closeConn()
+		<-started
+		// Wait long enough for Stop --wait to hit daemon inbox while session is still busy.
+		select {
+		case st := <-done:
+			t.Fatalf("Stop --wait exited early with status %d before sync Stop ran", st)
+		case <-time.After(60 * time.Millisecond):
+		}
+
+		// Sync Stop finishes second and transitions session to idle within grace.
+		runSync(`{"session_id":"claude-race","hook_event_name":"Stop"}`)
+		select {
+		case st := <-done:
+			if st != 2 || !strings.HasPrefix(errBuf.String(), peerMailNote) || !strings.Contains(errBuf.String(), "queued before stop") {
+				t.Fatalf("Stop --wait after sync Stop: status=%d stderr=%q", st, errBuf.String())
+			}
+		case <-time.After(2 * time.Second):
+			t.Fatal("Stop --wait did not wake after sync Stop transitioned to idle")
+		}
+		var leftover strings.Builder
+		requireOK(t, runCLI("claude-race", []string{"inbox"}, &leftover))
+		if leftover.Len() != 0 {
+			t.Fatalf("Stop --wait did not ack delivered mail: %q", leftover.String())
+		}
+	})
+
+	t.Run("mail arriving after parallel Stop still wakes Stop --wait", func(t *testing.T) {
+		runSync(`{"session_id":"claude-race","hook_event_name":"UserPromptSubmit"}`)
+
+		started, done, errBuf, closeConn := startWait()
+		defer closeConn()
+		<-started
+		select {
+		case st := <-done:
+			t.Fatalf("Stop --wait exited early with status %d before sync Stop ran", st)
+		case <-time.After(60 * time.Millisecond):
+		}
+
+		runSync(`{"session_id":"claude-race","hook_event_name":"Stop"}`)
+		select {
+		case st := <-done:
+			t.Fatalf("Stop --wait exited with status %d before any mail arrived", st)
+		case <-time.After(60 * time.Millisecond):
+		}
+
+		sendMail("arrived after parallel stop")
+		select {
+		case st := <-done:
+			if st != 2 || !strings.HasPrefix(errBuf.String(), peerMailNote) || !strings.Contains(errBuf.String(), "arrived after parallel stop") {
+				t.Fatalf("Stop --wait on later mail: status=%d stderr=%q", st, errBuf.String())
+			}
+		case <-time.After(2 * time.Second):
+			t.Fatal("Stop --wait did not wake when mail arrived after parallel Stop")
+		}
+	})
+}
+
+func TestCompactPreservesBusyStateOnMuseAndZCode(t *testing.T) {
+	t.Setenv("AGM_NAME", "")
+	sock := filepath.Join(socketDir(t), "agm.sock")
+	t.Setenv("AGM_SOCKET", sock)
+	d, err := mesh.Start(sock, filepath.Dir(sock))
+	requireOK(t, err)
+	t.Cleanup(func() { _ = d.Close() })
+
+	for _, tc := range []struct {
+		name    string
+		session string
+		run     func(hookClient, string)
+	}{
+		{"muse", "muse-compact", func(h hookClient, in string) { museHook(h, strings.NewReader(in)) }},
+		{"zcode", "zcode-compact", func(h hookClient, in string) { zcodeHook(h, strings.NewReader(in)) }},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			callHook := func(payload string) string {
+				c, err := dialMesh(time.Now().Add(5 * time.Second))
+				requireOK(t, err)
+				defer func() { _ = c.Close() }()
+				requireOK(t, c.SetDeadline(time.Now().Add(5*time.Second)))
+				var out strings.Builder
+				tc.run(hookClient{call: c.call, out: &out, bin: "agm"}, payload)
+				return out.String()
+			}
+			callHook(`{"session_id":"` + tc.session + `","hook_event_name":"UserPromptSubmit"}`)
+			compactOut := callHook(`{"session_id":"` + tc.session + `","hook_event_name":"SessionStart","source":"compact"}`)
+			if !strings.Contains(compactOut, "You are "+tc.name) {
+				t.Fatalf("%s compact did not re-inject intro: %q", tc.name, compactOut)
+			}
+			var listed strings.Builder
+			requireOK(t, runCLI("", []string{"list"}, &listed))
+			if !strings.Contains(listed.String(), tc.name+" "+tc.name+" busy\n") {
+				t.Fatalf("%s compact lost busy state: %q", tc.name, listed.String())
+			}
+		})
+	}
 }
 
 type closeTrackConn struct {

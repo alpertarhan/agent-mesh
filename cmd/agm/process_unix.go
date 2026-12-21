@@ -67,7 +67,7 @@ func unixProcessTable() func(pid int) (string, int, bool) {
 	)
 	return func(pid int) (string, int, bool) {
 		once.Do(func() {
-			if b, err := exec.Command("ps", "-eo", "pid=,ppid=,comm=").Output(); err == nil {
+			if b, err := exec.Command("ps", "-ww", "-eo", "pid=,ppid=,comm=").Output(); err == nil {
 				procs = parsePS(b)
 			}
 		})

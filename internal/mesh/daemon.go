@@ -21,6 +21,7 @@ import (
 var (
 	now             = time.Now
 	idleAfter       = 10 * time.Minute
+	idleGrace       = 2 * time.Second
 	maxQueued       = 8 << 20
 	maxTotal        = 64 << 20
 	compactAt int64 = 1 << 20 // log bytes before a snapshot replaces the log, unless the last snapshot is larger
@@ -75,7 +76,7 @@ type agent struct {
 	Mail      []*msg    `json:"mail,omitempty"`
 	queued    int       // bytes in Mail, counted as in send
 	waitEpoch uint64    // invalidates woken inboxes across bye or replacement of a dead pid
-	busyEpoch uint64    // invalidates idle_only waiters when hello sets state busy
+	busyEpoch uint64    // invalidates idle_only waiters when hello sets state busy or waiting
 	savedAt   time.Time // LastHello as last persisted to WAL or snapshot
 }
 
@@ -101,6 +102,7 @@ type waiter struct {
 	client   *client
 	replyTo  string
 	idleOnly bool
+	waitIdle bool
 	offline  bool
 	ready    chan *msg
 }
@@ -121,6 +123,9 @@ type snapshot struct {
 	Seq    int64             `json:"seq"`
 	Agents map[string]*agent `json:"agents"`
 }
+
+// CheckSocketPath reports an error if path exceeds the OS Unix socket path limit.
+func CheckSocketPath(path string) error { return checkSocketPath(path) }
 
 // Start makes a private state directory if needed, loads its state and serves a local socket.
 func Start(socket, dir string) (*Daemon, error) {
@@ -206,6 +211,14 @@ func (d *Daemon) stopLocked() {
 		c.conn.Close()
 	}
 	if d.log != nil {
+		for _, a := range d.agents {
+			if !a.LastHello.Equal(a.savedAt) {
+				if err := d.saveLocked(record{Agent: a}); err != nil {
+					break
+				}
+				a.savedAt = a.LastHello
+			}
+		}
 		d.log.Close()
 	}
 	d.lockf.Close()

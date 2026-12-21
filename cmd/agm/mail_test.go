@@ -2,6 +2,7 @@ package main
 
 import (
 	"io"
+	"runtime"
 	"strings"
 	"testing"
 )
@@ -72,6 +73,7 @@ func TestHookBudgets(t *testing.T) {
 			claudeHook(h, strings.NewReader(`{"session_id":"s","hook_event_name":"Stop"}`), io.Discard, true)
 		}},
 		{"muse", peerMailNote, 16_000, func(h hookClient) { museHook(h, strings.NewReader(prompt)) }},
+		{"droid", peerMailNote, 16_000, func(h hookClient) { droidHook(h, strings.NewReader(prompt)) }},
 		{"zcode", peerMailNote, 8000, func(h hookClient) { zcodeHook(h, strings.NewReader(prompt)) }},
 		{"crush", peerMailNote, 16_000, func(h hookClient) {
 			crushHook(h, strings.NewReader(`{"session_id":"s","hook_event_name":"PreToolUse","tool_name":"bash","tool_input":{"command":"make"}}`))
@@ -175,5 +177,65 @@ func TestMailWithPeerNoteAndIdleOnly(t *testing.T) {
 	text, ids = h.mailWith("", 500, inboxParams{})
 	if len(ids) != 0 || text != mailHint {
 		t.Fatalf("oversized mailWith: text=%q ids=%v", text, ids)
+	}
+	// Empty intro + 0 returned messages + batch.More == true emits mailHint without bare peerMailNote.
+	h.call = func(_ string, _, result any) error {
+		result.(*inboxResult).More = true
+		return nil
+	}
+	text, ids = h.mailWith("", 8000, inboxParams{})
+	if len(ids) != 0 || text != mailHint {
+		t.Fatalf("empty batch with More=true: text=%q ids=%v", text, ids)
+	}
+}
+
+func TestMeshCommandAllowedHardening(t *testing.T) {
+	// Fish backslash quote-desync bypass must be rejected.
+	if meshCommandAllowed(`/opt/agm -as 'abc\' list ' ; echo PWNED #'`, `abc\`, "/opt/agm") {
+		t.Fatal("fish backslash quote-desync bypassed meshCommandAllowed")
+	}
+	if meshCommandAllowed(`/opt/agm -as 'a\'"'"'b' list`, `a\'b`, "/opt/agm") {
+		t.Fatal("backslash+quote self allowed -as prefix")
+	}
+	for _, badSelf := range []string{`abc\`, "a\nb", "a\rb", "a\x00b", "a\x7fb", "a\x1bb"} {
+		pat := meshCommandPattern("/opt/agm", badSelf)
+		if strings.Contains(pat, "-as") {
+			t.Errorf("meshCommandPattern kept -as prefix for unsafe self %q: %s", badSelf, pat)
+		}
+		if meshCommandAllowed("/opt/agm -as '"+badSelf+"' list", badSelf, "/opt/agm") {
+			t.Errorf("meshCommandAllowed accepted -as for unsafe self %q", badSelf)
+		}
+	}
+	// Invalid or empty bin paths always fail closed.
+	for _, badBin := range []string{"", "agm", "/opt/my agm", "/opt/a;gm", "/opt/agm\n"} {
+		if meshCommandAllowed("/opt/agm list", "me", badBin) || meshCommandAllowed(badBin+" list", "me", badBin) {
+			t.Errorf("meshCommandAllowed accepted invalid bin %q", badBin)
+		}
+	}
+	if runtime.GOOS == "windows" {
+		if meshCommandAllowed(`C:\agm.exe list`, "me", `C:\agm.exe`) {
+			t.Fatal("meshCommandAllowed did not fail closed on Windows")
+		}
+		return
+	}
+	// Plain commands without -as still pass when self has an unsafe char, and normal self still allows -as.
+	if !meshCommandAllowed("/opt/agm list", `abc\`, "/opt/agm") {
+		t.Fatal("plain command without -as rejected for backslash self")
+	}
+	if !meshCommandAllowed("/opt/agm -as 'me' list", "me", "/opt/agm") {
+		t.Fatal("normal -as command rejected")
+	}
+}
+
+func TestCompactClearsSpecTTL(t *testing.T) {
+	specs := eventSpecs{"SessionStart": {state: "idle", ttl: 300, mail: true}}
+	var sent helloParams
+	h := hookClient{call: func(_ string, params, _ any) error {
+		sent = params.(helloParams)
+		return nil
+	}}
+	_, _, ok := h.register(hookEvent{Session: "s", Event: "SessionStart", Source: "compact"}, "zcode", specs)
+	if !ok || sent.State != "" || sent.TTL != 0 {
+		t.Fatalf("compact register sent %+v (ok=%v), want empty state and ttl=0", sent, ok)
 	}
 }

@@ -91,8 +91,24 @@ func (c *client) hello(params json.RawMessage) (any, error) {
 		if p.Session == "" && len(p.PIDs) == 0 {
 			return nil, errInvalid
 		}
-		for i := 0; a == nil && p.Session == "" && i < len(p.PIDs); i++ {
-			a = d.byPID(p.PIDs[i])
+		if a == nil && p.Session == "" {
+			var fallback *agent
+			for _, pid := range p.PIDs {
+				cand, live := d.byPID(pid)
+				if cand == nil {
+					continue
+				}
+				if live {
+					a = cand
+					break
+				}
+				if fallback == nil {
+					fallback = cand
+				}
+			}
+			if a == nil {
+				a = fallback
+			}
 		}
 		if a == nil {
 			return nil, errUnknownAgent
@@ -141,7 +157,10 @@ func (c *client) hello(params json.RawMessage) (any, error) {
 		}
 		intro = p.Intro && !n.Intro
 		n.Intro = n.Intro || p.Intro
-		n.Offline, n.LastHello, n.TTL = false, t, p.TTL
+		n.Offline, n.LastHello = false, t
+		if p.State != "" || p.TTL > 0 {
+			n.TTL = p.TTL
+		}
 		coalesce := !helloChanged(a, &n) && !a.savedAt.IsZero() &&
 			t.Sub(a.savedAt) >= 0 && t.Sub(a.savedAt) < helloCoalesceWindow(n.TTL)
 		if !coalesce {
@@ -156,9 +175,12 @@ func (c *client) hello(params json.RawMessage) (any, error) {
 			d.endWaiters(func(w *waiter) bool { return w.client.agent == a }, true)
 		}
 		a = d.putAgent(&n)
-		if p.State == "busy" {
+		switch p.State {
+		case "busy", "waiting":
 			a.busyEpoch++
 			d.endWaiters(func(w *waiter) bool { return w.client.agent == a && w.idleOnly }, false)
+		case "idle":
+			d.wakeIdle(a)
 		}
 	}
 	c.agent = a
@@ -228,23 +250,23 @@ func (d *Daemon) putAgent(n *agent) *agent {
 	return n
 }
 
-func (d *Daemon) byPID(pid int) *agent {
+func (d *Daemon) byPID(pid int) (*agent, bool) {
 	if pid <= 0 {
-		return nil
+		return nil, false
 	}
-	t := now()
+	t, pidAlive := now(), alive(pid)
 	var best *agent
 	bestLive := false
 	for _, a := range d.agents {
 		if a.PID != pid {
 			continue
 		}
-		live := !a.Offline && (t.Sub(a.LastHello) <= awayAfter || d.connected(a))
+		live := pidAlive && !a.Offline && (t.Sub(a.LastHello) <= awayAfter || d.connected(a))
 		if betterPIDHolder(a, best, live, bestLive) {
 			best, bestLive = a, live
 		}
 	}
-	return best
+	return best, bestLive
 }
 
 func betterPIDHolder(a, best *agent, live, bestLive bool) bool {
@@ -419,6 +441,9 @@ func (c *client) send(params json.RawMessage) (any, error) {
 func (d *Daemon) wake(a *agent, replyTo string, sent *msg) {
 	pick := -1
 	for i, w := range d.waiters {
+		if w.waitIdle {
+			continue
+		}
 		if w.client.agent == a && w.replyTo == replyTo {
 			pick = i
 			break
@@ -437,6 +462,17 @@ func (d *Daemon) wake(a *agent, replyTo string, sent *msg) {
 		w.ready <- handoff
 		d.waiters = slices.Delete(d.waiters, pick, pick+1)
 	}
+}
+
+// wakeIdle wakes idle_only grace waiters once hello transitions the agent to idle.
+func (d *Daemon) wakeIdle(a *agent) {
+	d.waiters = slices.DeleteFunc(d.waiters, func(w *waiter) bool {
+		if w.client.agent != a || !w.waitIdle {
+			return false
+		}
+		w.ready <- nil
+		return true
+	})
 }
 
 // endWaiters answers the matching waiters with no mail.
@@ -483,14 +519,55 @@ func (c *client) inbox(params json.RawMessage) (any, error) {
 	var timeout *time.Timer
 	var first *msg
 	epoch, busyEpoch := a.waitEpoch, a.busyEpoch
+	if p.WaitMs > 0 && p.IdleOnly {
+		if st := d.state(a); st == "busy" || st == "waiting" {
+			wait := min(idleGrace, time.Until(deadline))
+			if wait <= 0 {
+				return empty, nil
+			}
+			d.endWaiters(func(o *waiter) bool { return o.client.agent == a && o.replyTo == p.ReplyTo && o.waitIdle }, false)
+			w := &waiter{client: c, replyTo: p.ReplyTo, idleOnly: true, waitIdle: true, ready: make(chan *msg, 1)}
+			d.waiters = append(d.waiters, w)
+			grace := time.NewTimer(wait)
+			woke := false
+			d.mu.Unlock()
+			select {
+			case _, woke = <-w.ready:
+			case <-grace.C:
+			case <-c.gone:
+			}
+			grace.Stop()
+			d.mu.Lock()
+			d.waiters = slices.DeleteFunc(d.waiters, func(o *waiter) bool { return o == w })
+			if !woke {
+				select {
+				case _, woke = <-w.ready:
+				default:
+				}
+			}
+			select {
+			case <-c.gone:
+				return empty, nil
+			default:
+			}
+			if w.offline || epoch != a.waitEpoch || d.state(a) == "offline" {
+				return batch{Messages: []*msg{}, Offline: true}, nil
+			}
+			if !woke || busyEpoch != a.busyEpoch || d.state(a) != "idle" {
+				return empty, nil
+			}
+		}
+	}
 	for {
 		if p.WaitMs > 0 && (epoch != a.waitEpoch || d.state(a) == "offline") {
 			releaseFirst(first)
 			return batch{Messages: []*msg{}, Offline: true}, nil
 		}
-		if p.WaitMs > 0 && p.IdleOnly && (busyEpoch != a.busyEpoch || d.state(a) == "busy") {
-			releaseFirst(first)
-			return empty, nil
+		if p.WaitMs > 0 && p.IdleOnly {
+			if st := d.state(a); busyEpoch != a.busyEpoch || st == "busy" || st == "waiting" {
+				releaseFirst(first)
+				return empty, nil
+			}
 		}
 		got := empty
 		total := 0
@@ -515,7 +592,11 @@ func (c *client) inbox(params json.RawMessage) (any, error) {
 			return got, nil
 		}
 		if timeout == nil {
-			timeout = time.NewTimer(time.Until(deadline))
+			rem := time.Until(deadline)
+			if rem <= 0 {
+				return empty, nil
+			}
+			timeout = time.NewTimer(rem)
 			defer timeout.Stop()
 		}
 		d.endWaiters(func(o *waiter) bool { return o.client.agent == a && o.replyTo == p.ReplyTo }, false)
