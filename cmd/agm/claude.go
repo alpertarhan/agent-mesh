@@ -89,20 +89,18 @@ func claudeVersion() []int {
 	return v[:]
 }
 
-func (i *installer) claudeInstall(home, bin string, add bool) error {
-	path := filepath.Join(home, ".claude", "settings.json")
+func claudeEventsFor(goos, bin string, v []int, add bool) (eventSpecs, bool) {
 	events := maps.Clone(claudeEvents)
-	if runtime.GOOS == "windows" { // PreToolUse only pre-approves agm commands, which Windows does not do
-		delete(events, "PreToolUse")
+	if goos == "windows" { // PreToolUse only pre-approves agm commands, which Windows does not do; strip any Unix-synced one
+		events["PreToolUse"] = eventSpec{removeOnly: true}
 	}
 	stopWait := !add // uninstall always strips any existing --wait handler
 	if add {
-		v := claudeVersion()
 		stopWait = claudeAtLeast(v, 2, 1, 69)
 		if !claudeAtLeast(v, 2, 1, 78) {
 			events["StopFailure"] = eventSpec{removeOnly: true}
 		}
-		if runtime.GOOS != "windows" && claudeAtLeast(v, 2, 1, 85) {
+		if goos != "windows" && claudeAtLeast(v, 2, 1, 85) {
 			pre := events["PreToolUse"]
 			pre.ifCond = fmt.Sprintf("Bash(%s *)", agmCommand(bin))
 			events["PreToolUse"] = pre
@@ -116,6 +114,16 @@ func (i *installer) claudeInstall(home, bin string, add bool) error {
 			events["Interrupt"] = eventSpec{removeOnly: true}
 		}
 	}
+	return events, stopWait
+}
+
+func (i *installer) claudeInstall(home, bin string, add bool) error {
+	path := filepath.Join(home, ".claude", "settings.json")
+	var v []int
+	if add {
+		v = claudeVersion()
+	}
+	events, stopWait := claudeEventsFor(runtime.GOOS, bin, v, add)
 	var removed []string
 	err := i.editSettings(path, add, func(doc jsonConfig) (bool, error) {
 		stripped := false

@@ -50,7 +50,14 @@ func manage(names []string, add bool, out io.Writer) error {
 	all := len(names) == 0
 	if all {
 		for _, target := range integrations.Targets {
-			if st, err := os.Stat(filepath.Join(home, target.Detect)); target.Detect != "" && err == nil && st.IsDir() {
+			if target.Detect == "" {
+				continue
+			}
+			dir := filepath.Join(home, target.Detect)
+			if target.Name == "codex" {
+				dir = codexDir(home)
+			}
+			if st, err := os.Stat(dir); err == nil && st.IsDir() {
 				names = append(names, target.Name)
 			}
 		}

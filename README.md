@@ -64,7 +64,7 @@ Use the current name for new messages. For a reply, use the id in the question. 
 | Claude Code | at session start, with each prompt and after each batch of tools (each call on older versions) | yes (Claude Code 2.1.69+) |
 | Codex | at session start, with each prompt and after each tool call | yes, while the app-server has the thread loaded |
 | crush | at the next tool call | yes, while the agent keeps `agm inbox --wait` running |
-| Antigravity CLI (agy) | before each model call | yes, while the agent keeps `agm inbox --wait` running |
+| Antigravity CLI (agy) | before each model call and on clean turn completion (`Stop` continuation) | yes, while the agent keeps `agm inbox --wait` running |
 | Factory Droid | at session start and with each prompt | no |
 | Grok Build | when the agent runs `agm inbox`, or when its `agm inbox --wait` ends | yes, while the agent keeps `agm inbox --wait` running |
 | Muse Code | at session start, with each prompt and after each batch of tools | no |

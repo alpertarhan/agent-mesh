@@ -4,6 +4,7 @@ import (
 	"bufio"
 	"encoding/binary"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"net"
@@ -12,6 +13,7 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"time"
 )
 
 // codexExchange runs codexDeliverTurn against a fake app-server on a Unix socket
@@ -100,6 +102,8 @@ func TestCodexDeliverTurnErrors(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			if _, err := codexExchange(t, tc.status, tc.raw, tc.thread); err == nil || !strings.Contains(err.Error(), tc.want) {
 				t.Fatalf("error = %v, want %q", err, tc.want)
+			} else if errors.Is(err, errCodexTurnStart) {
+				t.Fatalf("non-turn/start error %v must not match errCodexTurnStart", err)
 			}
 		})
 	}
@@ -218,10 +222,35 @@ func TestCodexDeliverTurnPagination(t *testing.T) {
 			wantCursors: []string{"", "c2"},
 		},
 		{
-			name:   "max page guard",
+			name:   "repeated cursor",
 			thread: "never",
 			pages: func(_ int, _ string) pageResp {
 				return pageResp{data: []string{"other"}, nextCursor: strPtr("loop")}
+			},
+			wantErr:     `duplicate cursor "loop"`,
+			wantCursors: []string{"", "loop"},
+		},
+		{
+			name:   "cyclic cursor",
+			thread: "never",
+			pages: func(page int, _ string) pageResp {
+				switch page {
+				case 0:
+					return pageResp{data: []string{"other"}, nextCursor: strPtr("c1")}
+				case 1:
+					return pageResp{data: []string{"other"}, nextCursor: strPtr("c2")}
+				default:
+					return pageResp{data: []string{"other"}, nextCursor: strPtr("c1")}
+				}
+			},
+			wantErr:     `duplicate cursor "c1"`,
+			wantCursors: []string{"", "c1", "c2"},
+		},
+		{
+			name:   "max page guard",
+			thread: "never",
+			pages: func(page int, _ string) pageResp {
+				return pageResp{data: []string{"other"}, nextCursor: strPtr(fmt.Sprintf("c%d", page+1))}
 			},
 			wantErr: "too many pages",
 		},
@@ -292,8 +321,13 @@ func TestCodexDeliverTurnPagination(t *testing.T) {
 			<-done
 			if tc.wantErr == "" {
 				requireOK(t, err)
-			} else if err == nil || !strings.Contains(err.Error(), tc.wantErr) {
-				t.Fatalf("err = %v, want %q", err, tc.wantErr)
+			} else {
+				if err == nil || !strings.Contains(err.Error(), tc.wantErr) {
+					t.Fatalf("err = %v, want %q", err, tc.wantErr)
+				}
+				if errors.Is(err, errCodexTurnStart) {
+					t.Fatalf("pagination error %v must not match errCodexTurnStart", err)
+				}
 			}
 			if turnStarted != tc.wantTurn {
 				t.Fatalf("turnStarted = %v, want %v", turnStarted, tc.wantTurn)
@@ -304,6 +338,215 @@ func TestCodexDeliverTurnPagination(t *testing.T) {
 				}
 			} else if len(cursors) != codexMaxPages {
 				t.Fatalf("page count = %d, want %d", len(cursors), codexMaxPages)
+			}
+		})
+	}
+}
+
+func TestCodexDeliverTurnStartErrors(t *testing.T) {
+	for _, tc := range []struct {
+		name          string
+		failMethod    string
+		dropOnTurn    bool
+		wantErr       string
+		wantTurnStart bool
+	}{
+		{
+			name:          "turn/start RPC rejection",
+			failMethod:    "turn/start",
+			wantErr:       "codex turn/start: turn already active",
+			wantTurnStart: true,
+		},
+		{
+			name:          "thread/loaded/list RPC rejection",
+			failMethod:    "thread/loaded/list",
+			wantErr:       "codex thread/loaded/list: unavailable",
+			wantTurnStart: false,
+		},
+		{
+			name:          "initialize RPC rejection",
+			failMethod:    "initialize",
+			wantErr:       "codex initialize: unsupported",
+			wantTurnStart: false,
+		},
+		{
+			name:          "connection lost after turn/start",
+			dropOnTurn:    true,
+			wantErr:       "connection lost",
+			wantTurnStart: false,
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			home := socketDir(t)
+			t.Setenv("CODEX_HOME", home)
+			requireOK(t, os.MkdirAll(home+"/app-server-control", 0o700))
+			ln, err := net.Listen("unix", home+"/app-server-control/app-server-control.sock")
+			requireOK(t, err)
+			defer func() { _ = ln.Close() }()
+
+			done := make(chan struct{})
+			go func() {
+				defer close(done)
+				conn, err := ln.Accept()
+				if err != nil {
+					return
+				}
+				defer func() { _ = conn.Close() }()
+				r := bufio.NewReader(conn)
+				_, _ = http.ReadRequest(r)
+				_, _ = io.WriteString(conn, "HTTP/1.1 101 Switching Protocols\r\nContent-Length: 0\r\n\r\n")
+				for {
+					raw, err := readClientWSFrame(r)
+					if err != nil {
+						return
+					}
+					var req struct {
+						ID     int    `json:"id"`
+						Method string `json:"method"`
+					}
+					if json.Unmarshal(raw, &req) != nil || req.ID == 0 {
+						continue
+					}
+					if tc.dropOnTurn && req.Method == "turn/start" {
+						return // drop connection after reading turn/start
+					}
+					var resp map[string]any
+					switch {
+					case req.Method == tc.failMethod:
+						msg := "unavailable"
+						if req.Method == "turn/start" {
+							msg = "turn already active"
+						} else if req.Method == "initialize" {
+							msg = "unsupported"
+						}
+						resp = map[string]any{"id": req.ID, "error": map[string]string{"message": msg}}
+					case req.Method == "thread/loaded/list":
+						resp = map[string]any{"id": req.ID, "result": map[string]any{"data": []string{"t1"}}}
+					default:
+						resp = map[string]any{"id": req.ID, "result": map[string]any{}}
+					}
+					reply, _ := json.Marshal(resp)
+					if writeServerWSFrame(conn, reply) != nil {
+						return
+					}
+				}
+			}()
+
+			err = codexDeliverTurn("t1", "hello")
+			<-done
+			if err == nil || !strings.Contains(err.Error(), tc.wantErr) {
+				t.Fatalf("err = %v, want %q", err, tc.wantErr)
+			}
+			if got := errors.Is(err, errCodexTurnStart); got != tc.wantTurnStart {
+				t.Fatalf("errors.Is(%v, errCodexTurnStart) = %v, want %v", err, got, tc.wantTurnStart)
+			}
+		})
+	}
+}
+
+func TestCodexWaitRetryGatingWire(t *testing.T) {
+	prevDelay := codexRetryDelay
+	codexRetryDelay = time.Millisecond
+	t.Cleanup(func() { codexRetryDelay = prevDelay })
+
+	for _, tc := range []struct {
+		name      string
+		mode      string // "turn-rpc-retry", "drop-on-turn", "not-loaded", "no-socket"
+		wantConns int
+		wantAck   bool
+	}{
+		{name: "turn/start RPC rejection retries once and acks", mode: "turn-rpc-retry", wantConns: 2, wantAck: true},
+		{name: "connection lost after turn/start does not retry", mode: "drop-on-turn", wantConns: 1, wantAck: false},
+		{name: "thread not loaded does not retry", mode: "not-loaded", wantConns: 1, wantAck: false},
+		{name: "dial failure does not retry", mode: "no-socket", wantConns: 0, wantAck: false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			home := socketDir(t)
+			t.Setenv("CODEX_HOME", home)
+			conns := 0
+			var ln net.Listener
+			done := make(chan struct{})
+			if tc.mode != "no-socket" {
+				requireOK(t, os.MkdirAll(home+"/app-server-control", 0o700))
+				var err error
+				ln, err = net.Listen("unix", home+"/app-server-control/app-server-control.sock")
+				requireOK(t, err)
+				go func() {
+					defer close(done)
+					for {
+						conn, err := ln.Accept()
+						if err != nil {
+							return
+						}
+						conns++
+						attempt := conns
+						r := bufio.NewReader(conn)
+						_, _ = http.ReadRequest(r)
+						_, _ = io.WriteString(conn, "HTTP/1.1 101 Switching Protocols\r\nContent-Length: 0\r\n\r\n")
+						for {
+							raw, err := readClientWSFrame(r)
+							if err != nil {
+								break
+							}
+							var req struct {
+								ID     int    `json:"id"`
+								Method string `json:"method"`
+							}
+							if json.Unmarshal(raw, &req) != nil || req.ID == 0 {
+								continue
+							}
+							if tc.mode == "drop-on-turn" && req.Method == "turn/start" {
+								break
+							}
+							var resp map[string]any
+							switch req.Method {
+							case "thread/loaded/list":
+								loaded := []string{"t1"}
+								if tc.mode == "not-loaded" {
+									loaded = []string{"other"}
+								}
+								resp = map[string]any{"id": req.ID, "result": map[string]any{"data": loaded}}
+							case "turn/start":
+								if tc.mode == "turn-rpc-retry" && attempt == 1 {
+									resp = map[string]any{"id": req.ID, "error": map[string]string{"message": "turn still finalizing"}}
+								} else {
+									resp = map[string]any{"id": req.ID, "result": map[string]any{}}
+								}
+							default:
+								resp = map[string]any{"id": req.ID, "result": map[string]any{}}
+							}
+							reply, _ := json.Marshal(resp)
+							if writeServerWSFrame(conn, reply) != nil {
+								break
+							}
+						}
+						_ = conn.Close()
+					}
+				}()
+			} else {
+				close(done)
+			}
+
+			acked := false
+			call := func(op string, _, result any) error {
+				switch op {
+				case "inbox":
+					result.(*inboxResult).Messages = []message{{ID: "m1", From: "peer", Body: "wake"}}
+				case "ack":
+					acked = true
+				}
+				return nil
+			}
+			codexWait(hookClient{call: call}, "t1", codexDeliverTurn)
+			if ln != nil {
+				_ = ln.Close()
+			}
+			<-done
+			if conns != tc.wantConns {
+				t.Fatalf("app-server connections = %d, want %d", conns, tc.wantConns)
+			}
+			if acked != tc.wantAck {
+				t.Fatalf("acked = %v, want %v", acked, tc.wantAck)
 			}
 		})
 	}

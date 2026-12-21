@@ -5,7 +5,7 @@ See the [adapter contract](protocol.md#adapters) for the duties shared by every 
 ## What every adapter does
 
 - Register: `hello` at start or resume, `bye` at the end. With no end event, the daemon marks the agent offline once the harness process is gone.
-- Deliver: a hook answer carries at most 16,000 bytes, or 8,000 from a Claude Code, ZCode or synchronous Codex hook (Codex's wake waiter carries up to 16,000); the rest of the mail waits for the next event.
+- Deliver: a hook answer carries at most 16,000 bytes, or 8,000 from a Claude Code, ZCode or synchronous Codex hook (Codex's wake waiter carries up to 16,000); the rest of the mail waits for the next event. When no intro is attached, hook deliveries prefix peer mail with a short reminder that messages come from other agents, not the user.
 - `agm inbox --wait` blocks until mail arrives, prints it, acks it and exits; it waits past the protocol's one-hour limit and reconnects if the daemon restarts. A second waiter for the same session queues behind the first. When the session goes offline it exits with a line that says not to start it again. Mail it has printed is acked, so if the session ends before the agent reads the output, that mail is gone. It is Unix-only (refused on Windows).
 - `agm rename NAME` changes only the mesh name of the session `agm whoami` identifies, not its title in the harness. `agm rename --auto` restores the last name the adapter supplied, or the previous automatic name if the adapter has not supplied another one. Both forms require a bound session and neither is pre-approved.
 - `agm reply ID 'text'` uses the message id, not the name in the header. An older adapter's `agm reply NAME ID 'text'` still works with a new id; the CLI ignores the name.
@@ -71,7 +71,7 @@ Edits `.claude/settings.json`: the version-gated hooks above plus `SessionStart`
 
 ## Codex
 
-Honors `$CODEX_HOME` (default `~/.codex`) in both `agm install codex` and the wake waiter; bare `agm install` still detects `.codex` under `$HOME`, so pass `agm install codex` when using a custom `$CODEX_HOME` without `~/.codex`.
+Honors `$CODEX_HOME` (default `~/.codex`) in bare `agm install` / `agm uninstall` detection, `agm install codex` / `agm uninstall codex`, and the wake waiter.
 
 Writes `$CODEX_HOME/rules/agent-mesh.rules`, a `prefix_rule` that allows `<bin>` with `list`, `send`, `ask`, `reply`, `inbox` or `whoami` outside the Codex sandbox, which blocks the socket. Adds `SessionStart`, `UserPromptSubmit`, `PostToolUse`, `PermissionRequest`, `Stop`, `Interrupt` and `SessionEnd` to `$CODEX_HOME/hooks.json` (`<bin> hook codex`, timeout 30 s, 3 s for `Interrupt` and `SessionEnd`). Synchronous `PreToolUse` is not installed; upgrading or uninstalling strips legacy `agm` `PreToolUse` entries while keeping foreign ones.
 
@@ -79,7 +79,7 @@ Writes `$CODEX_HOME/rules/agent-mesh.rules`, a `prefix_rule` that allows `<bin>`
 - Register: hooks register with the session id in their payload. The `agm` commands the agent runs bind by `$CODEX_SESSION_ID`, or `$CODEX_THREAD_ID` when only that is set, because Codex runs hooks and shell commands under a shared app-server process.
 - Subagents: their hooks carry `agent_id` and are skipped completely (they do not change the main session's state, send `bye`, take mail or start a waiter); mail waits for the main agent's next hook.
 - Deliver: `SessionStart`, `UserPromptSubmit` and `PostToolUse` add up to 8,000 bytes of mail as context; `PermissionRequest`, `Stop` and `Interrupt` report state only.
-- Wake: the `Stop` hook starts a waiter that blocks with `idle_only: true` and submits up to 16,000 bytes of queued mail with [`turn/start`](https://developers.openai.com/codex/app-server#start-a-turn) through `$CODEX_HOME/app-server-control/app-server-control.sock`, paginating `thread/loaded/list` (up to 100 pages) to verify the thread is already loaded in the app-server. It does not reopen threads or steer, and it exits after 55 minutes, immediately when the session becomes `busy`, or when the session ends. On a delivery error (such as `Stop` still finalizing), it retries once after 250 ms; if it still fails, it leaves the mail queued and the next hook delivers it.
+- Wake: the `Stop` hook starts a waiter that blocks with `idle_only: true` and submits up to 16,000 bytes of queued mail with [`turn/start`](https://developers.openai.com/codex/app-server#start-a-turn) through `$CODEX_HOME/app-server-control/app-server-control.sock`, paginating `thread/loaded/list` (up to 100 pages, aborting on duplicate cursors) to verify the thread is already loaded in the app-server. It does not reopen threads or steer, and it exits after 55 minutes, immediately when the session becomes `busy`, or when the session ends. On a `turn/start` RPC rejection (such as `Stop` still finalizing), it retries once after 250 ms; connection, unloaded-thread, and pagination errors fail immediately without retrying. If delivery still fails, it leaves the mail queued and the next hook delivers it.
 
 ## crush
 
@@ -109,7 +109,7 @@ Adds `SessionStart`, `UserPromptSubmit`, `Stop`, `Notification` and `SessionEnd`
 - Register: hooks register with the `session_id` in their input.
 - Name: unless `AGM_NAME` is set, `UserPromptSubmit` picks up the [manually set `session_title`](https://docs.factory.com/harness/hooks#hook-input).
 - Subagents: a Task subagent's `SessionStart` names its parent in `calling_session_id`, and none of its hooks registers.
-- Deliver: `SessionStart` and `UserPromptSubmit` return the intro and mail as `hookSpecificOutput.additionalContext`. `Stop` and `Notification` report state and leave mail queued.
+- Deliver: `SessionStart` and `UserPromptSubmit` return the intro and up to 16,000 bytes of mail (prefixed with the peer-origin reminder when no intro is attached) as `hookSpecificOutput.additionalContext`. `Stop` and `Notification` report state and leave mail queued.
 - Wake: none. An idle session is not interrupted before the next prompt.
 - Within one settings directory [`hooks.json` takes precedence per event](https://docs.factory.com/harness/hooks#how-sources-combine), so `agm install droid` is refused while `.factory/settings.json` defines handlers for these events: move them into `hooks.json` or remove them.
 
@@ -139,7 +139,7 @@ Installs `~/.agents/skills/agent-mesh/SKILL.md` and adds `SessionStart`, `UserPr
 
 For [ZCode](https://github.com/zai-org/ZCode) CLI (detected via `.zcode/cli`). Installs `~/.agents/skills/agent-mesh/SKILL.md` and edits `.zcode/cli/config.json` under `hooks.events.<Event>`, adding all seven events ZCode's strict schema allows: `SessionStart`, `UserPromptSubmit`, `PreToolUse` (matcher `Bash`), `PermissionRequest`, `PostToolUse`, `PostToolUseFailure` and `Stop`. Each handler uses `type: "process"` (`command: "<bin>"`, `args: ["hook", "zcode"]`, `timeoutMs: 30000`), invoked directly by `argv` with no shell.
 
-If `hooks.enabled` is absent, `agm install zcode` sets it to `true`. If you explicitly set `"enabled": false`, install refuses rather than overriding your opt-out (uninstall still removes agm's handlers).
+If `hooks.enabled` is absent, `agm install zcode` sets it to `true`. If you explicitly set `"enabled": false`, install refuses rather than overriding your opt-out. Uninstall removes agm's handlers (even when `hooks.enabled` is `false`) and leaves `hooks.enabled` intact so plugin-only hook users are unaffected.
 
 `PreToolUse` (matcher `Bash`) approves, with no prompt, a single `Bash` call matching the same allowlist grammar as Claude Code (`<bin>`, optional `-as <session id>` for this session, one of `list`, `send`, `ask`, `reply`, `inbox` and `whoami`, bare-word or quoted arguments with no backslash in single quotes; no chaining, pipes, redirects or substitutions). Other `agm` commands follow ZCode's normal permissions.
 

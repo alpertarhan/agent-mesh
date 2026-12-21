@@ -115,6 +115,7 @@ func (i *installer) zcodeInstall(home, bin string, add bool) error {
 		}
 		if changed {
 			setField(hooks, "events", events, len(events) == 0)
+			// Uninstall intentionally keeps hooks.enabled: true so plugin-only hook users are unaffected.
 			setField(doc, "hooks", hooks, len(hooks) == 0)
 		}
 		return changed, nil

@@ -349,6 +349,72 @@ func TestClaudeHookVersions(t *testing.T) {
 	}
 }
 
+func TestClaudeWindowsStripsPreToolUse(t *testing.T) {
+	// Verify Windows marks PreToolUse as removeOnly so reinstall and uninstall strip Unix-synced hooks.
+	for _, tc := range []struct {
+		name    string
+		add     bool
+		version []int
+		foreign bool
+	}{
+		{name: "reinstall/2.1.335/with-foreign", add: true, version: []int{2, 1, 335}, foreign: true},
+		{name: "reinstall/nil/only-ours", add: true, version: nil, foreign: false},
+		{name: "uninstall/with-foreign", add: false, version: nil, foreign: true},
+		{name: "uninstall/only-ours", add: false, version: nil, foreign: false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			events, stopWait := claudeEventsFor("windows", `C:\Users\Ali\bin\agm.exe`, tc.version, tc.add)
+			spec, ok := events["PreToolUse"]
+			if !ok || !spec.removeOnly || spec.ifCond != "" {
+				t.Fatalf("windows PreToolUse spec = %+v (present=%v), want removeOnly=true, ifCond=\"\"", spec, ok)
+			}
+			var raw string
+			if tc.foreign {
+				raw = `{"hooks":{"PreToolUse":[{"matcher":"Bash","hooks":[{"type":"command","command":"/usr/local/bin/agm hook claude","if":"Bash(/usr/local/bin/agm *)","timeout":30},{"type":"command","command":"foreign-guard","timeout":5}]}]}}`
+			} else {
+				raw = `{"hooks":{"PreToolUse":[{"matcher":"Bash","hooks":[{"type":"command","command":"/usr/local/bin/agm hook claude","if":"Bash(/usr/local/bin/agm *)","timeout":30}]}]}}`
+			}
+			var doc jsonConfig
+			requireOK(t, json.Unmarshal([]byte(raw), &doc))
+			changed, err := editEvents(doc, "hooks", "claude", `C:\Users\Ali\bin\agm.exe`, tc.add, stopWait, events)
+			requireOK(t, err)
+			if !changed {
+				t.Fatal("expected PreToolUse removal to report changed")
+			}
+			var hooks map[string][]struct {
+				Matcher string
+				Hooks   []struct{ Command string }
+			}
+			if doc["hooks"] != nil {
+				requireOK(t, json.Unmarshal(doc["hooks"], &hooks))
+			}
+			if tc.foreign {
+				pre := hooks["PreToolUse"]
+				if len(pre) != 1 || len(pre[0].Hooks) != 1 || pre[0].Hooks[0].Command != "foreign-guard" {
+					t.Fatalf("PreToolUse = %+v, want only foreign-guard", pre)
+				}
+			} else if _, exists := hooks["PreToolUse"]; exists {
+				t.Fatalf("PreToolUse key left behind: %+v", hooks["PreToolUse"])
+			}
+		})
+	}
+
+	// On Windows itself, also verify claudeInstall end-to-end strips a Unix-synced PreToolUse entry.
+	if runtime.GOOS == "windows" {
+		for _, add := range []bool{true, false} {
+			home := t.TempDir()
+			t.Setenv("PATH", home)
+			path := filepath.Join(home, ".claude", "settings.json")
+			writeFixture(t, path, `{"hooks":{"PreToolUse":[{"matcher":"Bash","hooks":[{"type":"command","command":"/usr/local/bin/agm hook claude","if":"Bash(/usr/local/bin/agm *)","timeout":30},{"type":"command","command":"foreign-guard","timeout":5}]}]}}`, 0o600)
+			requireOK(t, new(installer).claudeInstall(home, testBin, add))
+			got := readFixture(t, path)
+			if strings.Contains(got, "/usr/local/bin/agm hook claude") || !strings.Contains(got, "foreign-guard") {
+				t.Fatalf("add=%v did not strip Unix PreToolUse cleanly: %s", add, got)
+			}
+		}
+	}
+}
+
 func TestClaudeWaitCancelledOnBusy(t *testing.T) {
 	t.Setenv("AGM_NAME", "")
 	t.Setenv("GROK_HOOK_NAME", "")

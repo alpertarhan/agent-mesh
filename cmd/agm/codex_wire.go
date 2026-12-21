@@ -24,6 +24,8 @@ const (
 	codexMaxPages   = 100
 )
 
+var errCodexTurnStart = errors.New("codex turn/start")
+
 // A lost response may replay accepted mail later; never ack without acceptance.
 func codexDeliverTurn(thread, text string) error {
 	userHome, _ := os.UserHomeDir()
@@ -55,6 +57,7 @@ func codexDeliverTurn(thread, text string) error {
 
 func (w *codexWire) threadLoaded(thread string) error {
 	cursor := ""
+	seen := map[string]struct{}{}
 	for range codexMaxPages {
 		params := map[string]any{}
 		if cursor != "" {
@@ -73,6 +76,10 @@ func (w *codexWire) threadLoaded(thread string) error {
 		if loaded.NextCursor == "" {
 			return errors.New("codex thread not loaded")
 		}
+		if _, dup := seen[loaded.NextCursor]; dup {
+			return fmt.Errorf("codex thread/loaded/list: duplicate cursor %q", loaded.NextCursor)
+		}
+		seen[loaded.NextCursor] = struct{}{}
 		cursor = loaded.NextCursor
 	}
 	return errors.New("codex thread/loaded/list: too many pages")
@@ -128,6 +135,9 @@ func (w *codexWire) call(method string, params, out any) error {
 			continue
 		}
 		if m.Error != nil {
+			if method == "turn/start" {
+				return fmt.Errorf("%w: %s", errCodexTurnStart, m.Error.Message)
+			}
 			return fmt.Errorf("codex %s: %s", method, m.Error.Message)
 		}
 		return json.Unmarshal(m.Result, &out) // a nil out discards the result

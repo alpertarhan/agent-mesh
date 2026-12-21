@@ -2,6 +2,7 @@ package main
 
 import (
 	"cmp"
+	"errors"
 	"fmt"
 	"io"
 	"maps"
@@ -43,7 +44,7 @@ func codexHook(h hookClient, in io.Reader, start func(string) error) {
 	if !ok {
 		return
 	}
-	if ev.Event == "Stop" && ev.AgentID == "" {
+	if ev.Event == "Stop" {
 		_ = start(ev.Session)
 		return
 	}
@@ -63,6 +64,9 @@ func codexWait(h hookClient, id string, deliver func(string, string) error) {
 		return
 	}
 	if err := deliver(id, text); err != nil {
+		if !errors.Is(err, errCodexTurnStart) {
+			return
+		}
 		time.Sleep(codexRetryDelay)
 		if deliver(id, text) != nil {
 			return
@@ -92,10 +96,10 @@ prefix_rule(
     pattern = [%q, %s],
     decision = "allow",
     justification = "agent-mesh uses a local socket outside the sandbox",
-    match = [%q],
-    not_match = [%q, %q],
+    match = [[%q, "send", "peer", "hi"]],
+    not_match = [[%q, "install"], [%q, "daemon"]],
 )
-`, bin, codexVerbList(), bin+" send peer hi", bin+" install", bin+" daemon"))
+`, bin, codexVerbList(), bin, bin, bin))
 	}
 	if !add { // the hooks go even when the rules file is not ours
 		if err := write(); err != nil {

@@ -3,6 +3,8 @@ package main
 import (
 	"encoding/json"
 	"errors"
+	"fmt"
+	"io"
 	"net"
 	"os"
 	"path/filepath"
@@ -106,15 +108,21 @@ func TestCodexWake(t *testing.T) {
 	t.Cleanup(func() { codexRetryDelay = prevDelay })
 
 	for _, tc := range []struct {
-		name     string
-		replyErr error
-		deliver  bool
-		failN    int // number of initial deliver calls that fail
-		want     []string
+		name       string
+		replyErr   error
+		deliver    bool
+		deliverErr error
+		failN      int // number of initial deliver calls that fail
+		want       []string
 	}{
 		{name: "accepted", deliver: true, failN: 0, want: []string{"hello", "inbox", "turn/start", "ack"}},
-		{name: "retry succeeds", deliver: true, failN: 1, want: []string{"hello", "inbox", "turn/start", "turn/start", "ack"}},
-		{name: "refused", deliver: true, failN: 2, want: []string{"hello", "inbox", "turn/start", "turn/start"}},
+		{name: "retry succeeds", deliver: true, deliverErr: fmt.Errorf("%w: turn in progress", errCodexTurnStart), failN: 1, want: []string{"hello", "inbox", "turn/start", "turn/start", "ack"}},
+		{name: "refused", deliver: true, deliverErr: fmt.Errorf("%w: turn in progress", errCodexTurnStart), failN: 2, want: []string{"hello", "inbox", "turn/start", "turn/start"}},
+		{name: "not loaded no retry", deliver: true, deliverErr: errors.New("codex thread not loaded"), failN: 1, want: []string{"hello", "inbox", "turn/start"}},
+		{name: "connection lost no retry", deliver: true, deliverErr: fmt.Errorf("codex app-server connection lost: %w", io.EOF), failN: 1, want: []string{"hello", "inbox", "turn/start"}},
+		{name: "dial error no retry", deliver: true, deliverErr: fmt.Errorf("codex app-server unavailable: %w", errors.New("no such file")), failN: 1, want: []string{"hello", "inbox", "turn/start"}},
+		{name: "too many pages no retry", deliver: true, deliverErr: errors.New("codex thread/loaded/list: too many pages"), failN: 1, want: []string{"hello", "inbox", "turn/start"}},
+		{name: "duplicate cursor no retry", deliver: true, deliverErr: errors.New(`codex thread/loaded/list: duplicate cursor "loop"`), failN: 1, want: []string{"hello", "inbox", "turn/start"}},
 		{name: "end", want: []string{"hello", "inbox"}},
 		{name: "inbox error", replyErr: net.ErrClosed, want: []string{"hello", "inbox"}},
 	} {
@@ -153,7 +161,7 @@ func TestCodexWake(t *testing.T) {
 					t.Fatalf("wake sent to %q: %q", id, text)
 				}
 				if attempts <= tc.failN {
-					return errors.New("app-server refused turn")
+					return tc.deliverErr
 				}
 				return nil
 			}
@@ -260,9 +268,17 @@ func TestCodexInstall(t *testing.T) {
 		!strings.Contains(string(raw), `pattern = ["/opt/agm", [`) ||
 		!strings.Contains(string(raw), `["send", "ask", "reply", "inbox", "list", "whoami"]`) ||
 		!strings.Contains(string(raw), `decision = "allow"`) ||
-		strings.Contains(string(raw), "\n//") || !strings.Contains(string(raw), `match = ["/opt/agm send peer hi"]`) ||
-		!strings.Contains(string(raw), `not_match = ["/opt/agm install", "/opt/agm daemon"]`) {
+		strings.Contains(string(raw), "\n//") || !strings.Contains(string(raw), `match = [["/opt/agm", "send", "peer", "hi"]]`) ||
+		!strings.Contains(string(raw), `not_match = [["/opt/agm", "install"], ["/opt/agm", "daemon"]]`) {
 		t.Fatalf("invalid execpolicy: %v, %s", err, raw)
+	}
+	// Paths with spaces stay valid Starlark token-list examples.
+	spaceHome := t.TempDir()
+	requireOK(t, new(installer).codexInstall(spaceHome, "/opt/my dir/agm", true))
+	spaceRule := readFixture(t, filepath.Join(spaceHome, ".codex", "rules", "agent-mesh.rules"))
+	if !strings.Contains(spaceRule, `match = [["/opt/my dir/agm", "send", "peer", "hi"]]`) ||
+		!strings.Contains(spaceRule, `not_match = [["/opt/my dir/agm", "install"], ["/opt/my dir/agm", "daemon"]]`) {
+		t.Fatalf("space path execpolicy = %s", spaceRule)
 	}
 	requireOK(t, new(installer).codexInstall(home, "/new/agm", true))
 	installed := readFixture(t, hooks)
@@ -350,5 +366,68 @@ func TestCodexInstallCodexHome(t *testing.T) {
 	requireOK(t, new(installer).codexInstall(home, "/opt/agm", false))
 	if _, err := os.Stat(rule); !os.IsNotExist(err) || strings.Contains(readFixture(t, hooks), "hook codex") {
 		t.Fatalf("CODEX_HOME uninstall left files behind: %v", err)
+	}
+}
+
+func TestCodexManageCodexHome(t *testing.T) {
+	skipHarness(t)
+
+	// (a) Custom $CODEX_HOME (without ~/.codex) is detected by bare `agm install` and `agm uninstall`.
+	home := t.TempDir()
+	setHome(t, home)
+	custom := filepath.Join(t.TempDir(), "custom-codex")
+	requireOK(t, os.MkdirAll(custom, 0o750))
+	t.Setenv("CODEX_HOME", custom)
+
+	var out strings.Builder
+	requireOK(t, runCLI("", []string{"install"}, &out))
+	if out.String() != "codex: installed\nskill: installed\n" {
+		t.Fatalf("bare install output = %q", out.String())
+	}
+	if _, err := os.Stat(filepath.Join(home, ".codex")); !os.IsNotExist(err) {
+		t.Fatalf("created ~/.codex despite CODEX_HOME: %v", err)
+	}
+	if got := readFixture(t, filepath.Join(custom, "hooks.json")); !strings.Contains(got, "hook codex") {
+		t.Fatalf("CODEX_HOME hooks.json missing codex hooks: %s", got)
+	}
+	if _, err := os.Stat(filepath.Join(custom, "rules", "agent-mesh.rules")); err != nil {
+		t.Fatalf("CODEX_HOME rules missing: %v", err)
+	}
+
+	out.Reset()
+	requireOK(t, runCLI("", []string{"uninstall"}, &out))
+	if out.String() != "codex: removed\nskill: removed\n" {
+		t.Fatalf("bare uninstall output = %q", out.String())
+	}
+	if _, err := os.Stat(filepath.Join(custom, "rules", "agent-mesh.rules")); !os.IsNotExist(err) {
+		t.Fatalf("CODEX_HOME rules left behind: %v", err)
+	}
+	if got := readFixture(t, filepath.Join(custom, "hooks.json")); strings.Contains(got, "hook codex") {
+		t.Fatalf("CODEX_HOME hooks.json left hooks behind: %s", got)
+	}
+
+	// (b) Existing ~/.codex while $CODEX_HOME points to a nonexistent path does not falsely trigger codex.
+	home2 := t.TempDir()
+	setHome(t, home2)
+	requireOK(t, os.MkdirAll(filepath.Join(home2, ".codex"), 0o750))
+	missing := filepath.Join(t.TempDir(), "missing-codex")
+	t.Setenv("CODEX_HOME", missing)
+
+	out.Reset()
+	requireOK(t, runCLI("", []string{"install"}, &out))
+	if out.String() != "skill: installed\n" {
+		t.Fatalf("bare install with missing CODEX_HOME = %q, want only skill", out.String())
+	}
+	if _, err := os.Stat(missing); !os.IsNotExist(err) {
+		t.Fatalf("bare install created missing CODEX_HOME: %v", err)
+	}
+	if _, err := os.Stat(filepath.Join(home2, ".codex", "hooks.json")); !os.IsNotExist(err) {
+		t.Fatalf("bare install wrote into ~/.codex despite CODEX_HOME: %v", err)
+	}
+
+	out.Reset()
+	requireOK(t, runCLI("", []string{"uninstall"}, &out))
+	if out.String() != "skill: removed\n" {
+		t.Fatalf("bare uninstall with missing CODEX_HOME = %q, want only skill", out.String())
 	}
 }
