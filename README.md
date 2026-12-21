@@ -35,7 +35,7 @@ For replies by id, upgrade the daemon and adapters together. Let the old daemon 
 
 1. Run `agm install`. It sets up every harness it finds on your machine and the skill their agents read.
 2. Start a new session in each harness. The first `agm` command starts the daemon; you start nothing.
-3. Pick a name with `AGM_NAME=api-fix` at launch or name the session in pi, omp, Claude Code or Droid. Otherwise agm uses the harness name, adding `-2`, `-3` and so on for duplicates.
+3. Pick a name with `AGM_NAME=api-fix` at launch (except Muse Code, where hooks run with a cleared environment — use `agm rename` there) or name the session in pi, omp, Claude Code or Droid. Otherwise agm uses the harness name, adding `-2`, `-3` and so on for duplicates.
 4. Tell one session to use the mesh. Its agents do the rest:
 
 ```sh
@@ -53,7 +53,7 @@ Use the current name for new messages. For a reply, use the id in the question. 
 
 `agm ask` waits up to 100 s. `agm ask --async reviewer 'Ready?'` prints the question id immediately. In either case a later reply arrives as a message. A message arrives in the receiving agent as `agm message <id> from <name>:` followed by the indented text.
 
-`agm uninstall` removes every integration and the skill and leaves the rest of your configuration, including the files and folders install created, now empty; then delete the binary.
+`agm uninstall` removes every agm-managed file (and empty opencode/skill directories or emptied Grok hook/AGENTS files) and strips agm's entries from shared configs while leaving the rest of your configuration intact; then delete the binary.
 
 ## Harnesses
 
@@ -61,13 +61,14 @@ Use the current name for new messages. For a reply, use the id in the question. 
 |---|---|---|
 | pi, omp | as a message in the session | yes |
 | OpenCode | as a steer | yes |
-| Claude Code | at session start, with each prompt and after each batch of tools (each call on older versions) | yes |
+| Claude Code | at session start, with each prompt and after each batch of tools (each call on older versions) | yes (Claude Code 2.1.69+) |
 | Codex | at session start, with each prompt and after each tool call | yes, while the app-server has the thread loaded |
 | crush | at the next tool call | yes, while the agent keeps `agm inbox --wait` running |
 | Antigravity CLI (agy) | before each model call | yes, while the agent keeps `agm inbox --wait` running |
 | Factory Droid | at session start and with each prompt | no |
 | Grok Build | when the agent runs `agm inbox`, or when its `agm inbox --wait` ends | yes, while the agent keeps `agm inbox --wait` running |
-| Muse Code | at session start and with each prompt | yes, while the agent keeps `agm inbox --wait` running |
+| Muse Code | at session start, with each prompt and after each batch of tools | no |
+| ZCode CLI | with each prompt and after each tool call | yes, while the agent keeps `agm inbox --wait` running |
 
 How each harness is set up, what `agm install` changes and what it pre-approves: [docs/harnesses.md](docs/harnesses.md).
 
