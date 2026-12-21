@@ -134,20 +134,32 @@ func (c *client) hello(params json.RawMessage) (any, error) {
 			n.State = p.State
 		}
 		if pid > 0 {
+			if a == nil || a.PID != pid || !d.isLatestPID(a, pid) {
+				n.PIDSeq = d.pidSeq + 1
+			}
 			n.PID = pid
 		}
 		intro = p.Intro && !n.Intro
 		n.Intro = n.Intro || p.Intro
 		n.Offline, n.LastHello, n.TTL = false, t, p.TTL
-		if err := d.saveLocked(record{Agent: &n}); err != nil {
-			return nil, err
+		coalesce := !helloChanged(a, &n) && !a.savedAt.IsZero() &&
+			t.Sub(a.savedAt) >= 0 && t.Sub(a.savedAt) < helloCoalesceWindow(n.TTL)
+		if !coalesce {
+			if err := d.saveLocked(record{Agent: &n}); err != nil {
+				return nil, err
+			}
+			n.savedAt = t
 		}
 		replacingPID := a != nil && a.PID > 0 && a.PID != n.PID
 		if replacingPID && !alive(a.PID) {
 			n.waitEpoch++
-			d.endWaiters(func(w *waiter) bool { return w.client.agent == a })
+			d.endWaiters(func(w *waiter) bool { return w.client.agent == a }, true)
 		}
 		a = d.putAgent(&n)
+		if p.State == "busy" {
+			a.busyEpoch++
+			d.endWaiters(func(w *waiter) bool { return w.client.agent == a && w.idleOnly }, false)
+		}
 	}
 	c.agent = a
 	if p.Live {
@@ -170,14 +182,44 @@ func validSession(s string) bool {
 	return len(s) > 0 && len(s) <= 128 && !strings.ContainsFunc(s, unicode.IsControl)
 }
 
-func (d *Daemon) putAgent(n *agent) *agent {
-	a := d.agents[n.Session]
-	if a == nil || a.PID != n.PID {
-		if old := d.byPID(n.PID); old != nil {
-			old.PID = 0
+const maxHelloCoalesce = 5 * time.Minute
+
+func helloCoalesceWindow(ttl int64) time.Duration {
+	if ttl <= 0 {
+		return maxHelloCoalesce
+	}
+	return min(maxHelloCoalesce, time.Duration(ttl)*time.Second/2)
+}
+
+func helloChanged(a, n *agent) bool {
+	return a == nil ||
+		a.Harness != n.Harness ||
+		a.Name != n.Name ||
+		a.AutoName != n.AutoName ||
+		a.State != n.State ||
+		!a.Since.Equal(n.Since) ||
+		a.Offline != n.Offline ||
+		a.PID != n.PID ||
+		a.PIDSeq != n.PIDSeq ||
+		a.TTL != n.TTL ||
+		a.Intro != n.Intro ||
+		a.Route != n.Route
+}
+
+func (d *Daemon) isLatestPID(a *agent, pid int) bool {
+	for _, o := range d.agents {
+		if o != a && o.PID == pid && o.PIDSeq >= a.PIDSeq {
+			return false
 		}
 	}
-	if a != nil {
+	return true
+}
+
+func (d *Daemon) putAgent(n *agent) *agent {
+	if n.PIDSeq > d.pidSeq {
+		d.pidSeq = n.PIDSeq
+	}
+	if a := d.agents[n.Session]; a != nil {
 		n.Mail, n.queued = a.Mail, a.queued
 		*a = *n
 		return a
@@ -187,14 +229,38 @@ func (d *Daemon) putAgent(n *agent) *agent {
 }
 
 func (d *Daemon) byPID(pid int) *agent {
-	if pid > 0 {
-		for _, a := range d.agents {
-			if a.PID == pid {
-				return a
-			}
+	if pid <= 0 {
+		return nil
+	}
+	t := now()
+	var best *agent
+	bestLive := false
+	for _, a := range d.agents {
+		if a.PID != pid {
+			continue
+		}
+		live := !a.Offline && (t.Sub(a.LastHello) <= awayAfter || d.connected(a))
+		if betterPIDHolder(a, best, live, bestLive) {
+			best, bestLive = a, live
 		}
 	}
-	return nil
+	return best
+}
+
+func betterPIDHolder(a, best *agent, live, bestLive bool) bool {
+	if best == nil {
+		return true
+	}
+	if live != bestLive {
+		return live
+	}
+	if a.PIDSeq != best.PIDSeq {
+		return a.PIDSeq > best.PIDSeq
+	}
+	if !a.LastHello.Equal(best.LastHello) {
+		return a.LastHello.After(best.LastHello)
+	}
+	return a.Session > best.Session
 }
 
 func (d *Daemon) byName(name string) *agent {
@@ -239,6 +305,7 @@ func (c *client) rename(params json.RawMessage) (any, error) {
 		if err := c.d.saveLocked(record{Agent: &n}); err != nil {
 			return nil, err
 		}
+		n.savedAt = n.LastHello
 		*c.agent = n
 	}
 	return map[string]string{"name": n.Name}, nil
@@ -338,6 +405,9 @@ func (c *client) send(params json.RawMessage) (any, error) {
 		}
 		return nil, err
 	}
+	if r.Agent != nil {
+		c.agent.savedAt = c.agent.LastHello
+	}
 	to.Mail = append(to.Mail, m)
 	to.queued += charge
 	d.total += charge
@@ -370,11 +440,12 @@ func (d *Daemon) wake(a *agent, replyTo string, sent *msg) {
 }
 
 // endWaiters answers the matching waiters with no mail.
-func (d *Daemon) endWaiters(match func(*waiter) bool) {
+func (d *Daemon) endWaiters(match func(*waiter) bool, offline bool) {
 	d.waiters = slices.DeleteFunc(d.waiters, func(w *waiter) bool {
 		if !match(w) {
 			return false
 		}
+		w.offline = offline
 		close(w.ready)
 		return true
 	})
@@ -385,6 +456,7 @@ func (c *client) inbox(params json.RawMessage) (any, error) {
 		MaxBytes int    `json:"max_bytes"`
 		ReplyTo  string `json:"reply_to"`
 		WaitMs   int64  `json:"wait_ms"`
+		IdleOnly bool   `json:"idle_only"`
 	}
 	if parse(params, &p) != nil || p.MaxBytes != 0 && (p.MaxBytes < 4000 || p.MaxBytes > 30000) || p.WaitMs < 0 || p.WaitMs > 3600000 ||
 		p.ReplyTo != "" && !messageID().MatchString(p.ReplyTo) {
@@ -397,19 +469,27 @@ func (c *client) inbox(params json.RawMessage) (any, error) {
 	type batch struct {
 		Messages []*msg `json:"messages"`
 		More     bool   `json:"more"`
+		Offline  bool   `json:"offline,omitempty"`
 	}
 	empty := batch{Messages: []*msg{}}
+	releaseFirst := func(first *msg) {
+		if first != nil && d.lease[first] == c {
+			delete(d.lease, first)
+			delete(c.held, first)
+			d.wake(a, first.ReplyTo, nil)
+		}
+	}
 	deadline := time.Now().Add(time.Duration(p.WaitMs) * time.Millisecond)
 	var timeout *time.Timer
 	var first *msg
-	epoch := a.waitEpoch
+	epoch, busyEpoch := a.waitEpoch, a.busyEpoch
 	for {
 		if p.WaitMs > 0 && (epoch != a.waitEpoch || d.state(a) == "offline") {
-			if first != nil && d.lease[first] == c {
-				delete(d.lease, first)
-				delete(c.held, first)
-				d.wake(a, first.ReplyTo, nil)
-			}
+			releaseFirst(first)
+			return batch{Messages: []*msg{}, Offline: true}, nil
+		}
+		if p.WaitMs > 0 && p.IdleOnly && (busyEpoch != a.busyEpoch || d.state(a) == "busy") {
+			releaseFirst(first)
 			return empty, nil
 		}
 		got := empty
@@ -438,8 +518,8 @@ func (c *client) inbox(params json.RawMessage) (any, error) {
 			timeout = time.NewTimer(time.Until(deadline))
 			defer timeout.Stop()
 		}
-		d.endWaiters(func(o *waiter) bool { return o.client.agent == a && o.replyTo == p.ReplyTo })
-		w := &waiter{client: c, replyTo: p.ReplyTo, ready: make(chan *msg, 1)}
+		d.endWaiters(func(o *waiter) bool { return o.client.agent == a && o.replyTo == p.ReplyTo }, false)
+		w := &waiter{client: c, replyTo: p.ReplyTo, idleOnly: p.IdleOnly, ready: make(chan *msg, 1)}
 		d.waiters = append(d.waiters, w)
 		woke := false
 		d.mu.Unlock()
@@ -456,6 +536,9 @@ func (c *client) inbox(params json.RawMessage) (any, error) {
 			default:
 			}
 			if first == nil {
+				if w.offline {
+					return batch{Messages: []*msg{}, Offline: true}, nil
+				}
 				return empty, nil
 			}
 		}
@@ -555,8 +638,9 @@ func (d *Daemon) offlineLocked(a *agent) error {
 		a.Offline, a.Since = was, since
 		return err
 	}
+	a.savedAt = a.LastHello
 	a.waitEpoch++
-	d.endWaiters(func(w *waiter) bool { return w.client.agent == a })
+	d.endWaiters(func(w *waiter) bool { return w.client.agent == a }, true)
 	return nil
 }
 

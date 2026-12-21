@@ -16,16 +16,17 @@ func TestCodexHook(t *testing.T) {
 		event, state, agent string
 		ops                 []string
 	}{
-		{event: "PostToolUse", state: "busy", agent: "child-thread", ops: []string{"hello"}},
-		{event: "UserPromptSubmit", state: "busy", agent: "child-thread", ops: []string{"hello"}},
+		{event: "PostToolUse", state: "busy", agent: "child-thread"},
+		{event: "UserPromptSubmit", state: "busy", agent: "child-thread"},
 		{event: "SessionStart", state: "idle", ops: []string{"hello", "inbox", "ack"}},
 		{event: "UserPromptSubmit", state: "busy", ops: []string{"hello", "inbox", "ack"}},
 		{event: "PostToolUse", state: "busy", ops: []string{"hello", "inbox", "ack"}},
 		{event: "PostToolUse", state: "busy", ops: []string{"hello", "inbox"}}, // no mail
 		{event: "PermissionRequest", state: "waiting", ops: []string{"hello"}},
 		{event: "Stop", state: "idle", ops: []string{"hello", "start"}},
-		{event: "Stop", state: "idle", agent: "child-thread", ops: []string{"hello"}},
+		{event: "Stop", state: "idle", agent: "child-thread"},
 		{event: "SessionEnd", ops: []string{"hello", "bye"}},
+		{event: "SessionEnd", agent: "child-thread"},
 	} {
 		t.Run(tc.event, func(t *testing.T) {
 			t.Setenv("CODEX_THREAD_ID", "subagent")

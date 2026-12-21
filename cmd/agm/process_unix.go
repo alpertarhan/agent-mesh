@@ -10,8 +10,9 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"runtime"
 	"strconv"
-	"strings"
+	"sync"
 	"syscall"
 )
 
@@ -48,18 +49,29 @@ func waitLock(session string) (io.Closer, error) {
 	return f, nil
 }
 
-var processTable = func() func(pid int) (string, int, bool) { return parentOf }
+var processTable = unixProcessTable
 
-func parentOf(pid int) (string, int, bool) {
-	s := strconv.Itoa(pid)
-	if b, err := os.ReadFile("/proc/" + s + "/stat"); err == nil {
-		return parseStat(b)
+func unixProcessTable() func(pid int) (string, int, bool) {
+	if runtime.GOOS == "linux" {
+		return func(pid int) (string, int, bool) {
+			b, err := os.ReadFile("/proc/" + strconv.Itoa(pid) + "/stat")
+			if err != nil {
+				return "", 0, false
+			}
+			return parseStat(b)
+		}
 	}
-	b, err := exec.Command("ps", "-o", "ppid=,comm=", "-p", s).Output()
-	f := strings.Fields(string(b))
-	if err != nil || len(f) < 2 {
-		return "", 0, false
+	var (
+		once  sync.Once
+		procs map[int]unixProc
+	)
+	return func(pid int) (string, int, bool) {
+		once.Do(func() {
+			if b, err := exec.Command("ps", "-eo", "pid=,ppid=,comm=").Output(); err == nil {
+				procs = parsePS(b)
+			}
+		})
+		p, ok := procs[pid]
+		return p.name, p.parent, ok
 	}
-	n, err := strconv.Atoi(f[0])
-	return filepath.Base(strings.Join(f[1:], " ")), n, err == nil
 }

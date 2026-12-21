@@ -45,6 +45,7 @@ type Daemon struct {
 	lockf    *os.File
 	log      *os.File
 	seq      int64 // last record written
+	pidSeq   int64 // monotonic recency counter for shared-PID resolution
 	logSize  int64
 	snapSize int64
 	total    int // queued bytes in all mailboxes, counted as in send
@@ -62,6 +63,7 @@ type agent struct {
 	Name      string    `json:"name"`
 	Harness   string    `json:"harness"`
 	PID       int       `json:"pid,omitempty"`
+	PIDSeq    int64     `json:"pid_seq,omitempty"`
 	State     string    `json:"state"`
 	Since     time.Time `json:"since"`
 	LastHello time.Time `json:"last_hello"`
@@ -73,6 +75,8 @@ type agent struct {
 	Mail      []*msg    `json:"mail,omitempty"`
 	queued    int       // bytes in Mail, counted as in send
 	waitEpoch uint64    // invalidates woken inboxes across bye or replacement of a dead pid
+	busyEpoch uint64    // invalidates idle_only waiters when hello sets state busy
+	savedAt   time.Time // LastHello as last persisted to WAL or snapshot
 }
 
 type msg struct {
@@ -94,9 +98,11 @@ type client struct {
 }
 
 type waiter struct {
-	client  *client
-	replyTo string
-	ready   chan *msg
+	client   *client
+	replyTo  string
+	idleOnly bool
+	offline  bool
+	ready    chan *msg
 }
 
 // record is one line of state.log, one change: an agent without its mail, a message
@@ -413,6 +419,11 @@ func (d *Daemon) load() error {
 			return errors.New("mesh: damaged state.json: invalid sequence or missing agents")
 		}
 		d.seq, d.agents, d.snapSize = s.Seq, s.Agents, int64(len(data))
+		for _, a := range d.agents {
+			if a.PIDSeq > d.pidSeq {
+				d.pidSeq = a.PIDSeq
+			}
+		}
 	} else if !errors.Is(err, os.ErrNotExist) {
 		return err
 	}
@@ -447,6 +458,10 @@ func (d *Daemon) load() error {
 		return errors.New("mesh: state.log has no complete records")
 	}
 	for _, a := range d.agents {
+		if a.PIDSeq > d.pidSeq {
+			d.pidSeq = a.PIDSeq
+		}
+		a.savedAt = a.LastHello
 		for _, m := range a.Mail {
 			a.queued += queueCharge(weight(m.Body))
 		}
@@ -510,6 +525,9 @@ func (d *Daemon) compactLocked(since int64) {
 	}
 	if err == nil && d.log.Truncate(0) == nil && d.log.Sync() == nil {
 		d.logSize, d.snapSize = 0, int64(len(data))
+		for _, a := range d.agents {
+			a.savedAt = a.LastHello
+		}
 	}
 }
 

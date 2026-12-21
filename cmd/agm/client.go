@@ -20,6 +20,19 @@ type meshClient struct {
 	input    *bufio.Reader
 	id       int
 	deadline time.Time
+	session  string
+}
+
+type meshError struct {
+	code int
+	msg  string
+}
+
+func (e *meshError) Error() string { return e.msg }
+
+func isRPCError(err error, code int) bool {
+	var me *meshError
+	return errors.As(err, &me) && me.code == code
 }
 
 func socketPath() string {
@@ -126,38 +139,45 @@ func (c *meshClient) call(method string, params, out any) error {
 	if r.Error != nil {
 		p, _ := params.(map[string]any)
 		to, _ := p["to"].(string)
+		rpcErr := func(msg string) error { return &meshError{code: r.Error.Code, msg: msg} }
 		switch r.Error.Code {
 		case 2:
 			if p["reply_to"] != nil {
-				return errors.New("the original sender is no longer on the mesh")
+				return rpcErr("the original sender is no longer on the mesh")
 			}
 			if to != "" {
-				return fmt.Errorf("no agent named %q; agm list shows who is on the mesh", to)
+				return rpcErr(fmt.Sprintf("no agent named %q; agm list shows who is on the mesh", to))
 			}
-			return errors.New("no agent matches this session; agm list shows who is on the mesh")
+			if hp, ok := params.(helloParams); ok && hp.Session != "" {
+				if hp.source != "" {
+					return rpcErr(fmt.Sprintf("no agent matches session %q (from %s); agm list shows who is on the mesh", hp.Session, hp.source))
+				}
+				return rpcErr(fmt.Sprintf("no agent matches session %q; agm list shows who is on the mesh", hp.Session))
+			}
+			return rpcErr("no agent matches this session; agm list shows who is on the mesh")
 		case 3:
-			return errors.New("the text is over 4,000 bytes, counting two more for each line after the first; put it in a file and send the path")
+			return rpcErr("the text is over 4,000 bytes, counting two more for each line after the first; put it in a file and send the path")
 		case 4:
 			if to == "" {
-				return errors.New("the recipient's mailbox is full")
+				return rpcErr("the recipient's mailbox is full")
 			}
-			return fmt.Errorf("%s's mailbox is full", to)
+			return rpcErr(fmt.Sprintf("%s's mailbox is full", to))
 		case 5:
-			return fmt.Errorf("the daemon speaks protocol %d, not 3: run agm install, then restart this session", r.Error.Data.Protocol)
+			return rpcErr(fmt.Sprintf("the daemon speaks protocol %d, not 3: run agm install, then restart this session", r.Error.Data.Protocol))
 		case -32601:
 			if method == "rename" {
-				return errors.New("the running daemon does not support rename; restart it with the updated agm")
+				return rpcErr("the running daemon does not support rename; restart it with the updated agm")
 			}
 		case -32602:
 			if method == "rename" {
-				return errors.New("name must contain a letter a-z or a digit")
+				return rpcErr("name must contain a letter a-z or a digit")
 			}
 			if method == "hello" { // neither a session nor an ancestor to bind by
-				return errors.New("no agent matches this session; agm list shows who is on the mesh")
+				return rpcErr("no agent matches this session; agm list shows who is on the mesh")
 			}
-			return errors.New("text must be non-blank UTF-8 without control, format, or line and paragraph separator characters except tabs and newlines; reply IDs must be 32 lowercase hex digits")
+			return rpcErr("text must be non-blank UTF-8 without control, format, or line and paragraph separator characters except tabs and newlines; reply IDs must be 32 lowercase hex digits")
 		}
-		return fmt.Errorf("%s: %s", method, r.Error.Message)
+		return rpcErr(fmt.Sprintf("%s: %s", method, r.Error.Message))
 	}
 	if out != nil {
 		return json.Unmarshal(r.Result, out)

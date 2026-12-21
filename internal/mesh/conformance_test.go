@@ -237,6 +237,7 @@ type message struct {
 type batch struct {
 	Messages []message
 	More     bool
+	Offline  bool
 }
 
 func bodies(b batch) string {
@@ -674,14 +675,22 @@ func TestHello(t *testing.T) {
 		m.stop()
 		m.start()
 		m.d.mu.Lock()
-		oldPID := m.d.agents["h"].PID
+		oldPID, latePIDAfterRestart := m.d.agents["h"].PID, m.d.agents["late"].PID
 		m.d.mu.Unlock()
-		require(t, oldPID == 0, "restart gave the transferred pid back to the earlier agent")
+		require(t, oldPID == parent && latePIDAfterRestart == parent, "restart lost shared pid: h=%d late=%d", oldPID, latePIDAfterRestart)
+		for i := 0; i < 16; i++ {
+			_, got = bind(t, m.sock, map[string]any{"pids": []int{parent}})
+			require(t, got.Name == "late", "restart lost pid recency: %+v", got)
+		}
 		connect(t, m.sock).hi("h", "", map[string]any{"pid": parent})
 		m.d.mu.Lock()
 		latePID, halPID := m.d.agents["late"].PID, m.d.agents["h"].PID
 		m.d.mu.Unlock()
-		require(t, latePID == 0 && halPID == parent, "returning session did not take back its pid: late=%d hal=%d", latePID, halPID)
+		require(t, latePID == parent && halPID == parent, "returning session cleared shared pid: late=%d hal=%d", latePID, halPID)
+		for i := 0; i < 16; i++ {
+			_, got = bind(t, m.sock, map[string]any{"pids": []int{parent}})
+			require(t, got.Name == "hal", "returning session did not become latest pid holder: %+v", got)
+		}
 		hal, _ = bind(t, m.sock, map[string]any{"session": "h"})
 		hal.ok("bye", nil)
 		again, got := bind(t, m.sock, map[string]any{
@@ -1854,4 +1863,228 @@ func TestConcurrentSendsArriveExactlyOnce(t *testing.T) {
 		reader.ack(ids...)
 		return len(seen) == 80
 	})
+}
+
+func TestSharedPIDLiveness(t *testing.T) {
+	m := boot(t)
+	sleep := holdPID(t)
+	sharedPID := sleep.Process.Pid
+	watcher := peer(t, m.sock, "watcher")
+
+	a := connect(t, m.sock)
+	a.hi("sess-a", "busy", map[string]any{"name": "alpha", "pid": sharedPID})
+	b := connect(t, m.sock)
+	b.hi("sess-b", "idle", map[string]any{"name": "beta", "pid": sharedPID})
+
+	// Both sessions stay live and byPID resolves to the most recently registered one.
+	agents := watcher.list()
+	require(t, agents["alpha"].State == "busy" && agents["beta"].State == "idle", "before exit: %+v", agents)
+	for range 16 {
+		_, got := bind(t, m.sock, map[string]any{"pids": []int{sharedPID}})
+		require(t, got.Session == "sess-b", "byPID resolved to %+v, want sess-b", got)
+	}
+
+	// If beta goes offline via bye, byPID falls back to the remaining live session alpha.
+	b.ok("bye", nil)
+	for range 16 {
+		_, got := bind(t, m.sock, map[string]any{"pids": []int{sharedPID}})
+		require(t, got.Session == "sess-a", "after beta bye, byPID resolved to %+v, want sess-a", got)
+	}
+
+	// Re-registering beta restores it as latest; verify PIDSeq survives restart.
+	b.hi("sess-b", "idle", map[string]any{"pid": sharedPID})
+	m.stop()
+	m.start()
+	watcher = connect(t, m.sock)
+	for range 16 {
+		_, got := bind(t, m.sock, map[string]any{"pids": []int{sharedPID}})
+		require(t, got.Session == "sess-b", "after restart, byPID resolved to %+v, want sess-b", got)
+	}
+
+	// Killing the shared host process takes BOTH sessions offline immediately.
+	must(t, sleep.Process.Kill())
+	_ = sleep.Wait()
+	eventually(t, "both shared-PID sessions offline", func() bool {
+		got := watcher.list()
+		return got["alpha"].State == "offline" && got["beta"].State == "offline"
+	})
+}
+
+func TestWaiterLifecycleIdleOnlyAndOffline(t *testing.T) {
+	t.Run("idle_only cancelled on busy without touching general waiter", func(t *testing.T) {
+		m := boot(t)
+		alice, bob := peer(t, m.sock, "alice"), peer(t, m.sock, "bob")
+
+		// General waiter (meshPull / inbox --wait) stays parked across hello{State:"busy"}.
+		gen, _ := bind(t, m.sock, map[string]any{"session": "alice"})
+		gen.request("inbox", map[string]any{"wait_ms": 5000})
+		m.waiting("alice", "")
+		alice.hi("alice", "busy", nil)
+		bob.mail("alice", "still waiting")
+		got := answered(t, gen)
+		require(t, bodies(got) == "still waiting" && !got.Offline, "general waiter disrupted by busy: %+v", got)
+		gen.ack(got.Messages[0].ID)
+
+		// Idle-only waiter returns immediately if agent is already busy (leaving queued mail untouched).
+		bob.mail("alice", "for busy turn")
+		idleLate, _ := bind(t, m.sock, map[string]any{"session": "alice"})
+		start := time.Now()
+		res := idleLate.inbox(map[string]any{"wait_ms": 5000, "idle_only": true})
+		require(t, len(res.Messages) == 0 && !res.Offline && time.Since(start) < time.Second, "idle_only on busy agent: %+v", res)
+		drained := alice.inbox(nil)
+		require(t, bodies(drained) == "for busy turn", "idle_only stole busy turn mail: %+v", drained)
+		alice.ack(drained.Messages[0].ID)
+
+		// When idle, idle_only waiter parks alongside an exact-reply waiter; hello{State:"busy"}
+		// cancels ONLY the idle_only waiter (offline:false) and leaves the reply waiter intact.
+		alice.hi("alice", "idle", nil)
+		asked := alice.mail("bob", "q")
+		replyWaiter, _ := bind(t, m.sock, map[string]any{"session": "alice"})
+		replyWaiter.request("inbox", map[string]any{"wait_ms": 5000, "reply_to": asked})
+		m.waiting("alice", asked)
+
+		idleWaiter, _ := bind(t, m.sock, map[string]any{"session": "alice"})
+		idleWaiter.request("inbox", map[string]any{"wait_ms": 5000, "idle_only": true})
+		m.waiting("alice", "")
+
+		alice.hi("alice", "busy", nil)
+		idleRes := answered(t, idleWaiter)
+		require(t, len(idleRes.Messages) == 0 && !idleRes.Offline, "idle_only cancel set offline or took mail: %+v", idleRes)
+
+		bob.ok("send", map[string]any{"to": "alice", "body": "a", "reply_to": asked})
+		replyRes := answered(t, replyWaiter)
+		require(t, bodies(replyRes) == "a" && !replyRes.Offline, "reply waiter affected by busy: %+v", replyRes)
+	})
+
+	t.Run("offline flag semantics", func(t *testing.T) {
+		m := boot(t)
+		sam, tina := peer(t, m.sock, "sam"), peer(t, m.sock, "tina")
+
+		// Timeout -> offline: false (and omitted on wire).
+		raw := sam.ok("inbox", map[string]any{"wait_ms": 30})
+		require(t, !strings.Contains(string(raw), `"offline"`), "timeout included offline field: %s", raw)
+
+		// Displacement -> offline: false.
+		first, _ := bind(t, m.sock, map[string]any{"session": "sam"})
+		first.request("inbox", map[string]any{"wait_ms": 5000})
+		m.waiting("sam", "")
+		second, _ := bind(t, m.sock, map[string]any{"session": "sam"})
+		second.request("inbox", map[string]any{"wait_ms": 5000})
+		disp := answered(t, first)
+		require(t, len(disp.Messages) == 0 && !disp.Offline, "displaced waiter got offline=true: %+v", disp)
+
+		// Bye -> offline: true.
+		sam.ok("bye", nil)
+		ended := answered(t, second)
+		require(t, len(ended.Messages) == 0 && ended.Offline, "bye waiter did not set offline=true: %+v", ended)
+
+		// Already-offline wait -> offline: true; non-blocking inbox -> offline: false.
+		tina.mail("sam", "queued")
+		offWait := sam.inbox(map[string]any{"wait_ms": 5000})
+		require(t, len(offWait.Messages) == 0 && offWait.Offline, "offline wait: %+v", offWait)
+		nonBlock := sam.inbox(nil)
+		require(t, bodies(nonBlock) == "queued" && !nonBlock.Offline, "non-blocking offline inbox: %+v", nonBlock)
+
+		// Dead PID while waiting -> offline: true on wake.
+		sleep := holdPID(t)
+		vic := peer(t, m.sock, "vic")
+		vic.hi("vic", "idle", map[string]any{"pid": sleep.Process.Pid})
+		vicWait, _ := bind(t, m.sock, map[string]any{"session": "vic"})
+		vicWait.request("inbox", map[string]any{"wait_ms": 5000})
+		m.waiting("vic", "")
+		must(t, sleep.Process.Kill())
+		_ = sleep.Wait()
+		eventually(t, "vic offline on dead pid", func() bool { return tina.list()["vic"].State == "offline" })
+		tina.mail("vic", "after dead pid")
+		deadRes := answered(t, vicWait)
+		require(t, len(deadRes.Messages) == 0 && deadRes.Offline, "dead-pid waiter did not set offline=true: %+v", deadRes)
+	})
+}
+
+func TestHelloCoalescing(t *testing.T) {
+	k := freeze(t)
+	m := boot(t)
+	ada := connect(t, m.sock)
+
+	seq := func() int64 {
+		m.d.mu.Lock()
+		defer m.d.mu.Unlock()
+		return m.d.seq
+	}
+	logSize := func() int64 {
+		fi, err := os.Stat(filepath.Join(m.dir, "state.log"))
+		must(t, err)
+		return fi.Size()
+	}
+
+	// TTL=60 -> coalesce window is min(5m, 30s) = 30s.
+	ada.hi("ada", "busy", map[string]any{"name": "ada", "ttl": 60})
+	s0, sz0 := seq(), logSize()
+
+	k.Advance(10 * time.Second)
+	ada.hi("ada", "busy", map[string]any{"ttl": 60})
+	require(t, seq() == s0 && logSize() == sz0, "no-op hello at +10s wrote to WAL")
+
+	k.Advance(19 * time.Second) // +29s since last persist
+	ada.hi("ada", "busy", map[string]any{"ttl": 60})
+	require(t, seq() == s0 && logSize() == sz0, "no-op hello at +29s wrote to WAL")
+
+	// In-memory LastHello was updated at +29s, so +50s later (+79s total) TTL=60 is still busy.
+	k.Advance(50 * time.Second)
+	require(t, ada.list()["ada"].State == "busy", "coalesced hello did not refresh in-memory LastHello")
+
+	// Now +79s >= 30s since last persist: next no-op hello persists.
+	ada.hi("ada", "busy", map[string]any{"ttl": 60})
+	s1, sz1 := seq(), logSize()
+	require(t, s1 == s0+1 && sz1 > sz0, "hello past coalesce window did not persist: seq %d->%d size %d->%d", s0, s1, sz0, sz1)
+
+	// State, name, TTL, PID, intro, and harness changes persist immediately within the window.
+	k.Advance(5 * time.Second)
+	ada.hi("ada", "idle", map[string]any{"ttl": 60})
+	require(t, seq() == s1+1, "state change did not persist immediately")
+	s1 = seq()
+
+	k.Advance(5 * time.Second)
+	ada.hi("ada", "idle", map[string]any{"name": "ada-two", "ttl": 60})
+	require(t, seq() == s1+1, "name change did not persist immediately")
+	s1 = seq()
+
+	k.Advance(5 * time.Second)
+	ada.hi("ada", "idle", map[string]any{"ttl": 120})
+	require(t, seq() == s1+1, "ttl change did not persist immediately")
+	s1 = seq()
+
+	k.Advance(5 * time.Second)
+	ada.hi("ada", "idle", map[string]any{"ttl": 120, "pid": os.Getpid()})
+	require(t, seq() == s1+1, "pid change did not persist immediately")
+	s1 = seq()
+
+	k.Advance(5 * time.Second)
+	ada.hi("ada", "idle", map[string]any{"ttl": 120, "intro": true})
+	require(t, seq() == s1+1, "intro change did not persist immediately")
+	s1 = seq()
+
+	k.Advance(5 * time.Second)
+	ada.hi("ada", "idle", map[string]any{"ttl": 120, "harness": "claude"})
+	require(t, seq() == s1+1, "harness change did not persist immediately")
+
+	// TTL=0 -> coalesce window is 5m.
+	ben := connect(t, m.sock)
+	ben.hi("ben", "idle", map[string]any{"name": "ben"})
+	bs0 := seq()
+	k.Advance(4*time.Minute + 59*time.Second)
+	ben.hi("ben", "idle", nil)
+	require(t, seq() == bs0, "ttl=0 no-op hello at 4m59s wrote to WAL")
+	k.Advance(time.Second)
+	ben.hi("ben", "idle", nil)
+	require(t, seq() == bs0+1, "ttl=0 no-op hello at 5m did not persist")
+
+	// Reclaiming a shared PID persists immediately even within the coalesce window.
+	pid := os.Getpid()
+	ben.hi("ben", "idle", map[string]any{"pid": pid})
+	ada.hi("ada", "idle", map[string]any{"ttl": 120, "harness": "claude", "pid": pid})
+	bs1 := seq()
+	k.Advance(5 * time.Second)
+	ben.hi("ben", "idle", map[string]any{"pid": pid})
+	require(t, seq() == bs1+1, "reclaiming shared pid did not persist immediately")
 }

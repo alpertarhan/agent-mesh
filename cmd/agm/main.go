@@ -186,6 +186,7 @@ func runCLI(as string, args []string, out io.Writer) error {
 			return err
 		}
 		defer lock.Close()
+		c.session = me.Session
 		return waitCLI(c, time.Hour, out)
 	}
 	if cmd == "inbox" {
@@ -231,25 +232,86 @@ func readCLI(c *meshClient, params inboxParams, out io.Writer) (err error) {
 	return printBatch(c, r, out, false)
 }
 
+var (
+	waitBackoff    = 50 * time.Millisecond
+	waitBackoffMax = 2 * time.Second
+	waitMaxRetries = 6
+)
+
+const waitOfflineNotice = "agm: stopped waiting: this session is offline; do not start inbox --wait again.\n"
+
 // waitCLI returns only with mail or once the session is offline: the harnesses that run it
 // in the background wake the agent whenever it exits.
 func waitCLI(c *meshClient, wait time.Duration, out io.Writer) error {
 	for {
 		until := time.Now().Add(wait)
 		if err := c.SetDeadline(until.Add(30 * time.Second)); err != nil {
-			return err
+			if c.session == "" {
+				return err
+			}
+			if rerr := reconnectWait(c); rerr != nil {
+				if isRPCError(rerr, 2) {
+					return writeText(out, waitOfflineNotice)
+				}
+				return rerr
+			}
+			continue
 		}
 		var r inboxResult
 		if err := c.call("inbox", inboxParams{WaitMS: int(wait.Milliseconds())}, &r); err != nil {
-			return err
+			if isRPCError(err, 2) {
+				return writeText(out, waitOfflineNotice)
+			}
+			var me *meshError
+			if errors.As(err, &me) || c.session == "" {
+				return err
+			}
+			if rerr := reconnectWait(c); rerr != nil {
+				if isRPCError(rerr, 2) {
+					return writeText(out, waitOfflineNotice)
+				}
+				return rerr
+			}
+			continue
 		}
 		if len(r.Messages) > 0 {
 			return printBatch(c, r, out, true)
 		}
-		if time.Now().Before(until) { // the daemon ends a wait early only for an offline session
-			return writeText(out, "agm: stopped waiting: this session is offline; do not start inbox --wait again.\n")
+		if r.Offline {
+			return writeText(out, waitOfflineNotice)
+		}
+		if time.Now().Before(until) {
+			time.Sleep(min(waitBackoff, wait))
 		}
 	}
+}
+
+func reconnectWait(c *meshClient) error {
+	if c.session == "" {
+		return io.EOF
+	}
+	backoff := waitBackoff
+	var lastErr error
+	for range waitMaxRetries {
+		time.Sleep(backoff)
+		n, err := dialMesh(time.Now().Add(2 * time.Second))
+		if err == nil {
+			err = n.call("hello", helloParams{Protocol: 3, Session: c.session}, new(identity))
+			if err == nil {
+				_ = c.Close()
+				c.Conn, c.input, c.id, c.deadline = n.Conn, n.input, n.id, n.deadline
+				return nil
+			}
+			_ = n.Close()
+			var me *meshError
+			if errors.As(err, &me) {
+				return err
+			}
+		}
+		lastErr = err
+		backoff = min(backoff*2, waitBackoffMax)
+	}
+	return lastErr
 }
 
 func printBatch(c *meshClient, r inboxResult, out io.Writer, wait bool) error {

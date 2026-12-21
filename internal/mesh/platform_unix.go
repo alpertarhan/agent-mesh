@@ -44,11 +44,21 @@ func lockState(path string) (*os.File, error) {
 	return f, nil
 }
 
-func checkSocketPath(string) error { return nil }
+var maxSocketPath = len(syscall.RawSockaddrUnix{}.Path) - 1
+
+func checkSocketPath(path string) error {
+	if len(path) > maxSocketPath {
+		return fmt.Errorf("mesh: socket path exceeds %d bytes: %s", maxSocketPath, path)
+	}
+	return nil
+}
 
 func staleDialError(error) error { return nil }
 
 func listenSocket(path string) (net.Listener, error) {
+	if err := checkSocketPath(path); err != nil {
+		return nil, err
+	}
 	_ = os.Remove(path) // left by a daemon that was killed
 	ln, err := net.Listen("unix", path)
 	if err == nil {

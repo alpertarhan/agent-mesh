@@ -38,8 +38,8 @@ var Targets = []Target{
 	{Name: "crush", Detect: ".config/crush", Skill: "skill"},
 	{Name: "grok", Detect: ".grok", Skill: "skill"},
 	{Name: "droid", Detect: ".factory"},
-	{Name: "agy", Detect: ".gemini/antigravity-cli"},
-	{Name: "muse", Detect: ".config/muse"},
+	{Name: "agy", Detect: ".gemini/antigravity-cli", Skill: "skill"},
+	{Name: "muse", Detect: ".config/muse", Skill: "skill"},
 	{Name: "skill", Path: ".agents/skills/agent-mesh/SKILL.md"},
 	{Name: "claude-skill", Path: ".claude/skills/agent-mesh/SKILL.md"},
 }

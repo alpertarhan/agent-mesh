@@ -17,6 +17,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/alpertarhan/agent-mesh/internal/integrations"
 	"github.com/alpertarhan/agent-mesh/internal/mesh"
 )
 
@@ -100,7 +101,7 @@ func TestCutoverInboxWritesBeforeAck(t *testing.T) {
 	if !strings.Contains(out.String(), "receiver pi idle\n") {
 		t.Fatalf("list: %q", out.String())
 	}
-	for _, v := range []string{"CODEX_SESSION_ID", "CODEX_THREAD_ID", "ANTIGRAVITY_CONVERSATION_ID", "GROK_SESSION_ID", "MUSE_SESSION_ID", "PI_SESSION_ID", "OPENCODE_SESSION_ID"} {
+	for _, v := range sessionEnvVars {
 		t.Setenv(v, "")
 	}
 	table := processTable // no session variable and no ancestor to bind by
@@ -399,12 +400,24 @@ func TestCutoverIdentityAndInput(t *testing.T) {
 	if login("").Session != "root" || login("explicit").Session != "explicit" {
 		t.Fatal("Codex tool shell did not use the root session")
 	}
-	for _, v := range []string{
-		"CODEX_SESSION_ID", "CODEX_THREAD_ID", "ANTIGRAVITY_CONVERSATION_ID",
-		"GROK_SESSION_ID", "MUSE_SESSION_ID", "PI_SESSION_ID",
-	} {
+	for _, v := range sessionEnvVars {
 		t.Setenv(v, "")
 	}
+	t.Setenv("ANTIGRAVITY_CONVERSATION_ID", "agy-child")
+	if p := login(""); p.Session != "agy-child" || p.source != "ANTIGRAVITY_CONVERSATION_ID" {
+		t.Fatalf("Antigravity child fallback: %+v", p)
+	}
+	t.Setenv("ANTIGRAVITY_ROOT_CONVERSATION_ID", "agy-root")
+	if p := login(""); p.Session != "agy-root" || p.source != "ANTIGRAVITY_ROOT_CONVERSATION_ID" {
+		t.Fatalf("Antigravity root did not take precedence over child: %+v", p)
+	}
+	t.Setenv("ANTIGRAVITY_ROOT_CONVERSATION_ID", "")
+	t.Setenv("ANTIGRAVITY_CONVERSATION_ID", "")
+	t.Setenv("ZCODE_SESSION_ID", "zcode-1")
+	if p := login(""); p.Session != "zcode-1" || p.source != "ZCODE_SESSION_ID" || len(p.PIDs) != 0 {
+		t.Fatalf("ZCode session env var ignored: %+v", p)
+	}
+	t.Setenv("ZCODE_SESSION_ID", "")
 	t.Setenv("OPENCODE_SESSION_ID", "oc-child")
 	if p := login(""); p.Session != "oc-child" || len(p.PIDs) != 0 {
 		t.Fatalf("OpenCode tool shell fell back to shared ancestry: %+v", p)
@@ -724,4 +737,169 @@ func TestDaemonStartsDetached(t *testing.T) {
 	if sid != pid && runtime.GOOS != "windows" || !os.SameFile(got, want) || sock != socketPath() {
 		t.Fatalf("detached daemon: process group %d of pid %d, dir %q, AGM_SOCKET %q", sid, pid, wd, sock)
 	}
+}
+
+func TestAgyAndMuseTargetsHaveSkill(t *testing.T) {
+	for _, name := range []string{"agy", "muse"} {
+		if got := integrations.Find(name).Skill; got != "skill" {
+			t.Errorf("%s target Skill = %q, want %q", name, got, "skill")
+		}
+	}
+}
+
+func TestUnknownAgentErrorIncludesSessionAndSource(t *testing.T) {
+	dir := socketDir(t)
+	sock := filepath.Join(dir, "s")
+	t.Setenv("AGM_SOCKET", sock)
+	d, err := mesh.Start(sock, dir)
+	requireOK(t, err)
+	defer d.Close()
+
+	for _, v := range sessionEnvVars {
+		t.Setenv(v, "")
+	}
+	t.Setenv("ZCODE_SESSION_ID", "missing-zcode")
+	err = runCLI("", []string{"whoami"}, io.Discard)
+	if err == nil || !strings.Contains(err.Error(), `"missing-zcode"`) || !strings.Contains(err.Error(), "ZCODE_SESSION_ID") {
+		t.Fatalf("env unknown_agent error = %v, want session and env var name", err)
+	}
+	err = runCLI("explicit-missing", []string{"whoami"}, io.Discard)
+	if err == nil || !strings.Contains(err.Error(), `"explicit-missing"`) || !strings.Contains(err.Error(), "-as") {
+		t.Fatalf("-as unknown_agent error = %v, want session and -as", err)
+	}
+}
+
+func TestWaitCLIOfflineDisplacedAndReconnect(t *testing.T) {
+	oldBackoff := waitBackoff
+	waitBackoff = 10 * time.Millisecond
+	t.Cleanup(func() { waitBackoff = oldBackoff })
+
+	t.Run("displaced continues without offline notice", func(t *testing.T) {
+		client, server := net.Pipe()
+		go func() {
+			defer server.Close()
+			r := bufio.NewReader(server)
+			// First reply returns immediately with empty messages and offline=false (displacement).
+			// Second reply delivers mail; third answers ack.
+			for i, reply := range []string{`{"messages":[]}`, `{"messages":[{"id":"m1","from":"peer","body":"hello"}]}`, `{}`} {
+				if _, err := r.ReadBytes('\n'); err != nil {
+					return
+				}
+				_, _ = fmt.Fprintf(server, `{"jsonrpc":"2.0","id":%d,"result":%s}`+"\n", i+1, reply)
+			}
+		}()
+		var out strings.Builder
+		err := waitCLI(&meshClient{Conn: client, input: bufio.NewReader(client)}, time.Minute, &out)
+		_ = client.Close()
+		if err != nil || strings.Contains(out.String(), "offline") || !strings.Contains(out.String(), "from peer:\n  hello\n") {
+			t.Fatalf("displaced waitCLI: err=%v out=%q", err, out.String())
+		}
+	})
+
+	t.Run("offline true stops with notice", func(t *testing.T) {
+		client, server := net.Pipe()
+		go func() {
+			defer server.Close()
+			r := bufio.NewReader(server)
+			if _, err := r.ReadBytes('\n'); err != nil {
+				return
+			}
+			_, _ = io.WriteString(server, `{"jsonrpc":"2.0","id":1,"result":{"messages":[],"more":false,"offline":true}}`+"\n")
+		}()
+		var out strings.Builder
+		err := waitCLI(&meshClient{Conn: client, input: bufio.NewReader(client)}, time.Minute, &out)
+		_ = client.Close()
+		if err != nil || out.String() != waitOfflineNotice {
+			t.Fatalf("offline waitCLI: err=%v out=%q", err, out.String())
+		}
+	})
+
+	t.Run("reconnects across daemon restart", func(t *testing.T) {
+		dir := socketDir(t)
+		sock := filepath.Join(dir, "s")
+		t.Setenv("AGM_SOCKET", sock)
+		d1, err := mesh.Start(sock, dir)
+		requireOK(t, err)
+		setup, err := dialMesh(time.Now().Add(5 * time.Second))
+		requireOK(t, err)
+		for _, name := range []string{"receiver", "peer"} {
+			requireOK(t, setup.call("hello", helloParams{Protocol: 3, Session: name, Harness: "pi", Name: name}, nil))
+		}
+		_ = setup.Close()
+
+		c, err := dialMesh(time.Now().Add(5 * time.Second))
+		requireOK(t, err)
+		requireOK(t, c.call("hello", helloParams{Protocol: 3, Session: "receiver"}, nil))
+		c.session = "receiver"
+		defer func() { _ = c.Close() }()
+
+		var out strings.Builder
+		done := make(chan error, 1)
+		go func() { done <- waitCLI(c, time.Minute, &out) }()
+
+		// Give waitCLI a moment to park in inbox, then restart the daemon.
+		time.Sleep(40 * time.Millisecond)
+		requireOK(t, d1.Close())
+		requireOK(t, d1.Wait())
+		time.Sleep(40 * time.Millisecond)
+
+		d2, err := mesh.Start(sock, dir)
+		requireOK(t, err)
+		defer d2.Close()
+
+		sender, err := dialMesh(time.Now().Add(5 * time.Second))
+		requireOK(t, err)
+		defer sender.Close()
+		requireOK(t, sender.call("hello", helloParams{Protocol: 3, Session: "peer"}, nil))
+		requireOK(t, sender.call("send", map[string]string{"to": "receiver", "body": "after restart"}, nil))
+
+		select {
+		case err := <-done:
+			if err != nil || !strings.Contains(out.String(), "after restart") {
+				t.Fatalf("after restart: err=%v out=%q", err, out.String())
+			}
+		case <-time.After(5 * time.Second):
+			t.Fatal("waitCLI did not reconnect after daemon restart")
+		}
+	})
+
+	t.Run("exits cleanly on unknown_agent after restart", func(t *testing.T) {
+		dir := socketDir(t)
+		sock := filepath.Join(dir, "s")
+		t.Setenv("AGM_SOCKET", sock)
+		d1, err := mesh.Start(sock, dir)
+		requireOK(t, err)
+		setup, err := dialMesh(time.Now().Add(5 * time.Second))
+		requireOK(t, err)
+		requireOK(t, setup.call("hello", helloParams{Protocol: 3, Session: "gone", Harness: "pi", Name: "gone"}, nil))
+		_ = setup.Close()
+
+		c, err := dialMesh(time.Now().Add(5 * time.Second))
+		requireOK(t, err)
+		requireOK(t, c.call("hello", helloParams{Protocol: 3, Session: "gone"}, nil))
+		c.session = "gone"
+		defer func() { _ = c.Close() }()
+
+		var out strings.Builder
+		done := make(chan error, 1)
+		go func() { done <- waitCLI(c, time.Minute, &out) }()
+
+		time.Sleep(40 * time.Millisecond)
+		requireOK(t, d1.Close())
+		requireOK(t, d1.Wait())
+		// Restart daemon with a fresh empty state directory on the same socket.
+		freshDir := socketDir(t)
+		d2, err := mesh.Start(sock, freshDir)
+		requireOK(t, err)
+		defer d2.Close()
+
+		select {
+		case err := <-done:
+			if err != nil || out.String() != waitOfflineNotice {
+				t.Fatalf("unknown_agent after restart: err=%v out=%q", err, out.String())
+			}
+		case <-time.After(5 * time.Second):
+			t.Fatal("waitCLI did not exit cleanly on unknown_agent")
+		}
+	})
 }

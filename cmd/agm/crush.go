@@ -5,7 +5,6 @@ import (
 	"fmt"
 	"io"
 	"path/filepath"
-	"regexp"
 	"slices"
 	"strings"
 )
@@ -21,7 +20,7 @@ func crushHook(h hookClient, in io.Reader) {
 	if !ok || !mail {
 		return
 	}
-	text, ids := h.mail(h.intro(me, ev.Event, true), 16_000, 0)
+	text, ids := h.mailWith(h.intro(me, ev.Event, true), 16_000, inboxParams{})
 	r := map[string]string{"decision": "none"}
 	if ev.Tool == "bash" && ev.isMeshCommand(h.bin) {
 		r["decision"] = "allow"
@@ -34,32 +33,6 @@ func crushHook(h hookClient, in io.Reader) {
 	if err := json.NewEncoder(h.out).Encode(r); err == nil && len(ids) != 0 {
 		_ = h.call("ack", ackParams{IDs: ids}, nil)
 	}
-}
-
-const (
-	meshVerbs  = "(send|ask|reply|inbox|list|whoami)"
-	meshGap    = `[ \t]+`
-	meshBare   = `[-A-Za-z0-9_./:=,+@%]`
-	meshQuoted = `|'[^'\\]*'|"[^"$` + "`" + `\\]*"` // fish reads \' in single quotes as a quote
-	meshArgs   = "(" + meshGap + "(" + meshBare + meshQuoted + `)+)*[ \t]*$`
-)
-
-func meshCommandPattern(bin, self string) string {
-	prefix := ""
-	if self != "" {
-		id := regexp.QuoteMeta("'" + strings.ReplaceAll(self, "'", `'"'"'`) + "'")
-		if bare, _ := regexp.MatchString("^"+meshBare+"+$", self); bare {
-			q := regexp.QuoteMeta(self)
-			id += "|" + q + `|"` + q + `"`
-		}
-		prefix = "(-as" + meshGap + "(" + id + ")" + meshGap + ")?"
-	}
-	return "^(" + regexp.QuoteMeta(bin) + ")" + meshGap + prefix + meshVerbs + meshArgs
-}
-
-func meshCommandAllowed(cmd, self, bin string) bool {
-	ok, _ := regexp.MatchString(meshCommandPattern(bin, self), cmd)
-	return checkBin(bin) == nil && ok
 }
 
 func (i *installer) crushInstall(home, bin string, add bool) error {

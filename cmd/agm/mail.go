@@ -39,7 +39,9 @@ type eventSpecs map[string]eventSpec
 type eventSpec struct {
 	state      string
 	matcher    string
+	ifCond     string
 	mail       bool
+	intro      bool // send hello{Intro: true} even when mail is false
 	title      bool // session_title excludes generated titles on this event
 	removeOnly bool
 	ttl        int
@@ -51,7 +53,7 @@ func (s eventSpecs) names() []string {
 
 func (h hookClient) register(ev hookEvent, harness string, specs eventSpecs) (me identity, mail, ok bool) {
 	spec, known := specs[ev.Event]
-	if ev.Session == "" || !known {
+	if ev.Session == "" || ev.AgentID != "" || !known {
 		return me, false, false
 	}
 	p := helloParams{Protocol: 3, Session: ev.Session}
@@ -73,12 +75,11 @@ func (h hookClient) register(ev hookEvent, harness string, specs eventSpecs) (me
 			spec.state = "idle"
 		}
 	}
-	spec.mail = spec.mail && ev.AgentID == "" // a subagent's hook output reaches the subagent, not this agent
 	p.Harness, p.Name = harness, os.Getenv("AGM_NAME")
-	if spec.title && ev.AgentID == "" && p.Name == "" {
+	if spec.title && p.Name == "" {
 		p.Name = strings.TrimSpace(ev.Title)
 	}
-	p.State, p.Intro, p.TTL = spec.state, spec.mail, spec.ttl
+	p.State, p.Intro, p.TTL = spec.state, spec.mail || spec.intro, spec.ttl
 	err := h.call("hello", p, &me)
 	return me, spec.mail, err == nil
 }
@@ -93,6 +94,7 @@ type helloParams struct {
 	PIDs     []int  `json:"pids,omitempty"`
 	TTL      int    `json:"ttl,omitempty"`
 	Intro    bool   `json:"intro,omitempty"`
+	source   string
 }
 
 type identity struct {
@@ -110,14 +112,16 @@ type message struct {
 }
 
 type inboxParams struct {
-	Max     int    `json:"max_bytes,omitempty"`
-	WaitMS  int    `json:"wait_ms,omitempty"`
-	ReplyTo string `json:"reply_to,omitempty"`
+	Max      int    `json:"max_bytes,omitempty"`
+	WaitMS   int    `json:"wait_ms,omitempty"`
+	ReplyTo  string `json:"reply_to,omitempty"`
+	IdleOnly bool   `json:"idle_only,omitempty"`
 }
 
 type inboxResult struct {
 	Messages []message `json:"messages"`
 	More     bool      `json:"more"`
+	Offline  bool      `json:"offline,omitempty"`
 }
 
 type ackParams struct {
@@ -214,6 +218,33 @@ func (h hookClient) mail(intro string, limit, waitMS int) (string, []string) {
 		return intro, nil
 	}
 	return batchText(batch, intro, limit, h.bin)
+}
+
+// mailWith fetches mail with custom inbox params (e.g. IdleOnly) and applies peerMailNote
+// when intro is empty and mail is returned, counting the note against limit.
+func (h hookClient) mailWith(intro string, limit int, p inboxParams) (string, []string) {
+	prefix := intro
+	if prefix == "" {
+		prefix = peerMailNote
+	}
+	if p.Max == 0 {
+		p.Max = max(4000, limit-len(prefix)-len(mailHint))
+	}
+	var batch inboxResult
+	if h.call("inbox", p, &batch) != nil {
+		return intro, nil
+	}
+	if intro == "" && len(batch.Messages) == 0 {
+		if batch.More {
+			return mailHint, nil
+		}
+		return "", nil
+	}
+	text, ids := batchText(batch, prefix, limit, h.bin)
+	if intro == "" && len(ids) == 0 {
+		return strings.TrimPrefix(text, peerMailNote), nil
+	}
+	return text, ids
 }
 
 func batchText(batch inboxResult, intro string, limit int, bin string) (string, []string) {

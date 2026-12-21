@@ -2,6 +2,8 @@ package main
 
 import (
 	"os"
+	"os/exec"
+	"runtime"
 	"testing"
 )
 
@@ -49,5 +51,43 @@ func TestHarnessPIDSkipsTheShim(t *testing.T) {
 	}
 	if got := harnessPID(); got != 4242 {
 		t.Fatalf("harnessPID() = %d, want the harness above the shim", got)
+	}
+}
+
+func TestParsePS(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("Unix ps parser")
+	}
+	const sample = `
+   1     0 /sbin/launchd
+ 100     1 /Applications/Visual Studio Code.app/Contents/MacOS/Electron
+ 200   100 -zsh
+ 300   200 /usr/local/bin/claude
+ malformed line
+ 400 notanumber foo
+ 500 400
+`
+	procs := parsePS([]byte(sample))
+	for pid, want := range map[int]unixProc{
+		1:   {name: "launchd", parent: 0},
+		100: {name: "Electron", parent: 1},
+		200: {name: "-zsh", parent: 100},
+		300: {name: "claude", parent: 200},
+	} {
+		if got, ok := procs[pid]; !ok || got != want {
+			t.Errorf("pid %d: got %+v (ok=%v), want %+v", pid, got, ok, want)
+		}
+	}
+	for _, bad := range []int{400, 500} {
+		if _, ok := procs[bad]; ok {
+			t.Errorf("unexpected entry for malformed pid %d", bad)
+		}
+	}
+	// Verify real `ps -eo pid=,ppid=,comm=` parses this test process cleanly.
+	if b, err := exec.Command("ps", "-eo", "pid=,ppid=,comm=").Output(); err == nil {
+		live := parsePS(b)
+		if got, ok := live[os.Getpid()]; !ok || got.parent != os.Getppid() {
+			t.Fatalf("live ps snapshot for pid %d: got %+v (ok=%v), want ppid %d", os.Getpid(), got, ok, os.Getppid())
+		}
 	}
 }

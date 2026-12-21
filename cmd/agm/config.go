@@ -202,7 +202,11 @@ func editEvents(doc jsonConfig, key, host, bin string, add, stopWait bool, event
 				timeout = 3
 			}
 			cmd := agmCommand(bin) + " hook " + host
-			handlers := []map[string]any{{"type": "command", "command": cmd, "timeout": timeout}}
+			handler := map[string]any{"type": "command", "command": cmd, "timeout": timeout}
+			if events[event].ifCond != "" {
+				handler["if"] = events[event].ifCond
+			}
+			handlers := []map[string]any{handler}
 			if stopWait && event == "Stop" {
 				handlers = append(handlers, map[string]any{
 					"type": "command", "command": cmd + " --wait", "timeout": 3600, "asyncRewake": true,
@@ -225,7 +229,12 @@ func editEvents(doc jsonConfig, key, host, bin string, add, stopWait bool, event
 }
 
 func ourBinary(path, bin string) bool {
-	return path == bin || slices.Contains([]string{"agm", "agm.js", "agm-linux-x64", "agm-linux-arm64", "agm-darwin-x64", "agm-darwin-arm64"}, filepath.Base(path))
+	return path == bin || slices.Contains([]string{
+		"agm", "agm.exe", "agm.js",
+		"agm-linux-x64", "agm-linux-arm64",
+		"agm-darwin-x64", "agm-darwin-arm64",
+		"agm-windows-x64.exe",
+	}, filepath.Base(path))
 }
 
 func editList(doc jsonConfig, parent, key string, add bool, ours func(string) bool, rule string) (bool, error) {
