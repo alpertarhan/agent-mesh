@@ -233,9 +233,10 @@ func readCLI(c *meshClient, params inboxParams, out io.Writer) (err error) {
 }
 
 var (
-	waitBackoff    = 50 * time.Millisecond
-	waitBackoffMax = 2 * time.Second
-	waitMaxRetries = 6
+	waitBackoff         = 50 * time.Millisecond
+	waitBackoffMax      = 2 * time.Second
+	waitMaxRetries      = 6
+	waitHealthyDuration = time.Second
 )
 
 const waitOfflineNotice = "agm: stopped waiting: this session is offline; do not start inbox --wait again.\n"
@@ -243,17 +244,27 @@ const waitOfflineNotice = "agm: stopped waiting: this session is offline; do not
 // waitCLI returns only with mail or once the session is offline: the harnesses that run it
 // in the background wake the agent whenever it exits.
 func waitCLI(c *meshClient, wait time.Duration, out io.Writer) error {
-	for {
-		until := time.Now().Add(wait)
-		if err := c.SetDeadline(until.Add(30 * time.Second)); err != nil {
-			if c.session == "" {
-				return err
+	var earlyEmpty, reconnectAttempts int
+	earlyBackoff, reconnectBackoff := waitBackoff, waitBackoff
+	reconnect := func(cause error) (done bool, err error) {
+		if c.session == "" {
+			return true, cause
+		}
+		if err := reconnectWait(c, &reconnectAttempts, &reconnectBackoff, cause); err != nil {
+			if isRPCError(err, 2) {
+				return true, writeText(out, waitOfflineNotice)
 			}
-			if rerr := reconnectWait(c); rerr != nil {
-				if isRPCError(rerr, 2) {
-					return writeText(out, waitOfflineNotice)
-				}
-				return rerr
+			return true, err
+		}
+		earlyEmpty, earlyBackoff = 0, waitBackoff
+		return false, nil
+	}
+	for {
+		start := time.Now()
+		until := start.Add(wait)
+		if err := c.SetDeadline(until.Add(30 * time.Second)); err != nil {
+			if done, err := reconnect(err); done {
+				return err
 			}
 			continue
 		}
@@ -263,14 +274,14 @@ func waitCLI(c *meshClient, wait time.Duration, out io.Writer) error {
 				return writeText(out, waitOfflineNotice)
 			}
 			var me *meshError
-			if errors.As(err, &me) || c.session == "" {
+			if errors.As(err, &me) {
 				return err
 			}
-			if rerr := reconnectWait(c); rerr != nil {
-				if isRPCError(rerr, 2) {
-					return writeText(out, waitOfflineNotice)
-				}
-				return rerr
+			if time.Since(start) >= waitHealthyDuration {
+				reconnectAttempts, reconnectBackoff = 0, waitBackoff
+			}
+			if done, err := reconnect(err); done {
+				return err
 			}
 			continue
 		}
@@ -280,20 +291,36 @@ func waitCLI(c *meshClient, wait time.Duration, out io.Writer) error {
 		if r.Offline {
 			return writeText(out, waitOfflineNotice)
 		}
-		if time.Now().Before(until) {
-			time.Sleep(min(waitBackoff, wait))
+		now := time.Now()
+		if !now.Before(until) || now.Sub(start) >= waitHealthyDuration {
+			earlyEmpty, earlyBackoff = 0, waitBackoff
+			reconnectAttempts, reconnectBackoff = 0, waitBackoff
+			if now.Before(until) {
+				time.Sleep(min(waitBackoff, wait))
+			}
+			continue
 		}
+		earlyEmpty++
+		if earlyEmpty >= waitMaxRetries {
+			return writeText(out, waitOfflineNotice)
+		}
+		time.Sleep(min(earlyBackoff, wait))
+		earlyBackoff = min(earlyBackoff*2, waitBackoffMax)
 	}
 }
 
-func reconnectWait(c *meshClient) error {
-	if c.session == "" {
-		return io.EOF
+func reconnectWait(c *meshClient, attempts *int, backoff *time.Duration, cause error) error {
+	if cause == nil {
+		cause = io.EOF
 	}
-	backoff := waitBackoff
-	var lastErr error
-	for range waitMaxRetries {
-		time.Sleep(backoff)
+	if c.session == "" {
+		return cause
+	}
+	lastErr := cause
+	for *attempts < waitMaxRetries {
+		*attempts++
+		time.Sleep(*backoff)
+		*backoff = min(*backoff*2, waitBackoffMax)
 		n, err := dialMesh(time.Now().Add(2 * time.Second))
 		if err == nil {
 			err = n.call("hello", helloParams{Protocol: 3, Session: c.session}, new(identity))
@@ -309,7 +336,6 @@ func reconnectWait(c *meshClient) error {
 			}
 		}
 		lastErr = err
-		backoff = min(backoff*2, waitBackoffMax)
 	}
 	return lastErr
 }

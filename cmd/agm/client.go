@@ -23,6 +23,15 @@ type meshClient struct {
 	session  string
 }
 
+// Close forwards to the current Conn so deferred c.Close() still closes a replacement
+// connection swapped in by idle-redial or waitCLI reconnect.
+func (c *meshClient) Close() error {
+	if c.Conn == nil {
+		return nil
+	}
+	return c.Conn.Close()
+}
+
 type meshError struct {
 	code int
 	msg  string

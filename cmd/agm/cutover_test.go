@@ -14,6 +14,8 @@ import (
 	"runtime"
 	"strconv"
 	"strings"
+	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -900,6 +902,386 @@ func TestWaitCLIOfflineDisplacedAndReconnect(t *testing.T) {
 			}
 		case <-time.After(5 * time.Second):
 			t.Fatal("waitCLI did not exit cleanly on unknown_agent")
+		}
+	})
+
+	t.Run("v1.5.1 repeated early empty backs off and exits offline", func(t *testing.T) {
+		client, server := net.Pipe()
+		timesCh := make(chan time.Time, waitMaxRetries+4)
+		var wg sync.WaitGroup
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			defer server.Close()
+			r := bufio.NewReader(server)
+			for i := 1; ; i++ {
+				if _, err := r.ReadBytes('\n'); err != nil {
+					return
+				}
+				timesCh <- time.Now()
+				// v1.5.1 daemon omits "offline" on offline sessions.
+				if _, err := fmt.Fprintf(server, `{"jsonrpc":"2.0","id":%d,"result":{"messages":[],"more":false}}`+"\n", i); err != nil {
+					return
+				}
+			}
+		}()
+
+		var out strings.Builder
+		done := make(chan error, 1)
+		go func() {
+			done <- waitCLI(&meshClient{Conn: client, input: bufio.NewReader(client)}, time.Minute, &out)
+		}()
+
+		select {
+		case err := <-done:
+			_ = client.Close()
+			wg.Wait()
+			if err != nil || out.String() != waitOfflineNotice {
+				t.Fatalf("v1.5.1 offline waitCLI: err=%v out=%q", err, out.String())
+			}
+		case <-time.After(5 * time.Second):
+			_ = client.Close()
+			wg.Wait()
+			t.Fatal("waitCLI spun indefinitely on repeated early empty replies")
+		}
+
+		close(timesCh)
+		var times []time.Time
+		for ts := range timesCh {
+			times = append(times, ts)
+		}
+		if len(times) != waitMaxRetries {
+			t.Fatalf("got %d inbox calls, want %d", len(times), waitMaxRetries)
+		}
+		// Sleeps are 10 + 20 + 40 + 80 + 160 = 310ms; flat 10ms would be ~50ms.
+		total := times[len(times)-1].Sub(times[0])
+		lastGap := times[len(times)-1].Sub(times[len(times)-2])
+		if total < 250*time.Millisecond || lastGap < 100*time.Millisecond {
+			t.Fatalf("early empty did not back off exponentially: total=%v lastGap=%v", total, lastGap)
+		}
+	})
+
+	t.Run("real wait resets consecutive early empty counter", func(t *testing.T) {
+		oldRetries, oldHealthy := waitMaxRetries, waitHealthyDuration
+		waitMaxRetries, waitHealthyDuration = 3, 35*time.Millisecond
+		t.Cleanup(func() { waitMaxRetries, waitHealthyDuration = oldRetries, oldHealthy })
+
+		client, server := net.Pipe()
+		var wg sync.WaitGroup
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			defer server.Close()
+			r := bufio.NewReader(server)
+			// 2 immediate empties, then 1 real wait (>= 35ms) empty, then 2 immediate empties, then mail + ack.
+			replies := []string{
+				`{"messages":[]}`,
+				`{"messages":[]}`,
+				`{"messages":[]}`,
+				`{"messages":[]}`,
+				`{"messages":[]}`,
+				`{"messages":[{"id":"m1","from":"peer","body":"still online"}]}`,
+				`{}`,
+			}
+			for i, reply := range replies {
+				if _, err := r.ReadBytes('\n'); err != nil {
+					return
+				}
+				if i == 2 {
+					time.Sleep(50 * time.Millisecond)
+				}
+				if _, err := fmt.Fprintf(server, `{"jsonrpc":"2.0","id":%d,"result":%s}`+"\n", i+1, reply); err != nil {
+					return
+				}
+			}
+		}()
+
+		var out strings.Builder
+		err := waitCLI(&meshClient{Conn: client, input: bufio.NewReader(client)}, time.Minute, &out)
+		_ = client.Close()
+		wg.Wait()
+		if err != nil || strings.Contains(out.String(), "offline") || !strings.Contains(out.String(), "still online") {
+			t.Fatalf("real wait did not reset early empty counter: err=%v out=%q", err, out.String())
+		}
+	})
+
+	t.Run("hello-then-EOF crash loop carries backoff and stops", func(t *testing.T) {
+		oldMax := waitBackoffMax
+		waitBackoffMax = 200 * time.Millisecond
+		t.Cleanup(func() { waitBackoffMax = oldMax })
+
+		sock := filepath.Join(socketDir(t), "crash.sock")
+		t.Setenv("AGM_SOCKET", sock)
+		ln, err := net.Listen("unix", sock)
+		requireOK(t, err)
+		defer func() { _ = ln.Close() }()
+
+		helloTimes := make(chan time.Time, waitMaxRetries+8)
+		var wg sync.WaitGroup
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			for {
+				conn, err := ln.Accept()
+				if err != nil {
+					return
+				}
+				wg.Add(1)
+				go func(conn net.Conn) {
+					defer wg.Done()
+					defer func() { _ = conn.Close() }()
+					r := bufio.NewReader(conn)
+					if _, err := r.ReadBytes('\n'); err != nil {
+						return
+					}
+					helloTimes <- time.Now()
+					if _, err := io.WriteString(conn, `{"jsonrpc":"2.0","id":1,"result":{"session":"crash","name":"crash"}}`+"\n"); err != nil {
+						return
+					}
+					// Wait for inbox, then drop with EOF.
+					_, _ = r.ReadBytes('\n')
+				}(conn)
+			}
+		}()
+
+		c, err := dialMesh(time.Now().Add(2 * time.Second))
+		requireOK(t, err)
+		defer c.Close()
+		requireOK(t, c.call("hello", helloParams{Protocol: 3, Session: "crash"}, new(identity)))
+		c.session = "crash"
+
+		var out strings.Builder
+		done := make(chan error, 1)
+		go func() { done <- waitCLI(c, time.Minute, &out) }()
+
+		select {
+		case err = <-done:
+		case <-time.After(5 * time.Second):
+			_ = ln.Close()
+			_ = c.Close()
+			wg.Wait()
+			t.Fatal("waitCLI looped forever on hello-then-EOF crash loop")
+		}
+		_ = ln.Close()
+		_ = c.Close()
+		wg.Wait()
+
+		if err == nil || out.Len() != 0 {
+			t.Fatalf("crash loop waitCLI: err=%v out=%q, want error and empty output", err, out.String())
+		}
+		close(helloTimes)
+		var times []time.Time
+		for ts := range helloTimes {
+			times = append(times, ts)
+		}
+		if want := 1 + waitMaxRetries; len(times) != want {
+			t.Fatalf("got %d hello calls, want %d (1 initial + %d reconnects)", len(times), want, waitMaxRetries)
+		}
+		// Reconnect sleeps are 10, 20, 40, 80, 160, 200ms; gaps between reconnects 1..6 sum to 500ms.
+		reconn := times[1:]
+		span := reconn[len(reconn)-1].Sub(reconn[0])
+		lastGap := reconn[len(reconn)-1].Sub(reconn[len(reconn)-2])
+		if span < 400*time.Millisecond || lastGap < 150*time.Millisecond {
+			t.Fatalf("crash loop reset backoff instead of carrying it: span=%v lastGap=%v", span, lastGap)
+		}
+	})
+
+	t.Run("healthy wait resets reconnect backoff and retries", func(t *testing.T) {
+		oldRetries, oldHealthy, oldMax := waitMaxRetries, waitHealthyDuration, waitBackoffMax
+		waitMaxRetries, waitHealthyDuration, waitBackoffMax = 3, 40*time.Millisecond, 200*time.Millisecond
+		t.Cleanup(func() {
+			waitMaxRetries, waitHealthyDuration, waitBackoffMax = oldRetries, oldHealthy, oldMax
+		})
+
+		sock := filepath.Join(socketDir(t), "reset.sock")
+		t.Setenv("AGM_SOCKET", sock)
+		ln, err := net.Listen("unix", sock)
+		requireOK(t, err)
+		defer func() { _ = ln.Close() }()
+
+		var connNum atomic.Int32
+		var wg sync.WaitGroup
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			for {
+				conn, err := ln.Accept()
+				if err != nil {
+					return
+				}
+				n := connNum.Add(1)
+				wg.Add(1)
+				go func(conn net.Conn, n int32) {
+					defer wg.Done()
+					defer func() { _ = conn.Close() }()
+					r := bufio.NewReader(conn)
+					if _, err := r.ReadBytes('\n'); err != nil {
+						return
+					}
+					if _, err := io.WriteString(conn, `{"jsonrpc":"2.0","id":1,"result":{"session":"reset","name":"reset"}}`+"\n"); err != nil {
+						return
+					}
+					if _, err := r.ReadBytes('\n'); err != nil {
+						return
+					}
+					switch n {
+					case 1, 2, 4:
+						// Immediate EOF after hello.
+						return
+					case 3:
+						// Healthy wait (>= 40ms) before EOF resets reconnect budget.
+						time.Sleep(60 * time.Millisecond)
+						return
+					case 5:
+						// 4th reconnect (> waitMaxRetries=3) succeeds and delivers mail.
+						_, _ = io.WriteString(conn, `{"jsonrpc":"2.0","id":2,"result":{"messages":[{"id":"m1","from":"peer","body":"recovered"}]}}`+"\n")
+						if _, err := r.ReadBytes('\n'); err != nil {
+							return
+						}
+						_, _ = io.WriteString(conn, `{"jsonrpc":"2.0","id":3,"result":{}}`+"\n")
+					}
+				}(conn, n)
+			}
+		}()
+
+		c, err := dialMesh(time.Now().Add(2 * time.Second))
+		requireOK(t, err)
+		defer c.Close()
+		requireOK(t, c.call("hello", helloParams{Protocol: 3, Session: "reset"}, new(identity)))
+		c.session = "reset"
+
+		var out strings.Builder
+		err = waitCLI(c, time.Minute, &out)
+		_ = ln.Close()
+		_ = c.Close()
+		wg.Wait()
+		if err != nil || !strings.Contains(out.String(), "recovered") {
+			t.Fatalf("healthy wait did not reset reconnect budget: err=%v out=%q conns=%d", err, out.String(), connNum.Load())
+		}
+	})
+}
+
+type closeTrackConn struct {
+	net.Conn
+	closed atomic.Bool
+}
+
+func (c *closeTrackConn) Close() error {
+	c.closed.Store(true)
+	return c.Conn.Close()
+}
+
+func TestMeshClientDeferCloseClosesReplacementConn(t *testing.T) {
+	t.Run("direct swap", func(t *testing.T) {
+		oldClient, oldServer := net.Pipe()
+		defer func() { _ = oldServer.Close() }()
+		newClient, newServer := net.Pipe()
+		defer func() { _ = newServer.Close() }()
+
+		oldConn := &closeTrackConn{Conn: oldClient}
+		newConn := &closeTrackConn{Conn: newClient}
+		func() {
+			c := &meshClient{Conn: oldConn, input: bufio.NewReader(oldConn)}
+			defer c.Close()
+			_ = c.Close()
+			c.Conn, c.input = newConn, bufio.NewReader(newConn)
+		}()
+
+		if !oldConn.closed.Load() || !newConn.closed.Load() {
+			t.Fatalf("closed flags after defer c.Close(): old=%v new=%v, want both true", oldConn.closed.Load(), newConn.closed.Load())
+		}
+		_ = newServer.SetReadDeadline(time.Now().Add(time.Second))
+		if _, err := newServer.Read(make([]byte, 1)); !errors.Is(err, io.EOF) {
+			t.Fatalf("replacement peer read after defer c.Close(): got %v, want io.EOF", err)
+		}
+	})
+
+	t.Run("idle redial swap", func(t *testing.T) {
+		sock := filepath.Join(socketDir(t), "redial.sock")
+		t.Setenv("AGM_SOCKET", sock)
+		ln, err := net.Listen("unix", sock)
+		requireOK(t, err)
+		defer func() { _ = ln.Close() }()
+
+		repClosed := make(chan error, 1)
+		go func() {
+			for n := 1; n <= 2; n++ {
+				conn, err := ln.Accept()
+				if err != nil {
+					return
+				}
+				if n == 1 {
+					_ = conn.Close()
+					continue
+				}
+				defer func() { _ = conn.Close() }()
+				r := bufio.NewReader(conn)
+				var req struct{ ID int }
+				line, _ := r.ReadBytes('\n')
+				_ = json.Unmarshal(line, &req)
+				_, _ = fmt.Fprintf(conn, `{"jsonrpc":"2.0","id":%d,"result":{}}`+"\n", req.ID)
+				_ = conn.SetReadDeadline(time.Now().Add(time.Second))
+				_, err = r.ReadByte()
+				repClosed <- err
+			}
+		}()
+
+		func() {
+			c, err := dialMesh(time.Now().Add(2 * time.Second))
+			requireOK(t, err)
+			defer c.Close()
+			requireOK(t, c.call("list", nil, nil))
+		}()
+
+		if err := <-repClosed; !errors.Is(err, io.EOF) {
+			t.Fatalf("replacement conn after idle-redial and defer c.Close(): got %v, want io.EOF", err)
+		}
+	})
+
+	t.Run("reconnectWait swap", func(t *testing.T) {
+		oldBackoff := waitBackoff
+		waitBackoff = 5 * time.Millisecond
+		t.Cleanup(func() { waitBackoff = oldBackoff })
+
+		sock := filepath.Join(socketDir(t), "reconn.sock")
+		t.Setenv("AGM_SOCKET", sock)
+		ln, err := net.Listen("unix", sock)
+		requireOK(t, err)
+		defer func() { _ = ln.Close() }()
+
+		repClosed := make(chan error, 1)
+		go func() {
+			for n := 1; n <= 2; n++ {
+				conn, err := ln.Accept()
+				if err != nil {
+					return
+				}
+				r := bufio.NewReader(conn)
+				_, _ = r.ReadBytes('\n')
+				_, _ = io.WriteString(conn, `{"jsonrpc":"2.0","id":1,"result":{"session":"s","name":"a"}}`+"\n")
+				if n == 1 {
+					_ = conn.Close()
+					continue
+				}
+				defer func() { _ = conn.Close() }()
+				_ = conn.SetReadDeadline(time.Now().Add(time.Second))
+				_, err = r.ReadByte()
+				repClosed <- err
+			}
+		}()
+
+		func() {
+			c, err := dialMesh(time.Now().Add(2 * time.Second))
+			requireOK(t, err)
+			defer c.Close()
+			requireOK(t, c.call("hello", helloParams{Protocol: 3, Session: "s"}, new(identity)))
+			c.session = "s"
+			attempts, backoff := 0, waitBackoff
+			requireOK(t, reconnectWait(c, &attempts, &backoff, io.EOF))
+		}()
+
+		if err := <-repClosed; !errors.Is(err, io.EOF) {
+			t.Fatalf("replacement conn after reconnectWait and defer c.Close(): got %v, want io.EOF", err)
 		}
 	})
 }
