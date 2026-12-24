@@ -10,9 +10,11 @@ import (
 	"os/signal"
 	"path/filepath"
 	"slices"
+	"strconv"
 	"strings"
 	"syscall"
 	"time"
+	"unicode"
 	"unicode/utf8"
 
 	"github.com/alpertarhan/agent-mesh/internal/mesh"
@@ -23,7 +25,7 @@ var version = "dev"
 const usage = `agm [-as session] command
   install [harness...] | uninstall [harness...]
   send name text | ask [--async] name text | reply id text
-  inbox [--wait] | list [--all] [--pending] | whoami | rename (name|--auto)
+  inbox [--wait] | list [--all] [--pending] [--cwd] | whoami | rename (name|--auto)
   daemon | version
 `
 
@@ -66,7 +68,7 @@ func runCLI(as string, args []string, out io.Writer) error {
 		return d.Wait()
 	}
 	var params map[string]any
-	var all, pending, async bool
+	var all, pending, async, showCwd bool
 	switch cmd {
 	case "list":
 		for _, arg := range args {
@@ -75,8 +77,10 @@ func runCLI(as string, args []string, out io.Writer) error {
 				all = true
 			case arg == "--pending" && !pending:
 				pending = true
+			case arg == "--cwd" && !showCwd:
+				showCwd = true
 			default:
-				return errors.New("usage: agm list [--all] [--pending]")
+				return errors.New("usage: agm list [--all] [--pending] [--cwd]")
 			}
 		}
 	case "inbox":
@@ -138,8 +142,8 @@ func runCLI(as string, args []string, out io.Writer) error {
 	if cmd == "list" {
 		var r struct {
 			Agents []struct {
-				Name, Harness, State string
-				Pending              *int
+				Name, Harness, State, Cwd string
+				Pending                   *int
 			}
 		}
 		if err := c.call("list", nil, &r); err != nil {
@@ -151,14 +155,17 @@ func runCLI(as string, args []string, out io.Writer) error {
 				offline++
 				continue
 			}
+			cols := []any{a.Name, a.Harness, a.State}
 			if pending {
 				if a.Pending == nil {
 					return errors.New("the running daemon does not report pending counts")
 				}
-				_, err = fmt.Fprintln(out, a.Name, a.Harness, a.State, *a.Pending)
-			} else {
-				_, err = fmt.Fprintln(out, a.Name, a.Harness, a.State)
+				cols = append(cols, *a.Pending)
 			}
+			if showCwd && a.Cwd != "" {
+				cols = append(cols, listCwd(a.Cwd))
+			}
+			_, err = fmt.Fprintln(out, cols...)
 			if err != nil {
 				return err
 			}
@@ -356,6 +363,15 @@ func printBatch(c *meshClient, r inboxResult, out io.Writer, wait bool) error {
 		}
 	}
 	return nil
+}
+
+func listCwd(s string) string {
+	if strings.ContainsFunc(s, func(r rune) bool {
+		return unicode.Is(unicode.Cf, r) || unicode.In(r, unicode.Zl, unicode.Zp)
+	}) {
+		return strconv.Quote(s)
+	}
+	return s
 }
 
 func writeText(out io.Writer, s string) error {

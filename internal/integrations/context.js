@@ -94,7 +94,18 @@ function meshSession(params, on) {
 	let control, retry, sent, name; // sent: the last hello on this connection
 	let wait = 1000, stopped = false;
 	const hello = (c, first) => {
-		const p = { protocol: 3, ...params(), live: true };
+		let cwd;
+		try {
+			cwd = process.cwd();
+			const n = new TextEncoder().encode(cwd).length;
+			let ok = n > 0 && n <= 4096;
+			for (let i = 0; ok && i < cwd.length; i++) {
+				const cp = cwd.charCodeAt(i);
+				if (cp <= 31 || cp === 127 || (cp >= 0x80 && cp <= 0x9f)) ok = false;
+			}
+			if (!ok) cwd = undefined;
+		} catch { cwd = undefined; }
+		const p = { protocol: 3, ...params(), live: true, ...(cwd && { cwd }) };
 		const key = JSON.stringify(p);
 		if (key === sent) return Promise.resolve();
 		sent = key;

@@ -9,6 +9,7 @@ import (
 	"sync"
 	"time"
 	"unicode"
+	"unicode/utf8"
 )
 
 var ops = map[string]func(*client, json.RawMessage) (any, error){
@@ -118,6 +119,10 @@ func (c *client) hello(params json.RawMessage) (any, error) {
 		if p.PID != nil {
 			pid = *p.PID
 		}
+		cwd, hasCwd, err := cwdFromHello(params)
+		if err != nil {
+			return nil, err
+		}
 		if !validSession(p.Session) || !harnessName().MatchString(*p.Harness) ||
 			p.PID != nil && !validPID(pid) || p.TTL < 0 || p.TTL > 604800 ||
 			p.State != "" && p.State != "busy" && p.State != "idle" && p.State != "waiting" {
@@ -129,6 +134,9 @@ func (c *client) hello(params json.RawMessage) (any, error) {
 			n = *a
 		}
 		n.Harness = *p.Harness
+		if hasCwd {
+			n.Cwd = cwd
+		}
 		if p.Name != "" || n.Name == "" {
 			base := normalizeName(p.Name)
 			if base == "" {
@@ -204,6 +212,34 @@ func validSession(s string) bool {
 	return len(s) > 0 && len(s) <= 128 && !strings.ContainsFunc(s, unicode.IsControl)
 }
 
+func ValidCwd(s string) bool {
+	return utf8.ValidString(s) && len(s) > 0 && len(s) <= 4096 && !strings.ContainsFunc(s, unicode.IsControl)
+}
+
+// cwdFromHello reads the exact "cwd" key. A bind does not call it, so a bad value is ignored there.
+func cwdFromHello(params json.RawMessage) (string, bool, error) {
+	if len(params) == 0 {
+		return "", false, nil
+	}
+	var obj map[string]json.RawMessage
+	if json.Unmarshal(params, &obj) != nil {
+		return "", false, errInvalid
+	}
+	raw, ok := obj["cwd"]
+	if !ok {
+		return "", false, nil
+	}
+	var v any
+	if json.Unmarshal(raw, &v) != nil {
+		return "", false, errInvalid
+	}
+	s, ok := v.(string)
+	if !ok || !ValidCwd(s) {
+		return "", false, errInvalid
+	}
+	return s, true, nil
+}
+
 const maxHelloCoalesce = 5 * time.Minute
 
 func helloCoalesceWindow(ttl int64) time.Duration {
@@ -225,7 +261,8 @@ func helloChanged(a, n *agent) bool {
 		a.PIDSeq != n.PIDSeq ||
 		a.TTL != n.TTL ||
 		a.Intro != n.Intro ||
-		a.Route != n.Route
+		a.Route != n.Route ||
+		a.Cwd != n.Cwd
 }
 
 func (d *Daemon) isLatestPID(a *agent, pid int) bool {
@@ -677,10 +714,14 @@ func (c *client) list(params json.RawMessage) (any, error) {
 		State   string    `json:"state"`
 		Since   time.Time `json:"since"`
 		Pending int       `json:"pending"`
+		Cwd     string    `json:"cwd,omitempty"`
 	}
 	out := make([]status, 0, len(c.d.agents))
 	for _, a := range c.d.agents {
-		out = append(out, status{a.Name, a.Harness, c.d.state(a), a.Since.UTC(), len(a.Mail)})
+		out = append(out, status{
+			Name: a.Name, Harness: a.Harness, State: c.d.state(a),
+			Since: a.Since.UTC(), Pending: len(a.Mail), Cwd: a.Cwd,
+		})
 	}
 	slices.SortFunc(out, func(a, b status) int { return strings.Compare(a.Name, b.Name) })
 	return map[string]any{"agents": out}, nil

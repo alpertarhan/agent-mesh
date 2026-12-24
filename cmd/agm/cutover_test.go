@@ -597,6 +597,11 @@ func TestListHidesOffline(t *testing.T) {
 		{`{"agents":[{"name":"a","harness":"pi","state":"offline","pending":2}]}`, "--pending --all", "a pi offline 2\n"},
 		{two, "--all", "a pi offline\nb claude idle\nc pi offline\n"},
 		{`{"agents":[{"name":"b","harness":"claude","state":"idle"}]}`, "", "b claude idle\n"},
+		{`{"agents":[{"name":"b","harness":"claude","state":"idle","cwd":"/tmp/proj"}]}`, "", "b claude idle\n"},
+		{`{"agents":[{"name":"b","harness":"claude","state":"idle","cwd":"/tmp/proj"}]}`, "--cwd", "b claude idle /tmp/proj\n"},
+		{`{"agents":[{"name":"a","harness":"pi","state":"idle","pending":1,"cwd":"/x"}]}`, "--pending --cwd", "a pi idle 1 /x\n"},
+		{`{"agents":[{"name":"b","harness":"claude","state":"idle","cwd":"` + "\u202e" + `/tmp"}]}`, "--cwd", "b claude idle " + strconv.Quote("\u202e/tmp") + "\n"},
+		{`{"agents":[{"name":"b","harness":"claude","state":"idle","cwd":"/tmp` + "\u2028" + `x"}]}`, "--cwd", "b claude idle " + strconv.Quote("/tmp\u2028x") + "\n"},
 	} {
 		standIn(t, map[string]string{"list": tc.agents})
 		var out strings.Builder
@@ -605,7 +610,7 @@ func TestListHidesOffline(t *testing.T) {
 			t.Errorf("list %s: %q, want %q", tc.flag, out.String(), tc.want)
 		}
 	}
-	for _, args := range [][]string{{"list", "--al"}, {"list", "--all", "x"}, {"list", "--pending", "--pending"}} {
+	for _, args := range [][]string{{"list", "--al"}, {"list", "--all", "x"}, {"list", "--pending", "--pending"}, {"list", "--cwd", "--cwd"}} {
 		if runCLI("", args, io.Discard) == nil {
 			t.Errorf("%v accepted", args)
 		}
@@ -648,6 +653,45 @@ func standIn(t *testing.T, results map[string]string) <-chan map[string]any {
 	return reqs
 }
 
+func TestHookOmitsControlCwd(t *testing.T) {
+	t.Setenv("GROK_HOOK_NAME", "")
+	t.Setenv("GROK_HOOK_EVENT", "")
+	for _, name := range []string{"a\tb", "a" + string([]byte{0xff}) + "b"} {
+		t.Run(name, func(t *testing.T) {
+			dir := filepath.Join(t.TempDir(), name)
+			if err := os.Mkdir(dir, 0o700); err != nil {
+				t.Skip(err)
+			}
+			t.Chdir(dir)
+			reqs := standIn(t, map[string]string{})
+			stdin := os.Stdin
+			t.Cleanup(func() { os.Stdin = stdin })
+			r, w, err := os.Pipe()
+			requireOK(t, err)
+			defer func() { _ = r.Close() }()
+			os.Stdin = r
+			_, _ = io.WriteString(w, `{"session_id":"s","hook_event_name":"Stop"}`)
+			_ = w.Close()
+			if status := runHook([]string{"claude"}); status != 0 {
+				t.Fatalf("Claude Stop returned %d", status)
+			}
+			hello := (<-reqs)["params"].(map[string]any)
+			wd, err := os.Getwd()
+			requireOK(t, err)
+			if mesh.ValidCwd(wd) {
+				if hello["cwd"] != wd {
+					t.Fatalf("hello cwd %v, want %q", hello["cwd"], wd)
+				}
+			} else if hello["cwd"] != nil {
+				t.Fatalf("hello sent cwd %v from %q", hello["cwd"], name)
+			}
+			if hello["harness"] != "claude" || hello["session"] != "s" {
+				t.Fatalf("hello %v: want a register", hello)
+			}
+		})
+	}
+}
+
 func TestHookAndAskRequests(t *testing.T) {
 	t.Setenv("GROK_HOOK_NAME", "")
 	t.Setenv("GROK_HOOK_EVENT", "")
@@ -666,8 +710,10 @@ func TestHookAndAskRequests(t *testing.T) {
 	if status := stop("claude"); status != 0 {
 		t.Fatalf("Claude Stop returned %d", status)
 	}
-	if hello := (<-reqs)["params"].(map[string]any); hello["pid"] != float64(harnessPID()) || hello["pid"] == nil {
-		t.Fatalf("Stop hello %v: want the harness pid", hello)
+	helloStop := (<-reqs)["params"].(map[string]any)
+	wd, err := os.Getwd()
+	if helloStop["pid"] != float64(harnessPID()) || helloStop["pid"] == nil || err != nil || helloStop["cwd"] != wd {
+		t.Fatalf("Stop hello %v: want pid and cwd %q", helloStop, wd)
 	}
 	if status := stop("claude", "--wait"); status != 2 {
 		t.Fatalf("the Claude Stop waiter did not wait for mail: status %d", status)

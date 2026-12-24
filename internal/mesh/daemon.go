@@ -63,6 +63,7 @@ type agent struct {
 	Session   string    `json:"session"`
 	Name      string    `json:"name"`
 	Harness   string    `json:"harness"`
+	Cwd       string    `json:"cwd,omitempty"`
 	PID       int       `json:"pid,omitempty"`
 	PIDSeq    int64     `json:"pid_seq,omitempty"`
 	State     string    `json:"state"`
