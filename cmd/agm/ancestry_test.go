@@ -3,6 +3,7 @@ package main
 import (
 	"os"
 	"os/exec"
+	"path/filepath"
 	"runtime"
 	"testing"
 )
@@ -51,6 +52,19 @@ func TestHarnessPIDSkipsTheShim(t *testing.T) {
 	}
 	if got := harnessPID(); got != 4242 {
 		t.Fatalf("harnessPID() = %d, want the harness above the shim", got)
+	}
+}
+
+func TestProcessTableUsesSystemPS(t *testing.T) {
+	if runtime.GOOS != "darwin" {
+		t.Skip("macOS process lookup")
+	}
+	dir := t.TempDir()
+	fake := filepath.Join(dir, "ps")
+	writeFixture(t, fake, "#!/bin/sh\nexit 0\n", 0o700)
+	t.Setenv("PATH", dir)
+	if _, parent, ok := processTable()(os.Getpid()); !ok || parent != os.Getppid() {
+		t.Fatalf("system process lookup returned parent %d, %v; want %d", parent, ok, os.Getppid())
 	}
 }
 

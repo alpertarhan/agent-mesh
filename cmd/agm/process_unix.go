@@ -67,7 +67,8 @@ func unixProcessTable() func(pid int) (string, int, bool) {
 	)
 	return func(pid int) (string, int, bool) {
 		once.Do(func() {
-			if b, err := exec.Command("ps", "-ww", "-eo", "pid=,ppid=,comm=").Output(); err == nil {
+			// Hooks inherit the harness's PATH, which may contain workspace tools.
+			if b, err := exec.Command("/bin/ps", "-ww", "-eo", "pid=,ppid=,comm=").Output(); err == nil {
 				procs = parsePS(b)
 			}
 		})
