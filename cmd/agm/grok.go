@@ -3,10 +3,16 @@ package main
 import (
 	"cmp"
 	"encoding/json"
+	"errors"
 	"io"
 	"os"
 	"path/filepath"
 	"strings"
+)
+
+const (
+	grokNoteMark = "<!-- MESH_INTEGRATION_ID=grok;"
+	grokNoteEnd  = "<!-- end agent-mesh -->"
 )
 
 var grokEvents = eventSpecs{
@@ -41,6 +47,10 @@ func (i *installer) grokInstall(home, bin string, add bool) error {
 	if err != nil {
 		return err
 	}
+	text, err := cleanGrokNote(string(prev))
+	if err != nil {
+		return err
+	}
 	path := filepath.Join(dir, "hooks", "agent-mesh.json")
 	err = i.editSettings(path, add, func(doc jsonConfig) (bool, error) {
 		changed, err := editEvents(doc, "hooks", "grok", bin, add, false, grokEvents)
@@ -52,24 +62,12 @@ func (i *installer) grokInstall(home, bin string, add bool) error {
 	if err != nil {
 		return err
 	}
-	const mark = "<!-- MESH_INTEGRATION_ID=grok;"
-	const end = "<!-- end agent-mesh -->"
-	text := string(prev)
-	if at := strings.Index(text, mark); at == 0 || at > 0 && text[at-1] == '\n' {
-		tail := ""
-		if _, rest, ok := strings.Cut(text[at:], end); ok {
-			tail = strings.TrimPrefix(rest, "\n")
-		} else {
-			_, tail, _ = strings.Cut(text[at:], "\n")
-		}
-		text = text[:at] + tail
-	}
 	if add {
 		if text != "" && !strings.HasSuffix(text, "\n") {
 			text += "\n"
 		}
-		text += mark + " installed by agent-mesh -->\nRun `" + bin + " inbox` at the start of a task and before reporting it done.\n" + waitHint(bin) +
-			"See the agent-mesh skill for sending.\n" + end + "\n"
+		text += grokNoteMark + " installed by agent-mesh -->\nRun `" + bin + " inbox` at the start of a task and before reporting it done.\n" + waitHint(bin) +
+			"See the agent-mesh skill for sending.\n" + grokNoteEnd + "\n"
 	}
 	if text == string(prev) {
 		return nil
@@ -78,4 +76,51 @@ func (i *installer) grokInstall(home, bin string, add bool) error {
 		return i.remove(note)
 	}
 	return i.writeFile(note, mode, []byte(text))
+}
+
+func cleanGrokNote(original string) (string, error) {
+	var cleaned strings.Builder
+	for from := 0; ; {
+		at := lineMarker(original, grokNoteMark, from)
+		if at < 0 {
+			cleaned.WriteString(original[from:])
+			return cleaned.String(), nil
+		}
+		cleaned.WriteString(original[from:at])
+		endAt := lineMarker(original, grokNoteEnd, at+len(grokNoteMark))
+		nextAt := lineMarker(original, grokNoteMark, at+len(grokNoteMark))
+		if endAt >= 0 && (nextAt < 0 || endAt < nextAt) {
+			from = endAt + len(grokNoteEnd)
+			if from < len(original) {
+				switch {
+				case original[from] == '\n':
+					from++
+				case original[from] == '\r' && from+1 < len(original) && original[from+1] == '\n':
+					from += 2
+				default:
+					return "", errors.New("grok AGENTS.md: text follows an end marker; leaving it unchanged")
+				}
+			}
+		} else if newline := strings.IndexByte(original[at:], '\n'); newline >= 0 {
+			from = at + newline + 1
+		} else {
+			from = len(original)
+		}
+	}
+}
+
+// lineMarker ignores examples in prose; only a line-start marker owns a block.
+func lineMarker(text, marker string, from int) int {
+	for from < len(text) {
+		at := strings.Index(text[from:], marker)
+		if at < 0 {
+			return -1
+		}
+		at += from
+		if at == 0 || text[at-1] == '\n' {
+			return at
+		}
+		from = at + len(marker)
+	}
+	return -1
 }
