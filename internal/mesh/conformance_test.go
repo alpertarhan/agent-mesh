@@ -275,9 +275,9 @@ func (c *conn) ack(ids ...string) {
 }
 
 type agentState struct {
-	Name, Harness, State string
-	Pending              int
-	Since                time.Time
+	Name, Harness, State, Cwd string
+	Pending                   int
+	Since                     time.Time
 }
 
 func (c *conn) list() map[string]agentState {
@@ -731,6 +731,34 @@ func TestHello(t *testing.T) {
 		m.start()
 		require(t, !connect(t, m.sock).hi("nia", "", ask).Intro, "a restart reintroduced the agent")
 	})
+}
+
+func TestHelloCwd(t *testing.T) {
+	m := boot(t)
+	wd := "/tmp/agm-proj"
+	connect(t, m.sock).hi("cwd-s", "", map[string]any{"name": "cwd-agent", "cwd": wd})
+	require(t, m.listCwd("cwd-agent") == wd, "list omitted cwd")
+	connect(t, m.sock).hi("cwd-s", "busy", nil)
+	got := connect(t, m.sock).list()["cwd-agent"]
+	require(t, got.Cwd == wd && got.State == "busy", "a hello without cwd dropped it: %+v", got)
+	connect(t, m.sock).fail("hello", map[string]any{"protocol": 3, "session": "cwd-s", "harness": "pi", "cwd": "x\n"}, invalidParams)
+	connect(t, m.sock).fail("hello", map[string]any{"protocol": 3, "session": "cwd-s", "harness": "pi", "cwd": strings.Repeat("x", 4097)}, invalidParams)
+	connect(t, m.sock).fail("hello", map[string]any{"protocol": 3, "session": "cwd-s", "harness": "pi", "cwd": "", "state": "waiting"}, invalidParams)
+	connect(t, m.sock).fail("hello", map[string]any{"protocol": 3, "session": "cwd-s", "harness": "pi", "cwd": nil}, invalidParams)
+	got = connect(t, m.sock).list()["cwd-agent"]
+	require(t, got.Cwd == wd && got.State == "busy", "a refused cwd hello changed it: %+v", got)
+	bind(t, m.sock, map[string]any{"session": "cwd-s", "cwd": map[string]any{"x": 1}})
+	bind(t, m.sock, map[string]any{"session": "cwd-s", "cwd": "/other"})
+	require(t, m.listCwd("cwd-agent") == wd, "a bind applied cwd")
+	m.stop()
+	m.start()
+	require(t, connect(t, m.sock).list()["cwd-agent"].Cwd == wd, "a restart lost cwd")
+	require(t, !ValidCwd("a\xffb") && ValidCwd(wd), "ValidCwd accepted invalid UTF-8")
+}
+
+func (m *mesh) listCwd(name string) string {
+	m.t.Helper()
+	return connect(m.t, m.sock).list()[name].Cwd
 }
 
 func TestRename(t *testing.T) {

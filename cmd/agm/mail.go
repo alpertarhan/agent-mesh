@@ -93,6 +93,7 @@ type helloParams struct {
 	PID      int    `json:"pid,omitempty"`
 	PIDs     []int  `json:"pids,omitempty"`
 	TTL      int    `json:"ttl,omitempty"`
+	Cwd      string `json:"cwd,omitempty"`
 	Intro    bool   `json:"intro,omitempty"`
 	source   string
 }

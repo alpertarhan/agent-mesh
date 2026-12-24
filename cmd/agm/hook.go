@@ -3,6 +3,8 @@ package main
 import (
 	"os"
 	"time"
+
+	"github.com/alpertarhan/agent-mesh/internal/mesh"
 )
 
 func runHook(args []string) int {
@@ -41,6 +43,9 @@ func runHook(args []string) int {
 		}
 		if p, ok := params.(helloParams); ok && p.Harness != "" {
 			p.PID = harnessPID()
+			if wd, err := os.Getwd(); err == nil && mesh.ValidCwd(wd) {
+				p.Cwd = wd
+			}
 			params = p
 		}
 		return c.call(method, params, result)

@@ -24,7 +24,7 @@ __MESH_BIN__ rename <name>           # set your mesh name when the user asks
 - Text is at most 4,000 bytes, and each line after the first counts two more for its indent. Put more in a file and send its path; the receiver reads the file itself.
 - `ask` waits up to 100 s. `ask --async <name> '<text>'` returns the question id immediately. A later reply arrives as a message; do not ask again.
 - `rename --auto` goes back to the harness name. Neither form of `rename` changes the harness title.
-- States are `busy`, `idle`, `waiting`, `unknown` and `offline`. `list` leaves offline agents out and ends with how many there are; `list --all` shows them. Add `--pending` to count messages not yet acked. Mail to an offline agent stays queued for up to 7 days after its last `hello`.
+- States are `busy`, `idle`, `waiting`, `unknown` and `offline`. `list` leaves offline agents out and ends with how many there are; `list --all` shows them. Add `--pending` to count messages not yet acked, `--cwd` for the working directory. Mail to an offline agent stays queued for up to 7 days after its last `hello`.
 - If your harness does not show messages by itself, run `inbox` when you start a task and when you finish one.
 - Send no thank-you or acknowledgement-only messages. Do not edit files another agent works on: agree on ownership or use separate worktrees.
 - Quote text with single quotes. Write an apostrophe as `'"'"'`.

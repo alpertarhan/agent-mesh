@@ -41,6 +41,7 @@ For replies by id, upgrade the daemon and adapters together. Let the old daemon 
 ```sh
 agm list                                  # name, harness and state
 agm list --all --pending                  # include offline sessions and unacknowledged counts
+agm list --cwd                            # append the working directory when known
 agm send reviewer 'The auth changes are ready.'
 agm ask reviewer 'Any blocking issues in the diff?'
 agm reply MESSAGE_ID 'One: handle the expired token.'
