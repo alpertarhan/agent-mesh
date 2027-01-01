@@ -32,7 +32,14 @@ const usage = `agm [-as session] command
 func main() {
 	flag.Usage = func() { fmt.Fprint(os.Stderr, usage) }
 	as := flag.String("as", "", "session id")
+	showVersion := flag.Bool("version", false, "print version")
 	flag.Parse()
+	if *showVersion {
+		if _, err := fmt.Fprintln(os.Stdout, version); err != nil {
+			os.Exit(1)
+		}
+		return
+	}
 	args := flag.Args()
 	if len(args) > 0 && args[0] == "hook" {
 		signal.Ignore(syscall.SIGPIPE)
@@ -46,7 +53,8 @@ func main() {
 
 func runCLI(as string, args []string, out io.Writer) error {
 	if len(args) == 0 {
-		return errors.New("run agm -help for usage")
+		_, err := io.WriteString(out, usage)
+		return err
 	}
 	cmd, args := args[0], args[1:]
 	switch cmd {

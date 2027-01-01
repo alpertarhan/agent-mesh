@@ -399,6 +399,16 @@ func TestInstallDetectsHarnesses(t *testing.T) {
 	}
 }
 
+func TestNoArgsPrintsUsage(t *testing.T) {
+	var out strings.Builder
+	if err := runCLI("", nil, &out); err != nil {
+		t.Fatalf("runCLI with no args: %v", err)
+	}
+	if !strings.Contains(out.String(), "agm [-as session] command") {
+		t.Fatalf("usage = %q", out.String())
+	}
+}
+
 func TestCutoverIdentityAndInput(t *testing.T) {
 	t.Setenv("AGM_SOCKET", "/tmp/"+strings.Repeat("x", 110)) // longer than a socket path: a validation regression fails to dial instead of launching a daemon
 	t.Setenv("CODEX_SESSION_ID", "root")
