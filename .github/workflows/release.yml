@@ -157,3 +157,34 @@ jobs:
             echo "already published"; exit 0
           fi
           npm publish --provenance --access public
+
+  # WinGet manifest update via winget-releaser. Needs a classic PAT in
+  # WINGET_TOKEN (public_repo and workflow scopes) and at least one version of
+  # the package already merged in microsoft/winget-pkgs.
+  winget:
+    needs: goreleaser
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    env:
+      WINGET_TOKEN: ${{ secrets.WINGET_TOKEN }}
+    steps:
+      - name: check package in winget-pkgs
+        id: pkg
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          if gh api repos/microsoft/winget-pkgs/contents/manifests/a/AlperTarhan/AgentMesh >/dev/null 2>&1; then
+            echo exists=true >> "$GITHUB_OUTPUT"
+          else
+            echo exists=false >> "$GITHUB_OUTPUT"
+            echo "AlperTarhan.AgentMesh is not in winget-pkgs yet; skipping"
+          fi
+      - name: publish
+        if: steps.pkg.outputs.exists == 'true' && env.WINGET_TOKEN != ''
+        uses: vedantmgoyal2009/winget-releaser@b7370d4d152efdce803a26cc6ca9eee58cb2ad54 # v2
+        with:
+          identifier: AlperTarhan.AgentMesh
+          installers-regex: 'agm_windows_amd64\.zip$'
+          release-notes-url: https://github.com/${{ github.repository }}/releases/tag/${{ github.ref_name }}
+          token: ${{ env.WINGET_TOKEN }}
