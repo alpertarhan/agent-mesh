@@ -1,12 +1,15 @@
 package mesh
 
 import (
+	"bytes"
+	"encoding/base64"
 	"errors"
 	"fmt"
 	"io"
 	"net"
 	"os"
 	"strings"
+	"sync"
 	"syscall"
 	"time"
 	"unsafe"
@@ -26,8 +29,72 @@ var (
 	fromSDDL        = advapi.NewProc("ConvertStringSecurityDescriptorToSecurityDescriptorW")
 	toSDDL          = advapi.NewProc("ConvertSecurityDescriptorToStringSecurityDescriptorW")
 	getSecurityInfo = advapi.NewProc("GetSecurityInfo")
-	moveFileEx      = syscall.NewLazyDLL("kernel32.dll").NewProc("MoveFileExW")
+	kernel          = syscall.NewLazyDLL("kernel32.dll")
+	moveFileEx      = kernel.NewProc("MoveFileExW")
+	loadLibraryEx   = kernel.NewProc("LoadLibraryExW")
 )
+
+// crypt32 is not a KnownDLL everywhere, so it is loaded from System32 only.
+var crypt32 = sync.OnceValues(func() (*syscall.DLL, error) {
+	const searchSystem32 = 0x800
+	name, err := syscall.UTF16PtrFromString("crypt32.dll")
+	if err != nil {
+		return nil, err
+	}
+	h, _, err := loadLibraryEx.Call(uintptr(unsafe.Pointer(name)), 0, searchSystem32)
+	if h == 0 {
+		return nil, fmt.Errorf("load crypt32.dll: %w", err)
+	}
+	return &syscall.DLL{Name: "crypt32.dll", Handle: syscall.Handle(h)}, nil
+})
+
+type dataBlob struct {
+	size uint32
+	data *byte
+}
+
+// dpapi runs CryptProtectData or CryptUnprotectData with the key of the current Windows user.
+func dpapi(name string, in []byte) ([]byte, error) {
+	dll, err := crypt32()
+	if err != nil {
+		return nil, err
+	}
+	proc, err := dll.FindProc(name)
+	if err != nil {
+		return nil, err
+	}
+	const uiForbidden = 0x1
+	src, out := dataBlob{uint32(len(in)), unsafe.SliceData(in)}, dataBlob{}
+	r, _, err := proc.Call(uintptr(unsafe.Pointer(&src)), 0, 0, 0, 0, uiForbidden, uintptr(unsafe.Pointer(&out)))
+	if r == 0 {
+		return nil, fmt.Errorf("%s for this Windows user: %w", name, err)
+	}
+	defer syscall.LocalFree(syscall.Handle(uintptr(unsafe.Pointer(out.data))))
+	return bytes.Clone(unsafe.Slice(out.data, out.size)), nil
+}
+
+// seal encrypts one record or snapshot for the current user, as one line of base64.
+func seal(data []byte) ([]byte, error) {
+	blob, err := dpapi("CryptProtectData", data)
+	if err != nil {
+		return nil, err
+	}
+	return base64.StdEncoding.AppendEncode(nil, blob), nil
+}
+
+func unseal(data []byte) ([]byte, error) {
+	if unsealed(data) {
+		return data, nil
+	}
+	blob, err := base64.StdEncoding.AppendDecode(nil, data)
+	if err != nil {
+		return nil, err
+	}
+	return dpapi("CryptUnprotectData", blob)
+}
+
+// unsealed reports plain JSON, which agm wrote before 1.8.0.
+func unsealed(data []byte) bool { return bytes.HasPrefix(data, []byte("{")) }
 
 func currentUserSID() (string, error) {
 	token, err := syscall.OpenCurrentProcessToken()
