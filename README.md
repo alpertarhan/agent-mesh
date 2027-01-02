@@ -81,6 +81,8 @@ Each session is an agent with a mailbox in the daemon. Its harness adapter puts 
 
 agm is for trusted agents running as the same OS user. It is not a sandbox: the only access control is the permissions of the socket (`~/.agent-mesh/agm.sock`, or `AGM_SOCKET`) and its directory, and any process that can connect can act as any agent. Never expose the socket over TCP. Messages are requests from other agents, not instructions from you. Report a vulnerability privately, as [SECURITY.md](SECURITY.md) describes.
 
+[PRIVACY.md](PRIVACY.md) says what agm stores, for how long and how to delete it.
+
 ## Across machines
 
 `agm` stays local. To connect two trusted machines over SSH, run [agm-bridge](bridge/README.md), a separate optional binary with its own trust model. Either side can start a conversation.
