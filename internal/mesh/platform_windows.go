@@ -53,7 +53,9 @@ type dataBlob struct {
 	data *byte
 }
 
-// dpapi runs CryptProtectData or CryptUnprotectData with the key of the current Windows user.
+// dpapi runs CryptProtectData or CryptUnprotectData with a key of this Windows installation. A key of
+// the user is out of reach in an SSH login by public key, and lost when an administrator resets the
+// password. The directory's access list keeps other users out.
 func dpapi(name string, in []byte) ([]byte, error) {
 	dll, err := crypt32()
 	if err != nil {
@@ -63,17 +65,17 @@ func dpapi(name string, in []byte) ([]byte, error) {
 	if err != nil {
 		return nil, err
 	}
-	const uiForbidden = 0x1
+	const uiForbidden, localMachine = 0x1, 0x4
 	src, out := dataBlob{uint32(len(in)), unsafe.SliceData(in)}, dataBlob{}
-	r, _, err := proc.Call(uintptr(unsafe.Pointer(&src)), 0, 0, 0, 0, uiForbidden, uintptr(unsafe.Pointer(&out)))
+	r, _, err := proc.Call(uintptr(unsafe.Pointer(&src)), 0, 0, 0, 0, uiForbidden|localMachine, uintptr(unsafe.Pointer(&out)))
 	if r == 0 {
-		return nil, fmt.Errorf("%s for this Windows user: %w", name, err)
+		return nil, fmt.Errorf("%s on this Windows installation: %w", name, err)
 	}
 	defer syscall.LocalFree(syscall.Handle(uintptr(unsafe.Pointer(out.data))))
 	return bytes.Clone(unsafe.Slice(out.data, out.size)), nil
 }
 
-// seal encrypts one record or snapshot for the current user, as one line of base64.
+// seal encrypts one record or snapshot as one line of base64.
 func seal(data []byte) ([]byte, error) {
 	blob, err := dpapi("CryptProtectData", data)
 	if err != nil {

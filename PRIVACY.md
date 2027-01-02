@@ -21,7 +21,7 @@ agent-mesh never asks for passwords, tokens or keys and needs none. Do not put t
 
 The files are `state.json` and `state.log` in `.agent-mesh` in your home directory (`%USERPROFILE%\.agent-mesh` on Windows), or in the directory of the socket that `AGM_SOCKET` names. The same directory holds the socket and empty lock files.
 
-On Windows, version 1.8.0 and later encrypt both files with the Windows Data Protection API (DPAPI), using a key that Windows ties to your user account. The first start of 1.8.0 also encrypts files that an older version left. Versions before 1.8.0 store them as plain text.
+On Windows, version 1.8.0 and later encrypt both files with the Windows Data Protection API (DPAPI), using a key that belongs to that Windows installation. A copy of the files, for example in a backup, cannot be read on another computer. On the same computer the directory's access list keeps other users out, but an administrator can read the files. The first start of 1.8.0 also encrypts files that an older version left. Versions before 1.8.0 store them as plain text.
 
 On macOS and Linux agent-mesh does not encrypt the files. Use full-disk encryption if you need protection when the computer is off.
 
