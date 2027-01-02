@@ -18,7 +18,7 @@ archives:
       - {goos: windows, formats: [zip]}
     # versionless: install.sh downloads releases/latest/download/<name>
     name_template: "agm_{{ .Os }}_{{ .Arch }}"
-    files: [LICENSE, README.md]
+    files: [LICENSE, PRIVACY.md, README.md]
 
 checksum:
   name_template: checksums.txt

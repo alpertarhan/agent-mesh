@@ -1668,6 +1668,8 @@ func TestRestartSkipsRecordsAlreadyInTheSnapshot(t *testing.T) {
 	m.stop()
 	saved, err := os.ReadFile(filepath.Join(m.dir, "state.json"))
 	must(t, err)
+	saved, err = unseal(saved)
+	must(t, err)
 	var snap snapshot
 	must(t, json.Unmarshal(saved, &snap))
 	// The snapshot rename may have reached disk before the log truncation.
@@ -1773,7 +1775,110 @@ func TestCrashKeepsWhatWasAcknowledged(t *testing.T) {
 	}
 }
 
+func TestRemovedMailLeavesTheDisk(t *testing.T) {
+	onDisk := func(m *mesh) string {
+		t.Helper()
+		var all []byte
+		for _, name := range []string{"state.json", "state.log"} {
+			data, err := os.ReadFile(filepath.Join(m.dir, name)) // #nosec G304 -- The path is in this test's own directory.
+			if errors.Is(err, fs.ErrNotExist) {
+				continue
+			}
+			must(t, err)
+			if runtime.GOOS == "windows" {
+				require(t, !strings.Contains(string(data), "{"), "%s holds plain text: %s", name, data)
+			}
+			for line := range strings.Lines(string(data)) {
+				plain, err := unseal([]byte(strings.TrimSuffix(line, "\n")))
+				must(t, err)
+				all = append(all, plain...)
+			}
+		}
+		return string(all)
+	}
+	t.Run("ack", func(t *testing.T) {
+		m := boot(t)
+		ada, ben := peer(t, m.sock, "ada"), peer(t, m.sock, "ben")
+		gone := ben.mail("ada", "read-text")
+		ben.mail("ada", "kept-text")
+		require(t, strings.Contains(onDisk(m), "read-text"), "queued mail is not on disk")
+		ada.ack(gone)
+		got := onDisk(m)
+		require(t, !strings.Contains(got, "read-text") && strings.Contains(got, "kept-text"), "after the ack the disk holds %s", got)
+		m.stop()
+		m.start()
+		ada, _ = bind(t, m.sock, map[string]any{"session": "ada"})
+		require(t, bodies(ada.inbox(nil)) == "kept-text", "the erase lost queued mail")
+	})
+	t.Run("expired agent", func(t *testing.T) {
+		k := freeze(t)
+		m := boot(t)
+		ada, ben := peer(t, m.sock, "ada"), peer(t, m.sock, "ben")
+		ada.mail("ben", "expired-text")
+		must(t, ben.nc.Close())
+		m.disconnected("ben")
+		k.Advance(keepFor + time.Second)
+		ada.list()
+		require(t, !strings.Contains(onDisk(m), "expired-text"), "mail of an expired agent stayed on disk")
+	})
+	t.Run("large backlog", func(t *testing.T) {
+		old := eraseAt
+		eraseAt = 2 * minQueuedWeight
+		t.Cleanup(func() { eraseAt = old })
+		m := boot(t)
+		ada, ben := peer(t, m.sock, "ada"), peer(t, m.sock, "ben")
+		var ids []string
+		for i := range 4 {
+			ids = append(ids, ben.mail("ada", fmt.Sprintf("text-%d", i)))
+		}
+		ada.ack(ids[0])
+		require(t, strings.Contains(onDisk(m), "text-0"), "a large backlog was rewritten for one ack")
+		ada.ack(ids[1])
+		got := onDisk(m)
+		require(t, !strings.Contains(got, "text-0") && !strings.Contains(got, "text-1"), "drained mail stayed on disk: %s", got)
+	})
+	t.Run("torn line after an erase", func(t *testing.T) {
+		m := boot(t)
+		ada, ben := peer(t, m.sock, "ada"), peer(t, m.sock, "ben")
+		ben.mail("ada", "kept-text")
+		ada.ack(ben.mail("ada", "read-text"))
+		ben.mail("ada", "torn-text")
+		m.stop()
+		path := filepath.Join(m.dir, "state.log")
+		fi, err := os.Stat(path)
+		must(t, err)
+		must(t, os.Truncate(path, fi.Size()-7))
+		m.start()
+		ada, _ = bind(t, m.sock, map[string]any{"session": "ada"})
+		require(t, bodies(ada.inbox(nil)) == "kept-text", "a torn line after an erase lost queued mail")
+	})
+	t.Run("files of an older version", func(t *testing.T) {
+		old := eraseAt
+		eraseAt = 2 * minQueuedWeight
+		if runtime.GOOS == "windows" {
+			eraseAt = -1 // plain files are sealed however much is queued
+		}
+		t.Cleanup(func() { eraseAt = old })
+		m := boot(t)
+		m.stop()
+		must(t, os.WriteFile(filepath.Join(m.dir, "state.log"), []byte(`{"seq":1}
+{"seq":2,"agent":{"session":"ada","name":"ada","harness":"pi","state":"idle","since":"2027-01-01T00:00:00Z","last_hello":"`+time.Now().UTC().Format(time.RFC3339)+`"}}
+{"seq":3,"session":"ada","msg":{"id":"m1","from":"ben","at":"2027-01-01T00:00:00Z","body":"old-read"}}
+{"seq":4,"session":"ada","msg":{"id":"m2","from":"ben","at":"2027-01-01T00:00:00Z","body":"old-kept"}}
+{"seq":5,"session":"ada","acked":["m1"]}
+`), 0o600))
+		m.start()
+		got := onDisk(m)
+		require(t, !strings.Contains(got, "old-read") && strings.Contains(got, "old-kept"), "after the upgrade the disk holds %s", got)
+		ada, _ := bind(t, m.sock, map[string]any{"session": "ada"})
+		require(t, bodies(ada.inbox(nil)) == "old-kept", "the upgrade lost queued mail")
+	})
+}
+
 func TestDamagedStateNeverStartsEmpty(t *testing.T) {
+	erase := eraseAt
+	eraseAt = -1 // keep the records in the log, where the damage below goes
+	t.Cleanup(func() { eraseAt = erase })
 	for _, harm := range []struct {
 		name      string
 		harm      func(string) error

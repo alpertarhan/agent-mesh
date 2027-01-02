@@ -29,6 +29,8 @@ npm works but is not recommended on Windows. Its wrapper adds startup time each 
 
 Upgrading from 0.x: read the [1.0.0 release notes](https://github.com/alpertarhan/agent-mesh/releases/tag/v1.0.0). Run `agm install` again after every agm upgrade.
 
+On Windows a running `agm.exe` cannot be replaced. Before an upgrade, close your agent sessions and run `Get-Process agm -ErrorAction SilentlyContinue | Stop-Process`; queued mail stays on disk.
+
 For replies by id, upgrade the daemon and adapters together. Let the old daemon exit (10 minutes without connections), then start fresh sessions. Queued mail stays readable. Old 16-digit ids have no return address: verify the sender's current name before answering with `agm send`.
 
 ## Quick start

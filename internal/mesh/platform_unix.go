@@ -92,6 +92,11 @@ func replaceSynced(tmp, path string) error {
 	return dir.Sync()
 }
 
+// Unix has no key store this program can rely on without a dependency; the 0700 directory protects the files.
+func seal(data []byte) ([]byte, error)   { return data, nil }
+func unseal(data []byte) ([]byte, error) { return data, nil }
+func unsealed([]byte) bool               { return false }
+
 // alive reports whether pid runs; EPERM means it runs as another user.
 func alive(pid int) bool {
 	err := syscall.Kill(pid, 0)

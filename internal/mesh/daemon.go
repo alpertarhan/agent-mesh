@@ -25,6 +25,7 @@ var (
 	maxQueued       = 8 << 20
 	maxTotal        = 64 << 20
 	compactAt int64 = 1 << 20 // log bytes before a snapshot replaces the log, unless the last snapshot is larger
+	eraseAt         = 1 << 20 // queued bytes above which removed mail waits for that compaction instead of being erased at once
 )
 
 const (
@@ -49,7 +50,9 @@ type Daemon struct {
 	pidSeq   int64 // monotonic recency counter for shared-PID resolution
 	logSize  int64
 	snapSize int64
-	total    int // queued bytes in all mailboxes, counted as in send
+	total    int  // queued bytes in all mailboxes, counted as in send
+	erase    bool // the files still hold removed mail
+	plain    bool // the files still hold plain text that should be sealed
 	agents   map[string]*agent
 	clients  map[*client]bool
 	lease    map[*msg]*client // a leased message → the connection holding it
@@ -108,7 +111,7 @@ type waiter struct {
 	ready    chan *msg
 }
 
-// record is one line of state.log, one change: an agent without its mail, a message
+// record is one line of state.log (sealed on Windows), one change: an agent without its mail, a message
 // queued for Session, ids acked by Session, or the session of an agent removed.
 // The first send also records the sender's return address in the same write.
 type record struct {
@@ -425,14 +428,19 @@ func (c *client) write(r response) error {
 func (d *Daemon) load() error {
 	logPath := filepath.Join(d.dir, "state.log")
 	if data, err := os.ReadFile(filepath.Join(d.dir, "state.json")); err == nil {
+		size := int64(len(data))
+		d.plain = unsealed(data)
 		var s snapshot
-		if err := json.Unmarshal(data, &s); err != nil {
+		if data, err = unseal(data); err == nil {
+			err = json.Unmarshal(data, &s)
+		}
+		if err != nil {
 			return fmt.Errorf("mesh: damaged state.json: %w", err)
 		}
 		if s.Seq <= 0 || s.Agents == nil {
 			return errors.New("mesh: damaged state.json: invalid sequence or missing agents")
 		}
-		d.seq, d.agents, d.snapSize = s.Seq, s.Agents, int64(len(data))
+		d.seq, d.agents, d.snapSize = s.Seq, s.Agents, size
 		for _, a := range d.agents {
 			if a.PIDSeq > d.pidSeq {
 				d.pidSeq = a.PIDSeq
@@ -444,7 +452,9 @@ func (d *Daemon) load() error {
 	data, err := os.ReadFile(logPath)
 	if errors.Is(err, os.ErrNotExist) && d.seq == 0 {
 		// A new state directory: the log appears whole, with one record, or not at all.
-		data, err = json.Marshal(record{Seq: 1})
+		if data, err = json.Marshal(record{Seq: 1}); err == nil {
+			data, err = seal(data)
+		}
 		if err == nil {
 			data = append(data, '\n')
 			err = replaceFile(logPath, data)
@@ -457,10 +467,16 @@ func (d *Daemon) load() error {
 	for rest := data[:good]; len(rest) > 0; {
 		var line []byte
 		line, rest, _ = bytes.Cut(rest, []byte("\n"))
+		d.plain = d.plain || unsealed(line)
 		var r record
-		if err := json.Unmarshal(line, &r); err != nil {
+		if line, err = unseal(line); err == nil {
+			err = json.Unmarshal(line, &r)
+		}
+		if err != nil {
 			return fmt.Errorf("mesh: damaged state.log: %w", err)
 		}
+		// A record the snapshot already covers is left from a crash before the log was cleared.
+		d.erase = d.erase || r.Seq <= d.seq || r.Acked != nil || r.Gone != ""
 		if r.Seq > d.seq+1 { // a lost or stale snapshot: the records between are gone
 			return fmt.Errorf("mesh: state.log jumps from record %d to %d", d.seq, r.Seq)
 		}
@@ -484,6 +500,9 @@ func (d *Daemon) load() error {
 	d.logSize = int64(good)
 	if d.log, err = os.OpenFile(logPath, os.O_RDWR|logOpenFlags, 0o600); err == nil && good < len(data) {
 		err = d.log.Truncate(int64(good))
+	}
+	if err == nil && (d.erase || d.plain) {
+		d.compactLocked(-1)
 	}
 	return err
 }
@@ -512,6 +531,9 @@ func (d *Daemon) saveLocked(r record) error {
 		r.Agent = &a
 	}
 	data, err := json.Marshal(r)
+	if err == nil {
+		data, err = seal(data)
+	}
 	if err != nil {
 		return err
 	}
@@ -525,20 +547,25 @@ func (d *Daemon) saveLocked(r record) error {
 		return err
 	}
 	d.seq, d.logSize = r.Seq, d.logSize+int64(len(data))
+	d.erase = d.erase || r.Acked != nil || r.Gone != ""
 	return nil
 }
 
 // Compact only after the caller has put all changes through d.seq into memory.
 func (d *Daemon) compactLocked(since int64) {
-	if d.closing || d.seq == since || d.logSize <= max(compactAt, d.snapSize) {
+	rewrite := d.plain || d.erase && d.total <= eraseAt
+	if d.closing || d.seq == since || !rewrite && d.logSize <= max(compactAt, d.snapSize) {
 		return
 	}
 	data, err := json.Marshal(snapshot{Seq: d.seq, Agents: d.agents})
 	if err == nil {
+		data, err = seal(data)
+	}
+	if err == nil {
 		err = replaceFile(filepath.Join(d.dir, "state.json"), data)
 	}
 	if err == nil && d.log.Truncate(0) == nil && d.log.Sync() == nil {
-		d.logSize, d.snapSize = 0, int64(len(data))
+		d.logSize, d.snapSize, d.erase, d.plain = 0, int64(len(data)), false, false
 		for _, a := range d.agents {
 			a.savedAt = a.LastHello
 		}
