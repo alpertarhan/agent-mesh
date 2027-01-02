@@ -49,6 +49,11 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          gh release create "$GITHUB_REF_NAME" dist/*.tar.gz dist/checksums.txt \
+          # install.sh downloads agm from releases/latest.
+          gh release create "$GITHUB_REF_NAME" dist/*.tar.gz dist/checksums.txt --latest=false \
             --title "agm-bridge ${GITHUB_REF_NAME#bridge/}" \
             --notes "Optional SSH bridge between two agm daemons. Either side can start a conversation. Usage and trust model: https://github.com/alpertarhan/agent-mesh/blob/main/bridge/README.md"
+      - name: check that latest is still agm
+        run: |
+          curl -fsSL --retry 5 "https://github.com/$GITHUB_REPOSITORY/releases/latest/download/checksums.txt" | grep ' agm_linux_amd64.tar.gz$'
+          curl -fsSIL --retry 5 -o /dev/null "https://github.com/$GITHUB_REPOSITORY/releases/latest/download/agm_linux_amd64.tar.gz"
